@@ -17,4 +17,8 @@ public object ListedWindows {
     /** The largest window [row] accepts as an override, above its default (the Codex backend's `max_context_window`:
      *  872000 for gpt-6-astra against a 272000 default); null when it names none. */
     public fun max(row: JsonObject): Long? = JsonScalars.firstLong(row, "max_context_window", "max_input_tokens")
+
+    /** The largest window a model takes: up to its [max] override where that is above its default [context], else the
+     *  default. Discovery's verdict and `splice add`'s window check both refuse a declared window above it. */
+    public fun accepted(context: Long, max: Long?): Long = maxOf(context, max ?: context)
 }

@@ -159,6 +159,62 @@ class AddListedModelsTest {
         assertEquals(false, verdict.ok, verdict.detail)
         assertEquals("claude-haiku-4-5 declares 1000000, provider serves 200000", verdict.detail)
     }
+
+    /** Checks against an endpoint that answers every ask with [body]. */
+    private fun answering(body: String) =
+        AddChecks(TerminalOutput { }, AddHttp { _, _, _, _ -> AddHttpReply(200, body) })
+
+    /** A list another splice machine's door answers: each row under the door's own ID, with the provider's own ID
+     *  among the names it answers to (`aliases`). Discovery reads those names, so a row declared under one is that
+     *  listed model, checked against its window. */
+    @Test
+    fun `a row declared under a name the endpoint lists it by is listed, and checked against that row's window`() {
+        val checks = answering(
+            """{"data":[{"id":"claude-codex--gpt-6-astra","aliases":["gpt-6-astra"],"max_input_tokens":272000}]}""",
+        )
+        val door = provider(Dialect.ANTHROPIC_PASSTHROUGH, "http://door.test/door")
+        val listed = checks.listedModels(door, "door", env)
+        val verdict = checks.modelsListed(listOf("gpt-6-astra"), listed)
+        assertTrue(verdict.ok, verdict.detail)
+        val window = checks.modelWindows(listOf(ModelEntry("gpt-6-astra", contextWindow = 1_000_000)), listed)
+        assertEquals("gpt-6-astra declares 1000000, provider serves 272000", window.detail)
+    }
+
+    @Test
+    fun `a list answered as a bare array is read, as discovery reads it`() {
+        val checks = answering("""[{"id":"m1"},{"id":"m2"}]""")
+        val listed = checks.listedModels(provider(Dialect.OPENAI_CHAT), "chat", env)
+        assertEquals("all 1 row(s) listed by the endpoint", checks.modelsListed(listOf("m2"), listed).detail)
+    }
+
+    @Test
+    fun `an answer that holds no model list warns instead of refusing every entered model as unlisted`() {
+        listOf("""{"object":"error","message":"busy"}""", """{"data":[{"name":"no id"}]}""").forEach { body ->
+            val checks = answering(body)
+            val listed = checks.listedModels(provider(Dialect.OPENAI_CHAT), "chat", env)
+            val verdict = checks.modelsListed(listOf("m1"), listed)
+            assertTrue(verdict.ok, "$body: ${verdict.detail}")
+            assertTrue(verdict.detail.startsWith("WARNING: "), verdict.detail)
+        }
+    }
+
+    /** The Codex backend's row: 272000 by default, and up to its max_context_window for a row that asks for more. */
+    @Test
+    fun `a window above a row's default and within the ceiling it accepts fits, and one above that is refused`() {
+        val checks = answering(
+            """{"models":[{"slug":"gpt-6-astra","context_window":272000,"max_context_window":872000}]}""",
+        )
+        val listed = checks.listedModels(provider(Dialect.OPENAI_RESPONSES), "codex", env)
+        val within = checks.modelWindows(listOf(ModelEntry("gpt-6-astra", contextWindow = 872_000)), listed)
+        assertTrue(within.ok, within.detail)
+        assertEquals(
+            "gpt-6-astra fits: declares 872000, provider serves 272000 and accepts up to 872000",
+            within.detail,
+        )
+        val over = checks.modelWindows(listOf(ModelEntry("gpt-6-astra", contextWindow = 1_000_000)), listed)
+        assertEquals(false, over.ok, over.detail)
+        assertEquals("gpt-6-astra declares 1000000, provider serves 272000 and accepts up to 872000", over.detail)
+    }
 }
 
 /** How many rows Anthropic's /v1/models answers when no limit is asked for. */

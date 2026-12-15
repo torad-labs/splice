@@ -82,22 +82,31 @@ internal object AddModelChecks {
     }
 
     /** Check advertised limits and name every declared row whose limit could not be checked: by the local runtime's
-     *  [unchecked] reason when it never answered, never as the provider listing no size. */
+     *  [unchecked] reason when it never answered, never as the provider listing no size. A row is refused only above
+     *  the largest window the provider accepts for it (Listed.ceiling), as discovery refuses it. */
     fun windows(models: List<ModelEntry>, listed: ListedModels, unchecked: String? = null): AddCheck {
         val known = listed as? ListedModels.Listed
-        val oversized = models.any { row -> known?.window(row.id)?.let { row.contextWindow > it } == true }
+        val oversized = models.any { row -> known?.ceiling(row.id)?.let { row.contextWindow > it } == true }
         // The rows no size could be checked for share one reason, so it is said once, after their names: four Claude
         // rows said "unchecked: provider lists no window size" four times on one line (Nov 11, 2026).
         val blind = models.filter { known?.window(it.id) == null }.map { it.id }
         val why = unchecked ?: "provider lists no window size"
         val detail = models.mapNotNull { row ->
             val served = known?.window(row.id)
-            when {
-                served == null -> "${blind.joinToString(", ")} unchecked: $why".takeIf { row.id == blind.first() }
-                row.contextWindow > served -> "${row.id} declares ${row.contextWindow}, provider serves $served"
-                else -> "${row.id} fits: declares ${row.contextWindow}, provider serves $served"
+            if (served == null) {
+                "${blind.joinToString(", ")} unchecked: $why".takeIf { row.id == blind.first() }
+            } else {
+                line(row, served, known.ceiling(row.id) ?: served)
             }
         }.joinToString("; ").ifEmpty { "no declared model windows to check" }
         return AddCheck("windows", !oversized, detail)
+    }
+
+    /** A listed row's window line: whether it fits what the provider [served] by default, or up to the [ceiling] it
+     *  accepts where the row names one above that. */
+    private fun line(row: ModelEntry, served: Long, ceiling: Long): String {
+        val accepts = if (ceiling > served) " and accepts up to $ceiling" else ""
+        val fits = if (row.contextWindow > ceiling) "" else "fits: "
+        return "${row.id} ${fits}declares ${row.contextWindow}, provider serves $served$accepts"
     }
 }

@@ -5,13 +5,12 @@
 package splice.configuration.add
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.accounts.status.CredentialPresence
+import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
 import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
@@ -23,7 +22,6 @@ import splice.core.topology.Topology
 import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.oauth.StoredCredential
 import splice.topology.TopologyLoader
@@ -157,30 +155,33 @@ internal class AddChecks(
         }
     }
 
-    /** Both envelopes in the wild: `{"data": [...]}` (OpenAI-compatible) and `{"models": [...]}` (the Codex backend,
-     *  which names a row by `slug`). A row's window is read under every name discovery reads it by (ListedWindows),
-     *  and a model [dialect] lists under a dated ID answers to its undated one too, as it does in discovery. */
-    private fun parsedList(body: String, url: String, dialect: Dialect): ListedModels =
-        Cancellables.runCatchingCancellable {
-            val root = json.parseToJsonElement(body).jsonObject
-            val entries = ((root["data"] ?: root["models"]) as? JsonArray).orEmpty()
-            val windows = entries.mapNotNull { element ->
-                val row = element.jsonObject
-                val id = rowId(row) ?: return@mapNotNull null
-                val window = ListedWindows.context(row)?.takeIf { it > 0 } ?: return@mapNotNull null
-                id to window
-            }.toMap()
-            ListedModels.Listed(entries.mapNotNull { rowId(it.jsonObject) }, windows).undated(dialect)
-        }.fold(
-            onSuccess = { it },
-            onFailure = {
-                val finding = AddFinding(AddCause.NO_LIST, at = url)
-                ListedModels.Unreadable("$url did not answer with a model list", blocking = false, finding)
-            },
+    /** The list as discovery reads it (ListedRows, ListedWindows): under either envelope, `{"data": [...]}` or the
+     *  Codex backend's `{"models": [...]}`, or a bare array. A body that holds no list, or rows none of which has an
+     *  id, is no list rather than an endpoint listing nothing, which would refuse every entered model as unlisted. */
+    private fun parsedList(body: String, url: String, dialect: Dialect): ListedModels {
+        val noList = ListedModels.Unreadable(
+            "$url did not answer with a model list",
+            blocking = false,
+            AddFinding(AddCause.NO_LIST, at = url),
         )
+        return Cancellables.runCatchingCancellable { ListedRows.of(json.parseToJsonElement(body)) }.fold(
+            onSuccess = { rows -> rows?.let { listed(it, dialect) } ?: noList },
+            onFailure = { noList },
+        )
+    }
 
-    private fun rowId(row: JsonObject): String? =
-        JsonScalars.str(row, "id") ?: JsonScalars.str(row, "slug")
+    /** The [rows]' ids, the other names each answers to (its `aliases`, and the undated one [dialect] lists it under)
+     *  and the windows each states; null when there are rows and none has an id. */
+    private fun listed(rows: List<JsonObject>, dialect: Dialect): ListedModels.Listed? {
+        val named = rows.mapNotNull { row -> ListedRows.id(row)?.let { it to row } }
+        if (rows.isNotEmpty() && named.isEmpty()) return null
+        val ids = named.map { it.first }
+        val windows = named.mapNotNull { (id, row) -> ListedWindows.context(row)?.takeIf { it > 0 }?.let { id to it } }
+        val maxima = named.mapNotNull { (id, row) -> ListedWindows.max(row)?.let { id to it } }
+        val aliases = named.flatMap { (id, row) -> ListedRows.aliases(row).filter { it !in ids }.map { it to id } }
+        return ListedModels.Listed(ids, windows.toMap(), aliases.distinctBy { it.first }.toMap(), maxima.toMap())
+            .undated(dialect)
+    }
 
     fun modelsListed(models: List<String>, listed: ListedModels, authoritative: Boolean = true): AddCheck =
         AddModelChecks.listed(models, listed, authoritative)

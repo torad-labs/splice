@@ -178,9 +178,10 @@ internal class AddChecks(
         val ids = named.map { it.first }
         val windows = named.mapNotNull { (id, row) -> ListedWindows.context(row)?.takeIf { it > 0 }?.let { id to it } }
         val maxima = named.mapNotNull { (id, row) -> ListedWindows.max(row)?.let { id to it } }
-        val aliases = named.flatMap { (id, row) -> ListedRows.aliases(row).filter { it !in ids }.map { it to id } }
+        val aliases = named.flatMap { (id, row) ->
+            ListedRows.aliases(row, dialect).filter { it !in ids }.map { it to id }
+        }
         return ListedModels.Listed(ids, windows.toMap(), aliases.distinctBy { it.first }.toMap(), maxima.toMap())
-            .undated(dialect)
     }
 
     fun modelsListed(models: List<String>, listed: ListedModels, authoritative: Boolean = true): AddCheck =

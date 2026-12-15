@@ -1,5 +1,5 @@
-// Support types for local-runtime probing: per-pass GET deduplication, cached runtime identity (#703),
-// and the checked-rows result returned by LocalProbeInputs.
+// Support types for local-runtime probing: per-tick probe deduplication (LocalProbeRound), cached runtime
+// identity (#703), and the checked-rows result returned by LocalProbeInputs.
 package splice.app.provider.local
 
 import splice.core.model.DiscoveredModel
@@ -8,6 +8,7 @@ import splice.upstream.local.LocalRowVerdict
 import splice.upstream.local.LocalRuntime
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
+import java.util.concurrent.ConcurrentHashMap
 
 internal data class ProbeRows(
     val baseUrl: String,
@@ -21,19 +22,48 @@ internal data class CachedRuntime(val runtime: LocalRuntime, val usesProps: Bool
     fun canReuseProps(listsEvery: Boolean): Boolean = usesProps && !listsEvery
 }
 
-/** Deduplicates identical GETs within one probe pass so `detect()` and `models()` do not fetch `/v1/models`
- *  or `/api/v0/models` twice (#703). */
-internal class OnceGetHttp(private val delegate: LocalHttp) : LocalHttp {
-    private val replies = HashMap<String, LocalHttpReply?>()
+/** One tick of local-runtime window refreshes (LocalRuntimeWatch): providers and heads that share a local runtime
+ *  endpoint and send it the same headers share each probe reply within the tick, so the runtime is asked once per
+ *  tick instead of once per provider or head. A single check outside a tick opens a round of its own, which still
+ *  deduplicates `detect()` and `models()` within that pass (#703). */
+internal class LocalProbeRound {
+    private val replies = ConcurrentHashMap<ProbeExchange, CachedReply>()
 
+    fun transport(headers: Map<String, String>, delegate: LocalHttp): RoundHttp =
+        RoundHttp(headers.entries.associate { (name, value) -> name.lowercase() to value }, delegate, replies)
+}
+
+/** Deduplicates identical read-only probe requests within one [LocalProbeRound]: every `GET` with no body and
+ *  Ollama's read-only `POST /api/show`, keyed by method, URL, body and case-insensitive headers. */
+internal class RoundHttp(
+    private val headers: Map<String, String>,
+    private val delegate: LocalHttp,
+    private val replies: ConcurrentHashMap<ProbeExchange, CachedReply>,
+) : LocalHttp {
     override fun invoke(method: String, url: String, body: String?): LocalHttpReply? {
-        if (method != "GET" || body != null) return delegate(method, url, body)
-        if (url in replies) return replies[url]
-        return delegate(method, url, null).also { replies[url] = it }
+        if (!cacheable(method, url, body)) return delegate(method, url, body)
+        val exchange = ProbeExchange(method, url, body, headers)
+        return replies.computeIfAbsent(exchange) { CachedReply(delegate(method, url, body)) }.reply
     }
 
-    fun answeredProps(root: String): Boolean = replies["$root/props"]?.status == HttpStatus.OK
+    fun answeredProps(root: String): Boolean =
+        replies[ProbeExchange("GET", "$root/props", null, headers)]?.reply?.status == HttpStatus.OK
+
+    private fun cacheable(method: String, url: String, body: String?): Boolean =
+        (method == "GET" && body == null) || (method == "POST" && url.endsWith("/api/show"))
 }
+
+/** Held only while one tick runs. Its headers may carry a bearer token, so it never prints them. */
+internal data class ProbeExchange(
+    val method: String,
+    val url: String,
+    val body: String?,
+    val headers: Map<String, String>,
+) {
+    override fun toString(): String = "ProbeExchange($method $url)"
+}
+
+internal data class CachedReply(val reply: LocalHttpReply?)
 
 /** What asking a local runtime about a head's rows found ([LocalProbeInputs.check]). */
 internal sealed class LocalRowsCheck {

@@ -22,6 +22,7 @@
 // whose legacy knobs, models_url, extra headers or credential differ sends another request and is asked for itself.
 package splice.models.list
 
+import splice.core.topology.Dialect
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -33,7 +34,9 @@ import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
+import java.security.MessageDigest
 import java.time.Duration
+import java.util.HexFormat
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SSLException
@@ -113,17 +116,22 @@ public class AskRound {
      *  (its head's deadline, the daemon's stop) leaves nothing to share, and an ask waiting on it sends the request
      *  itself. */
     internal fun answer(url: String, headers: Map<String, String>, http: ModelsHttp): ModelsAnswer {
-        val request = AskedRequest(url, headers)
+        val request = AskedRequest(url, headers.entries.associate { (name, value) -> name.lowercase() to value })
         val mine = CompletableFuture<ModelsAnswer?>()
-        val first = asked.putIfAbsent(request, mine) ?: return send(request, mine, http)
+        val first = asked.putIfAbsent(request, mine) ?: return send(request, headers, mine, http)
         // Blocks this ask's thread, which is off every request path and bounded by its own deadline.
         return first.get() ?: answer(url, headers, http)
     }
 
-    private fun send(request: AskedRequest, mine: CompletableFuture<ModelsAnswer?>, http: ModelsHttp): ModelsAnswer {
+    private fun send(
+        request: AskedRequest,
+        headers: Map<String, String>,
+        mine: CompletableFuture<ModelsAnswer?>,
+        http: ModelsHttp,
+    ): ModelsAnswer {
         var answered: ModelsAnswer? = null
         try {
-            return http(request.url, request.headers).also { answered = it }
+            return http(request.url, headers).also { answered = it }
         } finally {
             if (answered == null) asked.remove(request, mine)
             mine.complete(answered)
@@ -135,3 +143,30 @@ public class AskRound {
         override fun toString(): String = "AskedRequest($url)"
     }
 }
+
+/** One-way cache key for a model-list request: the asked URL, the headers sent (case-insensitive, credential
+ *  included) and the dialect's reading. Keys that send one endpoint the same request share one kept list on disk,
+ *  and no credential ever appears in a filename or log line. */
+internal object RosterRequestKey {
+    fun of(url: String, headers: Map<String, String>, dialect: Dialect): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        update(digest, dialect.name)
+        update(digest, url)
+        headers.entries
+            .associate { (name, value) -> name.lowercase() to value }
+            .toSortedMap()
+            .forEach { (name, value) ->
+                update(digest, name)
+                update(digest, value)
+            }
+        return "request-${HexFormat.of().formatHex(digest.digest()).take(REQUEST_KEY_HEX)}"
+    }
+
+    private fun update(digest: MessageDigest, field: String) {
+        digest.update(field.toByteArray(Charsets.UTF_8))
+        digest.update(0.toByte())
+    }
+}
+
+// why: 24 hex characters (96 bits) of SHA-256 keep request-keyed roster cache filenames compact and collision-free.
+private const val REQUEST_KEY_HEX = 24

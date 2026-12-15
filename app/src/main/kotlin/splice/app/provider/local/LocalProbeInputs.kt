@@ -46,15 +46,17 @@ internal class LocalProbeInputs(
 
     /** Ask the runtime behind [provider] about [catalog]'s rows. ONE sequence for the boot refusal
      *  (ChatArm) and for a window edited while the daemon runs (V4-162, TopologyWindows), so the two
-     *  cannot come to disagree about what the runtime allows. Blocking network: never on a request
-     *  thread. */
+     *  cannot come to disagree about what the runtime allows. [round] shares probe replies across providers and
+     *  heads that point at the same runtime within one refresh tick. Blocking network: never on a request thread. */
     fun check(
         provider: ProviderConfig,
         bearer: String?,
         catalog: ModelCatalog,
         listsEvery: Boolean = false,
+        round: LocalProbeRound = LocalProbeRound(),
     ): LocalRowsCheck {
-        val transport = OnceGetHttp(http ?: healthHttp.with(headers(provider, bearer)))
+        val sent = headers(provider, bearer)
+        val transport = round.transport(sent, http ?: healthHttp.with(sent))
         val baseKey = provider.baseUrl.trimEnd('/')
         val rows = UpstreamWindows(catalog).byId()
         val declared = rows.mapValues { (id, window) ->
@@ -87,7 +89,7 @@ internal class LocalProbeInputs(
         )
     }
 
-    private fun checkFull(query: ProbeRows, transport: OnceGetHttp): LocalRowsCheck {
+    private fun checkFull(query: ProbeRows, transport: RoundHttp): LocalRowsCheck {
         val probe = LocalRuntimeProbe(query.baseUrl, transport)
         val existing = detected[query.baseKey]?.runtime
         val runtime = existing ?: probe.detect() ?: return LocalRowsCheck.Down
@@ -102,7 +104,7 @@ internal class LocalProbeInputs(
      *  rather than Unlisted for one tick. */
     private fun handleUnlisted(
         query: ProbeRows,
-        transport: OnceGetHttp,
+        transport: RoundHttp,
         probe: LocalRuntimeProbe,
         runtime: LocalRuntime,
         fromCache: Boolean,
@@ -136,7 +138,7 @@ internal class LocalProbeInputs(
         )
     }
 
-    private fun recordRuntime(baseKey: String, runtime: LocalRuntime, transport: OnceGetHttp) {
+    private fun recordRuntime(baseKey: String, runtime: LocalRuntime, transport: RoundHttp) {
         val usesProps = runtime.kind == LocalRuntimeKind.OPENAI_COMPATIBLE &&
             transport.answeredProps(baseKey.removeSuffix("/v1"))
         detected[baseKey] = CachedRuntime(runtime, usesProps)

@@ -21,6 +21,7 @@ import splice.models.catalog.CatalogSource
 import splice.models.catalog.ProviderCatalog
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.AntigravityModelMetadata
+import java.util.concurrent.atomic.AtomicReference
 
 /** Told when what the catalog would be built from now is not what the published one was built from: a login that went
  *  missing or came back with no credential file changing (a refresh token refused, a pool's account dropped), or a
@@ -39,6 +40,14 @@ internal data class ProviderWindows(
     val rows: List<Triple<String, Long, Long?>>,
     val windows: CatalogWindows,
     val default: Long,
+)
+
+/** Monotonic snapshot of what the last publication was built from: readers capture it before reading providers and
+ *  ignore the comparison if [version] moved while they read, so a stale read across a completed publication never
+ *  triggers an extra identical republish. */
+internal data class CatalogBaseline(
+    val version: Long = 0L,
+    val builtFrom: Map<String, ProviderWindows> = emptyMap(),
 )
 
 /** The catalog published last ([current]), kept in [file]. */
@@ -69,14 +78,17 @@ internal class PublishedCatalog(
     var current: ProviderCatalog = ProviderCatalog()
         private set
 
+    private val baselineRef = AtomicReference(CatalogBaseline())
+
+    /** Monotonic snapshot of what the last publication was built from, updated atomically before any build work. */
+    val baseline: CatalogBaseline get() = baselineRef.get()
+
     /** What the last publication was built from: each provider signed in when it began, by its key, with the windows
      *  its catalog had then ([windowsOf]), kept before any of its work can fail. A door that reads other providers
      *  signed in now, or other windows, has drifted from it (DesktopProviders). A publication that failed keeps them
      *  too, so the same providers ask for no other until they change: the same build fails the same way, and one that
      *  left the providers of before here was asked for again at every read. */
-    @Volatile
-    var builtFrom: Map<String, ProviderWindows> = emptyMap()
-        private set
+    val builtFrom: Map<String, ProviderWindows> get() = baselineRef.get().builtFrom
 
     /** The windows [provider]'s catalog gives a publication now. */
     fun windowsOf(provider: ServedProvider): ProviderWindows {
@@ -95,8 +107,10 @@ internal class PublishedCatalog(
         val present = providers.mapTo(hashSetOf()) { it.key }
         // Kept first: a read while this publication runs serves the catalog before once more, where a read that
         // compared it with the providers and windows of before took this publication for a drift and asked for
-        // another. A window that moves after this line is a drift the next read or beat sees.
-        builtFrom = providers.associate { it.key to windowsOf(it) }
+        // another. Advancing the baseline version alongside builtFrom lets a read that began before this publication
+        // detect that its snapshot is stale instead of scheduling an extra identical republish.
+        val nextBuiltFrom = providers.associate { it.key to windowsOf(it) }
+        baselineRef.updateAndGet { CatalogBaseline(it.version + 1L, nextBuiltFrom) }
         providers.forEach(::resume)
         val signedIn = providers.map { provider ->
             CatalogSource(provider.key, provider.catalog.live(), provider.effortVocabulary, provider.reasoningEffort)

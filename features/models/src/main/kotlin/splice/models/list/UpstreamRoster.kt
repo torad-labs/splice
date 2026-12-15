@@ -40,6 +40,7 @@ import splice.core.model.ModelRates
 import splice.core.model.ModelRuntimeMetadata
 import splice.core.model.ModelTierSuffix
 import splice.core.model.ServiceTier
+import splice.core.topology.Dialect
 import splice.core.topology.ModelDiscoveryConfig
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
@@ -119,12 +120,15 @@ public enum class RosterMiss {
  *  `slug`, and each window under every name a vendor gives it. `display_name`/`name` and the rest are read here. */
 internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknownKeys = true }) {
 
-    /** [url] appears only in the failure sentence, so an operator can see WHICH endpoint misbehaved. */
-    public fun parse(body: String, url: String): UpstreamRoster =
+    /** [url] appears only in the failure sentence, so an operator can see WHICH endpoint misbehaved. When [dialect]
+     *  is given, each row also carries the undated name that dialect lists its dated ID under (ListedRows.aliases). */
+    public fun parse(body: String, url: String, dialect: Dialect? = null): UpstreamRoster =
         // The failure is not collapsed: it is rendered into the Unreadable detail below, which is the
         // operator-facing sentence this whole branch exists to produce.
         Cancellables.runCatchingCancellable { ListedRows.of(json.parseToJsonElement(body)) }.fold(
-            onSuccess = { rows -> rows?.let { listed(it, url) } ?: notAList("$url answered without a model list") },
+            onSuccess = { rows ->
+                rows?.let { listed(it, url, dialect) } ?: notAList("$url answered without a model list")
+            },
             onFailure = { notAList("$url did not answer with JSON (${SafeFailureText.render(it)})") },
         )
 
@@ -133,8 +137,8 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
     /** A row with no id cannot be picked, so it is left out. A list with rows and NO id among them is a
      *  schema this parser does not read, never an endpoint that serves nothing: read as empty, it would
      *  replace the list the head last kept and shrink its picker to splice.toml's rows. */
-    private fun listed(rows: List<JsonObject>, url: String): UpstreamRoster {
-        val models = rows.map(::model).filter { it.id.isNotBlank() }
+    private fun listed(rows: List<JsonObject>, url: String, dialect: Dialect?): UpstreamRoster {
+        val models = rows.map { model(it, dialect) }.filter { it.id.isNotBlank() }
         return if (rows.isNotEmpty() && models.isEmpty()) {
             notAList("$url listed ${rows.size} rows, none with an id or slug this parser reads")
         } else {
@@ -142,13 +146,13 @@ internal class UpstreamRosterParser(private val json: Json = Json { ignoreUnknow
         }
     }
 
-    internal fun model(row: JsonObject): UpstreamModel = UpstreamModel(
+    internal fun model(row: JsonObject, dialect: Dialect? = null): UpstreamModel = UpstreamModel(
         fields = row,
         label = JsonScalars.str(row, "display_name")?.takeIf(String::isNotBlank)
             ?: JsonScalars.str(row, "name").orEmpty(),
         // The window names are core's (ListedWindows), so `splice add` checks a declared window against the same one.
         window = UpstreamWindow(context = ListedWindows.context(row), maxContext = ListedWindows.max(row)),
-        aliases = ListedRows.aliases(row),
+        aliases = ListedRows.aliases(row, dialect),
         unusable = unusable(row),
         rates = ListedPricing.of(row),
         runtimeMetadata = ModelRuntimeMetadata(

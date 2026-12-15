@@ -24,6 +24,7 @@ import splice.core.util.LogSink
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 
 /** #399: the window a local head advertises follows what its runtime serves now, not what it served at boot; and so
  *  does the window of a local provider the gateway serves under a key no head has (Dec 15, 2026). */
@@ -99,6 +100,54 @@ class LocalRuntimeWindowFollowTest {
             gatewayWindows(renamed, tempDir.resolve("renamed")),
             "a head named chat keeps its own rows, and the gateway keeps the provider's under local",
         )
+    }
+
+    @Test
+    fun `multiple heads and gateway providers sharing one local runtime ask it once per refresh tick`(
+        @TempDir tempDir: Path,
+    ) {
+        val psCalls = AtomicInteger()
+        val http = LocalHttp { method, url, _ ->
+            when ("$method ${url.substringAfter("http://localhost:1")}") {
+                "GET /api/version" -> LocalHttpReply(200, """{"version":"synthetic"}""")
+                "GET /v1/models" -> LocalHttpReply(200, """{"data":[{"id":"synthetic"}]}""")
+                // Each /api/ps exchange answers with a distinct window, so two heads asked separately would disagree.
+                "GET /api/ps" -> {
+                    val window = psCalls.incrementAndGet() * 16_384L
+                    LocalHttpReply(200, """{"models":[{"name":"synthetic","context_length":$window}]}""")
+                }
+                "POST /api/show" -> LocalHttpReply(200, """{"model_info":{"synthetic.context_length":131072}}""")
+                else -> LocalHttpReply(404, "{}")
+            }
+        }
+        val served = provider.copy(pinnedModel = "synthetic")
+        val secondHead = HeadConfig("local", 0, "claude-other--", "synthetic")
+        val shared = Topology(
+            providers = mapOf("local" to served),
+            heads = linkedMapOf("chat" to head, "other" to secondHead),
+        )
+        val inputs = HeadBuildInputs(
+            ConfigService(StatePaths(baseOverride = tempDir), envReader = { null }),
+            SignInPlanner(),
+            localProbe = LocalProbeInputs(http),
+        )
+        val chatCtx = inputs.providerContext("chat", head, served, legacyKnobsGovern = false)
+        val otherCtx = inputs.providerContext("other", secondHead, served, legacyKnobsGovern = false)
+        val route = HeadFallbacks(shared).routes().getValue("local")
+        val gatewayKey = BooksKeys(shared).forProvider("local")
+        val gatewayCtx = inputs.gatewayContext(gatewayKey, route, "${PROVIDER_LAYER_PREFIX}local")
+        val watch = LocalRuntimeWatch(
+            shared,
+            LogSink {},
+            LocalWindowRefresh(inputs::refreshLocalModels),
+            LocalRuntimeReach(http, waitMs = 300L),
+        )
+        val beforeTick = psCalls.get()
+        watch.tick()
+        val expected = (beforeTick + 1) * 16_384L
+        assertEquals(expected, LiveRosterCatalog(chatCtx, LiveWindows { null }).current().clientLaunchWindow)
+        assertEquals(expected, LiveRosterCatalog(otherCtx, LiveWindows { null }).current().clientLaunchWindow)
+        assertEquals(expected, LiveRosterCatalog(gatewayCtx, LiveWindows { null }).current().clientLaunchWindow)
     }
 
     /** The window the gateway's provider `local` advertises once its runtime starts with 8192 tokens, then once it

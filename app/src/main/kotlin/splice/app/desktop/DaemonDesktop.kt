@@ -24,7 +24,6 @@ import splice.app.desktop.catalog.DoorPoolModels
 import splice.app.desktop.catalog.GatewayModelPolicySource
 import splice.app.desktop.catalog.GatewayModelPolicyStore
 import splice.app.desktop.catalog.LineupDrift
-import splice.app.desktop.catalog.ProviderWindows
 import splice.app.desktop.catalog.PublishedCatalog
 import splice.app.desktop.catalog.SelectorAliases
 import splice.app.desktop.harness.DesktopHarnessFile
@@ -186,7 +185,7 @@ internal class DaemonDesktop(
             catalog,
             GatewayModelPolicySource(modelPolicies::get),
             pools,
-            LineupDrift { now, builtFrom -> drifted(now, builtFrom) },
+            LineupDrift { _, _ -> drifted() },
         )
         this.servedProviders = providers
         this.desktopOnly = desktopOnly
@@ -207,9 +206,10 @@ internal class DaemonDesktop(
         // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written
         // before this one or after it, never between its catalog and Desktop's list.
         publishing.withLock {
-            publishCatalog(lineups)
+            val snapshot = lineups.readSnapshot()
+            publishCatalog(lineups, snapshot)
             this.door = door
-            publish(door, lineups.lineup())
+            publish(door, lineups.withPublished(snapshot))
         }
         // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
         // provider, said every provider signed in had drifted, and published a second time.
@@ -236,8 +236,9 @@ internal class DaemonDesktop(
         withContext(NonCancellable) {
             publishing.withLock {
                 val source = lineups ?: return@withLock
-                publishCatalog(source)
-                door?.let { publish(it, source.lineup()) }
+                val snapshot = source.readSnapshot()
+                publishCatalog(source, snapshot)
+                door?.let { publish(it, source.withPublished(snapshot)) }
             }
         }
     }
@@ -247,8 +248,8 @@ internal class DaemonDesktop(
      *  catalog before. What it was built from is kept all the same (PublishedCatalog.builtFrom), so no read
      *  asks for it again until a provider signs in or out; thrown, it was a republish and an UNCAUGHT trace at every
      *  read. */
-    private suspend fun publishCatalog(source: DesktopProviders) =
-        said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { source.publish() })
+    private suspend fun publishCatalog(source: DesktopProviders, snapshot: DesktopLineup) =
+        said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { source.publish(snapshot) })
 
     /** [outcome]'s failure, said under [what] when it is not the one said there last: a publication or a beat's check
      *  that fails the same way each time is one line, and a success clears it, so the next failure is said again. */
@@ -266,20 +267,36 @@ internal class DaemonDesktop(
      *  missing or came back with no credential file changing, or a context window moved (an edit to splice.toml, a
      *  window a local runtime serves), and no roster recheck republished. Published again off the read or the beat
      *  that noticed, one at a time; a door opened without a [background] scope (a test's) only reads on. */
-    private fun drifted(now: Map<String, ProviderWindows>, builtFrom: Map<String, ProviderWindows>) {
+    private fun drifted() {
         val scope = background ?: return
         if (!drifting.compareAndSet(false, true)) return
-        val out = (builtFrom.keys - now.keys).sorted()
-        val back = (now.keys - builtFrom.keys).sorted()
-        val what = if (out.isEmpty() && back.isEmpty()) {
-            val moved = now.filter { (key, windows) -> builtFrom[key] != windows }.keys.sorted()
-            "the context windows of $moved differ from the published catalog"
-        } else {
-            "signed in now differs from the published catalog (out: $out, in: $back)"
-        }
-        log("[models] $what; publishing again\n")
         // Cleared on completion, not in a finally: a launch the scope cancels before it starts runs no finally.
-        scope.launch { republish() }.invokeOnCompletion { drifting.set(false) }
+        scope.launch { republishIfDrifted() }.invokeOnCompletion { drifting.set(false) }
+    }
+
+    /** Re-checks drift under the publication lock before logging or publishing: a read that overlapped an in-flight
+     *  publication sees the freshly published baseline here and exits without an extra identical republish. */
+    private suspend fun republishIfDrifted() {
+        withContext(NonCancellable) {
+            publishing.withLock {
+                val source = lineups ?: return@withLock
+                val snapshot = source.readSnapshot()
+                val now = source.windowsOf(snapshot)
+                val builtFrom = source.builtFrom()
+                if (now == builtFrom) return@withLock
+                val out = (builtFrom.keys - now.keys).sorted()
+                val back = (now.keys - builtFrom.keys).sorted()
+                val what = if (out.isEmpty() && back.isEmpty()) {
+                    val moved = now.filter { (key, windows) -> builtFrom[key] != windows }.keys.sorted()
+                    "the context windows of $moved differ from the published catalog"
+                } else {
+                    "signed in now differs from the published catalog (out: $out, in: $back)"
+                }
+                log("[models] $what; publishing again\n")
+                publishCatalog(source, snapshot)
+                door?.let { publish(it, source.withPublished(snapshot)) }
+            }
+        }
     }
 
     /** Re-writes the current model list and policy into every Desktop library pointing at [door], including newly

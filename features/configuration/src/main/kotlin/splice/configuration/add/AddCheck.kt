@@ -4,7 +4,6 @@
 package splice.configuration.add
 
 import splice.core.model.ListedWindows
-import splice.core.topology.Dialect
 
 /** [detail] is the sentence the CLI prints and the log keeps. [finding] is what a check that asked an endpoint
  *  found, by name, for a page that words it itself and never matches the sentence. */
@@ -69,14 +68,6 @@ internal sealed class ListedModels {
          *  discovery accepts it (ListedWindows.accepted). */
         fun ceiling(model: String): Long? =
             window(model)?.let { ListedWindows.accepted(it, maxima[model] ?: aliases[model]?.let(maxima::get)) }
-
-        /** These rows with the other name [dialect] lists each under (Dialect.undated). Two snapshots of one model
-         *  answer to one name, and the first listed keeps it; a name a row lists itself under keeps its row. */
-        fun undated(dialect: Dialect): Listed = copy(
-            aliases = aliases + ids
-                .mapNotNull { id -> dialect.undated(id)?.takeIf { it !in ids && it !in aliases }?.let { it to id } }
-                .distinctBy { it.first },
-        )
     }
 
     /** These windows with a local runtime's own [served] ones over them: Ollama and LM Studio leave the window out of

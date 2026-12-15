@@ -8,6 +8,7 @@ package splice.core.model
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.topology.Dialect
 import splice.core.util.JsonScalars
 
 /** The rows a published model list holds, and the names each row answers to. */
@@ -25,7 +26,12 @@ public object ListedRows {
     public fun id(row: JsonObject): String? =
         (JsonScalars.str(row, "id") ?: JsonScalars.str(row, "slug"))?.takeIf(String::isNotBlank)
 
-    /** The other names [row] says resolve to it, under `aliases`. */
-    public fun aliases(row: JsonObject): List<String> =
-        (row["aliases"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
+    /** The other names [row] says resolve to it: those under `aliases`, and when [dialect] is given, the undated
+     *  name [dialect] also lists a dated snapshot ID under ([Dialect.undated]). One rule for discovery
+     *  (`UpstreamRosterParser`) and `splice add` (`AddChecks`). */
+    public fun aliases(row: JsonObject, dialect: Dialect? = null): List<String> {
+        val listed = (row["aliases"] as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
+        val bare = dialect?.let { id(row)?.let(it::undated) }
+        return if (bare == null || bare in listed) listed else listed + bare
+    }
 }

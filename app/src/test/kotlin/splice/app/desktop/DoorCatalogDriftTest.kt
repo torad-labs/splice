@@ -66,6 +66,7 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 internal class DoorCatalogDriftTest {
     @TempDir
@@ -151,6 +152,52 @@ internal class DoorCatalogDriftTest {
         assertEquals(listOf(XAI), doorModels())
     }
 
+    @Test
+    fun `a catalog read that started before a publication finished does not trigger an extra republish`() = door {
+        val staleRead = alt.holdNextLogin()
+        val reading = scope.launch { doorModels() }
+        assertTrue(withContext(Dispatchers.IO) { staleRead.entered.await(WAIT_MS, TimeUnit.MILLISECONDS) })
+
+        // While the reader holds the pre-change state, alt signs out and a publication runs to completion.
+        alt.signedIn = false
+        val buildsBefore = xai.builds.get()
+        daemon.republish()
+        assertEquals(buildsBefore + 1, xai.builds.get(), "one publication for the sign-out")
+
+        // Release the stale reader: its pre-publication snapshot must not schedule an extra identical republish.
+        staleRead.released.countDown()
+        reading.join()
+        assertEquals(0, logged.count { DRIFT in it }, logged.toString())
+        assertEquals(buildsBefore + 1, xai.builds.get(), "no extra identical republish from the stale read")
+        assertEquals(setOf("xai"), catalogProviders())
+    }
+
+    @Test
+    fun `a catalog read overlapping an in-flight publication does not trigger an extra identical republish`() = door {
+        alt.signedIn = false
+        val inFlight = alt.holdNextLogin()
+        val buildsBefore = xai.builds.get()
+        val publishing = republishFromCall()
+        assertTrue(withContext(Dispatchers.IO) { inFlight.entered.await(WAIT_MS, TimeUnit.MILLISECONDS) })
+
+        // Before the in-flight publication updates builtFrom, a read sees alt signed out vs the old baseline.
+        doorModels()
+        inFlight.released.countDown()
+        publishing.join()
+        assertEquals(setOf(XAI), desktopModels())
+        assertEquals(setOf("xai"), catalogProviders())
+
+        // A later real sign-in only runs once any drift check from the overlapping read has settled and cleared
+        // drifting: total builds must be 2 (the sign-out publication + the sign-in drift), never 3.
+        alt.signedIn = true
+        awaitUntil("a later sign-in publishes once the overlapping check has settled") {
+            credentialBeat.beat()
+            desktopModels() == setOf(XAI, ALT) && catalogProviders() == setOf("xai", "xai-alt")
+        }
+        assertEquals(1, logged.count { DRIFT in it }, logged.toString())
+        assertEquals(buildsBefore + 2, xai.builds.get(), "no extra identical republish from the overlapping read")
+    }
+
     private fun door(block: suspend DriftDoor.() -> Unit) = runBlocking {
         val door = DriftDoor(tmp)
         try {
@@ -174,7 +221,7 @@ private class DriftDoor(tmp: Path) {
     private val configFile = app.file(CONFIG_ID)
     private val json = Json { ignoreUnknownKeys = true }
     private val client = HttpClient(CIO) { expectSuccess = false }
-    private val scope = LifecycleScope(Dispatchers.Default)
+    val scope = LifecycleScope(Dispatchers.Default)
     private val hourly = HeldBeat()
     val credentialBeat = HeldBeat()
 
@@ -294,16 +341,28 @@ private class TurnedProvider(override val key: String, model: ModelEntry) : Serv
     @Volatile
     var faulty = false
 
-    /** Set, a build of the catalog waits here once it has begun, until the test lets it go. */
+    /** How many times a catalog publication has built this provider's entry. */
+    val builds = AtomicInteger()
+
+    /** Set, the next build of the catalog waits here once it has begun, until the test lets it go. */
     @Volatile
     private var held: BuildGate? = null
+
+    /** Set, the next [login] call waits here before returning, once, until the test lets it go. */
+    @Volatile
+    private var heldLogin: BuildGate? = null
 
     /** The next build of the catalog, held inside once it has begun until [BuildGate.released] counts down. */
     fun holdNextBuild(): BuildGate = BuildGate().also { held = it }
 
+    /** The next [login] call, held before returning until [BuildGate.released] counts down (cleared after one hold). */
+    fun holdNextLogin(): BuildGate = BuildGate().also { heldLogin = it }
+
     override val reasoningEffort: Boolean?
         get() {
+            builds.incrementAndGet()
             held?.let { build ->
+                held = null
                 build.entered.countDown()
                 check(build.released.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "the held build was never let go" }
             }
@@ -312,8 +371,18 @@ private class TurnedProvider(override val key: String, model: ModelEntry) : Serv
 
     override fun quotaFull(): QuotaFull? = null
 
-    override suspend fun login(): ProviderLogin =
-        if (signedIn) ProviderLogin.Ready else ProviderLogin.Missing("signed out")
+    override suspend fun login(): ProviderLogin {
+        val ready = signedIn
+        val gate = heldLogin
+        if (gate != null) {
+            heldLogin = null
+            gate.entered.countDown()
+            withContext(Dispatchers.IO) {
+                check(gate.released.await(WAIT_MS, TimeUnit.MILLISECONDS)) { "the held login was never let go" }
+            }
+        }
+        return if (ready) ProviderLogin.Ready else ProviderLogin.Missing("signed out")
+    }
 
     override suspend fun serve(call: ApplicationCall, turn: GatewayTurn) = error("the drift test serves no turn")
 

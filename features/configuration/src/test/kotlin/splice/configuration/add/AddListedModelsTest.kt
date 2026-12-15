@@ -160,6 +160,17 @@ class AddListedModelsTest {
         assertEquals("claude-haiku-4-5 declares 1000000, provider serves 200000", verdict.detail)
     }
 
+    @Test
+    fun `an explicit undated row keeps its own window ahead of a dated snapshot's undated alias`() {
+        val checks = answering(
+            """{"data":[{"id":"claude-haiku-4-5-20251001","context_window":100000},
+                {"id":"claude-haiku-4-5","context_window":200000}]}""",
+        )
+        val listed = checks.listedModels(anthropicKey, "anthropic", env)
+        val verdict = checks.modelWindows(listOf(ModelEntry("claude-haiku-4-5", contextWindow = 200_000)), listed)
+        assertTrue(verdict.ok, verdict.detail)
+    }
+
     /** Checks against an endpoint that answers every ask with [body]. */
     private fun answering(body: String) =
         AddChecks(TerminalOutput { }, AddHttp { _, _, _, _ -> AddHttpReply(200, body) })

@@ -22,6 +22,7 @@ import splice.diagnostics.doctor.accounts.AccountHealthChecks
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.AccountPoolText
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
+import splice.diagnostics.doctor.codemode.DoctorCodeModeCheck
 import splice.diagnostics.doctor.report.DOCTOR_USAGE
 import splice.diagnostics.doctor.report.DoctorFindingRenderer
 import splice.diagnostics.doctor.report.DoctorJsonReport
@@ -44,13 +45,13 @@ public class DoctorCommand(
     jar: RunningJar,
     local: LocalRuntimeTransport,
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
-    lane: ClaudeLaneRead = ClaudeLaneRead { _, _ -> null },
-    tools: ToolsRead = ToolsRead { _, _ -> emptyList() },
+    reads: ExecutableReads = ExecutableReads(),
 ) {
 
     private val probes = DoctorProbes(jar)
-    private val lane = ClaudeLaneCheck(lane)
-    private val tools = DoctorToolChecks(tools)
+    private val lane = ClaudeLaneCheck(reads.lane)
+    private val tools = DoctorToolChecks(reads.tools)
+    private val codeMode = DoctorCodeModeCheck(reads.codeModeHost)
     private val findingRenderer = DoctorFindingRenderer(output)
 
     // Install integrity is a separate section with separate inputs; it reads back into [probes] for
@@ -248,7 +249,10 @@ public class DoctorCommand(
         }
         val sections = listOf(
             "prerequisites" to guarded { probes.prerequisiteChecks(envReader) },
-            "installation" to guarded { installProbes.installationChecks(topo, envReader) },
+            // The build is part of the install: whether it can run the code mode splice.toml turns on is read here.
+            "installation" to guarded {
+                installProbes.installationChecks(topo, envReader) + codeMode.checks(topology)
+            },
             // The optional programs splice works beside; with nothing to say the section is left out, not "nothing
             // to report", since a machine that runs none of them has nothing to check.
             TOOLS_SECTION to guarded { tools.checks(topology, envReader) },

@@ -57,7 +57,8 @@ class DoctorToolsSectionTest {
             "SPLICE_CONTROL_PORT" to TestPorts.reserve().toString(),
         )
         val quiet = TerminalOutput { }
-        val doctor = DoctorCommand(quiet, quiet, DoctorTestPorts.noJar, DoctorTestPorts.silentLocal, tools = tools)
+        val reads = ExecutableReads(tools = tools)
+        val doctor = DoctorCommand(quiet, quiet, DoctorTestPorts.noJar, DoctorTestPorts.silentLocal, reads = reads)
         return doctor.collect(EnvReader { env[it] }).sections.toMap()
     }
 }

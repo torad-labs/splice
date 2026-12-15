@@ -5,7 +5,8 @@
 // jar carries the same sidecars it ships beside; the launcher and the jar agree on a version; and
 // install.sh, driven against these exact bytes in a throwaway HOME, installs, refuses a corrupt or
 // incomplete bundle, verifies build provenance for both downloaded artifacts on every channel, and
-// puts the previous install back when the new one fails after it committed.
+// puts the previous install back when the new one fails after it committed, and refuses another machine's jar over a
+// splice.toml with code mode on (src/lib/other-machine.ts).
 //
 // DR-25 redo (codex catch, 2026-08-31): `-f` accepted zero-byte artifacts whose checksums were
 // computed AFTER truncation — `sha256sum -c` cannot defend a staged-empty file. Non-empty is the
@@ -29,6 +30,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { SUMS, readManifest } from "../lib/dist.ts";
+import { otherMachineJarProblem } from "../lib/other-machine.ts";
 import { readSeatdPin, requireSeatdAssets, type SeatdPin } from "../lib/seatd.ts";
 import { shimMarkers, stagedGatewayVersion } from "../lib/shim.ts";
 import {
@@ -324,6 +326,10 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   }
   rmSync(network.dir, { recursive: true, force: true });
   rmSync(remote.dir, { recursive: true, force: true });
+
+  // ── a jar made for another machine ───────────────────────────────────────────────────────────
+  const otherMachine = otherMachineJarProblem(distDir, manifest.assets);
+  if (otherMachine) return fail(otherMachine);
 
   // ── bundles that must NOT install ────────────────────────────────────────────────────────────
   const corrupt = mkdtempSync(join(tmpdir(), "release-accept-corrupt-"));

@@ -23,7 +23,7 @@ public object ResponsesContextMessage {
     public fun item(text: String): JsonObject = buildJsonObject {
         put("type", "message")
         put("role", "developer")
-        put(CONTENT, text)
+        put(CONTEXT_CONTENT, text)
     }
 
     public fun isContext(item: JsonObject?): Boolean =
@@ -48,9 +48,11 @@ public object ResponsesContextMessage {
         val kept = items.mapNotNull { entry ->
             val message = entry as? JsonObject ?: return@mapNotNull entry
             if (!isContext(message)) return@mapNotNull entry
-            val content = message[CONTENT] ?: return@mapNotNull entry
+            val content = message[CONTEXT_CONTENT] ?: return@mapNotNull entry
             val next = if (seen.add(content)) {
-                withoutRepeatedStyles(message, styles)?.takeIf { it === message || seen.add(it.getValue(CONTENT)) }
+                withoutRepeatedStyles(message, styles)?.takeIf {
+                    it === message || seen.add(it.getValue(CONTEXT_CONTENT))
+                }
             } else {
                 null
             }
@@ -63,7 +65,7 @@ public object ResponsesContextMessage {
     // The client can bundle several style reminders with another notice in one text block. Only the style
     // paragraphs are independent: deduplicating arbitrary paragraphs would edit peer messages and hook output.
     private fun withoutRepeatedStyles(message: JsonObject, styles: MutableSet<String>): JsonObject? {
-        val text = JsonScalars.str(message, CONTENT) ?: return message
+        val text = JsonScalars.str(message, CONTEXT_CONTENT) ?: return message
         if (STYLE_MARKER !in text) return message
         val kept = text.splitToSequence("\n\n").filter { paragraph ->
             !style.matches(paragraph) || styles.add(paragraph)
@@ -75,7 +77,7 @@ public object ResponsesContextMessage {
         }
     }
 
-    private const val CONTENT = "content"
+    private const val CONTEXT_CONTENT = "content"
     private const val STYLE_MARKER = " output style is active."
     private val style = Regex("""\S+${Regex.escape(STYLE_MARKER)}.*""")
 }

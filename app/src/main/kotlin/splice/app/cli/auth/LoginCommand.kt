@@ -1,15 +1,17 @@
 package splice.app.cli.auth
 
 import splice.app.auth.LoginAttempt
-import splice.app.cli.hook.StreamDevice
-import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.core.util.HandledFailures
 import splice.topology.TopologyLoader
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** Resolves the CLI's arguments. Bare login opens Accounts; client providers use their native sign-in. */
 internal class LoginCommand(
@@ -17,7 +19,7 @@ internal class LoginCommand(
     private val output: TerminalOutput = TerminalOutput { println(it) },
     private val openConsole: ConsoleAccountsOpen = DefaultConsoleAccountsOpen(output),
     private val claudeCli: ClaudeCliSignIn = ClaudeCliSignIn(output),
-    private val input: StreamTerminal = StreamDevice(),
+    private val input: Path = Path.of("/dev/fd/0"),
 ) {
     private val terminal = TerminalSignIn(output)
 
@@ -45,11 +47,19 @@ internal class LoginCommand(
                 val remove = "remove an account on the console's Accounts page"
                 output.line("splice: --discard has nothing to drop on '$key'; $remove")
             }
-            !input.isTerminal() -> false.also {
-                output.line("splice: Claude sign-in needs a terminal. For Accounts, run: splice login --no-browser")
+            inputClosed() -> false.also {
+                output.line("splice: Input is closed. Use a terminal or run: splice login --no-browser")
             }
             else -> claudeCli.login(key, topology, label)
         }
+    }
+
+    /** A pipe may still deliver a paste-back code. Probe the null device without consuming or waiting for input. */
+    private fun inputClosed(): Boolean = try {
+        Files.isSameFile(input, Path.of("/dev/null"))
+    } catch (failure: IOException) {
+        HandledFailures.record("cli.login.input_probe", failure)
+        false
     }
 
     /** The provider [arg] names, by its key, with that key. Null, with the line that says why, when it names none. */

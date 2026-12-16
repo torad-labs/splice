@@ -182,7 +182,7 @@ class LoginCommandTest {
             assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
             runBlocking {
                 val cli = ClaudeCliSignIn(output, client = daemon)
-                LoginCommand(output, claudeCli = cli, input = { true }).login("claude")
+                LoginCommand(output, claudeCli = cli, input = config).login("claude")
             }
         }
 

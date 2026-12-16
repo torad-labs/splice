@@ -10,7 +10,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Resolves the ACP command for each fresh process. */
-public fun interface AgyCommand {
+public fun interface AgyLaunchCommand {
     public fun command(): List<String>
 }
 
@@ -18,7 +18,7 @@ public fun interface AgyCommand {
 public class AgyProgram(
     private val env: EnvReader = EnvReader(System::getenv),
     private val home: Path = UserHome.dir(env),
-) : AgyCommand {
+) : AgyLaunchCommand {
     private val local = home.resolve(".local/bin/agy").toAbsolutePath()
 
     /** Look again on every launch: agy can be installed or replaced while the daemon is running. */

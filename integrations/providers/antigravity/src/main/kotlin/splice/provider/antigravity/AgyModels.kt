@@ -37,7 +37,7 @@ public class AgyModels(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val command: List<String>? = null,
-    private val program: AgyCommand = AgyProgram(),
+    private val program: AgyLaunchCommand = AgyProgram(),
 ) {
     private val reader = AgyRosterReader()
     private val catalogs = AntigravityCatalog()

@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.provider.antigravity.AgyCommand
+import splice.provider.antigravity.AgyLaunchCommand
 import splice.provider.antigravity.AgyProgram
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,7 +41,7 @@ public class AntigravityDoorEngine(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val log: LogSink,
-    private val program: AgyCommand = AgyProgram(),
+    private val program: AgyLaunchCommand = AgyProgram(),
     private val maxSessions: Int = DEFAULT_MAX_SESSIONS,
     private val idleTtlMs: Long = DEFAULT_IDLE_TTL_MS,
     private val clock: WallClock = WallClock(System::currentTimeMillis),

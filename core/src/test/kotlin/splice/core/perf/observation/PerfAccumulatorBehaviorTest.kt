@@ -119,6 +119,24 @@ internal class PerfAccumulatorBehaviorTest {
         }
     }
 
+    @Test
+    fun `a full recorder accepts an event in the same minute once an older page is durable`() {
+        ObservationFixture().use { fixture ->
+            repeat(FILLED_MINUTES) {
+                busyMinute(fixture)
+                fixture.advance(PerfObservationLimits.AGGREGATE_MINUTE_MS)
+            }
+            val scope = fixture.scope.copy(model = "busy-0")
+            fun send() = fixture.recorder.emit(scope, PerfEventKind.PROTOCOL_PROGRESS, mapOf(UPSTREAM_EVENTS to 1.0))
+            send()
+            send()
+            assertTrue(fixture.points(UPSTREAM_EVENTS).none { it.fromMs == fixture.wall })
+            writePages(fixture)
+            send()
+            assertEquals(1.0, fixture.points(UPSTREAM_EVENTS).single { it.fromMs == fixture.wall }.sum)
+        }
+    }
+
     /** One event from each busy scope: a full recorder gives up its oldest written minute to hold them. */
     private fun busyMinute(fixture: ObservationFixture) {
         repeat(BUSY_SCOPES) { index ->

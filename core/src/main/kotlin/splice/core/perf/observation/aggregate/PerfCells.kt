@@ -96,6 +96,7 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
     }
 
     fun settlePage(minute: Long, generation: Long, durable: Boolean, empty: Boolean = false) {
+        capacity.changed()
         if (empty) {
             if (dirtyPages.discardEmpty(minute, generation)) emptyPages++
             return
@@ -159,7 +160,10 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         }
         if (!mayAdd(key.minute)) return null
         return PerfCell(PerfMetricRegistry.definition(key.metric)?.type == PerfMetricType.HISTOGRAM)
-            .also { entries[key] = it }
+            .also {
+                entries[key] = it
+                capacity.changed()
+            }
     }
 
     private fun mayAdd(at: Long): Boolean {

@@ -63,6 +63,19 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
     }
 
     @Test
+    fun `managed Code and the Gemini shim find agy outside the service PATH without overriding PATH`() {
+        boot(bundledVersion)
+        companion(bundledVersion)
+        executable(share.resolve("seatd/$bundledVersion/seatd-pipe"), "#!/bin/sh\nexec agy acp\n")
+        executable(home.resolve(".local/bin/agy"), "#!/bin/sh\necho user-bin\n")
+        assertEquals("user-bin", desktop())
+        assertEquals("user-bin", run(shim, "gemini-model"))
+        executable(claude.parent.resolve("agy"), "#!/bin/sh\necho on-path\n")
+        assertEquals("on-path", desktop())
+        assertEquals("on-path", run(shim, "gemini-model"))
+    }
+
+    @Test
     fun `same-version aftercare switches already-laid launchers only after verification`() {
         val version = bundledVersion
         val old = laidOriginal(version)

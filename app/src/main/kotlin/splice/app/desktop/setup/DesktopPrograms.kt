@@ -85,6 +85,7 @@ internal class DesktopPrograms(
                     "code_config_dir" to codeConfig.path(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
                 ),
+                prelude = "agy-path.sh",
             ),
             ownerOnlyExecutable,
         )

@@ -63,6 +63,19 @@
   <header class="fr-bar" data-part="bar">
     <a class="fr-mark" href="https://torad.ai/" aria-label="Torad Labs, front page">TORAD <i class="fr-point"></i><span class="fr-labs">LABS</span></a>
     <nav class="fr-chapters" id="fr-chapters" aria-label="Chapters" popover>
+      <span class="fr-local" role="group" aria-label="On this page">
+        <strong>On this page</strong>
+        <a class="fr-chapter" href="#same-setup">Models</a>
+        <a class="fr-chapter" href="#desktop">Desktop</a>
+        <a class="fr-chapter" href="#apps">Compatible apps</a>
+        <a class="fr-chapter" href="#share">Sharing</a>
+        <a class="fr-chapter" href="#server">Team server</a>
+        <a class="fr-chapter" href="#teams">Agent teams</a>
+        <a class="fr-chapter" href="#trust">Prompts and keys</a>
+        <a class="fr-chapter" href="#fit">Is Splice a fit?</a>
+        <a class="fr-chapter" href="#questions">Questions</a>
+        <a class="fr-chapter" href="#setup">Install Splice</a>
+      </span>
       <span class="fr-chapter-set">
         <a class="fr-chapter" href="https://torad.ai/runtime">Runtime<span class="fr-hint">NVIDIA GPUs</span></a>
         <a class="fr-chapter" href="https://torad.ai/tpu">TPU<span class="fr-hint">Google Cloud TPUs</span></a>
@@ -83,7 +96,7 @@
   <nav class="fr-sub" aria-label="On this page" data-sub>
     <div class="fr-wrap fr-sub-in">
       <a class="fr-sub-name" href="#top">Splice</a>
-      <span class="fr-sub-links"><a href="#same-setup">Models</a><a href="#desktop">Desktop</a><a href="#share">Sharing</a><a href="#server">Server</a><a href="#teams">Teams</a><a href="#trust">Your machine</a><a href="#questions">Questions</a></span>
+      <span class="fr-sub-links"><a href="#same-setup">Models</a><a href="#desktop">Desktop</a><a href="#share">Sharing</a><a href="#server">Server</a><a href="#teams">Teams</a><a href="#trust">Data</a><a href="#fit">Fit</a><a href="#questions">Questions</a></span>
       <a class="fr-btn primary fr-sub-cta" href="#setup">Install</a>
     </div>
   </nav>
@@ -104,17 +117,23 @@
           <div class="fr-fold" aria-hidden="true"><img src="/torad/Fold/Vermilion.webp" srcset="/torad/Fold/Vermilion-800.webp 800w, /torad/Fold/Vermilion.webp 1440w" sizes="(min-width: 120rem) min(42vw, 67vh), (min-width: 64rem) 42vw, 92vw" width="1440" height="1247" alt="" fetchpriority="high" decoding="async"></div>
         </div>
       </div>
-      <nav class="fr-wrap fr-sources" aria-label="Ways to connect a model">
-        <a href="#same-setup"><strong>Use a subscription</strong>Claude, ChatGPT, Grok, Kimi or Muse</a>
-        <a href="#apps"><strong>Connect an API</strong>A provider key or OpenRouter</a>
-        <a href="#more"><strong>Run your own model</strong>Ollama, LM Studio or vLLM on your hardware</a>
+      <nav class="fr-sources fr-wrap" aria-label="Ways to use Splice">
+        <div>
+          <h2>On your computer</h2>
+          <p>Use a personal subscription to Claude, ChatGPT, Grok, Kimi or Muse. Splice sends prompts to the provider you choose. You can also use an API key with a provider or OpenRouter, or run a model with Ollama, LM Studio or vLLM.</p>
+          <div class="fr-routes"><a class="fr-link" href="#same-setup">Switch models</a><a class="fr-link" href="#apps">Compatible apps</a><a class="fr-link" href="#more">Run your own model</a></div>
+        </div>
+        <div>
+          <h2>On a team server</h2>
+          <p>Each developer gets a key. Your team’s prompts go through your server to the model. Use provider API keys or self-hosted models. Using a personal subscription on a hosted server can get your account banned.</p>
+          <div class="fr-routes"><a class="fr-link" href="#server">Set up team access</a><a class="fr-link" href="#trust">Where prompts and keys go</a></div>
+        </div>
       </nav>
       <div class="fr-tourwrap"><div class="fr-wrap fr-tour">
         <a class="fr-film" href="/landing/products/splice/assets/splice-0.4.0.mp4" data-film aria-haspopup="dialog" aria-label="Watch the tour, 1 minute 13 seconds"><video class="fr-pv" poster="/console/previews/console-sessions.webp" src="/landing/products/splice/assets/splice-0.4.0.mp4#t=7" muted playsinline preload="none" aria-hidden="true" tabindex="-1"></video><span class="fr-pt"><span class="fr-pl"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" aria-hidden="true"><path d="M8 5.4v13.2L19 12z"/></svg></span><span>Watch the tour</span><b>1:13</b></span></a>
         <div class="fr-tour-t">
           <h2 class="fr-tour-h">What changes when you switch models?</h2>
           <p class="fr-tour-p">Your tools and project stay in place. Watch models from different providers work on the same change, then follow the review in the Splice console.</p>
-          <a class="fr-link" href="#server">Set up access for a team</a>
         </div>
       </div></div>
     </section>

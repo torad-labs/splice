@@ -23,6 +23,9 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeCodeModeLifecycle
+import splice.upstream.codemode.NativeCodeModeOptions
 import splice.upstream.failure.CodeModeCapacityException
 import kotlin.time.Duration.Companion.minutes
 
@@ -382,6 +385,30 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
+    fun `a full native pool reclaims the oldest unknown session cell idle past the bound`() = runTest {
+        // Dec 16: native cells were exempt from every reclaim while their session read unknown, so 52 of them held the
+        // whole budget and every new script failed to start. A fresh unknown cell still survives (the test below).
+        val clock = MutableClock(2_000)
+        val runtime = BoundedNativeRuntime(capacity = 2)
+        val manager = bridge(runtime, clock = clock)
+        try {
+            manager.interceptor(turn(sessionId = "newer"), outer("outer-newer"), false)
+                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-newer")) }
+            clock.now = 1_000
+            manager.interceptor(turn(sessionId = "older"), outer("outer-older"), false)
+                .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-older")) }
+            clock.now = 1_000 + 30.minutes.inWholeMilliseconds
+            val outcome = incoming(manager)
+            assertTrue(outcome is TurnOutcome.Success && outcome.hasToolUse, "pool-full refusal: $outcome; $logLines")
+            assertFalse(runtime.cells[0].closed, "the newer idle cell keeps its session")
+            assertTrue(runtime.cells[1].closed, "the oldest unknown cell yields to the incoming script")
+            assertEquals(3, runtime.starts)
+        } finally {
+            manager.onHeadStop()
+        }
+    }
+
+    @Test
     fun `capacity preserves a live cell and a fresh unknown cell while reporting refusal to the model`() = runTest {
         val clock = MutableClock(1_000)
         val runtime = BoundedRuntime(capacity = 2)
@@ -474,3 +501,57 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
 private const val BIG_RESULT_CHARS = 40_000
 private const val WORKER_TEXT_BYTES = 65_536
 private const val SMALL_BUDGET_CHARS = 8_192
+
+/** [BoundedRuntime] on the native lifecycle: each session's cell emits one Read call and parks holding its values. */
+private class BoundedNativeRuntime(private val capacity: Int) : NativeCodeModeLifecycle {
+    val cells = mutableListOf<NativeParkedCell>()
+    var starts = 0
+
+    override suspend fun start(source: String, tools: Set<String>, descriptions: Map<String, String>): CodeModeCell =
+        error("Native lifecycle must be used")
+
+    override suspend fun startNativeSession(
+        sessionKey: String,
+        source: String,
+        tools: Set<String>,
+        descriptions: Map<String, String>,
+        options: NativeCodeModeOptions,
+    ): NativeCodeModeCell {
+        if (cells.count { !it.closed } >= capacity) {
+            throw CodeModeCapacityException("synthetic native pool full: every cell holds a session")
+        }
+        starts++
+        return NativeParkedCell("cell-$starts").also(cells::add)
+    }
+
+    override fun closeSession(sessionKey: String) = Unit
+
+    override fun close() = Unit
+}
+
+private class NativeParkedCell(override val cellId: String) : NativeCodeModeCell {
+    var closed = false
+    private var steps = 0
+
+    override suspend fun submitResults(results: List<CodeModeResult>) = check(!closed)
+
+    override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = observe(0)
+
+    override suspend fun observe(yieldTimeMs: Long): CodeModeStep {
+        check(!closed)
+        return if (steps++ == 0) {
+            CodeModeStep.Calls(listOf(CodeModeCall("read-0", "Read", buildJsonObject {})))
+        } else {
+            CodeModeStep.Completed("done")
+        }
+    }
+
+    override suspend fun terminate(): CodeModeStep {
+        closed = true
+        return CodeModeStep.Completed("", terminated = true)
+    }
+
+    override fun close() {
+        closed = true
+    }
+}

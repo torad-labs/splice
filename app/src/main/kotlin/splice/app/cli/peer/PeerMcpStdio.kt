@@ -7,7 +7,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.cli.AdminSupport
 import splice.app.control.peer.PEER_MCP_ENDPOINT
 import splice.app.control.peer.PeerMcpWire
 import splice.client.mcp.PEER_MCP_SERVER
@@ -49,14 +48,14 @@ internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses 
 
 /** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */
 internal class PeerMcpStdio(
-    private val env: EnvReader,
+    env: EnvReader,
     private val processes: PeerStdioProcesses = LivePeerStdioProcesses(),
     private val post: PeerMcpPost = PeerMcpPost(ControlPlaneClient::post),
+    place: PeerStdioPlace = PeerStdioPlace(env),
 ) {
     private val protocol = InProcessMcpHost { _, _, _ -> UnboundPeerTools }
-    private val controlBase = "http://127.0.0.1:${AdminSupport.controlPort(env)}"
-    private val endpoint = "$controlBase$PEER_MCP_ENDPOINT"
-    private val owner = PeerStdioOwner(env, processes, post, "$controlBase/api/peers")
+    private val endpoint = "${place.controlBase}$PEER_MCP_ENDPOINT"
+    private val owner = PeerStdioOwner(place, processes, post, "${place.controlBase}/api/peers")
     private var binding: OwnedPeer? = null
 
     suspend fun run(args: List<String>): Int? {

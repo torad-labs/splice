@@ -110,7 +110,7 @@ main, .fr-foot { position: relative; z-index: 1; }
 .fr-labs { font-size: var(--type-detail); font-weight: var(--weight-book); letter-spacing: var(--track-small); color: var(--ink-quiet); }
 .fr-chapters { position: static; inset: auto; display: flex; grid-column: 2; gap: var(--step-1); justify-self: center; min-inline-size: 0; max-inline-size: 100%; inline-size: auto; block-size: auto; margin: 0; padding: 0; overflow: visible; color: inherit; background: none; border: 0; }
 .fr-chapter-set { display: flex; flex: none; gap: var(--step-1); align-items: center; padding-inline-end: var(--step-1); border-inline-end: 1px solid var(--rule); }
-.fr-hint, .fr-toggle, .fr-chapters .fr-bar-cta { display: none; }
+.fr-local, .fr-hint, .fr-toggle, .fr-chapters .fr-bar-cta { display: none; }
 .fr-chapter { display: flex; align-items: center; min-block-size: var(--target); padding: var(--step-2); font-size: var(--type-compact); line-height: var(--leading-tight); color: var(--ink-quiet); text-decoration: none; border-radius: var(--corner-control); transition: color var(--time-answer) var(--ease-settle), background var(--time-answer) var(--ease-settle); }
 .fr-chapter:hover { color: var(--ink-strong); }
 .fr-chapter[aria-current="page"] { font-weight: var(--weight-strong); color: var(--ink-strong); background: var(--control-fill); }
@@ -141,6 +141,9 @@ main, .fr-foot { position: relative; z-index: 1; }
   .fr-tools > .fr-bar-cta { display: none; }
   .fr-chapters { flex-wrap: wrap; justify-content: center; }
   .fr-chapter-set { flex-wrap: wrap; justify-content: center; padding-inline-end: 0; border-inline-end: 0; }
+  .fr-local { display: grid; flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--step-1); padding-block-end: var(--step-2); border-block-end: 1px solid var(--rule); }
+  .fr-local strong { grid-column: 1 / -1; padding: var(--step-2); font-size: var(--type-lead); }
+  .fr-chapters .fr-local .fr-chapter { justify-content: start; }
   /* Without native popovers the links stay in flow, above the page. */
   @supports not selector(:popover-open) {
     .fr-bar { position: relative; block-size: auto; }
@@ -282,11 +285,12 @@ main, .fr-foot { position: relative; z-index: 1; }
   :root:not([data-motion="still"]) .fr-fold img { animation: fr-in var(--time-draw) var(--ease-settle) backwards; }
 }
 @keyframes fr-in { from { opacity: 0.5; transform: translateY(var(--step-4)) scale(0.96); } }
-.fr-sources { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: var(--pg-cg); padding-block: var(--gap-block); border-block-end: 1px solid var(--rule); }
-.fr-sources a { display: grid; gap: var(--gap-hug); align-content: start; color: var(--ink-quiet); text-decoration: none; font-size: var(--pg-t-2); }
-.fr-sources strong { color: var(--cta-fill); font-size: var(--pg-t-4); font-weight: var(--weight-strong); line-height: var(--leading-tight); }
-.fr-sources a:is(:hover,:focus-visible) strong { text-decoration: underline; text-underline-offset: var(--step-1); }
-@media (max-width: 48rem) { .fr-sources { grid-template-columns: minmax(0,1fr); padding-block: var(--gap-heading); gap: var(--gap-text); } }
+.fr-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--pg-cg); padding-block: var(--gap-block); border-block-end: 1px solid var(--rule); }
+.fr-sources > div { display: grid; grid-template-rows: auto 1fr auto; gap: var(--gap-text); }
+.fr-sources h2 { margin: 0; font: var(--weight-strong) var(--pg-t-4)/var(--leading-tight) var(--font-sans); color: var(--ink-strong); }
+.fr-sources p { margin: 0; max-inline-size: 40em; color: var(--ink-quiet); font: var(--weight-book) var(--pg-t-2)/var(--leading-copy) var(--font-sans); text-wrap: pretty; }
+.fr-routes { display: flex; flex-wrap: wrap; gap: 0 var(--pg-sp-4); align-items: start; }
+@media (max-width: 56rem) { .fr-sources { grid-template-columns: minmax(0,1fr); padding-block: var(--gap-heading); gap: var(--gap-block); } }
 /* the install lines: an instrument, so it is the bench's dark screen in every theme, in the commands' mono */
 .fr-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--pg-sp-3); align-items: start; padding: var(--pg-sp-3) var(--pg-sp-3) var(--pg-sp-3) var(--pg-sp-4); color: var(--bench-light); background: var(--bench-screen); border: 1px solid var(--die-line); border-radius: var(--corner-panel); box-shadow: inset 0 1px 0 color-mix(in oklab, var(--bench-light) 8%, transparent); }
 .fr-lines { min-width: 0; }

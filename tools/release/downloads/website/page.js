@@ -91,6 +91,9 @@
   var menuBtn = document.querySelector("[data-menu]");
   var chapters = menuBtn ? document.getElementById(menuBtn.getAttribute("aria-controls") || "") : null;
   if (menuBtn && chapters && typeof chapters.hidePopover === "function") {
+    chapters.addEventListener("click", function (e) {
+      if (e.target.closest('a[href^="#"]') && chapters.matches(":popover-open")) chapters.hidePopover();
+    });
     chapters.addEventListener("toggle", function (e) { menuBtn.setAttribute("aria-expanded", String(e.newState === "open")); });
     if (window.matchMedia) window.matchMedia("(min-width: 64rem)").addEventListener("change", function (m) { if (m.matches && chapters.matches(":popover-open")) chapters.hidePopover(); });
   } else if (menuBtn) {

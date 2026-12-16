@@ -26,9 +26,9 @@ public fun interface CodeModeSessionIdle {
 
 /** How a parked cell is kept alive: session-liveness evidence and the monotonic clock its lease runs on. */
 public data class CodeModeCellLease(
-    /** Native cells survive both pressure and timer sweeps until the owner is positively gone. */
+    /** Under pressure only an unwitnessed unknown owner takes the native idle lease. */
     val sessionAlive: CodeModeSessionAlive = CodeModeSessionAlive { null },
-    /** A live session idle at its prompt leases its parked cells as an unknown one does. Records are unaffected. */
+    /** Only non-native parked cells use the unknown lease for a live client idle at its prompt. */
     val sessionIdle: CodeModeSessionIdle = CodeModeSessionIdle { false },
     /** Monotonic lease time; persisted timestamps continue to use [CodeModeBridgeConfig.clock]. */
     val clock: ElapsedClock = ElapsedClock { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },

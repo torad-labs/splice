@@ -260,7 +260,7 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
     )
 
     @Test
-    fun `only confirmed process exit frees a slot and a late result never repeats the effect`() = runTest {
+    fun `pressure preserves live and witnessed clients and late receipts never repeat effects`() = runTest {
         val clock = MutableClock(0)
         var exited = false
         var registered = true
@@ -285,10 +285,10 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
                 return sink.tools.single().id
             }
             val idle = park("idle")
-            val missing = park("missing")
             val withdrew = park("withdrew")
             registered = false
             clock.now += 2.hours.inWholeMilliseconds
+            val missing = park("missing")
             var posted = ""
             val replies = ArrayDeque(listOf(outerOutcome("no-room"), completedOutcome()))
             val outcome = bridge.interceptor(turn(sessionId = "other"), disableParallel = false)
@@ -298,27 +298,40 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
                 }.turn()
             assertTrue(outcome is TurnOutcome.Success && !outcome.hasToolUse)
             assertTrue("capacity reached" in posted && "this script did not start" in posted, posted)
+            clock.now += 1.hours.inWholeMilliseconds
+            val replacement = park("replacement")
             exited = true
             val incoming = park("incoming")
             assertEquals(incoming, park("incoming"), "a retry must retain the callback id")
-            val receipts = mapOf("idle" to idle, "missing" to missing, "withdrew" to withdrew, "incoming" to incoming)
-            for ((session, id) in receipts) {
-                val sink = RecordingSink()
-                val result = bridge.interceptor(turn(id, "receipt", session), disableParallel = false)
-                    .intercept(requestWithResult(id, "receipt"), sink) { body ->
-                        posted = body
-                        RoundResult.Outcome(completedOutcome())
-                    }.turn()
-                assertTrue(result is TurnOutcome.Success && sink.tools.isEmpty(), result.toString())
-                if (session == "withdrew") {
-                    assertTrue("source was not rerun" in posted && "receipt" in posted, posted)
-                } else {
-                    assertTrue("continued" in posted, posted)
-                }
-            }
+            val receipts = mapOf(
+                "idle" to idle,
+                "missing" to missing,
+                "withdrew" to withdrew,
+                "replacement" to replacement,
+                "incoming" to incoming,
+            )
+            for ((session, id) in receipts) verifyReceipt(bridge, session, id)
         } finally {
             bridge.onHeadStop()
         }
+    }
+
+    private suspend fun verifyReceipt(bridge: CodexCodeModeBridge, session: String, id: String) {
+        val sink = RecordingSink()
+        var posted = ""
+        val result = bridge.interceptor(turn(id, "receipt", session), disableParallel = false)
+            .intercept(requestWithResult(id, "receipt"), sink) { body ->
+                posted = body
+                RoundResult.Outcome(completedOutcome())
+            }.turn()
+        assertTrue(result is TurnOutcome.Success && sink.tools.isEmpty(), result.toString())
+        val reason = when (session) {
+            "missing" -> "pool-pressure bound"
+            "withdrew" -> "session ended"
+            else -> return assertTrue("continued" in posted, posted)
+        }
+        assertTrue(reason in posted, posted)
+        assertTrue("source was not rerun" in posted && "receipt" in posted, posted)
     }
 
     private val occupied = object : NativeCodeModeLifecycle {

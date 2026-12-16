@@ -727,7 +727,7 @@ code_mode_memory_mb = 32768
 
 ### When engines and cells close
 
-- Yielded scripts and scripts waiting for client tools still reserve capacity. Neither an idle prompt nor a missing registration ends a native script. If every slot belongs to a live or unconfirmed owner, new scripts can be refused.
+- Yielded scripts and scripts waiting for client tools still reserve capacity. A live client at an idle prompt stays protected. Only when the pool is full can an unknown owner's unwitnessed callback yield its slot after five idle minutes, oldest first. A late result reports the interruption and preserves the receipt without repeating the tool.
 - If a registered client removes its registration on exit or a known headless launch ends, Splice can reclaim a parked callback after confirming that all processes witnessed at handoff have exited. A live registration takes precedence. A sweep or a new admission can reclaim the slot; an executing or borrowed cell stays protected.
 - A capacity refusal becomes an exec result asking the model to retry after a running script finishes. A closed script is never rerun; its evidence (results so far, unresolved calls, the reason) is what the model sees. That evidence is bounded only by the output ceiling of 1,048,576 characters; past it, each result is cut to an equal share behind a `[truncated N chars]` marker rather than the turn failing.
 - An admitted script's failure that no retry can change ends the turn with a readable line (the warning mark and `splice`, then a bracketed code and the reason) instead of an API error, so the failure stays visible without starting an identical retry.

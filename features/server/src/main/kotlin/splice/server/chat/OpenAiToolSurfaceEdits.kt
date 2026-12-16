@@ -55,9 +55,18 @@ internal class OpenAiToolCalls(private val surface: ActiveToolSurface) {
     val refuses = surface.policy.disallowedCallMode == DisallowedToolCallMode.REFUSE
 
     // Keep aliases separate across deltas. Fragments from different fields must never form one allowed name.
-    fun names(call: JsonObject): List<String> =
-        listOf(call["function"] as? JsonObject, call["custom"] as? JsonObject, call)
-            .map { JsonScalars.strIfString(it?.get("name")) }
+    private val aliases = listOf("function", "custom", null)
+
+    fun names(call: JsonObject): List<String> = aliases.map { key ->
+        val part = if (key == null) call else call[key] as? JsonObject
+        JsonScalars.strIfString(part?.get("name"))
+    }
+
+    fun withoutName(call: JsonObject, alias: Int): JsonObject {
+        val key = aliases[alias] ?: return JsonObject(call - "name")
+        val part = call[key] as? JsonObject ?: return call
+        return JsonObject(call + (key to JsonObject(part - "name")))
+    }
 
     fun denial(names: List<String>): String? {
         val name = names.filter(String::isNotEmpty).distinct().singleOrNull()

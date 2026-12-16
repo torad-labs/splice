@@ -207,6 +207,12 @@ class GymControlClientTest {
             val reply = assertInstanceOf(GymEnrollReply.Enrolled::class.java, client.enroll(request))
             assertEquals(digest, reply.receipt.toolPolicyDigest)
         }
+        val unsupported = RECEIPT.replace("true", "false").replace("null", """"server_off"""")
+        serving({ reply(it, 201, unsupported) }) { client ->
+            val reply = assertInstanceOf(GymEnrollReply.Enrolled::class.java, client.enroll(request))
+            assertEquals("server_off", reply.receipt.reason)
+            assertEquals(null, reply.receipt.toolPolicyDigest)
+        }
         val extra = receipt.dropLast(1) + ""","other":0}"""
         for (bad in listOf(RECEIPT, extra, receipt.replace(digest, "a".repeat(64)), receipt.replace(digest, "bad"))) {
             serving({ reply(it, 201, bad) }) { client ->

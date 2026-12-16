@@ -37,7 +37,7 @@ internal class GymGrants(
             GYM_MESSAGES -> if (ports.modLaunches == null) "launch_unavailable" else null
             else -> "unsupported_ingress"
         }
-        val digest = binding.toolPolicy?.let(ToolSurfacePolicyCodec::digest)
+        val digest = if (reason == null) binding.toolPolicy?.let(ToolSurfacePolicyCodec::digest) else null
         val stream = GymStream(binding.run, binding.episode, epoch, digest)
         val episode = GymEpisode(stream, launcher, binding.capacity, reason)
         return GymGrant(binding, episode).takeIf { install(it, launcher) }

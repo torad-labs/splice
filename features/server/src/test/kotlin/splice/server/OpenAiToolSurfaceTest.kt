@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.LAUNCH_OWNER_HEADER
@@ -165,6 +166,39 @@ internal class OpenAiToolSurfaceTest {
         assertTrue(""""finish_reason":"tool_calls"""" in answer && answer.trimEnd().endsWith(DONE_EVENT), answer)
         assertFalse("hidden" in answer || "usage" in answer, answer)
         assertEquals(listOf(binding.mode), evidence.denied)
+    }
+
+    @Nested
+    inner class StreamedNames {
+        @Test
+        fun `repeated full names before and after arguments contribute once to the client call`() {
+            box.events = listOf(
+                delta("""{"index":0,"function":{"name":"read","arguments":""}}"""),
+                delta("""{"index":0,"function":{"name":"read","arguments":"{"}}"""),
+                delta("""{"index":0,"function":{"name":"read","arguments":"}"}}"""),
+                FINISHED,
+                DONE_EVENT,
+            )
+            val answer = rig.chat(key, STREAMED_CHAT, extra = correlated).body()
+            assertTrue(answer.trimEnd().endsWith(DONE_EVENT), answer)
+            assertEquals(1, answer.split(""""name":"read"""").size - 1, answer)
+            assertTrue(""""arguments":"{"""" in answer && """"arguments":"}"""" in answer, answer)
+            assertTrue(evidence.denied.isEmpty())
+        }
+
+        @Test
+        fun `a different name after arguments aborts before forwarding the changed delta`() {
+            box.events = listOf(
+                delta("""{"index":0,"function":{"name":"read","arguments":"{"}}"""),
+                delta("""{"index":0,"function":{"name":"erase","arguments":"hidden"}}"""),
+                FINISHED,
+                DONE_EVENT,
+            )
+            val answer = rig.chat(key, STREAMED_CHAT, extra = session).body()
+            assertTrue("name changed after arguments" in answer, answer)
+            assertFalse("hidden" in answer || "erase" in answer, answer)
+            assertFalse(DONE_EVENT in answer, answer)
+        }
     }
 
     @Test

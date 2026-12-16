@@ -36,7 +36,7 @@ keys, invalid types and invalid values; never fall back to unrestricted access o
   simplification or whitespace normalization enters the digest.
 
 A supported enrollment installs a binding for the daemon epoch, not a credential or
-sandbox. Messages heads and the door (including Antigravity) use the session from
+sandbox. Unsupported probes install no binding and report no policy digest. Messages heads and the door (including Antigravity) use the session from
 `metadata.user_id` or `x-claude-code-session-id`; conflicting bound identities fail.
 Native Chat uses `x-splice-session-id`, `x-splice-launch-owner` and the authenticated key,
 person and command. Keep these identities on every request. Gym proof and correlation
@@ -47,7 +47,16 @@ unbind the session. Use a fresh session for a new policy.
 
 By default, `strip_disallowed_from_request: true` removes denied declarations before
 provider translation, including legacy Chat functions. Setting it to false keeps client
-declarations but does **not** authorize calls. A forced denied `tool_choice` or
+declarations but does **not** authorize calls. With `strip_disallowed_from_request: false`,
+provider-executed tools such as `web_search` and `code_execution` can run upstream before
+response gating hides their blocks. Keep the default `true` to prevent those calls upstream.
+
+When an allowlist is present (even `[]`) or a denylist is nonempty, Messages returns HTTP 400
+before dispatch for nonempty or malformed `mcp_servers` (only absent, `null` or `[]` pass)
+or any `mcp_toolset` declaration. Anthropic expands these connectors server-side, so Splice
+cannot filter individual tool names in advance. This refusal applies even with stripping off.
+
+A forced denied `tool_choice` or
 `function_call`, or `any`/`required` with no allowed tool, returns HTTP 400. Harness and
 mode offers and dispatch are checked too. Code Mode requires permission for its bridges
 and the resolved tool catalog.
@@ -77,5 +86,6 @@ authenticated peer's registered session. `Mcp-Session-Id` identifies a transport
 `tools/list` filters the caller's view without changing the shared raw cache. Compact
 projections are separated by policy digest. Denied `tools/call` targets, including those
 inside compact `call_tool` and `describe_tool`, return JSON-RPC error `-32003` regardless
-of model response mode. The standalone native `mcp-hub` binary is not covered by these
+of model response mode. A missing, blank or non-string name is invalid params (`-32602`),
+not a counted denial. The standalone native `mcp-hub` binary is not covered by these
 JVM route checks.

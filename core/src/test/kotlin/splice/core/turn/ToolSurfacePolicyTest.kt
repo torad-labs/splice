@@ -69,6 +69,19 @@ class ToolSurfacePolicyTest {
     }
 
     @Test
+    fun `stars retry overlapping runs without consuming the anchored suffix`() {
+        val policy = ToolSurfacePolicy(listOf("a**a?b*cd", "??", "z**"))
+        assertTrue(policy.isToolAllowed("aaaabcd"))
+        assertTrue(policy.isToolAllowed("aaXbcd"))
+        assertFalse(policy.isToolAllowed("aXbcd"))
+        assertFalse(policy.isToolAllowed("aaXbcde"))
+        assertTrue(policy.isToolAllowed("🍎"))
+        assertTrue(policy.isToolAllowed("z"))
+        assertFalse(policy.isToolAllowed(""))
+        assertTrue(ToolSurfacePolicy(listOf("*")).isToolAllowed(""))
+    }
+
+    @Test
     fun `MCP considers raw and client-qualified names but never grants bare tool access`() {
         val policy = ToolSurfacePolicy(listOf("Read", "mcp__good_org__find_*", "mcp__raw.org__a.b"))
         assertFalse(policy.isMcpToolAllowed("untrusted", "Read"))

@@ -34,10 +34,12 @@ internal class ToolSurfaceRounds(
             val posted = post(sent, guard)
             val outcome = (posted as? RoundResult.Outcome)?.outcome ?: return posted
             val billed = billed(outcome, spent)
+            // A hidden call must not replace a provider failure or change its retry semantics.
+            if (billed !is TurnOutcome.Success) return RoundResult.Outcome(billed)
             val calls = guard.calls
-            if (billed is TurnOutcome.Success) handoffs(billed, calls)
-            val next = next(calls, sent, billed)
-            if (next == null) return finish(sink, calls, billed)
+            val checked = checkedHandoffs(billed, calls)
+            val next = next(calls, sent, checked)
+            if (next == null) return finish(sink, calls, checked)
             spent = next.usage
             absorbed++
             sent = next.body
@@ -46,41 +48,44 @@ internal class ToolSurfaceRounds(
 
     private data class Again(val body: RoundBody, val usage: Usage)
 
-    private fun next(calls: GuardedCalls, sent: RoundBody, outcome: TurnOutcome): Again? {
-        if (calls.hidden.isEmpty() || calls.shown) return null
-        if (outcome !is TurnOutcome.Success || refuse(outcome)) return null
+    private fun next(calls: GuardedCalls, sent: RoundBody, outcome: TurnOutcome.Success): Again? {
+        if (calls.hidden.isEmpty() || refuse(outcome)) return null
+        val pending = outcome.handoffs.customCalls.isNotEmpty() || outcome.handoffs.toolSearches.isNotEmpty()
+        if (calls.shown || pending) return null
         return continuation.next(sent, calls.hidden.values)?.let { Again(it, outcome.usage) }
     }
 
-    private suspend fun finish(sink: WireSink, calls: GuardedCalls, outcome: TurnOutcome): RoundResult = when {
-        calls.hidden.isEmpty() || outcome is TurnOutcome.ClientAbandoned -> RoundResult.Outcome(outcome)
-        outcome !is TurnOutcome.Success || refuse(outcome) -> refused(calls, outcome)
+    private suspend fun finish(sink: WireSink, calls: GuardedCalls, outcome: TurnOutcome.Success): RoundResult = when {
+        calls.hidden.isEmpty() -> RoundResult.Outcome(outcome)
+        refuse(outcome) -> refused(calls, outcome.usage)
         else -> explained(sink, calls, outcome)
     }
 
-    private fun handoffs(outcome: TurnOutcome.Success, calls: GuardedCalls) {
+    private fun checkedHandoffs(outcome: TurnOutcome.Success, calls: GuardedCalls): TurnOutcome.Success {
         val handoffs = outcome.handoffs
-        handoffs.customCalls.filterNot { surface.policy.isToolAllowed(it.name) }.forEach {
-            calls.hide("", it.name)
-        }
-        val search = ToolSearchWire.TOOL_SEARCH_NAME
-        if (!surface.policy.isToolAllowed(search)) handoffs.toolSearches.forEach { calls.hide("", search) }
+        if (handoffs.customCalls.isEmpty() && handoffs.toolSearches.isEmpty()) return outcome
+        val kept = handoffs.copy(
+            customCalls = handoffs.customCalls.filter { allowed(it.name, calls) },
+            toolSearches = handoffs.toolSearches.filter { allowed(ToolSearchWire.TOOL_SEARCH_NAME, calls) },
+        )
+        return outcome.copy(handoffs = kept)
+    }
+
+    private fun allowed(name: String, calls: GuardedCalls): Boolean {
+        if (surface.policy.isToolAllowed(name)) return true
+        calls.hide("", name)
+        return false
     }
 
     private fun refuse(outcome: TurnOutcome.Success): Boolean =
         surface.policy.disallowedCallMode == DisallowedToolCallMode.REFUSE ||
             absorbed >= MAX_ABSORBED || outcome.incomplete
 
-    private fun refused(calls: GuardedCalls, outcome: TurnOutcome): RoundResult {
+    private fun refused(calls: GuardedCalls, usage: Usage): RoundResult {
         // A model has already answered. Even if all of its content was hidden, this is an in-band
         // failure, not an HTTP refusal of the client request. Collect has no streaming status gate.
         statusGate?.open()
         val detail = calls.hidden.values.first().detail
-        val usage = when (outcome) {
-            is TurnOutcome.Success -> outcome.usage
-            is TurnOutcome.Failure -> outcome.partial?.usage ?: outcome.salvagedUsage
-            is TurnOutcome.ClientAbandoned -> outcome.salvagedUsage
-        }
         return RoundResult.Outcome(
             TurnOutcome.Failure(
                 cause = FailureCause.Splice.Declined(Decline.ToolPolicyDisallowed(detail)),
@@ -95,8 +100,7 @@ internal class ToolSurfaceRounds(
         val error = calls.hidden.values.joinToString("\n") { "[tool_policy_error] ${it.detail}" }
         sink.addTextBlock(error)
         val text = outcome.text.copy(bodyText = outcome.text.bodyText + error, emittedText = true)
-        val handoffs = outcome.handoffs.copy(customCalls = emptyList(), toolSearches = emptyList())
-        return RoundResult.Outcome(outcome.copy(hasToolUse = calls.visibleTool, text = text, handoffs = handoffs))
+        return RoundResult.Outcome(outcome.copy(hasToolUse = calls.visibleTool, text = text))
     }
 
     private fun billed(outcome: TurnOutcome, spent: Usage?): TurnOutcome {

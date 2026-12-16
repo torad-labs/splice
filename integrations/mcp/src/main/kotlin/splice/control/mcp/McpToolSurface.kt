@@ -16,6 +16,9 @@ import splice.core.wire.HttpStatus
 // JSON-RPC server error reserved for a tool unavailable under the session policy.
 private const val POLICY_DENIED = -32003
 
+// JSON-RPC 2.0 invalid params, not a denied tool invocation.
+internal const val RPC_INVALID_PARAMS = -32602
+
 /** Resolve a trusted launch binding. The MCP transport's resumable session id is deliberately not an input. */
 public fun interface McpPolicyLookup {
     public fun resolve(sessionId: String?, launchOwner: String?, head: String?): ActiveToolSurface?
@@ -42,6 +45,10 @@ internal class McpToolSurface(private val server: String, private val active: Ac
 
     fun refusal(codec: JsonRpcCodec, id: JsonElement, tool: JsonElement?, describe: Boolean = false): McpReply? {
         val name = JsonScalars.strIfString(tool)
+        if (name.isBlank()) {
+            val error = codec.error(id, RPC_INVALID_PARAMS, "Expected a nonblank tool name")
+            return McpReply(HttpStatus.OK, codec.encode(error))
+        }
         if (allowed(name)) return null
         if (!describe) active.events?.onDisallowedToolCall(DisallowedToolCallMode.REFUSE)
         val why = "Tool '$name' on MCP server '$server' is disallowed by active session tool-surface policy"

@@ -32,7 +32,7 @@ public object ToolSurfacePolicyCodec {
     // Cap the number of predicates tried for any declaration or call.
     private const val MAX_PATTERNS = 512
 
-    // Keep glob state bounded at 256 input units plus the accepting bit.
+    // Bound the longest candidate run a glob can retry at each name position.
     private const val MAX_LENGTH = 256
     private val fields = setOf(ALLOW_TOOLS, DENY, STRIP, CAP, COMPACT, CALL_MODE)
 

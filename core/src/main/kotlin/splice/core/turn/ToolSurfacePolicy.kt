@@ -15,6 +15,7 @@ public enum class DisallowedToolCallMode {
 /** Runtime rules can be stricter than any one serializable policy: two glob languages
  * must both match, not merely share some pattern strings. */
 public interface ToolSurfaceRules {
+    public val restrictsTools: Boolean
     public val stripDisallowedFromRequest: Boolean
     public val maxToolResultBytes: Int?
     public val compactToolResults: Boolean
@@ -37,6 +38,9 @@ public data class ToolSurfacePolicy(
     @SerialName("disallowed_call_mode")
     override val disallowedCallMode: DisallowedToolCallMode = DisallowedToolCallMode.REFUSE,
 ) : ToolSurfaceRules {
+    override val restrictsTools: Boolean
+        get() = allowTools != null || denyTools.isNotEmpty()
+
     override fun isToolAllowed(toolName: String): Boolean = allowed(toolName, toolName)
 
     override fun isMcpToolAllowed(serverName: String, bareToolName: String): Boolean =
@@ -48,6 +52,7 @@ public data class ToolSurfacePolicy(
 }
 
 internal class JointToolRules(private val a: ToolSurfaceRules, private val b: ToolSurfaceRules) : ToolSurfaceRules {
+    override val restrictsTools: Boolean = a.restrictsTools || b.restrictsTools
     override val stripDisallowedFromRequest = a.stripDisallowedFromRequest || b.stripDisallowedFromRequest
     override val maxToolResultBytes = listOfNotNull(a.maxToolResultBytes, b.maxToolResultBytes).minOrNull()
     override val compactToolResults = a.compactToolResults || b.compactToolResults

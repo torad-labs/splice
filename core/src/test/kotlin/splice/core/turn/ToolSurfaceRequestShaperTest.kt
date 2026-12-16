@@ -31,6 +31,36 @@ class ToolSurfaceRequestShaperTest {
     }
 
     @Test
+    fun `restricted Messages rejects server connectors before stripping declarations`() {
+        for (servers in listOf("""[{"name":"remote"}]""", "{}", "false", "42", "\"\"")) {
+            val raw = obj("""{"mcp_servers":$servers,"tools":[{"name":"Write"}]}""")
+            val result = shaper.shapeAnthropicRequest(raw, policy)
+            assertEquals(
+                ToolShapeOutcome.Refused("mcp_servers is disallowed under active session tool-surface policy", 1, 1),
+                result,
+            )
+        }
+        val toolset = obj("""{"tools":[{"type":"mcp_toolset","mcp_server_name":"remote"}]}""")
+        val denyOnly = ToolSurfacePolicy(denyTools = listOf("Write"), stripDisallowedFromRequest = false)
+        assertEquals(
+            ToolShapeOutcome.Refused("mcp_toolset is disallowed under active session tool-surface policy", 1, 0),
+            shaper.shapeAnthropicRequest(toolset, denyOnly),
+        )
+        refused(shaper.shapeAnthropicRequest(toolset, ToolSurfacePolicyCodec.intersect(ToolSurfacePolicy(), policy)))
+    }
+
+    @Test
+    fun `unrestricted Messages keeps connectors and restrictions tolerate empty and null server lists`() {
+        val raw = obj("""{"mcp_servers":[{"name":"remote"}],"tools":[{"type":"mcp_toolset"}]}""")
+        val unrestricted = ToolSurfacePolicy(compactToolResults = true)
+        assertEquals(raw, shaped(shaper.shapeAnthropicRequest(raw, unrestricted)).request)
+        for (servers in listOf("[]", "null")) {
+            val empty = obj("""{"mcp_servers":$servers}""")
+            assertEquals(empty, shaped(shaper.shapeAnthropicRequest(empty, policy)).request)
+        }
+    }
+
+    @Test
     fun `Chat accounts for both declaration formats and refuses disallowed choices even when not stripping`() {
         val input = obj(
             """{"tools":[{"function":{"name":"Read"}},{"name":"Delete"}],

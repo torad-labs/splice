@@ -64,6 +64,20 @@ class GymToolSurfaceTest {
         }
 
     @Test
+    fun `unsupported enrollment has no active policy digest on the receipt or evidence`(@TempDir home: Path) =
+        GymServer(home).run {
+            val probe = GymClient(this)
+            val form = probe.form.replace(""""command":"box"""", """"command":"missing"""")
+            val receipt = enroll(form.dropLast(1) + ""","tool_policy":$POLICY_JSON}""")
+            assertEquals("false", receipt.text("supported"))
+            assertEquals("principal_or_command_unavailable", receipt.text("reason"))
+            assertFalse(GYM_TOOL_POLICY_DIGEST in receipt)
+            val terminal = probe.close().single()
+            assertEquals("unsupported", terminal.text("coverage"))
+            assertFalse(GYM_TOOL_POLICY_DIGEST in terminal)
+        }
+
+    @Test
     fun `the messages binding survives close and revocation without any correlation`(@TempDir dir: Path) = runTest {
         val installed = object : InstalledModNames {
             override fun names(): Set<String> = emptySet()

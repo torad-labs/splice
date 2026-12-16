@@ -8,13 +8,15 @@ import java.util.concurrent.ConcurrentHashMap
 /** The episode index of live grants owns observation, not enforcement. Retain only the
  * session's verified binding and rules, never its proof, request queue, or launcher. */
 internal class GymSessionPolicies : ToolSurfacePolicyResolver {
+    private val surfacesByDigest = ConcurrentHashMap<String, ActiveToolSurface>()
     private val sessions = ConcurrentHashMap<String, Binding>()
 
     fun install(grant: GymGrant) {
         val policy = grant.toolPolicy ?: return
         val binding = grant.binding
         if (grant.episode.reason != null) return
-        val active = ActiveToolSurface(policy, checkNotNull(grant.toolPolicyDigest))
+        val digest = checkNotNull(grant.toolPolicyDigest)
+        val active = surfacesByDigest.computeIfAbsent(digest) { ActiveToolSurface(policy, digest) }
         sessions[binding.session] = Binding(binding.principal, binding.owner, active, binding.episode)
     }
 

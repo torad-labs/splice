@@ -14,6 +14,7 @@ import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpEntryNames
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
+import splice.control.mcp.RPC_INVALID_PARAMS
 import splice.control.mcp.RPC_SERVER_ERROR
 import splice.control.mcp.RpcKind
 import splice.core.util.JsonScalars
@@ -22,9 +23,6 @@ import splice.core.wire.HttpStatus
 
 // why: JSON-RPC 2.0 invalid request code for malformed POST bodies.
 private const val COMPACT_RPC_INVALID = -32600
-
-// why: JSON-RPC 2.0 invalid params code for malformed `call_tool` payloads.
-private const val COMPACT_RPC_BAD_PARAMS = -32602
 
 /** Serves `/mcp/compact/{name}` for both hosted stdio servers and configured/registered HTTP MCP servers. */
 public class McpCompactHost internal constructor(
@@ -114,13 +112,16 @@ public class McpCompactHost internal constructor(
     private suspend fun handleToolsCall(call: CompactCall, body: String, msg: JsonObject): McpReply {
         val id = msg.getValue("id")
         val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
-        val tool = JsonScalars.str(params, "name")
-        if (tool != COMPACT_DISPATCH_TOOL && tool != COMPACT_DESCRIBE_TOOL) {
-            return dispatchRaw(call, body, msg)
+        val tool = JsonScalars.strIfString(params["name"])
+        val target = (params["arguments"] as? JsonObject)?.get("tool")
+        return when {
+            tool.isBlank() -> bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "Expected a nonblank tool name")
+            tool != COMPACT_DISPATCH_TOOL && tool != COMPACT_DESCRIBE_TOOL -> dispatchRaw(call, body, msg)
+            JsonScalars.strIfString(target).isBlank() ->
+                bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "$tool requires a nonblank arguments.tool")
+            else -> call.gate?.refusal(codec, id, target, describe = tool == COMPACT_DESCRIBE_TOOL)
+                ?: projectCall(call, body, msg, params)
         }
-        val args = params["arguments"] as? JsonObject
-        val denied = call.gate?.refusal(codec, id, args?.get("tool"), describe = tool == COMPACT_DESCRIBE_TOOL)
-        return denied ?: projectCall(call, body, msg, params)
     }
 
     private suspend fun projectCall(
@@ -163,7 +164,7 @@ public class McpCompactHost internal constructor(
         projected: ProjectedTools,
     ): McpReply {
         val unwrapped = projector.unwrapCallTool(params)
-            ?: return bad(HttpStatus.OK, id, COMPACT_RPC_BAD_PARAMS, "call_tool requires {\"tool\":\"<name>\"}")
+            ?: return bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "call_tool requires {\"tool\":\"<name>\"}")
         if (unwrapped.toolName !in projected.catalog) {
             val errResult = projector.unknownToolResult(call.name, unwrapped.toolName, projected.catalog)
             return McpReply(HttpStatus.OK, codec.encode(codec.result(id, errResult)), call.sessionId)

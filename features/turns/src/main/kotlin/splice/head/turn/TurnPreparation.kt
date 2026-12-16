@@ -230,16 +230,20 @@ internal class TurnPreparation(
         // does not (verified on Claude Code 2.1.257, spec 7 identification).
         splice.head.observe.GymDoor.parsed(call, parsed.sessionId)
         val asked = RefusedRequest(parsed.typed.model, parsed.sessionId ?: headerSession, parsed.typed.stream, inbound)
-        return Cancellables.runCatchingBestEffort {
-            when (val shape = sessions.shape(parsed, asked, headerSession)) {
-                is Shaping.Refused -> shape.rejection
-                is Shaping.Accepted -> {
-                    val received = shape.body
-                    val other = OtherAsk(received.typed.model, received.raw, asked.sessionId, counting = false)
-                    others?.claim(other)?.let { Preparation.Relayed(it) } ?: preparedParsed(call, perf, shape, asked)
-                }
+        val shape = Cancellables.runCatchingBestEffort {
+            sessions.shape(parsed, asked, headerSession)
+        }.getOrElse { return asked.unprepared(it) }
+        return when (shape) {
+            is Shaping.Refused -> shape.rejection
+            is Shaping.Accepted -> {
+                val received = shape.body
+                val other = OtherAsk(received.typed.model, received.raw, asked.sessionId, counting = false)
+                // Relay failures belong to the other head, not this head's preparation boundary.
+                others?.claim(other)?.let { Preparation.Relayed(it) } ?: Cancellables.runCatchingBestEffort {
+                    preparedParsed(call, perf, shape, asked)
+                }.getOrElse(asked::unprepared)
             }
-        }.getOrElse(asked::unprepared)
+        }
     }
 
     private fun preparedParsed(

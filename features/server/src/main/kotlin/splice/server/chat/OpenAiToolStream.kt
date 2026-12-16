@@ -143,8 +143,7 @@ internal class OpenAiToolStream(
                 abort("Invalid or excessive Chat tool calls")
                 return
             }
-            val part = if (index == null) CHAT_FUNCTION_CALL to tool else TOOL_CALLS to JsonArray(listOf(tool))
-            tools.getOrPut(index) { Slot() }.append(tool, chunk, chunk.event(part))
+            tools.getOrPut(index) { Slot() }.append(tool, chunk, index)
         }
 
         fun finish() {
@@ -160,24 +159,31 @@ internal class OpenAiToolStream(
         var allowed: Boolean? = null
             private set
 
-        fun append(tool: JsonObject, chunk: Chunk, event: String) {
+        private var resolvedName: String? = null
+
+        fun append(tool: JsonObject, chunk: Chunk, index: Int?) {
             if (allowed == false) return
-            val fragments = policy.names(tool)
-            if (allowed == true) {
-                if (fragments.any(String::isNotEmpty)) {
-                    abort("Chat tool name changed after arguments")
-                } else {
-                    output += event
-                }
-                return
-            }
-            if (first == null) first = chunk
-            fragments.forEachIndexed { alias, value ->
-                if (value.isNotEmpty()) names.getOrPut(alias) { StringBuilder() }.append(value)
-            }
+            val delta = appendNames(tool)
+            if (stopped != null) return
+            if (allowed == null && first == null) first = chunk
             // An empty arguments string is a common placeholder, not the end of a split name.
             if (names.isNotEmpty() && argumentsStarted(tool)) resolve()
-            emitOrHold(event)
+            val part = if (index == null) CHAT_FUNCTION_CALL to delta else TOOL_CALLS to JsonArray(listOf(delta))
+            emitOrHold(chunk.event(part))
+        }
+
+        // Clients concatenate name deltas too. Strip only the repeated field, preserving arguments and IDs.
+        private fun appendNames(tool: JsonObject): JsonObject {
+            var delta = tool
+            policy.names(tool).forEachIndexed { alias, value ->
+                when {
+                    value.isEmpty() -> Unit
+                    value.contentEquals(resolvedName ?: names[alias]) -> delta = policy.withoutName(delta, alias)
+                    allowed == true -> abort("Chat tool name changed after arguments")
+                    else -> names.getOrPut(alias) { StringBuilder() }.append(value)
+                }
+            }
+            return delta
         }
 
         private fun argumentsStarted(tool: JsonObject): Boolean =
@@ -205,8 +211,10 @@ internal class OpenAiToolStream(
 
         fun resolve() {
             val chunk = first ?: return
-            val notice = policy.denial(names.values.map { it.toString() })
+            val complete = names.values.map { it.toString() }
+            val notice = policy.denial(complete)
             allowed = notice == null
+            if (notice == null) resolvedName = complete.first()
             when {
                 notice == null -> output.addAll(pending)
                 policy.refuses -> abort("Tool call is disallowed by active session tool-surface policy.")

@@ -43,6 +43,7 @@ private const val ECHO = "echo"
 private const val CHILD = "fake"
 private const val REQUEST_ID = 27
 private const val DENIED = -32003
+private const val INVALID_PARAMS = -32602
 
 class McpToolSurfaceTest : McpHostFixture() {
     private val evidence = Evidence()
@@ -98,14 +99,27 @@ class McpToolSurfaceTest : McpHostFixture() {
             assertEquals(List(3) { DisallowedToolCallMode.REFUSE }, evidence.modes)
         }
 
+    private fun invalidParams(reply: McpReply) {
+        val rpc = body(reply)
+        assertEquals(REQUEST_ID, JsonScalars.int(rpc, "id"))
+        assertEquals(INVALID_PARAMS, JsonScalars.int(rpc.getValue("error").jsonObject, "code"))
+    }
+
     @Test
-    fun `missing or blank tool names are denied even by a wildcard`() = runBlocking {
+    fun `missing blank and malformed tool names are invalid params not denials`() = runBlocking {
         boot()
         val session = init()
         val policy = surface("*")
-        val missing = request(ECHO).replace(""""name":"echo",""", "")
-        refused(host.post(CHILD, session, missing, entry = policy))
-        refused(host.post(CHILD, session, request(" "), entry = policy))
+        for (value in listOf(null, """" """", "null", "false", "1", "{}", "[]")) {
+            val direct = request(ECHO).replace(""""name":"echo",""", value?.let { """"name":$it,""" }.orEmpty())
+            invalidParams(host.post(CHILD, session, direct, entry = policy))
+            invalidParams(host.compact.post(CHILD, session, direct, entry = policy))
+            for (wrapper in listOf(DISPATCH, DESCRIBE)) {
+                val wrapped = request(wrapper).replace(""""tool":"",""", value?.let { """"tool":$it,""" }.orEmpty())
+                invalidParams(host.compact.post(CHILD, session, wrapped, entry = policy))
+            }
+        }
+        assertTrue(evidence.modes.isEmpty())
     }
 
     @Test

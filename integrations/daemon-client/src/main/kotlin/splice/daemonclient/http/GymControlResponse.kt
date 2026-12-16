@@ -126,7 +126,8 @@ internal class GymControlResponse(
     ).all { it }
 
     private fun policyMatches(request: GymEnrollRequest): Boolean {
-        val policy = request.toolPolicy ?: return body?.keys == GymControlWire.receiptFields
+        val policy = request.toolPolicy
+        if (policy == null || flag("supported") == false) return body?.keys == GymControlWire.receiptFields
         return body?.keys == GymControlWire.receiptFields + GYM_TOOL_POLICY_DIGEST &&
             text(GYM_TOOL_POLICY_DIGEST) == ToolSurfacePolicyCodec.digest(policy)
     }

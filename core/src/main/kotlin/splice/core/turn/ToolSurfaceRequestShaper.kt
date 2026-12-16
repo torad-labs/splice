@@ -1,6 +1,7 @@
 package splice.core.turn
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 
@@ -45,7 +46,11 @@ internal object ToolSurfaceRequestShaper {
         private val allowed = mutableSetOf<String>()
 
         fun shape(): ToolShapeOutcome {
+            val connector = serverConnector()
             declarations(DECLARATIONS)
+            if (connector != null) {
+                return ToolShapeOutcome.Refused("$connector is disallowed $POLICY_CONTEXT", declared, filtered)
+            }
             if (chat) declarations(FUNCTIONS)
             val refusal = if (chat) chatChoice(CHOICE_KEY) ?: chatChoice(LEGACY) else anthropicChoice()
             if (refusal != null) return ToolShapeOutcome.Refused(refusal, declared, filtered)
@@ -55,6 +60,19 @@ internal object ToolSurfaceRequestShaper {
                 body["messages"] = ToolResultMessages(policy, compactor).shape(messages, chat)
             }
             return ToolShapeOutcome.Shaped(JsonObject(body), declared, filtered)
+        }
+
+        // Anthropic expands these upstream. Inspect the original declarations, even if stripping is off.
+        private fun serverConnector(): String? {
+            if (chat || !policy.restrictsTools) return null
+            val servers = body["mcp_servers"] ?: JsonNull
+            val tools = body[DECLARATIONS] as? JsonArray
+            return when {
+                servers != JsonNull && (servers as? JsonArray)?.isEmpty() != true -> "mcp_servers"
+                tools?.any { JsonScalars.strIfString((it as? JsonObject)?.get("type")) == "mcp_toolset" } == true ->
+                    "mcp_toolset"
+                else -> null
+            }
         }
 
         private fun declarations(key: String) {

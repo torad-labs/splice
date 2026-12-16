@@ -8,15 +8,22 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.GymHeaders
+import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ToolSurfaceEventSink
 import splice.core.turn.ToolSurfacePolicy
 import splice.core.turn.ToolSurfaceTurnMetrics
 import splice.core.util.JsonScalars
+import splice.dialect.responses.ReasoningSettings
+import splice.dialect.responses.ResponsesLiteQuirks
+import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.tools.ToolDeferralPolicy
 import splice.head.HeadDeps
+import splice.head.TestResponsesProvider
 import java.nio.file.Path
 
 private const val SESSION = "enrolled"
@@ -96,6 +103,24 @@ class SessionToolSurfaceTest {
                 val answer = client.send(ClientRequest(session = SESSION, extra = extra))
                 assertEquals(BAD_REQUEST, answer.status, answer.describe())
                 assertEquals(INVALID, answer.error?.type)
+                assertEquals("false", answer.shouldRetry)
+            }
+            assertTrue(provider.requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a deny-only session rejects Anthropic MCP expansion before dispatch`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp, sessions = sessions()) {
+            val client = anthropic().client
+            for (extra in listOf(
+                """{"mcp_servers":[{"name":"remote","type":"url","url":"https://example.invalid"}]}""",
+                """{"tools":[{"type":"mcp_toolset","mcp_server_name":"remote"}]}""",
+            )) {
+                val answer = client.send(ClientRequest(session = SESSION, extra = json(extra)))
+                assertEquals(BAD_REQUEST, answer.status, answer.describe())
+                assertEquals(INVALID, answer.error?.type)
+                assertTrue("is disallowed under active session tool-surface policy" in answer.error?.message.orEmpty())
                 assertEquals("false", answer.shouldRetry)
             }
             assertTrue(provider.requests.isEmpty())
@@ -190,7 +215,66 @@ class SessionToolSurfaceTest {
         }
     }
 
-    private fun blocked(type: String = USE, preface: Boolean = false) = reply {
+    @Test
+    fun `an upstream error after a hidden call retains its provider failure`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp, sessions = sessions()) {
+            val client = anthropic().client
+            provider.script(blocked(preface = true, failure = "Internal"))
+            val answer = client.send(ClientRequest(session = SESSION))
+            assertHidden(answer)
+            assertEquals("api_error", answer.error?.type, answer.describe())
+            assertFalse(answer.shouldRetry == "false", answer.describe())
+            assertFalse(answer.completed)
+        }
+    }
+
+    @Nested
+    inner class MixedHandoffs {
+        private val denied = """{"type":"custom_tool_call","call_id":"$CALL_ID","name":"Write","input":"$ARGUMENT"}"""
+
+        private fun mixed(allowed: String) = reply {
+            val response = """{"id":"resp_mixed","status":"completed","output":[$denied,$allowed]}"""
+            event("""{"type":"response.completed","response":$response}""")
+        }
+
+        @Test
+        fun `an allowed custom call still reaches the direct head's unsupported-call boundary`(
+            @TempDir tmp: Path,
+        ) = runTest {
+            withScriptedHeads(tmp, sessions = sessions(DisallowedToolCallMode.RETURN_TOOL_ERROR)) {
+                val client = responses().client
+                provider.script(mixed("""{"type":"custom_tool_call","call_id":"ok","name":"Read","input":"x"}"""))
+                val answer = client.send(ClientRequest(session = SESSION))
+                assertHidden(answer)
+                assertTrue("cannot translate" in answer.error?.message.orEmpty(), answer.describe())
+                assertFalse(answer.completed)
+            }
+        }
+
+        @Test
+        fun `an allowed search alongside a denied custom call still gets its result`(@TempDir tmp: Path) = runTest {
+            withScriptedHeads(tmp, sessions = sessions(DisallowedToolCallMode.RETURN_TOOL_ERROR)) {
+                val head = custom("search") { tuning, log ->
+                    val lite = ResponsesLiteQuirks(responsesLiteModelRegex = Regex(".+"))
+                    val quirks = ResponsesQuirks(tuning.key, lite = lite)
+                        .withToolSurfaceToml(ToolDeferralPolicy(minDeferred = 1))
+                    val reasoning = ReasoningSettings(ReasoningDisplay.TEXT, false, "high", "detailed")
+                    TestResponsesProvider(tuning, reasoning, quirks, log = log)
+                }
+                val search = """{"type":"tool_search_call","call_id":"find","arguments":{"query":"lookup"}}"""
+                provider.script(mixed(search), reply { responsesAnswer("found") })
+                val tools = json("""{"tools":[{"name":"Read"},{"name":"mcp__test__lookup"}]}""")
+                val answer = head.client.send(ClientRequest(session = SESSION, extra = tools))
+                assertHidden(answer)
+                assertTrue("found" in answer.text, answer.describe())
+                val sent = provider.requests.last().body
+                assertTrue("tool_search_output" in sent && "mcp__test__lookup" in sent, sent)
+                assertFalse(CALL_ID in sent || ARGUMENT in sent, sent)
+            }
+        }
+    }
+
+    private fun blocked(type: String = USE, preface: Boolean = false, failure: String? = null) = reply {
         if (preface) {
             anthropicStart()
             anthropicText("starting")
@@ -202,7 +286,7 @@ class SessionToolSurfaceTest {
         event("""{"type":"content_block_start","index":0,"content_block":$block}""", "content_block_start")
         val delta = """{"type":"input_json_delta","partial_json":"{\"key\":\"$ARGUMENT\"}"}"""
         event("""{"type":"content_block_delta","index":0,"delta":$delta}""", "content_block_delta")
-        anthropicEnd(USE)
+        if (failure == null) anthropicEnd(USE) else anthropicError("api_error", failure)
     }
 
     private fun refused(answer: ClientAnswer, stream: Boolean) {

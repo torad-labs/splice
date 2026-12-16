@@ -158,7 +158,11 @@ internal class CancellationSeal(
             fired is splice.upstream.retry.WatchdogFired.TotalCap -> Ending(
                 cause = fired.cause,
                 kind = "turn-cap",
-                detail = ": no upstream progress within the limit, so splice gave up on the turn",
+                detail = if (fired.atWall) {
+                    ": the session's time limit ended the turn"
+                } else {
+                    ": no upstream progress within the limit, so splice gave up on the turn"
+                },
                 outcome = OutcomeTag.TURN_CAP.wire,
                 local = true,
             )

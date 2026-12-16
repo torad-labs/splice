@@ -97,7 +97,11 @@ public sealed class WatchdogFired {
 
         /** Shared by the stream outcome and cancellation seal on every transport. */
         public val retryMessage: String
-            get() = "splice progress timeout expired after ${limitMs}ms without upstream progress; retry"
+            get() = if (atWall) {
+                "splice reached the session time limit; retry"
+            } else {
+                "splice progress timeout expired after ${limitMs}ms without upstream progress; retry"
+            }
     }
 }
 

@@ -342,6 +342,54 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
 
 internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
     @Test
+    fun `a streaming compaction can complete after the estimated hold deadline`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp, VirtualTime()) {
+            provider.script(
+                reply {
+                    responsesStart()
+                    repeat(34) { responsesText("part "); delay(20.seconds) }
+                    responsesText("done")
+                    responsesEnd()
+                },
+            )
+            val head = responsesOverWebSocket()
+            val stream = head.client.open(compaction().copy(headers = mapOf(WALL_HEADER to "1860000")))
+            stream.awaitText("part")
+            runClock(5.seconds, atMost = 12.minutes) { stream.finished }
+            assertTrue(stream.finished)
+            val answer = stream.finish()
+            assertEquals("part ".repeat(34) + "done", answer.text, answer.describe())
+            assertEquals(1, answer.events.count { it.name == "message_stop" })
+            assertEquals(null, answer.error)
+        }
+    }
+
+    @Test
+    fun `an active compaction at the client deadline sends one retryable error and no clean stop`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp, VirtualTime()) {
+            provider.script(
+                reply {
+                    responsesStart()
+                    repeat(12) { responsesText("partial "); delay(20.seconds) }
+                    responsesEnd()
+                },
+            )
+            val head = responsesOverWebSocket()
+            val stream = head.client.open(compaction().copy(headers = mapOf(WALL_HEADER to "120000")))
+            stream.awaitText("partial")
+            runClock(5.seconds, atMost = 2.minutes) { stream.finished }
+            assertTrue(stream.finished)
+            val answer = stream.finish()
+            assertEquals("overloaded_error", answer.error?.type, answer.describe())
+            assertEquals(1, answer.events.count { it.name == "error" })
+            assertFalse(answer.events.any { it.name == "message_stop" })
+            assertFalse("no progress" in lineOf(answer))
+        }
+    }
+
+    @Test
     fun `a credit hold that reaches seven days ends with the credit line and a status Claude Code does not re-send`(
         @TempDir tmp: Path,
     ) = runTest(timeout = 3.minutes) {
@@ -678,7 +726,7 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
             val answer = stream.finish()
 
             assertTrue(
-                "before this session's time limit" in lineOf(answer),
+                "reached this session's time limit" in lineOf(answer),
                 "${lineOf(answer)} at ${answer.arrivals.last()}",
             )
             assertEquals("", answer.text, "transport traffic cannot produce a model answer")

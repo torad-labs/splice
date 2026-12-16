@@ -50,16 +50,19 @@ internal class TurnDriveFactory(
         KeyNaming.None -> if (provider.auth is ClientAuthProvider) "claude-code" else "primary"
     }
 
-    /** The session's wall for this request (failure-handling slice 5): the client timeout its session named, a
-     *  compaction's own timer where that is sooner, and the few seconds a non-stream request may wait with nothing
-     *  written, counted from the request's admission. */
-    private fun sessionWall(inputs: TurnInputs): SessionWall {
-        val compaction = if (inputs.built.meta.compact) {
-            ClientWallHeader.compactionTimerMs(inputs.built.requestBody.toString().length.toLong())
-        } else {
-            Long.MAX_VALUE
+    /** A hold must fit the client's estimated recovery timer. That estimate cannot time out generation:
+     *  Claude Code 2.1.348 accepted a streamed summary at 666 s, while a similar request was cut mid-text
+     *  at 570 s by the estimate. The actual session wall and progress watchdog still limit generation. */
+    private fun holdWall(inputs: TurnInputs, session: SessionWall, stream: Boolean): SessionWall {
+        val clock = deps.seams.clock
+        return when {
+            !stream -> SessionWall(clock, minOf(session.capAtMs(), inputs.t0 + NON_STREAM_HOLD_MS), marginMs = 0L)
+            inputs.built.meta.compact -> {
+                val timer = ClientWallHeader.compactionTimerMs(inputs.built.requestBody.toString().length.toLong())
+                SessionWall(clock, inputs.t0 + minOf(inputs.clientWallMs, timer))
+            }
+            else -> session
         }
-        return SessionWall(deps.seams.clock, inputs.t0 + minOf(inputs.clientWallMs, compaction))
     }
 
     /** The watchdog budget [inputs]'s turn runs under. A compact turn's silence before its first output is bounded by
@@ -95,18 +98,9 @@ internal class TurnDriveFactory(
             deps.seams.watchdogTicker,
             log = { deps.log("[${provider.key}] $it") },
         )
-        val wall = sessionWall(inputs)
+        val wall = SessionWall(deps.seams.clock, inputs.t0 + inputs.clientWallMs)
         watchdog.wallAt(wall.capAtMs())
-        // A collected request may wait silently for a short limit, but generation keeps the session's own wall.
-        val holdWall = if (stream) {
-            wall
-        } else {
-            SessionWall(
-                deps.seams.clock,
-                minOf(wall.capAtMs(), inputs.t0 + NON_STREAM_HOLD_MS),
-                marginMs = 0L,
-            )
-        }
+        val holdWall = holdWall(inputs, wall, stream)
         // Retry admission shares the watchdog's renewal, rather than a second elapsed-time cap.
         // The origin remains after admission and preparation, never the time spent queued.
         val remainingTurnWait = RemainingTurnWait(watchdog::remainingMs)

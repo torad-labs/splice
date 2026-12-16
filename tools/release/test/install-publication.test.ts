@@ -289,7 +289,7 @@ describe("install.sh records the release when nothing fails", () => {
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("9.9.9");
   });
 
-  test("over a released install, the release that was current becomes previous and the older one is left", async () => {
+  test("over a released install, the release that was current becomes previous and the older one is pruned", async () => {
     const box = sandbox();
     releasedInstall(box, "9.8.0", "9.7.0");
 
@@ -298,7 +298,52 @@ describe("install.sh records the release when nothing fails", () => {
     expect(r.code, r.out).toBe(0);
     expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("9.8.0");
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("9.9.9");
-    expect(slots(box).sort()).toEqual(["9.7.0", "9.8.0", "9.9.9", "current", "previous"]);
+    expect(slots(box).sort()).toEqual(["9.8.0", "9.9.9", "current", "previous"]);
+  });
+
+  test("repeated rebuilt releases prune older rollback slots and keep only current and previous", async () => {
+    const box = sandbox();
+    releasedInstall(box, "9.9.9", "9.8.0");
+    // Stale rollback and staging debris left by earlier runs should be pruned once the new build commits.
+    mkdirSync(join(box.share, "releases", "9.9.9+rollback.OLD00001"));
+    writeFileSync(join(box.share, "releases", "9.9.9+rollback.OLD00001", "splice.jar"), jarBytes("9.9.9", "ancient"));
+    mkdirSync(join(box.share, "releases", ".staging-install.STALE001"));
+    mkdirSync(join(box.share, "releases", ".displaced-install.999999"));
+    // A live PID staging folder belongs to a running process and must be left alone.
+    const liveStaging = `.staging-${process.pid}`;
+    mkdirSync(join(box.share, "releases", liveStaging));
+
+    const first = await install(box);
+    expect(first.code, first.out).toBe(0);
+    const firstPrev = readlinkSync(join(box.share, "releases", "previous"));
+    expect(firstPrev).toMatch(/^9\.9\.9\+rollback\./);
+    expect(slots(box)).toEqual([liveStaging, "9.9.9", firstPrev, "current", "previous"].sort());
+
+    // Rebuilding again replaces previous and prunes the first rollback slot.
+    writeFileSync(box.candidate.jar, jarBytes("9.9.9", "newer"));
+    const second = await install(box);
+    expect(second.code, second.out).toBe(0);
+    const secondPrev = readlinkSync(join(box.share, "releases", "previous"));
+    expect(secondPrev).toMatch(/^9\.9\.9\+rollback\./);
+    expect(secondPrev).not.toBe(firstPrev);
+    expect(readFileSync(join(box.share, "releases", secondPrev, "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
+    expect(readFileSync(join(box.share, "releases", "9.9.9", "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "newer"));
+    expect(slots(box)).toEqual([liveStaging, "9.9.9", secondPrev, "current", "previous"].sort());
+  });
+
+  test("a failed install never prunes older releases before commit", async () => {
+    const box = sandbox();
+    releasedInstall(box, "9.8.0", "9.7.0");
+    mkdirSync(join(box.share, "releases", "9.6.0"));
+    writeFileSync(join(box.share, "releases", "9.6.0", "splice.jar"), jarBytes("9.6.0", "older"));
+    const before = tree(box.share);
+    failOnce(box, "ln", "*/releases/current");
+
+    const r = await install(box);
+
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("previous installation restored");
+    expect(tree(box.share)).toEqual(before);
   });
 
   test("a rebuilt release saves the build it replaces for rollback and leaves no folder aside", async () => {

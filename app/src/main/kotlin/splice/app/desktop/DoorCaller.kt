@@ -27,6 +27,9 @@ internal abstract class DoorCaller(
     /** A window the caller's launch configuration suggests, not a reading from this request. */
     open fun window(): Long? = null
 
+    /** A window the caller's launch configuration suggests for [lineup], not a reading from this request. */
+    open fun window(lineup: DesktopLineup): Long? = window()
+
     /** The window read off [ask]'s own request, which outranks what its beta alone would say where the turn is
      *  scaled; none by default, since a caller's window is its sessions', read from no one request. */
     open fun requestWindowOf(ask: DoorAsk): ClientWindow? = null

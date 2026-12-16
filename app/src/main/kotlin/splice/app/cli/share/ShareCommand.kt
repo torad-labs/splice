@@ -6,6 +6,9 @@
 package splice.app.cli.share
 
 import splice.app.cli.peer.PeerExit
+import splice.client.desktop.GATEWAY_BASE_URL
+import splice.client.desktop.GATEWAY_DISCOVERY
+import splice.client.desktop.GATEWAY_TOKEN
 import splice.core.terminal.BOLD
 import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
@@ -22,6 +25,7 @@ import splice.share.Asked
 import splice.share.ShareAddresses
 import splice.share.ShareDirectory
 import splice.share.ShareInfo
+import splice.share.ShareReach
 import splice.share.SharedDoorLaunch
 import splice.upstream.codemode.ProcessDispatchers
 import java.net.BindException
@@ -30,10 +34,18 @@ import java.net.ServerSocket
 
 internal const val SHARE_USAGE = "on [--port N] | off | status"
 
+/** How `splice share status` resolves this machine's reachable LAN addresses. */
+internal fun interface ShareReachReader {
+    operator fun invoke(share: ShareConfig, machine: String, log: LogSink): ShareReach
+}
+
 internal class ShareCommand(
     private val out: TerminalOutput = TerminalOutput(::println),
     private val err: TerminalOutput = TerminalOutput(System.err::println),
     env: EnvReader = EnvReader(System::getenv),
+    private val reachOf: ShareReachReader = ShareReachReader { share, machine, log ->
+        ShareAddresses(share, machine, log).reach()
+    },
 ) {
     private val file = ShareTopologyFile(err, SHARE_VERB, env)
     private val restart = ShareRestart(out, err, env, SHARE_VERB)
@@ -84,11 +96,10 @@ internal class ShareCommand(
         }
     }
 
-    /** The door at [server] (door-network), the one add that puts another machine's `claude` on it, and the variables a
-     *  Claude Code without splice, or Claude Desktop's Code tab, runs on it with. A door still starting is said, not
-     *  left blank. */
+    /** The door at [server] (door-network), the one add that puts another machine's `claude` on it, and the gateway
+     *  variables a Claude Code without splice runs on it with. A door still starting is said, not left blank. */
     private fun sharing(share: ShareConfig, info: ShareInfo, door: SharedDoorLaunch?): Int {
-        val reach = ShareAddresses(share, info.machine, LogSink { err.line(it.trimEnd()) }).reach()
+        val reach = reachOf(share, info.machine, LogSink { err.line(it.trimEnd()) })
         val server = reach.server ?: run {
             err.line("$SHARE_VERB: ${info.machine} has no address on a LAN, so no other machine can reach it")
             return PeerExit.REFUSED
@@ -105,18 +116,19 @@ internal class ShareCommand(
     }
 
     /** The door at [server]: how many models it serves, the one add that puts another machine's `claude` on it, and the
-     *  variables a Claude Code without splice, or Claude Desktop's Code tab, runs on it with. */
+     *  gateway-mode variables a Claude Code without splice runs on it with. */
     private fun doorLines(server: String, door: SharedDoorLaunch) {
         val address = "$server/$DOOR_SEGMENT"
         val models = if (door.rows.isEmpty()) "no account signed in yet" else "${door.rows.size} models"
         out.line("  ${"door".padEnd(COMMAND_PAD)} $address  $DIM$models$RESET")
         out.line("on another machine, its ${BOLD}claude$RESET runs on this door after:")
         out.line("  ${CYAN}splice remote add $server$RESET")
-        out.line("a Claude Code without splice, or Claude Desktop's Code tab, runs on it with:")
-        out.line("  CLAUDE_CODE_USE_MANTLE=1")
-        out.line("  ANTHROPIC_BEDROCK_MANTLE_BASE_URL=$address")
-        out.line("  AWS_BEARER_TOKEN_BEDROCK=$SHARE_NODE_TOKEN")
-        out.line("  CLAUDE_CODE_MAX_CONTEXT_TOKENS=${door.window}")
+        out.line("a Claude Code without splice runs on it with:")
+        out.line("  $GATEWAY_BASE_URL=$address")
+        out.line("  $GATEWAY_TOKEN=$SHARE_NODE_TOKEN")
+        out.line("  $GATEWAY_DISCOVERY=1")
+        door.model?.takeIf(String::isNotBlank)?.let { out.line("  $SHARE_MODEL_ENV=$it") }
+        out.line("  $SHARE_WINDOW_ENV=${door.window}")
     }
 
     /** [wanted] written to splice.toml, unless it shares on a port this machine can't open, said in the OS's words
@@ -155,3 +167,5 @@ internal class ShareCommand(
 }
 
 private const val SHARE_VERB = "splice share"
+private const val SHARE_MODEL_ENV = "ANTHROPIC_MODEL"
+private const val SHARE_WINDOW_ENV = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"

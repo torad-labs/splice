@@ -271,4 +271,4 @@ private const val STARTING_SECONDS = 29
 private const val RETRY_SECONDS = 17
 private const val BODY_CAP = 512
 private val OVERSIZED = "x".repeat(BODY_CAP + 1)
-private val MODEL = PoolModelRow("team-model", Json.parseToJsonElement(TEAM_MODEL).jsonObject)
+private val MODEL = PoolModelRow("team-model")

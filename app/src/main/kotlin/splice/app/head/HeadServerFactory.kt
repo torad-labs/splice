@@ -19,6 +19,7 @@ import splice.core.server.ServedTurnBoard
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.HeadDeps
+import splice.head.HeadModels
 import splice.head.HeadServer
 import splice.head.NoHeadEvents
 import splice.head.OtherHeads
@@ -79,6 +80,10 @@ internal class HeadServerFactory(
      *  before any head is built, like [adopted]. The default hands nothing on. */
     internal var others: HeadOthers = HeadOthers { OtherHeads { null } }
 
+    /** The published catalog's model list each legacy head serves on `GET /v1/models`, assigned by Daemon before any
+     *  head is built, like [others]. The default answers from the head's own live catalog. */
+    internal var models: HeadModelLists = HeadModelLists { _, _ -> HeadModels { null } }
+
     /** Server mode (F5): the one board every head tells how a turn the server listener relayed went, and the listener
      *  waits on. */
     internal val served: ServedTurnBoard = ServedTurnBoard()
@@ -107,7 +112,7 @@ internal class HeadServerFactory(
         voiceFacts = voices.of(ctx.head.provider, ctx.providerCfg),
         forwarded = ctx.providerCfg.forwarded,
         deps = depsFor(ctx, stores, compactionRecordings, RouteScope(ctx.key, forwardClientAuth)),
-    )
+    ).also { it.models = models.forHead(ctx.head.provider, provider.catalog) }
 
     /** gateway-no-heads: the provider's runtime for the gateway, over [stores] (the provider's books), built from the
      *  same deps a head's is. [scope] says which config layer it reads. It takes the console's registries for its key
@@ -175,6 +180,7 @@ internal class HeadServerFactory(
                     ),
                     projects = prompts.projects,
                     headKey = key,
+                    strip = ctx.head.systemPromptStripFor(key, prompts.configDir),
                 ),
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,

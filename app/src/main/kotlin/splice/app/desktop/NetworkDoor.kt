@@ -14,6 +14,8 @@ import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.lane.ClaudeLane
 import splice.client.desktop.DoorPickerRow
+import splice.core.model.ModelServeWindows
+import splice.core.model.ModelTierSuffix
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.wire.HttpStatus
 import splice.http.JsonReply
@@ -25,6 +27,8 @@ import splice.share.SharedDoorRow
 
 internal class NetworkCaller(private val lane: ClaudeLane, machine: String) :
     DoorCaller(RefusalVoice(NETWORK_ERROR_PREFIX), TERMINAL_DOOR) {
+    private val windows = NetworkDoorWindow()
+
     override fun presents(header: String?): Boolean = false
 
     override fun closed(): String? = null
@@ -32,6 +36,9 @@ internal class NetworkCaller(private val lane: ClaudeLane, machine: String) :
     override fun default(lineup: DesktopLineup): String? = lane.starting(lineup).first
 
     override fun window(): Long? = lane.declared()
+
+    override fun window(lineup: DesktopLineup): Long? =
+        windows.of(lineup, lane.starting(lineup).first) ?: lane.declared()
 
     override val noHead: String =
         "no account is signed in on $machine, so no model is in its door; sign one in there with `splice console`"
@@ -41,9 +48,31 @@ internal class NetworkCaller(private val lane: ClaudeLane, machine: String) :
     override val runsNamedModels: Boolean = true
 }
 
+/** The context window the shared door advertises for [lineup]: the starting model's window in the published catalog,
+ *  falling back to its provider's serving window before the catalog has published, or null when no starting model is
+ *  served yet. */
+internal class NetworkDoorWindow {
+    fun of(lineup: DesktopLineup, starting: String?): Long? {
+        val (provider, model) = starting?.let(lineup::findAny) ?: return null
+        val id = ModelTierSuffix.strip(model.upstream)
+        val published = lineup.catalog.models
+            .firstOrNull { it.provider == provider.key && ModelTierSuffix.strip(it.id) == id }
+            ?.contextWindow
+            ?.takeIf { it > 0L }
+        val served = ModelServeWindows.forRow(provider.catalog, model.upstream).takeIf { it > 0L }
+        return if (ModelTierSuffix.isOneMillion(model.upstream)) {
+            served ?: published
+        } else {
+            published ?: served
+        }
+    }
+}
+
 /** The door the share listener answers other machines with; open once the daemon's door is. */
 internal class NetworkDoor : ShareDoor {
     private val voice = RefusalVoice(NETWORK_ERROR_PREFIX)
+    private val ids = GatewayModels()
+    private val windows = NetworkDoorWindow()
 
     @Volatile
     private var opened: Opened? = null
@@ -59,7 +88,9 @@ internal class NetworkDoor : ShareDoor {
         val lineup = open.lane.lineup()
         val rows = open.rows(lineup).map { SharedDoorRow(it.model, it.label, it.command) }
         val starting = open.lane.starting(lineup).first
-        return SharedDoorLaunch(open.machine, open.lane.window(lineup), starting, rows, lineup.clientWallMs())
+        val model = starting?.let { ids.idFor(lineup, it) }
+        val window = windows.of(lineup, starting) ?: open.lane.window(lineup)
+        return SharedDoorLaunch(open.machine, window, model, rows, lineup.clientWallMs())
     }
 
     override suspend fun answer(call: ApplicationCall, counting: Boolean) {

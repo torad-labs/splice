@@ -319,6 +319,32 @@ open class ServerOpenAiDaemonTest {
         assertEquals(401, refused.statusCode())
         assertEquals(setOf("error"), Json.parseToJsonElement(refused.body()).jsonObject.keys, refused.body())
         assertEquals(counted, asked.size, "a caller without a key reaches no server")
+
+        if (route == Route.LEGACY) assertLegacyAnthropicModels(counted)
+    }
+
+    /** A legacy head asked with `anthropic-version` answers from the published catalog too, in both list shapes, under
+     *  the head's discovery-wrapped id. */
+    private fun assertLegacyAnthropicModels(askedBefore: Int) {
+        val answer = http.send(
+            request("models", body = null, own = mapOf("anthropic-version" to "2023-06-01")),
+            HttpResponse.BodyHandlers.ofString(),
+        )
+        assertEquals(200, answer.statusCode(), answer.body())
+        val body = Json.parseToJsonElement(answer.body()).jsonObject
+        assertEquals("list", body.getValue("object").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(false), body["has_more"])
+        val row = body.getValue("data").jsonArray.single().jsonObject
+        assertEquals("claude-box--team-model", row.getValue("id").jsonPrimitive.content)
+        assertEquals("claude-box--team-model", body.getValue("first_id").jsonPrimitive.content)
+        assertEquals("claude-box--team-model", body.getValue("last_id").jsonPrimitive.content)
+        assertEquals("model", row.getValue("type").jsonPrimitive.content)
+        assertEquals("model", row.getValue("object").jsonPrimitive.content)
+        assertEquals("box", row.getValue("owned_by").jsonPrimitive.content)
+        assertTrue(row.getValue("created").jsonPrimitive.content.toLong() > 0)
+        assertTrue(row.getValue("created_at").jsonPrimitive.isString)
+        assertEquals(131072, row.getValue("max_input_tokens").jsonPrimitive.content.toInt())
+        assertEquals(askedBefore, asked.size, "the legacy head's list is the published catalog, never the provider")
     }
 
     protected fun assertGrantAndUsage() {

@@ -14,14 +14,15 @@ per head; and the tailnet is part of "the network", which reverses the Oct 24 "T
 ## What a person sees
 
 - On the box: `splice share on` (the share listener, port 3097) now also answers the door. `splice share status` prints
-  the door's address, how many models it serves, the one command another machine runs, and the three variables a Claude
-  Code without splice runs on it.
+  the door's address, how many models it serves, the one command another machine runs, and the gateway variables a
+  Claude Code without splice runs on it.
 - On another machine: `splice remote add http://<box>` and its plain `claude` runs on the box's door. `/model` lists
   every model the box serves, labelled `splice · <command> on <box>`. The session runs over that machine's own
   `~/.claude`, and no credential lands there.
-- A Claude Code without splice, or Claude Desktop's Code tab, runs on it from the three Bedrock-style variables
-  `splice share status` prints: `CLAUDE_CODE_USE_MANTLE=1`, `ANTHROPIC_BEDROCK_MANTLE_BASE_URL=http://<box>:3097/door`
-  and `AWS_BEARER_TOKEN_BEDROCK=splice-lan`.
+- A Claude Code without splice runs on it from the gateway variables `splice share status` prints:
+  `ANTHROPIC_BASE_URL=http://<box>:3097/door`, `ANTHROPIC_AUTH_TOKEN=splice-lan`,
+  `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, `ANTHROPIC_MODEL=<starting model>` (when a model is served) and
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS=<window>` (the starting model's published catalog window).
 - On the box itself the same door answers at `http://127.0.0.1:<control_port>/door`, for its own `claude` and its
   own Claude Desktop, each with its key. A call at the share listener that presents one of those keys is answered
   as that caller.

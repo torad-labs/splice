@@ -29,7 +29,7 @@ internal data class UpstreamModelSnapshot(val members: List<UpstreamMemberSnapsh
     fun forServer(provider: String): PoolObservation = PoolObservation(
         provider,
         members.map { member ->
-            PoolMemberObservation(member.probe, member.models?.map { PoolModelRow(it.id, it.fields) })
+            PoolMemberObservation(member.probe, member.models?.map { PoolModelRow(it.id) })
         },
     )
 

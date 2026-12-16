@@ -49,6 +49,9 @@ internal class ServerLoad(
     /** A successor is taking the socket: do not begin auth checks against this worker's departing state. */
     val retiring: Boolean get() = phase == ServingPhase.Retiring
 
+    /** The seconds a transient server refusal asks clients to wait (`[server.limits] busy_retry_after`). */
+    val retryAfterSeconds: Long get() = limits.busyRetryAfter.toLong()
+
     /** Holds a server-wide place before a route may have to read a body to choose an upstream. */
     fun begin(): LimitVerdict<Place> {
         drainRefusal()?.let { return it }

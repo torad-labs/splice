@@ -20,14 +20,33 @@ import java.net.UnknownHostException
  *  same port by each of its LAN IPv4 addresses. */
 public data class ShareReach(val server: String?, val addresses: List<String>)
 
-public class ShareAddresses(private val share: ShareConfig, private val machine: String, private val log: LogSink) {
-    private val prefixes = HostPrefixes(log)
+/** Resolves a candidate host name to its addresses, as [InetAddress.getAllByName] does. */
+internal fun interface HostLookup {
+    operator fun invoke(name: String): Array<InetAddress>
+}
 
+public class ShareAddresses(share: ShareConfig, machine: String, log: LogSink) {
+    private val resolver = ShareAddressResolver(
+        share,
+        machine,
+        HostPrefixes(log),
+        HostLookup(InetAddress::getAllByName),
+    )
+
+    public fun reach(): ShareReach = resolver.reach()
+}
+
+internal class ShareAddressResolver(
+    private val share: ShareConfig,
+    private val machine: String,
+    private val prefixes: AttachedPrefixes,
+    private val lookup: HostLookup,
+) {
     // The domains a house router, mDNS or a home DNS puts a machine's short name under, in the order a house most
     // often answers them.
     private val lanDomains = listOf("lan", "local", "home", "internal")
 
-    public fun reach(): ShareReach {
+    fun reach(): ShareReach {
         val admission = LanAdmission(machine, share.hostnames, prefixes)
         val lan = prefixes.now().orEmpty().map { it.address }
             .filter { !it.isLoopbackAddress && admission.refusal(it.hostAddress) == null }
@@ -49,9 +68,11 @@ public class ShareAddresses(private val share: ShareConfig, private val machine:
     }
 
     private fun resolved(name: String): List<InetAddress> = try {
-        InetAddress.getAllByName(name).toList()
+        lookup(name).toList()
     } catch (failure: UnknownHostException) {
-        HandledFailures.record("share_addresses.resolve_host", failure, log)
+        // Candidate LAN suffixes (.lan, .local, .home, .internal) routinely miss DNS; record in the
+        // ring buffer without emitting stderr/daemon-log noise.
+        HandledFailures.record("share_addresses.resolve_host", failure, LogSink {})
         emptyList()
     }
 }

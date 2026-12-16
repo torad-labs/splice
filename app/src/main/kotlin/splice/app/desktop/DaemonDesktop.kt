@@ -65,7 +65,6 @@ import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Re-queries Desktop-only providers (such as Antigravity) during an on-demand catalog refresh. */
@@ -160,8 +159,8 @@ internal class DaemonDesktop(
     @Volatile
     internal var background: CoroutineScope? = null
 
-    /** The last failure said of each thing that can fail at every beat or read, so it is said once (see [said]). */
-    private val failing = ConcurrentHashMap<String, String>()
+    /** Each thing that can fail at every beat or read, said once until it succeeds again. */
+    private val failures = FailureSaidOnce(log)
 
     /** The gateway's books of every provider it serves (GatewayBooks), once [open] has run; none before. */
     fun books(): List<splice.app.control.GatewayBooks> = servedProviders?.invoke().orEmpty().mapNotNull { it.books }
@@ -216,7 +215,7 @@ internal class DaemonDesktop(
         // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
         // provider, said every provider signed in had drifted, and published a second time.
         rosters.credentialBeat = CredentialBeat {
-            said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
+            failures.said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
@@ -251,19 +250,7 @@ internal class DaemonDesktop(
      *  asks for it again until a provider signs in or out; thrown, it was a republish and an UNCAUGHT trace at every
      *  read. */
     private suspend fun publishCatalog(source: DesktopProviders, snapshot: DesktopLineup) =
-        said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { source.publish(snapshot) })
-
-    /** [outcome]'s failure, said under [what] when it is not the one said there last: a publication or a beat's check
-     *  that fails the same way each time is one line, and a success clears it, so the next failure is said again. */
-    private fun said(what: String, outcome: Result<Unit>) {
-        val failure = outcome.exceptionOrNull()
-        if (failure == null) {
-            failing.remove(what)
-            return
-        }
-        val why = SafeFailureText.render(failure)
-        if (failing.put(what, why) != why) log("[models] $what: $why\n")
-    }
+        failures.said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { source.publish(snapshot) })
 
     /** The door read other providers signed in, or other windows, than its catalog was built from: a login went
      *  missing or came back with no credential file changing, or a context window moved (an edit to splice.toml, a

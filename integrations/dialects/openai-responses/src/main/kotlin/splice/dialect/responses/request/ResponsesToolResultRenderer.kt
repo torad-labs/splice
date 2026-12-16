@@ -46,7 +46,7 @@ internal class ResponsesToolResultRenderer(
     }
 
     private fun stringOutput(block: ToolResultBlock): JsonPrimitive {
-        val text = fallbackToolResult(block)
+        val text = (block.content.singleOrNull() as? TextBlock)?.text ?: fallbackToolResult(block)
         val loopGuarded = loopGuardDirectives[block.toolUseId]?.let { "$it\n\n$text" } ?: text
         // A tool's error verdict is content, not the Responses item's lifecycle status.
         val errorVerdict = block.isError?.let { "[is_error=$it]" }

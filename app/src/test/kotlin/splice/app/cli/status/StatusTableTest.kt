@@ -67,6 +67,13 @@ class StatusTableTest {
     }
 
     @Test
+    fun `a provider with no published models is not ready`() {
+        val row = lines(GatewayProvider("claude", "Claude", servedModels = 0))[1]
+        assertTrue(row.contains("no models available"), row)
+        assertFalse(row.contains("ready"), row)
+    }
+
+    @Test
     fun `a provider only Claude Desktop runs says where it is ready`() {
         val row = lines(GatewayProvider("antigravity", "Antigravity", desktopOnly = true, servedModels = 9))[1]
         assertTrue(row.contains("9") && row.trimEnd().endsWith("ready in Claude Desktop"), row)

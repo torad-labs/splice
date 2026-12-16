@@ -88,6 +88,8 @@ splice doctor           # check everything and print the fix for anything failin
 
 `splice setup` says what it finds on the machine, asks which plans to connect (a ChatGPT, Grok, Kimi or Muse sign-in, a DeepSeek or OpenRouter key), shows a summary and writes nothing until you confirm. Inside a session, `/model` lists every model the gateway serves and `/login` opens splice's Accounts page. `splice status` shows the daemon, ports and accounts; `splice console` opens the web console.
 
+Shortcuts alone do not connect a provider. If you already use Claude Code, your personal login stays separate. For a remote terminal, use the command printed by `splice share status` on the other machine. Check saved commands with `splice remote`; they do not change Claude Desktop's gateway.
+
 ### API-key starter: OpenRouter
 
 With an `OPENROUTER_API_KEY` exported (or saved with `splice key set`), OpenRouter is a zero-config path on pay-per-token billing. To keep a discovered roster while choosing which models fill Claude Code's tiers, use `model_slots`:
@@ -105,7 +107,7 @@ Slot names are opus, sonnet, haiku and fable, with one model per slot. The [conf
 
 ### A workflow across models
 
-After signing in to the matching accounts, open `claude` in two terminals and pick a different model in each with `/model`: a ChatGPT model in one, a Grok model in the other. Ask one session to implement a change and the other to review it. They discover each other with `ListAgents` and exchange findings with `SendMessage`, so you don't copy messages between terminals, and each session keeps Claude Code's own tools and permissions. [Peers and harnesses](docs/wiki/peers-and-harnesses.md) covers teams, named peers and isolation.
+After signing in to the matching accounts, open `claude-splice` in two terminals and pick a different model in each with `/model`: a ChatGPT model in one, a Grok model in the other. Ask one session to implement a change and the other to review it. They discover each other with `ListAgents` and exchange findings with `SendMessage`, so you don't copy messages between terminals, and each session keeps Claude Code's own tools and permissions. [Peers and harnesses](docs/wiki/peers-and-harnesses.md) covers teams, named peers and isolation.
 
 ## Everyday commands
 

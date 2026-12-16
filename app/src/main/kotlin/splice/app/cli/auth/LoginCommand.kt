@@ -1,6 +1,8 @@
 package splice.app.cli.auth
 
 import splice.app.auth.LoginAttempt
+import splice.app.cli.hook.StreamDevice
+import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -15,6 +17,7 @@ internal class LoginCommand(
     private val output: TerminalOutput = TerminalOutput { println(it) },
     private val openConsole: ConsoleAccountsOpen = DefaultConsoleAccountsOpen(output),
     private val claudeCli: ClaudeCliSignIn = ClaudeCliSignIn(output),
+    private val input: StreamTerminal = StreamDevice(),
 ) {
     private val terminal = TerminalSignIn(output)
 
@@ -41,6 +44,9 @@ internal class LoginCommand(
             discard -> false.also {
                 val remove = "remove an account on the console's Accounts page"
                 output.line("splice: --discard has nothing to drop on '$key'; $remove")
+            }
+            !input.isTerminal() -> false.also {
+                output.line("splice: Claude sign-in needs a terminal. For Accounts, run: splice login --no-browser")
             }
             else -> claudeCli.login(key, topology, label)
         }

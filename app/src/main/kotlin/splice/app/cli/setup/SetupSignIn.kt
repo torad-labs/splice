@@ -24,6 +24,8 @@ import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.daemonclient.gateway.GatewayReadiness
+import splice.daemonclient.gateway.GatewayState
 import splice.lifecycle.prices.PRICE_REFRESH_HOST
 import splice.terminal.ConsoleConfirm
 
@@ -77,33 +79,23 @@ internal class SetupSignIn(
         return AdminSupport.authPresent(path)
     }
 
-    /**
-     * The wizard's last screen, and the one moment in splice where a single word gets the whole
-     * stage. An operator who has just finished setup wants ONE thing — what to type — and the
-     * previous four-row key/value block gave that answer the same weight as the dashboard URL.
-     *
-     * So: the next thing to type, alone, in splice's own tone, surrounded by space. That is [launch], the command that
-     * starts Claude Code on splice's door (`claude-splice` when setup linked it), with or without a plan: the door
-     * works with nothing signed in. Custom head commands are deprecated, so no plan's own command is the hero any more;
-     * each plan whose credential is in place is named by what to type in `claude` for its models (`/model <selector>`).
-     * A plan still missing a credential is listed as the command that finishes it, never as a status, because "needs a
-     * key" is not actionable and `splice login openrouter` is.
-     *
-     * The block does NOT announce completion. SetupCommand ends on the frame's outro, and the
-     * first cut of this method opened with its own "Setup complete." — so the screen said done
-     * twice, the way the old "You're set." heading had against "Toolkit ready!".
-     */
-    internal fun printNextSteps(topology: Topology, launch: String = LAUNCH_CLAUDE) {
-        // READINESS IS THE PREDICATE `splice status` USES. The first cut asked only whether an
-        // OAuth head had its token file, so an api-key head with no key counted as ready — and on a
-        // topology that listed it first, the wizard's largest word was a command that fails on
-        // launch. Each provider is a plan (Nov 30, 2026, 0.7.0): a file with no head lists every one.
-        val plans = topology.providers.map { (key, provider) -> Triple(key, provider, credentialed(key, provider)) }
-        val ready = plans.filter { it.third }.map { (key, provider, _) -> selector(key, provider) }
-        val pending = plans.filterNot { it.third }.map { "splice login ${it.first}" }
+    /** Promote a launch only for models actually published to the terminal. Files can suggest
+     *  a missing sign-in but cannot prove the gateway has admitted one. */
+    internal fun printNextSteps(
+        topology: Topology,
+        readiness: GatewayReadiness,
+        launch: String = LAUNCH_CLAUDE,
+    ) {
+        val ready = topology.providers.filterKeys { it in readiness.terminal }
+            .map { (key, provider) -> selector(key, provider) }
+        val pending = topology.providers.filter { (key, provider) ->
+            key !in readiness.terminal && provider.auth.kind != AuthKind.Client.wire &&
+                !signIn.credentialConfigured(key, provider, env)
+        }.map { "splice login ${it.key}" }
+        val next = nextAction(readiness.state, launch, pending.firstOrNull())
         println()
         println()
-        println("      " + palette.strong + palette.signal + launch + palette.off)
+        println("      " + palette.strong + palette.signal + next + palette.off)
         println()
         println()
         if (ready.isNotEmpty()) {
@@ -113,13 +105,13 @@ internal class SetupSignIn(
             println("  " + palette.paint(palette.quiet, "needs login   ") + palette.paint(palette.signal, login))
         }
         println()
-        // The redesign moved the launch command to the top and dropped the labels. The dashboard
-        // left with the console on Oct 7, 2026.
-        // The console came back after that, and nothing on a new install named it (Nov 11, 2026): the installer, this
-        // screen and `splice status` all left a person to find `splice console` in the usage line.
+        if (readiness.terminal.isNotEmpty()) {
+            verbs(
+                launch to "Claude Code on Splice (leaves default claude untouched)",
+                "splice launch claude-desktop" to "a separate Claude Desktop on Splice (yours stays untouched)",
+            )
+        }
         verbs(
-            launch to "Claude Code on Splice (leaves default claude untouched)",
-            "splice launch claude-desktop" to "a separate Claude Desktop on Splice (yours stays untouched)",
             "splice console" to "accounts, models and usage, in a browser",
             "splice status" to "see what's running",
             "splice doctor" to "anything wrong prints its fix",
@@ -137,16 +129,17 @@ internal class SetupSignIn(
 
     /** What to type in `claude` for [provider]'s models: `/model <its selector>`, or its key where Claude Code picks
      *  among Claude's own models or none is declared. */
+    private fun nextAction(state: GatewayState, launch: String, login: String?): String = when (state) {
+        GatewayState.MODELS -> launch
+        GatewayState.UNKNOWN, GatewayState.BLOCKED -> login ?: state.next
+        GatewayState.EMPTY, GatewayState.REMOTE, GatewayState.DESKTOP_ONLY -> state.next
+    }
+
     private fun selector(key: String, provider: ProviderConfig): String =
         ConfiguredHeadSelector.forProvider(key, provider)
             ?.takeUnless { provider.auth.kind == AuthKind.Client.wire }
             ?.let { "/model $it" }
             ?: key
-
-    /** A provider that is ready as it is: one on the Claude accounts added to splice, or a credential splice can find. */
-    private fun credentialed(key: String, provider: ProviderConfig): Boolean =
-        AuthKindRegistry.from(provider.auth.kind) == AuthKind.Client ||
-            signIn.credentialConfigured(key, provider, env)
 
     /** A sentence under the commands, in the quiet tone. */
     private fun note(text: String) {

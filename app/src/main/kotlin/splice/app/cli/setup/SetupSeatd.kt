@@ -73,32 +73,39 @@ internal class SetupSeatd(
         }
     }
 
-    fun apply(choice: SeatdChoice?): Boolean {
-        if (choice == null) return true
-        val frame = prompts.frame
-        SeatdConsent(env).save(choice)?.let(frame::step)
-        if (choice != SeatdChoice.OPTED_IN) return true
+    enum class Result { READY, BASIC, CANCELLED }
+
+    fun apply(choice: SeatdChoice?): Boolean = prepare(choice) == Result.READY
+
+    fun prepare(choice: SeatdChoice?): Result {
+        if (choice == null) return Result.READY
+        SeatdConsent(env).save(choice)?.let(prompts.frame::step)
+        if (choice == SeatdChoice.DECLINED) return Result.BASIC
         return installWithRecovery()
     }
 
-    private fun installWithRecovery(): Boolean {
+    private fun installWithRecovery(): Result {
         val frame = prompts.frame
         while (true) {
             val result = installer.install(SeatdAdvice.SETUP)
             SeatdAdvice.lines(result).forEach(frame::step)
-            if (result !is SeatdInstaller.Result.Failed) return true
+            if (result !is SeatdInstaller.Result.Failed) return Result.READY
             val picked = recovery.choose(
                 "seatd install failed. How would you like to continue?",
                 SEATD_SETUP_RECOVERY,
                 defaultIndex = 0,
             )
-            if (picked != 0) return false
+            when (picked) {
+                0 -> continue
+                1 -> return Result.BASIC
+                else -> return Result.CANCELLED
+            }
         }
     }
 }
 
 private val SEATD_SETUP_RECOVERY = listOf(
     RecoveryOption("Retry download"),
-    RecoveryOption("Continue without seatd (terminal-only)"),
+    RecoveryOption("Continue without seatd (no Gemini/live-switch)"),
     RecoveryOption("Cancel"),
 )

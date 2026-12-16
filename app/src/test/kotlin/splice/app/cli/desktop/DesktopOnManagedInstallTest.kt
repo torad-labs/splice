@@ -105,7 +105,6 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
                     recovery = recovery,
                     managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, failingInstaller),
                     agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
-                    setup = SetupFallback { error("not expected") },
                 )
             }
             assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
@@ -191,7 +190,6 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
                 agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
-                setup = SetupFallback { error("not expected") },
             )
         }
     }

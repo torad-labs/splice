@@ -83,6 +83,9 @@ internal class DesktopCommand(
         }
     }
 
+    /** Setup already asked for companion consent. Never ask a second time. */
+    suspend fun enableBasic(): Int = postDesktopOn(emptyList(), allowWithoutSeatd = true, replaceDefault = false)
+
     private fun resolveCompanion(): CompanionGate {
         if (seatd.ready()) return CompanionGate.Proceed(allowWithoutSeatd = false)
         if (!acceptCompanion()) return recoverCompanion(failedMessage = null)
@@ -116,7 +119,7 @@ internal class DesktopCommand(
             "splice desktop: left Desktop unchanged. To install seatd and enable Desktop later, " +
                 "run `${SeatdAdvice.DESKTOP}` in a terminal.",
         )
-        return CompanionGate.Stop(0)
+        return CompanionGate.Stop(1)
     }
 
     /** The Desktop mode confirmation cannot authorize installing another program. */

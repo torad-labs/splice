@@ -162,8 +162,9 @@ class CommandParserTest {
     // verb dropped from the table fails by name instead of vanishing from both sides. `daemon` and
     // `start` never reach the parser (Main dispatches them). A new verb is additive and joins this list.
     @Test
-    fun `setup takes --update and no other word`() {
+    fun `setup takes --update or --next alone`() {
         assertEquals(Command.Setup(), parser.parse(arrayOf("setup")))
+        assertEquals(Command.SetupNext, parser.parse(arrayOf("setup", "--next")))
         assertEquals(Command.Setup(update = true), parser.parse(arrayOf("setup", "--update")))
         assertEquals(null, parser.parse(arrayOf("setup", "--update", "x")))
         assertEquals(null, parser.parse(arrayOf("setup", "--upgrade")))

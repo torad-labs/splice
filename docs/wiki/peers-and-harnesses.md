@@ -468,7 +468,7 @@ One machine can put its door on your LAN so your other machines run Claude Code 
 
 ```bash
 splice share on                          # on the machine with the logins: opens port 3097 (or --port N) and prints the add line
-splice remote add http://devbox.lan:3097 # on another of your machines
+splice remote add http://devbox.lan:3097 --as claude-remote # on another of your machines
 claude
 ```
 

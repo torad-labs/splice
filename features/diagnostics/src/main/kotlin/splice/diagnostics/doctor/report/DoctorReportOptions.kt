@@ -6,6 +6,7 @@ package splice.diagnostics.doctor.report
 import kotlinx.serialization.json.JsonObject
 import splice.accounts.pool.HeadAccountPoolView
 import splice.core.topology.Topology
+import splice.daemonclient.gateway.GatewayState
 import splice.diagnostics.doctor.DoctorCheck
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -63,6 +64,7 @@ internal data class DoctorRun(
     /** custom-provider (cp-diagnostics): the heads `splice claude --json` names, in its shape; empty without a
      *  daemon. */
     val heads: List<JsonObject> = emptyList(),
+    val gateway: GatewayState = GatewayState.UNKNOWN,
 )
 
 /** The Claude Code version as the text doctor captured it (`claude --version`, once). */

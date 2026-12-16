@@ -25,6 +25,9 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.daemonclient.gateway.GatewayLineup
+import splice.daemonclient.gateway.GatewayProvider
+import splice.daemonclient.gateway.GatewayReadiness
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner
@@ -72,7 +75,13 @@ class SetupCommandTest {
             seedShim(home)
             runBlocking {
                 val prompts = SetupPrompts(
-                    frame = WizardFrame(out, ConfirmPrompt { q, d -> d.also { questions += q } }),
+                    frame = WizardFrame(
+                        out,
+                        ConfirmPrompt { q, d ->
+                            questions += q
+                            d || q.startsWith("Continue without connecting")
+                        },
+                    ),
                     pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
                     pickLaunchers = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
                     pickMcpHarnesses = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
@@ -121,10 +130,8 @@ class SetupCommandTest {
         assertFalse(Files.exists(path), "declined confirm must write nothing")
     }
 
-    // Nov 23, 2026: a setup that connects no plan is a whole setup, since `claude` runs on splice's door with nothing
-    // signed in. It used to close on "Not set up yet." and skip the doctor; this test pinned that and was rewritten.
     @Test
-    fun `the closing block still names every affordance, by command`(@TempDir home: Path) {
+    fun `a starter offers diagnostics without recommending an empty gateway`(@TempDir home: Path) {
         var checkups = 0
         val log = captureStdout {
             withHome(home) {
@@ -155,11 +162,10 @@ class SetupCommandTest {
         assertFalse("splice dashboard" in log, "the console was removed on Oct 7, 2026: $log")
         assertTrue("anything wrong prints its fix" in log)
         val hero = log.lines().first { it.startsWith("      ") && it.isNotBlank() }.trim()
-        assertEquals("claude-splice", hero, "with claude-splice linked by default, it is the hero command: $log")
+        assertEquals("splice setup", hero, log)
         assertFalse(Files.exists(home.resolve(".claude/settings.json")), "default ~/.claude/settings.json untouched")
         assertFalse(Files.exists(home.resolve(".claude/commands/login.md")), "default /login untouched")
         assertFalse(Files.exists(home.resolve(".local/bin/claude")), "default claude binary untouched")
-        assertFalse("Not set up yet." in log, "a planless setup on the door is set up: $log")
         assertEquals(1, checkups, "the doctor runs once with no plan connected too")
     }
 
@@ -167,10 +173,12 @@ class SetupCommandTest {
     @Test
     fun `every command in the closing block lines up its description`() {
         val log = captureStdout {
-            SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(Topology())
+            SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(
+                Topology(),
+                GatewayReadiness(Topology(), null),
+            )
         }
         val rows = listOf(
-            "splice launch claude-desktop" to "a separate Claude Desktop on Splice (yours stays untouched)",
             "splice console" to "accounts, models and usage, in a browser",
             "splice doctor" to "anything wrong prints its fix",
         )
@@ -207,7 +215,10 @@ class SetupCommandTest {
             ),
         )
         val log = captureStdout {
-            SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(topology)
+            SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(
+                topology,
+                GatewayReadiness(topology, GatewayLineup(listOf(GatewayProvider("kimi", servedModels = 1)))),
+            )
         }
         val hero = log.lines().first { it.startsWith("      ") && it.isNotBlank() }.trim()
         assertEquals("splice launch claude", hero, "the hero is the command that runs claude on splice: $log")
@@ -250,7 +261,13 @@ class SetupCommandTest {
             ),
         )
         val setup = captureStdout {
-            SetupSignIn(NO_REAL_LOGIN, env, CliPalette(ColorDepth.NONE)).printNextSteps(plans)
+            SetupSignIn(NO_REAL_LOGIN, env, CliPalette(ColorDepth.NONE)).printNextSteps(
+                plans,
+                GatewayReadiness(
+                    plans,
+                    GatewayLineup(plans.providers.keys.map { GatewayProvider(it, servedModels = 1) }),
+                ),
+            )
         }
         val notices = DeprecatedHeads(topology, env).all(onGateway = true).associateBy { it.command }
         assertFalse("@first" in setup, setup)
@@ -408,6 +425,14 @@ class SetupCommandTest {
             assertTrue("splice launch claude-desktop" in combined, combined)
         }
 
+        private val shortcutsOnly = ConfirmPrompt { question, default ->
+            when (question) {
+                "Continue without connecting a local provider?" -> true
+                "Install seatd?" -> false
+                else -> default
+            }
+        }
+
         @Test
         fun `interactive setup installs ticked claude-splice and OS app launcher`(@TempDir home: Path) {
             val chrome = StringBuilder()
@@ -416,7 +441,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         prompts = SetupPrompts(
-                            frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
+                            frame = WizardFrame(out = chrome, ask = shortcutsOnly),
                             hasConsole = { true },
                             pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
                             pickLaunchers = HeadPicker { _, _ ->
@@ -453,7 +478,7 @@ class SetupCommandTest {
             val desktopFile = home.resolve(".local").resolve("share").resolve("applications")
                 .resolve("ai.torad.claude-splice.desktop")
             assertTrue(Files.isSymbolicLink(cliLink), "expected claude-splice symlink at $cliLink")
-            assertTrue(Files.isRegularFile(desktopFile), "expected desktop file at $desktopFile")
+            assertTrue(Files.isRegularFile(desktopFile), "expected desktop file at $desktopFile: $chrome")
             assertTrue(Files.readString(desktopFile).contains("launch claude-desktop"))
         }
     }
@@ -531,7 +556,7 @@ class SetupCommandTest {
             val added = mutableListOf<String>()
             withHome(home) {
                 seedShim(home)
-                runBlocking {
+                val ok = runBlocking {
                     SetupCommand(
                         prompts = SetupPrompts(
                             pickHeads = HeadPicker { _, _ ->
@@ -550,6 +575,7 @@ class SetupCommandTest {
                         ),
                     ).setup()
                 }
+                assertFalse(ok, "a failed add must not report success")
             }
             assertEquals(listOf("codex", "grok", "kimi"), added)
         }

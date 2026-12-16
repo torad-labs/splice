@@ -611,7 +611,7 @@ Set `download_url` to an HTTPS base hosting `install.sh`, `sha256sums.txt` and t
 curl -fsSL --proto "=https" --proto-redir "=https" https://gateway.team.example:3443/server/install | sh
 ```
 
-`GET /server/install` needs no key and returns a POSIX `sh` script that sets `SPLICE_RELEASE_BASE_URL`, sets `SPLICE_VERSION` to the minimum when there is one, runs the installer from the download URL, and then runs `splice remote add <this server>`. The server hosts no binaries itself, and in `install.sh` the base URL takes precedence over `SPLICE_VERSION`, so the version a laptop gets is what the base URL serves. Without `download_url` the route is a 404 "client distribution is not configured on this server". `download_url` is also advertised in the profile.
+`GET /server/install` returns a POSIX shell wrapper. It downloads the installer over HTTPS, runs it under Bash and checks the installed version against the server minimum before login. The mirror selects the release. The new binary runs `splice login <server>` before `splice remote add <server>`. With `SPLICE_NONINTERACTIVE=1` or by default without terminal output, it leaves enrollment pending and prints those steps. Without `download_url` the route returns 404.
 
 If a reverse proxy terminates TLS, keep the plaintext listener reachable only by that proxy and list only the proxy in `trusted_proxies`. Have the proxy overwrite `X-Forwarded-Proto` with `https` and `X-Forwarded-Host` with the public hostname (and port if nonstandard). Otherwise the bootstrap can generate an `http://` origin for `splice remote add`.
 

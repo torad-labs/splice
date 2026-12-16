@@ -156,12 +156,12 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         "<server>",
         CommandFactory { a -> a.getOrNull(1)?.takeIf { a.size == 2 }?.let(Command::Logout) },
     ),
-    // `setup --update` (Nov 23, 2026): the checkup of an install, asking only about what is new. No other word parses.
     "setup" to CommandRegistration(
-        "[--update]",
+        "[--update | --next]",
         CommandFactory { a ->
             when {
                 a.size == 1 -> Command.Setup()
+                a.size == 2 && a[1] == "--next" -> Command.SetupNext
                 a.size == 2 && a[1] == SETUP_UPDATE_FLAG -> Command.Setup(update = true)
                 else -> null
             }

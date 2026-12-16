@@ -105,7 +105,7 @@ public class ShareListener(
     private fun doorOnly(call: ApplicationCall): String {
         val host = call.request.headers[HttpHeaders.Host]?.takeIf(String::isNotBlank) ?: "127.0.0.1:${share.port}"
         return "$machine no longer shares one command at an address of its own; its door serves every model it has. " +
-            "on another machine, run: splice remote add http://$host"
+            "on another machine, run: splice remote add http://$host --as claude-remote"
     }
 
     /** [rest], the path after `/door`: what another machine reads there (GET), or a turn or a count it posts (POST).

@@ -22,7 +22,6 @@ import splice.app.cli.desktop.DesktopCommandHooks
 import splice.app.cli.desktop.DesktopConfirm
 import splice.app.cli.desktop.DirectWritableProbe
 import splice.app.cli.desktop.ManagedSettingsInstaller
-import splice.app.cli.desktop.SetupFallback
 import splice.app.cli.hook.StreamTerminal
 import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.desktop.setup.DesktopMode
@@ -193,7 +192,6 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                         seatd = SeatdRehearsal(portEnv).installer(),
                         managed = managed,
                     ),
-                    setup = SetupFallback { error("not expected") },
                 )
             }
             assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
@@ -210,7 +208,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             val out = mutableListOf<String>()
             val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" }
             val cmd = desktopCommandWith(portEnv, out, recovery)
-            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
+            assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
             assertTrue(out.any { "including side-by-side profiles" in it }, out.toString())
             assertTrue(out.any { "Run: splice launch claude" in it }, out.toString())
             assertFalse(out.any { "Launch isolated side-by-side" in it }, out.toString())
@@ -276,23 +274,14 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `DesktopCommand offers running setup when no provider is configured yet`() = inHome {
-        var setupRan = false
-        val body = """{"error":"no provider is in the door (splice declares no provider); nothing was changed"}"""
+    fun `a refused Desktop activation reports the missing step without running setup again`() = inHome {
+        val body = """{"code":"no_provider","error":"No local provider; run splice setup"}"""
         withMockDesktopServer(status = 409, responseBody = body) { portEnv ->
             val out = mutableListOf<String>()
-            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { "1" }
-            val cmd = desktopCommandWith(
-                portEnv,
-                out,
-                recovery,
-                setup = SetupFallback {
-                    setupRan = true
-                    true
-                },
-            )
-            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
-            assertTrue(setupRan)
+            val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { error("no menu") }
+            val cmd = desktopCommandWith(portEnv, out, recovery)
+            assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(out.any { "splice setup" in it }, out.toString())
         }
     }
 
@@ -425,7 +414,6 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
         portEnv: EnvReader,
         out: MutableList<String>,
         recovery: SetupRecovery,
-        setup: SetupFallback = SetupFallback { false },
     ): DesktopCommand {
         val seatd = SeatdRehearsal(portEnv).installer().also {
             if (it.installed() == null) assertTrue(it.install() is SeatdInstaller.Result.Installed)
@@ -443,7 +431,6 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, TerminalOutput { out += it }, recovery, managed),
                 agyCheck = SetupAgyCheck(portEnv, TerminalOutput { out += it }, recovery, managed = managed),
-                setup = setup,
             )
         }
     }

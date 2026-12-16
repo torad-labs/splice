@@ -117,6 +117,9 @@ internal class DoctorConfigChecks(
      *  the daemon section's to say (DoctorHeadChecks.gatewayChecks); a file with no provider has nothing to serve and
      *  is not set up. */
     private fun declared(topology: Topology, configPath: Path): DoctorCheck {
+        if (topology.providers.isEmpty() && topology.remote.isNotEmpty()) {
+            return unfinishedSetup("$configPath, remote commands only", "splice remote")
+        }
         if (topology.providers.isEmpty()) {
             return unfinishedSetup("$configPath, not set up yet: no provider connected", "splice setup")
         }

@@ -347,11 +347,11 @@ splice share status    # prints it again with the door's model count
 While sharing is on, run the printed command on the other machine, then start Claude Code:
 
 ```bash
-splice remote add http://devbox.lan:3097
-claude
+splice remote add http://devbox.lan:3097 --as claude-remote
+claude-remote
 ```
 
-That links `claude` on the second machine to the first machine's door with one URL in `[remote.claude]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Use `--as <command>` to link a different name. `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts. `splice remote set <command> --window <tokens>` pins the context window that command's sessions hold on this machine, and `--window server` gives the choice back to the serving machine; `splice remote refresh <server>` is for [a team server](team-server-mode.md).
+That links `claude-remote` on the second machine to the first machine's door with one URL in `[remote.claude-remote]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Pick a free name with `--as`. Plain `claude` stays personal unless already wrapped. `claude-splice` is reserved for the local launcher. A remote command is for the terminal; it does not switch Desktop. `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts. `splice remote set <command> --window <tokens>` pins the context window that command's sessions hold on this machine, and `--window server` gives the choice back to the serving machine; `splice remote refresh <server>` is for [a team server](team-server-mode.md).
 
 The default share port is 3097; use `splice share on --port <port>` to change it. `splice share status` also prints the environment values for Claude Code clients without splice.
 

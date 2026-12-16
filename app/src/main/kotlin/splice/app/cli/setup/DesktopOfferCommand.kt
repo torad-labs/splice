@@ -8,10 +8,10 @@ package splice.app.cli.setup
 import splice.app.capability.CapabilityLook
 import splice.app.capability.DesktopFacts
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
-import splice.app.cli.desktop.DesktopCommand
 import splice.app.cli.desktop.SetupFallback
 import splice.app.desktop.setup.DesktopMode
 import splice.app.seatd.SeatdChoice
+import splice.app.seatd.SeatdConsent
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -50,7 +50,7 @@ internal class DesktopOfferCommand(
             .onFailure { HandledFailures.record("cli.desktop_offer.read_topology", it) }
             .getOrDefault(false)
     },
-    private val desktopOn: DesktopOn = DesktopOn { DesktopCommand(env).run(listOf("on", "--yes")) == 0 },
+    private val desktopOn: DesktopOn = EnableDesktop(env),
     private val setupRunner: SetupFallback = SetupFallback { SetupCommand(env = env).setup() },
 ) {
     private val seatdStep = SetupSeatd(prompts, env, seatd)
@@ -82,30 +82,32 @@ internal class DesktopOfferCommand(
             prompts.frame.step("Left Claude Desktop unchanged; run `splice desktop on` anytime.")
             return 0
         }
-        if (!seatdStep.installed() && !seatdStep.apply(SeatdChoice.OPTED_IN)) {
-            prompts.frame.step("Could not install seatd right now; run `splice desktop on` to retry anytime.")
-            return 0
+        val companion = when {
+            seatdStep.installed() -> SetupSeatd.Result.READY
+            SeatdConsent(env).choice() == SeatdChoice.DECLINED -> SetupSeatd.Result.BASIC
+            else -> seatdStep.prepare(seatdStep.offer(defaultYes = true))
         }
-        val enabled = Cancellables.runCatchingBestEffort { desktopOn() }.getOrElse { failure ->
+        val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(companion) }.getOrElse { failure ->
             HandledFailures.record("cli.desktop_offer.enable", failure)
             false
         }
         if (!enabled) {
             prompts.frame.step("Could not turn on Claude Desktop support right now; run `splice desktop on` anytime.")
         }
-        return 0
+        return if (enabled) 0 else 1
     }
 
     private suspend fun offerSetupForDesktop(): Int {
         val runNow = prompts.frame.confirm(
-            "Run `splice setup` now to connect a provider and turn on Claude Desktop support?",
+            "Run `splice setup` now to choose a local provider and review Desktop options?",
             true,
         )
         if (runNow) {
-            Cancellables.runCatchingBestEffort { setupRunner.run() }.onFailure { failure ->
+            val setup = Cancellables.runCatchingBestEffort { setupRunner.run() }.onFailure { failure ->
                 HandledFailures.record("cli.desktop_offer.setup", failure)
                 prompts.frame.step("Run `splice setup` anytime to connect a provider and enable Claude Desktop.")
             }
+            if (setup.getOrNull() != true) return 1
         } else {
             prompts.frame.step(
                 "Left Claude Desktop unchanged; `splice setup` will ask again when you connect a provider, " +
@@ -120,5 +122,5 @@ internal class DesktopOfferCommand(
 private const val TURN_ON_LATER = "To turn on Claude Desktop support later, run: splice desktop on"
 
 // The same with no provider connected yet, where `splice desktop on` would refuse: setup connects one, then asks.
-private const val SETUP_TURNS_ON = "To turn on Claude Desktop support, run: splice setup (it connects a provider, " +
-    "then turns on Claude (Splice) gateway mode)"
+private const val SETUP_TURNS_ON = "To connect a local provider, run: splice setup. " +
+    "Desktop gateway mode requires available models and your confirmation."

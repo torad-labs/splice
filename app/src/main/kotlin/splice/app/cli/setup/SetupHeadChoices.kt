@@ -71,11 +71,16 @@ internal class SetupHeadChoices(
 
     /** The live turn for each landed plan that asked for one, once setup has restarted the daemon and signed in: one
      *  turn on the gateway on its provider's selector, as `claude` sends it. */
-    fun checkLive(landed: List<String>, topology: Topology, env: EnvReader) {
+    fun checkLive(landed: List<String>, topology: Topology, env: EnvReader): Boolean {
+        var complete = true
         landed.filter { answers[it]?.live == true }.forEach { name ->
             val key = profiles.find(name)?.head?.key ?: name
-            val provider = topology.providers[key] ?: return@forEach
-            val selector = ConfiguredHeadSelector.forProvider(key, provider) ?: return@forEach
+            val selector = topology.providers[key]?.let { ConfiguredHeadSelector.forProvider(key, it) }
+            if (selector == null) {
+                prompts.frame.step("No model available for the requested live turn on $key. Run: splice status")
+                complete = false
+                return@forEach
+            }
             val result = Cancellables.runCatchingBestEffort { liveTurn(key, selector, env) }
             val said = result.fold(
                 onSuccess = { it.detail },
@@ -85,7 +90,9 @@ internal class SetupHeadChoices(
                 },
             )
             val ok = result.getOrNull()?.ok == true
+            if (!ok) complete = false
             prompts.frame.step("${if (ok) "✓" else "✗"} live turn $key: $said")
         }
+        return complete
     }
 }

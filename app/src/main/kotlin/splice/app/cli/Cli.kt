@@ -94,7 +94,7 @@ private val START_WORDS = setOf("--help", "-h", "help")
 /** The start screen: what splice is in a line, then the four commands a person begins with. */
 private const val START =
     "splice runs Claude Code on the plans you already pay for.\n\n" +
-        "  splice setup      connect a provider, then run `claude`\n" +
+        "  splice setup      connect a provider, then run `splice launch claude`\n" +
         "  splice status     see what's running\n" +
         "  splice console    accounts, models and usage, in a browser\n" +
         "  splice doctor     anything wrong prints its fix"

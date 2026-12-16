@@ -18,6 +18,20 @@ import splice.lifecycle.seatd.SeatdInstaller
 /** `splice desktop on`, as `setup --update` runs it: true when Desktop was put on splice. */
 internal fun interface DesktopOn {
     suspend operator fun invoke(): Boolean
+
+    suspend fun basic(): Boolean = invoke()
+
+    suspend fun enable(result: SetupSeatd.Result): Boolean = when (result) {
+        SetupSeatd.Result.READY -> invoke()
+        SetupSeatd.Result.BASIC -> basic()
+        SetupSeatd.Result.CANCELLED -> false
+    }
+}
+
+internal class EnableDesktop(private val env: EnvReader) : DesktopOn {
+    override suspend fun invoke(): Boolean = DesktopCommand(env).run(listOf("on", "--yes")) == 0
+
+    override suspend fun basic(): Boolean = DesktopCommand(env).enableBasic() == 0
 }
 
 /** Desktop-gateway and managed-settings seams bundled for [SetupEffects]. */
@@ -38,7 +52,7 @@ internal class SetupEffects(
     private val launchers: SetupLaunchers = SetupLaunchers(env),
     val seatd: SeatdCompanion = SeatdInstaller(env),
     val desktop: DesktopEffects = DesktopEffects(
-        on = DesktopOn { DesktopCommand(env).run(listOf("on", "--yes")) == 0 },
+        on = EnableDesktop(env),
     ),
 ) {
     fun heads(profiles: AddProfiles, prompts: SetupPrompts, env: EnvReader): SetupHeads =

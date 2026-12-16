@@ -59,6 +59,27 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
     }
 
     @Test
+    fun `a declined download leaves basic Desktop available without reinstalling seatd`() = inHome {
+        val said = StringBuilder()
+        val installer = SeatdRehearsal(env).installer()
+        splice.app.seatd.SeatdConsent(env).save(splice.app.seatd.SeatdChoice.DECLINED)
+        val cmd = DesktopOfferCommand(
+            env = env,
+            prompts = prompts(said, console = true, answer = true),
+            seatd = installer,
+            desktopProbe = DesktopFactsProbe { desktop(DesktopMode.OFF) },
+            providersProbe = ProvidersConfiguredProbe { true },
+            desktopOn = object : DesktopOn {
+                override suspend fun invoke(): Boolean = error("seatd was declined")
+                override suspend fun basic(): Boolean = true
+            },
+        )
+        assertEquals(0, cmd.run(showOnly = false))
+        assertEquals(null, installer.installed())
+        assertTrue("Install seatd?" !in said, said.toString())
+    }
+
+    @Test
     fun `interactive offer leaves Desktop and seatd untouched when declined`() = inHome {
         val said = StringBuilder()
         val seatd = SeatdRehearsal(env).installer()
@@ -280,7 +301,7 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             setupRunner = SetupFallback { error("must not run non-interactively") },
         )
         assertEquals(0, cmd.run(showOnly = true))
-        assertTrue("run: splice setup (it connects a provider" in said, said.toString())
+        assertTrue("run: splice setup" in said, said.toString())
         assertFalse("run: splice desktop on" in said, said.toString())
     }
 

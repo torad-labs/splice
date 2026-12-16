@@ -353,20 +353,20 @@ These are run by Desktop or by the launcher, not typed:
 
 ## Guided setup and recovery
 
-Every Desktop command that can stop on a missing piece offers a numbered menu on a terminal instead. Type a number, press Enter for the default (the first option), or type `q` or `cancel` to stop; anything else cancels. Without a terminal, splice prints the same options and takes none of them.
+When there is a choice, Desktop offers a numbered menu on a terminal. Type a number, press Enter for the default (the first option), or type `q` or `cancel` to stop; anything else cancels. Without a terminal, splice prints the same options and takes none of them.
 
 | Situation | Options |
 | --- | --- |
 | `splice desktop on`: `seatd` declined or its install failed | **Retry**, **Continue without seatd (no Gemini/live-switch)**, **Cancel** |
 | `splice desktop on`: a managed Desktop configuration blocks gateway mode (including side-by-side) | **Use terminal splice launch claude** (prints that command), **Show blocking path** (prints the managed file's path) |
-| `splice desktop on`: no provider is in the door | **Connect a provider now (splice setup)**, **Cancel** |
+| `splice desktop on`: no provider is in the door | The command exits without enabling Desktop. For a missing provider, run `splice setup`; for a provider without models, check `splice status`. Remote commands do not configure Desktop. |
 | `splice launch claude-desktop`: `seatd` missing | **Install seatd now**, **Launch basic side-by-side without seatd (no Gemini/live-switch)**, **Cancel**; after a failed download, **Retry download** in place of the first |
 | `splice launch claude-desktop`: daemon not running | **Retry starting daemon / inspect doctor**, **Launch terminal claude instead** (prints `splice launch claude`), **Cancel** |
 | `splice launch claude-desktop`: Claude Desktop not found | **Retry / inspect doctor**, **Launch terminal claude instead**, **Cancel** |
-| `splice setup`: `seatd` download failed | **Retry download**, **Continue without seatd (terminal-only)**, **Cancel** |
+| `splice setup`: `seatd` download failed | **Retry download**, **Continue without seatd (no Gemini/live-switch)**, **Cancel** |
 | `agy` installed but signed out | **Run 'agy acp --login' now & restart daemon**, **Skip for later** |
 
-The installer (run in a terminal), [`splice setup`](getting-started.md#guided-setup) and `splice setup --update` offer Claude (Splice) gateway mode when Claude Desktop is installed and splice doesn't run it yet: Desktop is off splice, on the older Code-tab door, or its regular app applies a configuration of your own, which Claude (Splice) leaves applied. A managed Desktop configuration decides Claude (Splice)'s provider too, so nothing is offered beside one. Each of these questions defaults to yes: Enter turns gateway mode on, and none of them opens the app. The installer asks `Turn on Claude (Splice) gateway mode now (`splice desktop on`)?` once a provider is connected, and before that offers to run `splice setup`; a piped install asks nothing and names the command to run. In setup, choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Setup then runs `splice desktop on --yes`, which still asks about `seatd` itself if you declined it. `splice setup --update` won't turn gateway mode on without `seatd`: it says `Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude (Splice) gateway mode?` (default yes) before installing it and turning the mode on.
+The installer (run in a terminal), [`splice setup`](getting-started.md#guided-setup) and `splice setup --update` offer Claude (Splice) gateway mode when Claude Desktop is installed and splice doesn't run it yet: Desktop is off splice, on the older Code-tab door, or its regular app applies a configuration of your own, which Claude (Splice) leaves applied. A managed Desktop configuration decides Claude (Splice)'s provider too, so nothing is offered beside one. Each of these questions defaults to yes: Enter turns gateway mode on, and none of them opens the app. The installer asks `Turn on Claude (Splice) gateway mode now (`splice desktop on`)?` once a provider is connected, and before that offers to run `splice setup`; a piped install asks nothing and names the command to run. In setup, choosing it, or choosing the Claude (Splice) launcher, or having `agy` installed, makes the `seatd` question default to yes. Declining seatd in setup chooses basic Desktop without a second question. `splice setup --update` won't turn gateway mode on without `seatd`: it says `Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.` and asks `Install seatd and enable Claude (Splice) gateway mode?` (default yes) before installing it and turning the mode on.
 
 ## Use Gemini through Antigravity
 

@@ -32,7 +32,10 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
      *  and has no heads. Each provider it leaves out is a row with the gateway's own reason, and each it could not
      *  start a warning with why. With the daemon not answering, what it serves is unknown, and the row says so rather
      *  than guessing from files. */
-    internal fun gatewayChecks(snapshot: DaemonSnapshot): List<DoctorCheck> = when (val read = snapshot.gateway) {
+    internal fun gatewayChecks(
+        snapshot: DaemonSnapshot,
+        hasRemote: Boolean = false,
+    ): List<DoctorCheck> = when (val read = snapshot.gateway) {
         null -> listOfNotNull(
             snapshot.unanswered?.let { DoctorCheck(gatewayCheckName, CheckStatus.INFO, "unknown: $it") },
         )
@@ -45,17 +48,31 @@ internal class DoctorHeadChecks(private val doctorRuntime: DoctorRuntime) {
                 fixKind = FixKind.COMMAND,
             ),
         )
-        is GatewayRead.Read -> lineupChecks(read.lineup)
+        is GatewayRead.Read -> lineupChecks(read.lineup, hasRemote)
     }
 
-    private fun lineupChecks(lineup: GatewayLineup): List<DoctorCheck> {
-        val served = lineup.served
+    private fun lineupChecks(lineup: GatewayLineup, hasRemote: Boolean): List<DoctorCheck> {
+        val served = lineup.served.filter { it.servedModels > 0 }
         val summary = when {
             served.isNotEmpty() -> {
                 val models = served.sumOf { it.servedModels }
                 val names = served.joinToString(", ") { it.key }
                 DoctorCheck(gatewayCheckName, CheckStatus.OK, "serves $models model(s) from ${served.size}: $names")
             }
+            lineup.providers.isNotEmpty() -> DoctorCheck(
+                gatewayCheckName,
+                CheckStatus.INFO,
+                "no local models available; check provider details",
+                "splice status",
+                fixKind = FixKind.COMMAND,
+            )
+            hasRemote && lineup.unbuilt.isEmpty() -> DoctorCheck(
+                gatewayCheckName,
+                CheckStatus.INFO,
+                "remote commands are separate from the local gateway",
+                "splice remote",
+                fixKind = FixKind.COMMAND,
+            )
             lineup.unbuilt.isEmpty() -> DoctorCheck(
                 gatewayCheckName,
                 CheckStatus.INFO,

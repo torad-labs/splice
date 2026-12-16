@@ -90,7 +90,14 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
     private fun underTemp(path: Path): Boolean {
         val normalized = path.toAbsolutePath().normalize()
         val tmpProp = System.getProperty("java.io.tmpdir")?.takeIf(String::isNotBlank)?.let(::folder)
-        val roots = listOfNotNull(Path.of("/tmp"), Path.of("/private/tmp"), Path.of("/var/folders"), tmpProp)
+        val roots = buildList {
+            add(Path.of("/tmp"))
+            tmpProp?.let { add(it) }
+            if (System.getProperty("os.name").startsWith("Mac", ignoreCase = true)) {
+                add(Path.of("/private/tmp"))
+                add(Path.of("/var/folders"))
+            }
+        }
         return roots.any { root ->
             normalized.startsWith(root) || real(root)?.let { real(normalized)?.startsWith(it) == true } == true
         }

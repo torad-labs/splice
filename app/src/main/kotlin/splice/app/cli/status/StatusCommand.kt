@@ -19,7 +19,9 @@ import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonProbe.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayRead
+import splice.daemonclient.gateway.GatewayReadiness
 import splice.daemonclient.gateway.GatewaySource
+import splice.daemonclient.gateway.GatewayState
 import splice.daemonclient.gateway.LoopbackGateway
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
@@ -66,7 +68,13 @@ internal class StatusCommand(
         println()
         val lineup = lineup(health?.takeIf { up }, port, topology, envReader, palette)
         println()
-        println("  " + palette.paint(palette.live, start(lineup, launchCommand(envReader))))
+        val readiness = GatewayReadiness(topology, lineup)
+        val next = if (readiness.state == GatewayState.MODELS) {
+            palette.paint(palette.live, start(lineup, launchCommand(envReader)))
+        } else {
+            palette.paint(palette.quiet, readiness.state.status)
+        }
+        println("  $next")
         if (lineup != null) extras.printAccounts(port, envReader, lineup)
         extras.printCapabilities(topology)
         // The modes the door adds (modes/README.md), as the running daemon has them.
@@ -117,7 +125,9 @@ internal class StatusCommand(
             view.held,
             view.turns.refusing,
         )
-        StatusTable(palette).lines(lineup, readings).forEach(::println)
+        if (lineup.providers.isNotEmpty() || lineup.unbuilt.isNotEmpty()) {
+            StatusTable(palette).lines(lineup, readings).forEach(::println)
+        }
         return lineup
     }
 

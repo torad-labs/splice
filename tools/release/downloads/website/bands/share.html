@@ -4,15 +4,15 @@
 
 <div class="pg-head sh-head" data-reveal>
   <h2 class="pg-h2" id="sh-h">Use the same models on a second computer</h2>
-  <p class="pg-line">Sign in once on the desktop that holds your plans. Your laptop on the same home or office network runs <code>claude</code> on them after one command, and no sign-in or key is stored on the laptop. Any device on that network can use them, so turn it on only on a network you trust.</p>
+  <p class="pg-line">Sign in once on the desktop that holds your plans. Your laptop on the same home or office network runs <code>claude-remote</code> on them after one command, and no sign-in or key is stored on the laptop. Any device on that network can use them, so turn it on only on a network you trust.</p>
   <div class="sh-term sh-one" role="group" aria-label="On the MacBook">
     <div class="sh-bar">
       <span class="sh-who"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2.5 19.2h19"/></svg>MacBook</span>
-      <button class="act primary sh-copy" type="button" data-copy="splice remote add http://tower.lan:{{share-port}}" aria-label="Copy the command" aria-live="polite" hidden><span class="sh-cb sh-cb-a" data-copy-label><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Copy</span></span><span class="sh-cb sh-cb-b" data-copied-label aria-hidden="true"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Copied</span></span></button>
+      <button class="act primary sh-copy" type="button" data-copy="splice remote add http://tower.lan:{{share-port}} --as claude-remote" aria-label="Copy the command" aria-live="polite" hidden><span class="sh-cb sh-cb-a" data-copy-label><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/></svg><span>Copy</span></span><span class="sh-cb sh-cb-b" data-copied-label aria-hidden="true"><svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Copied</span></span></button>
     </div>
-    <p class="sh-cmd"><span class="sh-ps" aria-hidden="true">$</span><code><span class="sh-ty sh-ty-a">splice remote add</span> <span class="sh-ty sh-ty-b">http://tower.lan:{{share-port}}</span></code></p>
+    <p class="sh-cmd"><span class="sh-ps" aria-hidden="true">$</span><code><span class="sh-ty sh-ty-a">splice remote add</span> <span class="sh-ty sh-ty-b">http://tower.lan:{{share-port}}</span> <span>--as claude-remote</span></code></p>
     <ul class="sh-done" aria-label="Printed">
-      <li style="--c:var(--gpt);--k:0"><i aria-hidden="true">✓</i><b>claude</b> runs through tower</li>
+      <li style="--c:var(--gpt);--k:0"><i aria-hidden="true">✓</i><b>claude-remote</b> runs through tower</li>
       <li style="--c:var(--claude);--k:1"><i aria-hidden="true">✓</i><b>every model</b> tower serves, in /model</li>
       <li style="--c:var(--grok);--k:2"><i aria-hidden="true">✓</i><b>no keys</b> or sign-ins on the MacBook</li>
       <li style="--c:var(--kimi);--k:3"><i aria-hidden="true">✓</i><b>one line</b> in splice.toml</li>
@@ -21,7 +21,7 @@
   </div>
   <div class="sh-keep" role="group" aria-label="What the MacBook keeps">
     <div class="sh-kh"><span class="sh-k">The MacBook keeps</span><span class="sh-file">splice.toml</span></div>
-    <pre class="sh-toml"><code>[remote.claude]
+    <pre class="sh-toml"><code>[remote.claude-remote]
 url = "http://tower.lan:{{share-port}}/door"</code></pre>
     <p class="sh-none">No keys or sign-ins are stored on the MacBook.</p>
   </div>
@@ -84,18 +84,18 @@ url = "http://tower.lan:{{share-port}}/door"</code></pre>
     <div class="sh-pane sh-p1">
       <div class="sh-opt"><span class="sh-k">The address</span><code class="sh-ex"><span class="sh-nb">http://tower.lan:{{share-port}}/door</span></code></div>
       <div class="sh-opt"><span class="sh-k">Every model</span><code class="sh-ex">/model lists every model tower serves</code></div>
-      <div class="sh-opt"><span class="sh-k">One line here</span><code class="sh-q">[remote.claude]</code><code class="sh-ex"><span class="sh-nb">url = "http://tower.lan:{{share-port}}/door"</span></code></div>
+      <div class="sh-opt"><span class="sh-k">One line here</span><code class="sh-q">[remote.claude-remote]</code><code class="sh-ex"><span class="sh-nb">url = "http://tower.lan:{{share-port}}/door"</span></code></div>
     </div>
 
     <div class="sh-pane sh-p2">
       <div class="sh-list">
         <div class="sh-cl"><span class="sh-ps" aria-hidden="true">$</span><code>splice remote</code></div>
         <ul class="sh-ready">
-          <li style="--c:var(--gpt)"><i class="sh-rdot" aria-hidden="true">✓</i><b>claude</b><span class="chip quiet sh-rc">ready through tower, 4 models</span></li>
+          <li style="--c:var(--gpt)"><i class="sh-rdot" aria-hidden="true">✓</i><b>claude-remote</b><span class="chip quiet sh-rc">ready through tower, 4 models</span></li>
         </ul>
       </div>
       <div class="sh-opts">
-      <div class="sh-opt"><span class="sh-k">Take it out</span><div class="sh-cl"><span class="sh-ps" aria-hidden="true">$</span><code>splice remote remove claude</code></div></div>
+      <div class="sh-opt"><span class="sh-k">Take it out</span><div class="sh-cl"><span class="sh-ps" aria-hidden="true">$</span><code>splice remote remove claude-remote</code></div></div>
       <div class="sh-opt"><span class="sh-k">Stop sharing, on the tower</span><div class="sh-cl"><span class="sh-ps" aria-hidden="true">$</span><code>splice share off</code></div></div>
       </div>
     </div>

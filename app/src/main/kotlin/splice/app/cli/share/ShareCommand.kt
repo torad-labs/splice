@@ -121,8 +121,8 @@ internal class ShareCommand(
         val address = "$server/$DOOR_SEGMENT"
         val models = if (door.rows.isEmpty()) "no account signed in yet" else "${door.rows.size} models"
         out.line("  ${"door".padEnd(COMMAND_PAD)} $address  $DIM$models$RESET")
-        out.line("on another machine, its ${BOLD}claude$RESET runs on this door after:")
-        out.line("  ${CYAN}splice remote add $server$RESET")
+        out.line("on another machine, run this, then start claude-remote in a terminal:")
+        out.line("  ${CYAN}splice remote add $server --as claude-remote$RESET")
         out.line("a Claude Code without splice runs on it with:")
         out.line("  $GATEWAY_BASE_URL=$address")
         out.line("  $GATEWAY_TOKEN=$SHARE_NODE_TOKEN")

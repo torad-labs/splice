@@ -9,6 +9,7 @@ import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.RemoteAddress
 import splice.core.topology.RemoteAddressRead
@@ -28,12 +29,16 @@ internal class RemoteList(
         if (topology.remote.isEmpty()) {
             out.line("no command here runs on another machine.")
             out.line("  on the machine with the logins: ${CYAN}splice share on$RESET, which prints its door's add")
-            out.line("  then here: ${CYAN}splice remote add <address>$RESET")
+            out.line("  then here: ${CYAN}splice remote add <address> --as claude-remote$RESET")
             return PeerExit.DONE
         }
         val doors = mutableMapOf<String, Asked<SharedDoorLaunch>>()
         val infos = mutableMapOf<String, Asked<ShareInfo>>()
         topology.remote.forEach { (command, remote) ->
+            if (command == CLAUDE_SPLICE_COMMAND) {
+                out.line("  $command  conflicts with the local launcher. Re-add the remote with --as claude-remote.")
+                return@forEach
+            }
             val state = when (val read = RemoteAddresses.read(remote.url)) {
                 is RemoteAddressRead.Refused -> "not an address it can run on: ${read.why}"
                 is RemoteAddressRead.Read -> {
@@ -54,7 +59,11 @@ internal class RemoteList(
     /** Whether the door answers now, as its launch [read] says. */
     private fun doorState(read: Asked<SharedDoorLaunch>): String = when (read) {
         is Asked.Refused -> read.why
-        is Asked.Had -> "ready on ${read.value.machine}'s door, ${read.value.rows.size} models"
+        is Asked.Had -> if (read.value.rows.isEmpty()) {
+            "no models available on ${read.value.machine}"
+        } else {
+            "ready on ${read.value.machine}'s door, ${read.value.rows.size} models"
+        }
     }
 
     /** What a command's own address [address] gets now: the machine no longer shares it on its own, and the add that
@@ -65,6 +74,6 @@ internal class RemoteList(
             is Asked.Had -> read.value
         }
         return "${info.machine} no longer shares ${address.head} on its own; on another machine, run: " +
-            "splice remote add ${address.server}"
+            "splice remote add ${address.server} --as claude-remote"
     }
 }

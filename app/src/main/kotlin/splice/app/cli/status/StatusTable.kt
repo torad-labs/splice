@@ -65,7 +65,7 @@ internal class StatusTable(
         val models = if (provider.served) provider.servedModels.toString() else "-"
         val cells = listOf(provider.key, models, provider.label)
         val word = readings.wordFor(provider.keys)
-        val refusal = refusal(word)
+        val refusal = if (provider.servedModels == 0) "no models available" else refusal(word)
         val action = when {
             !provider.served -> palette.paint(palette.strain, "left out: ${provider.leftOut}")
             refusal != null -> palette.paint(palette.strain, refusal)

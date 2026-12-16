@@ -113,17 +113,33 @@ internal class DesktopSwitch(
     /** Why `on` must change nothing: no provider in the door, a `--model` not in it, or Desktop's library can't take
      *  splice's configuration. Null when it may go on. */
     private fun refusal(lineup: DesktopLineup, model: String?, replaceDefault: Boolean): DesktopAct? {
+        if (lineup.models.isEmpty()) {
+            val empty = noProviders(lineup)
+            val next = if (empty) {
+                "Connect a local provider with splice setup. Remote commands are terminal-only; see splice remote."
+            } else {
+                "Check the provider details with splice status."
+            }
+            return DesktopAct.Refused(
+                HttpStatus.CONFLICT,
+                "no provider is in the door (${leftOut(lineup)}). $next",
+                code = if (empty) "no_provider" else "no_models",
+                remediation = next,
+            )
+        }
         val notServed = starting.refusal(lineup, model)
         val found = when {
-            lineup.models.isEmpty() -> HttpStatus.CONFLICT to "no provider is in the door (${leftOut(lineup)})"
             notServed != null -> HttpStatus.BAD_REQUEST to notServed
             else -> app.refusal(replaceDefault)?.let { HttpStatus.CONFLICT to it }
         }
         return found?.let { (status, why) -> DesktopAct.Refused(status, why) }
     }
 
+    private fun noProviders(lineup: DesktopLineup): Boolean =
+        lineup.leftOut.isEmpty() && lineup.providers.isEmpty() && lineup.desktopOnly.isEmpty()
+
     private fun leftOut(lineup: DesktopLineup): String =
-        lineup.leftOut.joinToString("; ") { "${it.provider}: ${it.reason}" }.ifEmpty { "splice declares no provider" }
+        lineup.leftOut.joinToString("; ") { "${it.provider}: ${it.reason}" }.ifEmpty { "no models available" }
 
     /** The door closed, and what `on` put in Desktop's library taken out. A door an older splice opened through
      *  Desktop's environment store is closed too, and the variables to remove there are named: splice can't write that

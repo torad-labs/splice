@@ -68,7 +68,7 @@ internal class RemoteCommand(
      *  said. */
     private suspend fun refresh(rest: List<String>): Int {
         val server = rest.singleOrNull() ?: return usage()
-        val refreshed = RemoteRefresh(out, file, asks, names).refresh(server) { install.uninstall(it, env) }
+        val refreshed = RemoteRefresh(out, file, asks, names).refresh(server, ::unlink)
             ?: return PeerExit.REFUSED
         refreshed.unlinked.forEach { out.line("$GREEN✓$RESET $CYAN$it$RESET unlinked: $server no longer offers it") }
         // Every command is linked, even after one is refused, so each refusal is said.
@@ -98,9 +98,13 @@ internal class RemoteCommand(
         }
     }
 
+    private fun unlink(command: String) {
+        if (names.conflict(command) == null) install.uninstall(command, env)
+    }
+
     private fun remove(command: String): Int {
         val topology = file.loaded()?.takeIf { remote(it, command) } ?: return PeerExit.REFUSED
-        install.uninstall(command, env)
+        unlink(command)
         val wanted = topology.copy(remote = topology.remote - command)
         if (!file.saved(wanted, topology)) return PeerExit.REFUSED
         out.line("$GREEN✓$RESET $command no longer runs on another machine here")

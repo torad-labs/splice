@@ -223,7 +223,7 @@ flowchart TD
 | Restart and upgrade **don't wait for compactions** by default, except where a restart would cut them | Scripts that relied on the full wait | Add `--wait` (or `?wait=1` on `POST /api/daemon/restart`) |
 | Bare `splice login` opens the console's **Accounts** page; `--no-browser` prints its address | Scripts that ran bare `splice login` | Name the head: `splice login <head>` |
 | `splice setup` no longer wraps plain `claude`; an existing wrap stays | New setups | Use `splice launch claude` beside it, or keep the wrap |
-| LAN share is the **door alone**; per-command share addresses stop working | Machines that added another machine's command | Re-run `splice remote add http://<box>:<port>` |
+| LAN share is the **door alone**; per-command share addresses stop working | Machines that added another machine's command | Re-run `splice remote add http://<box>:<port> --as claude-remote` |
 | **Antigravity is on** when `agy` is installed and signed in | Desktop users with `agy` | `[daemon] antigravity = false`, or the console switch |
 | The **`ccdsession` mode is on**; other shipped modes are off | Door and head sessions | `[modes.ccdsession] on = false` to turn it off |
 | Each provider lists its **newest models** (`latest`), not every model it offers | Anyone who picked an older model from `/model` or Desktop's picker | Name the model (it still runs), or switch the provider to `all` on the console's Gateway page |
@@ -457,10 +457,10 @@ The console's switch takes effect at once, with no restart. Either way, quit Cla
 
 **Who is affected.** Machines that added a per-command share from another machine.
 
-**What to do.** Nothing changes on the sharing machine. On each client, re-add the door. A leftover `[remote.<command>]` still loads, and its launch prints this line:
+**What to do.** Nothing changes on the sharing machine. On each client, re-add the door. A leftover `[remote.<command>]` still loads, and use a free alias alongside your personal Claude:
 
 ```bash
-splice remote add http://devbox.lan:3097
+splice remote add http://devbox.lan:3097 --as claude-remote
 ```
 
 Sharing has no login, token or encryption, so share only on a network you trust. See [Door and launchers](door-and-launchers.md).
@@ -484,7 +484,7 @@ None of these needs any action. See [Architecture and troubleshooting](architect
 - [ ] `seatd`, if you opted in: `splice doctor` shows `seatd` as `installed (0.1.0)`, and `splice session list` answers.
 - [ ] Claude Desktop, if you use it: after `splice desktop on`, Desktop was quit fully and reopened, and `splice desktop` shows mode `app`.
 - [ ] Gemini in the Code tab, if you want it: `splice desktop wrapper --check` exits 0 (the launcher is laid and the managed files it read name it) and asks for no edit: its `what to do:` line, if it prints one, is only the check of the places it did not read. So the files it read give both keys as on the `wanted:` line, `parentSettingsBehavior` to `"merge"` included, and you have checked that the places it names set neither key to another value.
-- [ ] Other machines using your LAN share have re-run `splice remote add http://<box>:<port>`.
+- [ ] Other machines using your LAN share have re-run `splice remote add http://<box>:<port> --as claude-remote`.
 - [ ] Scripts that ran bare `splice login`, or relied on restart waiting for every compaction, are updated.
 - [ ] Team servers: `splice server audit` answers, and any new `[server]` tables pass `splice check-config`.
 

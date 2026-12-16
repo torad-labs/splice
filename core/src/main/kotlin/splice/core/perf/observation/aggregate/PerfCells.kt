@@ -67,7 +67,10 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         val cutoff = minute(
             at,
         ) - (PerfObservationLimits.RETAINED_MINUTES - 1) * PerfObservationLimits.AGGREGATE_MINUTE_MS
-        retentionFrom = maxOf(retentionFrom, cutoff)
+        // Every observation arrives here, but only a new minute can age another cell out. Both insertion
+        // and marking dirty already reject minutes before retentionFrom, including late observations.
+        if (cutoff <= retentionFrom) return
+        retentionFrom = cutoff
         evictedMinutes.removeIf { it < cutoff }
         val expiredDirty = dirtyPages.expireBefore(cutoff)
         if (expiredDirty.isNotEmpty()) {

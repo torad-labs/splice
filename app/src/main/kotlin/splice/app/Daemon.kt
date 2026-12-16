@@ -18,6 +18,7 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.accounts.signin.ConsoleAccounts
+import splice.app.auth.claude.ClaudeAccountMigration
 import splice.app.control.FailedHeads
 import splice.app.control.HandOver
 import splice.app.control.ManagedHead
@@ -398,6 +399,13 @@ public class Daemon(
     // #523: set once this daemon has handed over to the next one; its stop then closes only its heads.
     private var retired = false
 
+    private suspend fun startRosters(legacySolo: Set<String>) {
+        ClaudeAccountMigration(statePaths.stateDir, log).beforeDiscovery(topology)
+        val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
+        controlPlane.modelRosters.resolve(rosterProviders)
+        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
+    }
+
     public suspend fun start() {
         performance.start()
         // Before anything binds: the control plane and every head serve on a handed-over socket where there is one.
@@ -433,9 +441,7 @@ public class Daemon(
         TranscriptOriginals(statePaths).sweep(log)
         // 2026-09-22: every head's endpoint is asked what it serves — all at once, bounded, before any
         // catalog exists — so each picker is its declared rows plus what its provider lists.
-        val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
-        controlPlane.modelRosters.resolve(rosterProviders)
-        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
+        startRosters(legacySolo)
         // Start heads BEFORE opening the control plane so a launch-shim that sees /health and
         // immediately POSTs /launch/<head> does not race a still-binding head (503 head is not
         // running) — the assembly starts each head through headProbes.startDaemonHeads, which binds

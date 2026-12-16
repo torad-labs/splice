@@ -123,6 +123,37 @@ export function assertUnacceptedClear(observed: any, nonce: string): void {
   assert.equal(observed.postedInput.some((item: any) => item.call_id === observed.oldOuterCallId), false,
     "unaccepted callback resurrected the old source or its output");
 }
+/** A cleared result changes the client's history. The original native turn stays durable, not in the new post. */
+export function assertClearedResults(observed: any, nonce: string): void {
+  assertUnacceptedClear(observed.unacceptedClear, nonce);
+  const { canonical, postedInput, callbackId, records, unacceptedClear } = observed;
+  assert.equal(records.length, 1);
+  assert.deepEqual(records, unacceptedClear.afterRecords, "the original durable branch must survive both clears");
+  const [record] = records;
+  assert.equal(record.phase, "COMPLETED");
+  assert.equal(record.id, unacceptedClear.oldRecordId);
+  assert.deepEqual(record.issued.flatMap((step: any) => step.calls.map((call: any) => call.clientId)), [callbackId]);
+  validateAccepted(observed, nonce);
+  assert.ok(canonical.some((item: any) => item.type === "reasoning" && item.encrypted_content === `opaque-${nonce}`));
+  assert.ok(canonical.some((item: any) => item.type === "custom_tool_call" && item.call_id === `outer-${nonce}` && item.input === record.source));
+  assert.ok(canonical.some((item: any) => item.type === "custom_tool_call_output" && item.call_id === `outer-${nonce}` &&
+    JSON.stringify(item.output).includes(`accepted-native-output-${nonce}`)));
+
+  // The independent client request has the same pre-callback prefix, followed by its own pair and continuation.
+  const prefix = unacceptedClear.clientInput.slice(0, -3);
+  assert.deepEqual(prefix.slice(-2), [user(`start-${nonce}`), user(`branch-${nonce}`)]);
+  assert.deepEqual(canonical.slice(0, prefix.length), prefix);
+  assert.deepEqual(postedInput, [...prefix,
+    { type: "function_call", call_id: callbackId, name: "Read", arguments: "{}" },
+    { type: "function_call_output", call_id: callbackId, output: "[Old tool result content cleared]" },
+    user(`continue-${nonce}`),
+  ], "the edited branch must send the raw client callback, cleared marker and continuation");
+  const post = JSON.stringify(postedInput);
+  for (const hidden of [record.outerCallId, `rs-${nonce}`, `opaque-${nonce}`, `accepted-native-output-${nonce}`, `accepted-client-result-${nonce}`]) {
+    assert.equal(post.includes(hidden), false, "a clear must not restore the old script, result or reasoning");
+  }
+}
+
 const drivers: Array<{ id: CaseId; phases: string[]; fullFamily: boolean; validate(values: Observation[], nonce: string): void }> = [
   { id: "history.append-only", phases: ["single"], fullFamily: true, validate(values, nonce) { validateHistory(values[0]!.observed, nonce); } },
   { id: "history.replay-is-not-steering", phases: ["single"], fullFamily: true, validate(values, nonce) {
@@ -173,15 +204,7 @@ const drivers: Array<{ id: CaseId; phases: string[]; fullFamily: boolean; valida
     }
   } },
   { id: "history.cleared-results", phases: ["single"], fullFamily: true, validate(values, nonce) {
-    const observed = values[0]!.observed;
-    assertUnacceptedClear(observed.unacceptedClear, nonce);
-    assert.deepEqual(observed.postedInput, [...observed.canonical, user(`continue-${nonce}`)]);
-    assert.ok(observed.canonical.some((item: any) => item.type === "reasoning" && item.encrypted_content === `opaque-${nonce}`));
-    assert.ok(observed.canonical.some((item: any) => item.type === "custom_tool_call" && item.call_id === `outer-${nonce}`));
-    assert.ok(observed.canonical.some((item: any) => item.type === "custom_tool_call_output" && JSON.stringify(item).includes(`accepted-native-output-${nonce}`)));
-    assert.equal(observed.postedInput.some((item: any) => item.call_id === observed.callbackId), false);
-    assert.equal(JSON.stringify(observed.postedInput).includes("[Old tool result content cleared]"), false);
-    validateAccepted(observed, nonce);
+    assertClearedResults(values[0]!.observed, nonce);
   } },
 ];
 async function stateArtifacts(directory: string): Promise<string[]> {

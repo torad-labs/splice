@@ -16,7 +16,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
-import java.io.File
+import splice.provider.antigravity.AgyProgram
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,7 +25,6 @@ private const val CLAUDE_DESKTOP_CONFIG_FILE = "claude_desktop_config.json"
 private const val DISCOVERY_CLAUDE_JSON = ".claude.json"
 private const val DISCOVERY_SERVERS_KEY = "mcpServers"
 private const val AGY_GEMINI_DIR = ".gemini"
-private const val AGY_BINARY = "agy"
 
 // The folders agy keeps under ~/.gemini, which Gemini CLI does not.
 private val AGY_FOLDERS = listOf("antigravity", "antigravity-cli")
@@ -99,9 +98,7 @@ internal class McpHarnessDiscovery(
     private fun agyInstalled(): Boolean {
         val gemini = home.resolve(AGY_GEMINI_DIR)
         if (AGY_FOLDERS.any { Files.isDirectory(gemini.resolve(it)) }) return true
-        val onPath = env("PATH").orEmpty().split(File.pathSeparator).filter(String::isNotBlank)
-            .mapNotNull { PathProbe.spelled(it)?.resolve(AGY_BINARY) }
-        return onPath.any { Files.isRegularFile(it) && Files.isExecutable(it) }
+        return AgyProgram(env, home).find() != null
     }
 
     /** Discovers all user MCP servers from [sources] in priority order. */

@@ -8,7 +8,6 @@ package splice.provider.antigravity
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Path
 
@@ -43,7 +42,7 @@ internal class AgyLaunch(
             )
         } catch (notStarted: IOException) {
             if (!forwardOptions) return StartedAgy(null, scratch, "the configured ACP harness could not be started")
-            val why = SafeFailureText.render(notStarted)
+            val why = AgyStartFailure.reason(argv, cwd, notStarted)
             StartedAgy(null, scratch, "agy could not be started ($why); install it from Google and sign in with `agy`")
         }
     }

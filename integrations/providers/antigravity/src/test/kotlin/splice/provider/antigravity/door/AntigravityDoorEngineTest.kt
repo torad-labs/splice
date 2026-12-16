@@ -87,7 +87,7 @@ class AntigravityDoorEngineTest {
     @Test
     fun `streams thinking and text and reuses session across multi-turn chat`() = runBlocking {
         val script = writeFakeAgy(multiTurnAgyScript())
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, { listOf(script.toString()) }).use { engine ->
             val sink1 = RecordingSink()
             val res1 = engine.serve(chatRequest(listOf("user" to "hello")), "gem-4-neon", sink1)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res1)
@@ -108,7 +108,7 @@ class AntigravityDoorEngineTest {
         val permLog = tempDir.resolve("perm.log")
         val script = writeFakeAgy(toolBridgeAgyScript(permLog))
         val tools = lookupPriceTools()
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, { listOf(script.toString()) }).use { engine ->
             val sink1 = RecordingSink()
             val res1 = engine.serve(initialToolRequest(tools), "gem-4-neon", sink1)
             assertTrue(res1 is DoorAgyTurnResult.Completed && res1.hasToolUse, "expected tool_use pause: $res1")
@@ -216,7 +216,7 @@ class AntigravityDoorEngineTest {
                 },
             )
         }
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, { listOf(script.toString()) }).use { engine ->
             val sink = RecordingSink()
             val res = engine.serve(initialToolRequest(tools), "gem-4-neon", sink)
             assertEquals(DoorAgyTurnResult.Completed(false, false, 10, 5), res)

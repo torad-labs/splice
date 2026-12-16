@@ -74,14 +74,16 @@ splice already builds Desktop's picker this way. `PublishedCatalog.publish` take
 
 Antigravity is added as one more source:
 
+- **Which agy:** discovery, Chat and Code use the first executable on the service's PATH, then
+  `~/.local/bin/agy` when the service didn't inherit the login shell's PATH.
 - **Where the models come from:** splice asks agy what it offers, using ACP `initialize` and `session/new` (no prompt),
   then closes the session.
 - **What goes in:** the `model` option's values become the catalog's entries, with prefix `claude-antigravity--`, and
   each model's level suffixes in `models.availableModels` become its `efforts` (see "What agy offers"). agy's Claude
   models are left out. Desktop reads a Claude id as Claude's own model and runs it on Claude Code, so such a row would
   stand in for the real Claude row and never run on agy.
-- **When:** at daemon start, in the background, since agy asks Google (`AntigravityJoin`). A failed try is tried again
-  after half a minute and after two more minutes. A signed-out agy isn't retried: a later sign-in shows after a splice
+- **When:** at daemon start, in the background, since agy asks Google (`AntigravityJoin`). A failed try, including
+  a missing executable, is retried after half a minute and after two more minutes. A signed-out agy isn't retried: a later sign-in shows after a splice
   restart. Once the models arrive, Desktop's list is published again.
 - **It's a provider only Desktop runs.** `AntigravityJoin` hands it to the door as `DesktopLineup.desktopOnly`, apart
   from the door's providers. Its models are in Desktop's lists (`inferenceModels`, discovery, `splice desktop --json`)

@@ -350,8 +350,10 @@ internal class DesktopAcpTest {
         extra: List<String> = emptyList(),
         drive: suspend Driver.() -> Unit,
     ): List<JsonObject> {
-        val agent = tmp.resolve("agent.sh")
-        Files.writeString(agent, script)
+        // A Desktop service need not inherit the login shell's PATH.
+        val agent = Files.createDirectories(home().resolve(".local/bin")).resolve("agy")
+        Files.writeString(agent, "#!/bin/sh\n[ \"$1\" = acp ] || exit 1\n$script")
+        assertTrue(agent.toFile().setExecutable(true))
         Files.createDirectories(project())
         val args = listOf(
             "--output-format",
@@ -365,8 +367,7 @@ internal class DesktopAcpTest {
         runBlocking {
             withTimeout(TEST_DEADLINE_MS) {
                 val run = async(Dispatchers.IO) {
-                    val agy = listOf("sh", agent.toString())
-                    DesktopAcp(args, project(), env, Dispatchers.IO, LogSink {}, WallClock { CLOCK }, agy)
+                    DesktopAcp(args, project(), env, Dispatchers.IO, LogSink {}, WallClock { CLOCK })
                         .run(driver.stdin, driver.stdout)
                 }
                 driver.drive()

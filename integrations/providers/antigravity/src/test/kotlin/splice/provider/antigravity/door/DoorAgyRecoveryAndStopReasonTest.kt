@@ -30,7 +30,7 @@ class DoorAgyRecoveryAndStopReasonTest {
         runBlocking {
             val promptLog = tempDir.resolve("prompts.jsonl")
             val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
-            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, { listOf(script.toString()) }).use { engine ->
                 val resultOnly = toolFollowUpRequest(
                     system = "Be concise.",
                     blocks = listOf(
@@ -87,7 +87,7 @@ class DoorAgyRecoveryAndStopReasonTest {
                 scope = this,
                 io = Dispatchers.IO,
                 log = LogSink {},
-                agy = listOf(script.toString()),
+                program = { listOf(script.toString()) },
                 idleTtlMs = 500L,
                 clock = WallClock { now.get() },
             )
@@ -152,7 +152,7 @@ class DoorAgyRecoveryAndStopReasonTest {
     fun `non-clean stopReason marks session dead so next turn starts a fresh session`() = runBlocking {
         val countFile = tempDir.resolve("session-starts.log")
         val script = writeFakeAgy(failThenSucceedAgyScript(countFile))
-        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, { listOf(script.toString()) }).use { engine ->
             val req = buildJsonObject {
                 put("model", "gem-4-neon")
                 putJsonArray("messages") {
@@ -172,7 +172,7 @@ class DoorAgyRecoveryAndStopReasonTest {
         val promptLog = tempDir.resolve("stop-${stopReason ?: "missing"}-${System.nanoTime()}.jsonl")
         val script = writeFakeAgy(recordingAgyScript(promptLog, stopReason))
         return kotlinx.coroutines.coroutineScope {
-            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, { listOf(script.toString()) }).use { engine ->
                 val req = buildJsonObject {
                     put("model", "gem-4-neon")
                     putJsonArray("messages") {

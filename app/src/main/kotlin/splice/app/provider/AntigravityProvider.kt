@@ -23,6 +23,7 @@ import splice.core.wire.HttpStatus
 import splice.head.GatewayTurn
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.provider.antigravity.AgyModels
+import splice.provider.antigravity.AgyProgram
 import splice.provider.antigravity.AgyRead
 import splice.provider.antigravity.door.AntigravityDoorEngine
 import splice.share.RefusalVoice
@@ -45,6 +46,7 @@ internal class AntigravityJoin(
     private val enabled: Boolean = true,
     private val waiter: Waiter = ProcessWaiter(),
     private val policies: ToolSurfacePolicyResolver? = null,
+    private val program: AgyProgram = AgyProgram(),
 ) : ServingProviders {
     private val stateLock = Any()
 
@@ -76,8 +78,7 @@ internal class AntigravityJoin(
 
     /** Asks agy, reading its output in [scope], and joins Antigravity when it offers models: true when it joined. It
      *  does not join beside a provider of [door] that already has its key, whose selectors it would share. A try
-     *  that fails is tried again after each of [RETRY_WAITS_MS]; a missing or signed-out agy is not, since only an
-     *  install or a sign-in, and a restart, change that. */
+     *  that fails, including an unavailable executable, is retried on [RETRY_WAITS_MS]. Sign-in needs a person. */
     suspend fun join(scope: CoroutineScope, door: ServingProviders): Boolean {
         val skip = skipReason(door)
         if (skip != null) {
@@ -85,7 +86,7 @@ internal class AntigravityJoin(
             return false
         }
         val io = ProcessDispatchers().io()
-        val read = ask(AgyModels(log, scope, io))
+        val read = ask(AgyModels(log, scope, io, program = program))
         return applyJoin(read, scope, io)
     }
 
@@ -100,11 +101,10 @@ internal class AntigravityJoin(
         is AgyRead.Offered -> publish(read, scope, io).also { updated ->
             if (updated) log("[antigravity] served: ${read.catalog.models.size} models from agy\n")
         }
-        is AgyRead.Absent -> false.also { log("[antigravity] not served: ${read.reason}\n") }
         AgyRead.SignedOut -> false.also {
             log("[antigravity] not served: agy is signed in to no account; sign in with `agy`, then restart\n")
         }
-        is AgyRead.Failed -> false
+        is AgyRead.Absent, is AgyRead.Failed -> false
     }
 
     /** Re-asks agy once and updates the served catalog when its model list changed. Preserves any active door
@@ -112,7 +112,7 @@ internal class AntigravityJoin(
     suspend fun refresh(scope: CoroutineScope, door: ServingProviders): Boolean {
         if (closed || skipReason(door) != null) return false
         val io = ProcessDispatchers().io()
-        val read = AgyModels(log, scope, io).read() as? AgyRead.Offered ?: return false
+        val read = AgyModels(log, scope, io, program = program).read() as? AgyRead.Offered ?: return false
         return publish(read, scope, io).also { updated ->
             if (updated) log("[antigravity] refreshed: ${read.catalog.models.size} models from agy\n")
         }
@@ -123,7 +123,8 @@ internal class AntigravityJoin(
             if (closed || joined?.catalog?.models == read.catalog.models) {
                 false
             } else {
-                val engine = doorEngine ?: AntigravityDoorEngine(scope, io, log).also { doorEngine = it }
+                val engine = doorEngine ?: AntigravityDoorEngine(scope, io, log, program = program)
+                    .also { doorEngine = it }
                 joined = AntigravityProvider(read.catalog, config, engine, policies)
                 true
             }
@@ -145,8 +146,12 @@ internal class AntigravityJoin(
         for ((tried, wait) in RETRY_WAITS_MS.withIndex()) {
             waiter.wait(wait)
             read = agy.read()
-            if (read !is AgyRead.Failed) break
-            log("[antigravity] not served (try ${tried + 1} of ${RETRY_WAITS_MS.size}): ${read.reason}\n")
+            val reason = when (read) {
+                is AgyRead.Absent -> read.reason
+                is AgyRead.Failed -> read.reason
+                is AgyRead.Offered, AgyRead.SignedOut -> return read
+            }
+            log("[antigravity] not served (try ${tried + 1} of ${RETRY_WAITS_MS.size}): $reason\n")
         }
         return read
     }

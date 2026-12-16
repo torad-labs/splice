@@ -12,7 +12,7 @@ import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
-import java.nio.file.Files
+import splice.provider.antigravity.AgyProgram
 import java.nio.file.Path
 
 /** Summary of agy <-> Claude Desktop readiness checks. */
@@ -46,7 +46,7 @@ internal class SetupAgyCheck(
     private val restart: DaemonRestart = DaemonRestart { true },
     private val probes: AgyProbes = AgyProbes(),
 ) {
-    /** Detects `agy` on PATH (or uses [knownAgy]) and verifies all four Desktop readiness items. */
+    /** Locates `agy` (or uses [knownAgy]) and verifies all four Desktop readiness items. */
     suspend fun check(knownAgy: Path? = findAgy()): AgyCheckReport {
         val agy = knownAgy ?: return AgyCheckReport(agyBinary = null)
         out.line("Checking agy readiness for Claude Desktop ($agy):")
@@ -60,11 +60,7 @@ internal class SetupAgyCheck(
         return AgyCheckReport(agy, seatdReady, policyReady, shimReady, auth, loginRan)
     }
 
-    internal fun findAgy(): Path? = env("PATH").orEmpty()
-        .split(':')
-        .filter { it.isNotBlank() }
-        .map { Path.of(it, AGY_EXECUTABLE) }
-        .firstOrNull { Files.isRegularFile(it) && Files.isExecutable(it) }
+    internal fun findAgy(): Path? = AgyProgram(env).find()
 
     private fun checkSeatd(): Boolean {
         val ok = seatd.ready()
@@ -146,5 +142,3 @@ internal class SetupAgyCheck(
         return true
     }
 }
-
-private const val AGY_EXECUTABLE = "agy"

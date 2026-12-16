@@ -207,13 +207,12 @@ internal class WsRoundDriver(
     }
 
     /** The round the websocket took, or null when SSE serves it. A websocket round never encodes bytes, so a round it
-     *  took counts the text it was handed, and so does one whose send threw after its frame may have gone out. SSE
+     *  took counts the body it was handed, and so does one whose send threw after its frame may have gone out. SSE
      *  counts a round it serves from the bytes its post writes, so a declined round is never counted here. */
     private suspend fun acquireCounted(runner: WsRoundRunner, drive: TurnDrive, body: RoundBody): WsAcquiredRound? {
-        val text = body.text
         var declined = false
         try {
-            val acquired = roundAcquire.acquire(runner, drive, text)
+            val acquired = roundAcquire.acquire(runner, drive, body)
             declined = acquired == null
             return acquired
         } finally {

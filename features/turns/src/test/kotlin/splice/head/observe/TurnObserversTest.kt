@@ -33,6 +33,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
+import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import splice.head.HeadDeps
 import splice.head.HeadServer
@@ -163,7 +164,8 @@ class TurnObserversTest(@param:TempDir private val root: Path) {
             try {
                 val other = OtherHeads { ask ->
                     OtherAnswer { call ->
-                        val request = GatewayTurn(body(false).encodeToByteArray(), "claude", null, asked = ask.model)
+                        val asked = GatewayRead(asked = ask.model)
+                        val request = GatewayTurn(body(false).encodeToByteArray(), "claude", null, read = asked)
                         runtime.serve(call, request)
                     }
                 }

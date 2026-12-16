@@ -32,10 +32,13 @@ import splice.core.memory.HeapReservations
 import splice.core.perf.PerfSnapshot
 import splice.core.turn.TurnMeta
 import splice.core.util.ERR_SNIPPET
+import splice.core.util.Utf8Wire
 import splice.core.util.WallClock
 import splice.upstream.sse.WireAttempt
 import splice.upstream.sse.WireObserver
 import splice.upstream.transport.HeaderRedaction
+import java.io.OutputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -274,26 +277,17 @@ private class BoundedText(private val max: Int, private val heap: HeapReservatio
     }
 }
 
-/** The SHA-256 of a text's UTF-8 bytes: what `sha256sum` prints for the bytes a body went out as. The text goes into
- *  the digest one small piece at a time, so a body of tens of megabytes is never copied whole to be hashed. */
+/** The SHA-256 of a text's UTF-8 bytes: what `sha256sum` prints for the bytes a body went out as. [Utf8Wire]
+ *  encodes it into the digest through one reused chunk, so a body of tens of megabytes is never copied to be hashed. */
 private object Utf8Digest {
     fun sha256(text: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        var start = 0
-        while (start < text.length) {
-            var end = minOf(start + DIGEST_PIECE_CHARS, text.length)
-            // A surrogate pair split between two pieces would encode as two replacement bytes, not its four.
-            if (end < text.length && text[end - 1].isHighSurrogate()) end += 1
-            digest.update(text.substring(start, end).toByteArray(Charsets.UTF_8))
-            start = end
-        }
+        val utf8 = Utf8Wire(DigestOutputStream(OutputStream.nullOutputStream(), digest))
+        utf8.write(text)
+        utf8.drain()
         return HexFormat.of().formatHex(digest.digest())
     }
 }
-
-// why: measured on a 30 MB body, 8 Ki-character pieces hash it within milliseconds of one pass over a whole copy,
-// while holding a few tens of KiB of it at a time.
-private const val DIGEST_PIECE_CHARS = 8192
 
 private const val REQUEST = "request"
 private const val RESPONSE = "response"

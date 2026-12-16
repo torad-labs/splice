@@ -48,7 +48,7 @@ internal object RelayHeaders {
             door = turn.door.takeIf { it in turnDoors },
             workedFor = workedFor(headers),
             agent = agentOf(headers),
-            askedModel = turn.asked,
+            askedModel = turn.read.asked,
         )
     }
 

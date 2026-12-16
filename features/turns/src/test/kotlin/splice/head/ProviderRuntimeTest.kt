@@ -106,6 +106,26 @@ class ProviderRuntimeTest {
     }
 
     @Test
+    fun `a turn the gateway parsed reaches the provider exactly as the same turn handed as bytes`(@TempDir tmp: Path) =
+        runTest {
+            withScriptedHeads(tmp) {
+                provider.script(reply { chatAnswer("same answer") }, reply { chatAnswer("same answer") })
+                val runtime = headless.chat().runtime
+                val text = body("claude-scripted-headless-chat--scripted-model")
+
+                val fromBytes = post(runtime, GatewayTurn(text.toByteArray(), "claude", null))
+                val parsed = GatewayRead(request = Json.parseToJsonElement(text).jsonObject)
+                val fromObject = post(runtime, GatewayTurn(text.toByteArray(), "claude", null, read = parsed))
+
+                assertEquals(listOf(200, 200), listOf(fromBytes.status, fromObject.status), fromObject.text)
+                assertTrue("same answer" in fromObject.text, fromObject.text)
+                val sent = provider.requests.filter { it.path == "/chat/completions" }.map { it.body }
+                assertEquals(2, sent.size, "the mock saw ${provider.requests}")
+                assertEquals(sent[0], sent[1])
+            }
+        }
+
+    @Test
     fun `a gateway turn in flight is in the gate a restart reads, and leaves it once answered`(@TempDir tmp: Path) =
         runTest {
             withScriptedHeads(tmp) {
@@ -140,7 +160,7 @@ class ProviderRuntimeTest {
                 body("claude-scripted-headless-chat--scripted-model").toByteArray(),
                 "desktop",
                 100_000,
-                requestWindow = ClientWindow.Stated(100_000),
+                read = GatewayRead(window = ClientWindow.Stated(100_000)),
             )
             assertEquals(6L, reportedInput(post(runtime, configured, beta)))
             // A window handed over as a session's alone still yields to the beta, as a terminal turn's does.
@@ -163,7 +183,7 @@ class ProviderRuntimeTest {
             val reserve = CompactionReserveDefaults { _, _ -> CompactionReserve(7_830, 31_791) }
             val runtime = headless.chat(HeadShape(model = model), windows = HeadlessWindows(272_000, reserve)).runtime
             val selector = "claude-scripted-headless-chat--$model"
-            val turn = GatewayTurn(body(model).toByteArray(), "claude", 400_000, asked = selector)
+            val turn = GatewayTurn(body(model).toByteArray(), "claude", 400_000, read = GatewayRead(asked = selector))
             // 400k compacts at 323k; the calibrated provider target is 272k minus 39,621.
             val expected = (12 * 323_000.0 / 232_379).toLong()
             assertEquals(expected, reportedInput(post(runtime, turn)))

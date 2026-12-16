@@ -328,7 +328,9 @@ class TurnTraceTest {
     fun `the digest is of the body's UTF-8 bytes, whole, whatever its characters and size`() {
         // 30,000 UTF-8 bytes of 2-, 4- and 3-byte characters, shifted by one to three characters so that a surrogate
         // pair falls on every alignment a fixed-size piece of the body could end at.
-        val bodies = (0..3).map { shift -> "x".repeat(shift) + "é😀世".repeat(3_000) }
+        // A lone surrogate, on either side of a chunk boundary and at the very end, is the encoder's one-byte replacement.
+        val lone = "y".repeat(8_191) + "\uD83D" + "z\uDE00" + "é".repeat(5_000) + "\uD83D"
+        val bodies = (0..3).map { shift -> "x".repeat(shift) + "é😀世".repeat(3_000) } + lone
         val trace = store().begin(meta, inbound)
         bodies.forEachIndexed { n, body -> trace.attempted(attempt(n + 1, body)) }
         trace.finish("ok", PerfSnapshot(emptyMap(), emptyMap()))

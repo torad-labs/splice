@@ -405,6 +405,31 @@ class ResponsesWsPrefillRunnerTest {
 
 class ResponsesWsRunnerProtocolTest {
     @Test
+    fun `a request tree sends the frames and answers its text sends, chained across both`() = runTest {
+        val creds = Credentials.Bearer("tok", "acct")
+        val rigs = List(3) { Rig { round -> listOf(completed("same-$round")) } }
+        // Rig 0 sends text, rig 1 the tree, rig 2 the tree and then text, so a chain started from a tree continues
+        // from text the same way.
+        val asText = listOf(listOf(true, true), listOf(false, false), listOf(false, true))
+        val answers = rigs.mapIndexed { which, rig ->
+            listOf(BODY, BODY_COMPACT).mapIndexed { turn, body ->
+                val tree = responsesRequestJson.parseToJsonElement(body) as JsonObject
+                val round = if (asText[which][turn]) {
+                    rig.runner.attempt(body, meta(), emptyMap(), creds, null)
+                } else {
+                    rig.runner.attempt(tree, meta(), emptyMap(), creds, null)
+                }
+                checkNotNull(round).events.toList()
+            }
+        }
+        assertEquals(answers[0], answers[1])
+        assertEquals(answers[0], answers[2])
+        assertEquals(rigs[0].sent, rigs[1].sent)
+        assertEquals(rigs[0].sent, rigs[2].sent)
+        assertTrue(rigs[1].lastSentChained(), "a tree turn chains onto the tree turn before it")
+    }
+
+    @Test
     fun `lite websocket requests preserve metadata and stamp the full and chained frames`() = runTest {
         val rig = Rig { round -> listOf(completed("protocol-$round")) }
         val turn = meta()

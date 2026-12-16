@@ -46,7 +46,7 @@ public class DirectAnthropicTurn(
         drive: DirectTurnDrive,
     ) {
         val usagePayload = wiring.usagePayloadBuilder(model, sizing(call, model, turn))
-        val replyModel = turn.asked?.let(ModelTierSuffix::strip) ?: model
+        val replyModel = turn.read.asked?.let(ModelTierSuffix::strip) ?: model
         if (stream) {
             serveStream(call, replyModel, usagePayload, drive)
         } else {

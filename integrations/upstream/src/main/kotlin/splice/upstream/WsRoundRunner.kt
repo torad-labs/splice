@@ -74,6 +74,23 @@ public interface WsRoundRunner {
 }
 
 /**
+ * A runner that reads the request tree the head holds, so the tree reaches the socket without being rendered to
+ * text and parsed back into another tree. It answers exactly as [WsRoundRunner.attempt] does for that tree's text.
+ *
+ * It is a separate type and never a default overload on [WsRoundRunner], for the reason [RoundBodyPost] is: `by`
+ * delegation would forward a default to the delegate and skip a wrapper that overrides the text form.
+ */
+public interface WsRequestRunner {
+    public suspend fun attempt(
+        request: JsonObject,
+        meta: TurnMeta,
+        turnHeaders: Map<String, String>,
+        creds: Credentials,
+        perf: TurnPerf?,
+    ): WsRound?
+}
+
+/**
  * One accepted round: its events, and the one operation the head needs on it besides collecting.
  *
  * [abort] tears down THIS round's event source so a stalled round can be reaped without taking the

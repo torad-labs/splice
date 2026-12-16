@@ -58,15 +58,16 @@ internal class CodeModeCellRetention(
 
     /** Pressure cannot revoke a live continuation, including one waiting for client tool results. It reclaims a cell
      *  its session no longer vouches for once it has sat idle for [CELL_IDLE_MS], oldest first. */
-    fun capacityCandidates(): List<CodeModeRecord> = ranked(null, CELL_IDLE_MS).filter { (priority, record) ->
-        priority < 2 && record.id in cells
-    }.map { it.second }
+    fun capacityCandidates(): List<CodeModeRecord> =
+        ranked(null, CELL_IDLE_MS, pressure = true).filter { (priority, record) ->
+            priority < 2 && record.id in cells
+        }.map { it.second }
 
     fun evict(key: String): CodeModeRecord? {
-        val victim = ranked(key, CELL_IDLE_MS).firstOrNull { (priority, record) ->
+        val victim = ranked(key, CELL_IDLE_MS, pressure = true).firstOrNull { (priority, record) ->
             priority < 2 && record.id in cells
         }?.second ?: return null
-        val priority = rank(victim, CELL_IDLE_MS)?.takeIf { it < 2 } ?: return null
+        val priority = rank(victim, CELL_IDLE_MS, pressure = true)?.takeIf { it < 2 } ?: return null
         val reason = pressureReasons[priority]
         park(victim, "$reason to admit a newer script", reclaim = true)
         return victim
@@ -110,15 +111,16 @@ internal class CodeModeCellRetention(
         )
     }
 
-    private fun ranked(key: String?, bound: Long): List<Pair<Int, CodeModeRecord>> =
+    private fun ranked(key: String?, bound: Long, pressure: Boolean = false): List<Pair<Int, CodeModeRecord>> =
         (if (key == null) records else CodeModeRecordKeys.of(records, key)).mapNotNull { record ->
-            rank(record, bound)?.let { it to record }
+            rank(record, bound, pressure)?.let { it to record }
         }.sortedWith(compareBy({ it.first }, { it.second.cellIdleSince ?: Long.MIN_VALUE }))
 
-    private fun rank(record: CodeModeRecord, bound: Long): Int? {
+    private fun rank(record: CodeModeRecord, bound: Long, pressure: Boolean = false): Int? {
         if (record.phase != CodeModePhase.ACTIVE || running(record)) return null
         val liveness = alive(record)
-        if (CodeModeNativeCellLifetime.retained(record, cells[record.id], config.cellLease.sessionAlive)) return null
+        val alive = config.cellLease.sessionAlive
+        if (CodeModeNativeCellLifetime.shielded(record, cells[record.id], alive, liveness, pressure)) return null
         return when {
             liveness == false -> if (record.id in cells || record.sourceEnd != null) 0 else null
             record.id !in cells -> null
@@ -197,6 +199,17 @@ internal object CodeModeNativeCellLifetime {
         val positiveDeath = record.sessionId?.let(alive::invoke) == false
         return native && !positiveDeath
     }
+
+    // why: a native cell holds its session's values, so it outlives the idle bound while its session may still come
+    // back. Under pressure an unknown session's cell idle past the bound yields to the turn being refused: on Dec 16,
+    // 52 such cells, the oldest idle 2 h, held the whole 32 GiB budget and every new script failed to start.
+    fun shielded(
+        record: CodeModeRecord,
+        cell: CodeModeCell?,
+        alive: splice.provider.codex.state.lease.CodeModeSessionAlive,
+        liveness: Boolean?,
+        pressure: Boolean,
+    ): Boolean = retained(record, cell, alive) && (!pressure || liveness != null)
 }
 
 internal enum class CodeModeCellProtection { EXECUTION, SESSION_OWNED }

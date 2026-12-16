@@ -53,9 +53,10 @@ public object AnthropicParse {
         return JsonScalars.str(ids, "session_id")?.takeIf(String::isNotBlank)
     }
 
-    public fun parseAnthropicBody(text: String): AnthropicTurnBody {
-        val raw = lenientJson.parseToJsonElement(text).jsonObject
-        val typed = lenientJson.decodeFromJsonElement(AnthropicRequest.serializer(), raw)
-        return AnthropicTurnBody(raw = raw, typed = typed)
-    }
+    public fun parseAnthropicBody(text: String): AnthropicTurnBody =
+        fromRaw(lenientJson.parseToJsonElement(text).jsonObject)
+
+    /** The two views of a body already parsed to [raw]. */
+    public fun fromRaw(raw: JsonObject): AnthropicTurnBody =
+        AnthropicTurnBody(raw = raw, typed = lenientJson.decodeFromJsonElement(AnthropicRequest.serializer(), raw))
 }

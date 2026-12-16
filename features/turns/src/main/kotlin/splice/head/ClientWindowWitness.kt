@@ -20,10 +20,10 @@ internal class ClientWindowWitness(private val posted: ClientWindows? = null) {
         turn: GatewayTurn? = GatewayTurns.of(call),
     ): UsageSizing {
         val learned = posted?.windowFor(sessionId)
-        val request = turn?.requestWindow
+        val request = turn?.read?.window
         val lane = turn?.clientWindow ?: headLaunch(catalog, model, turn)
         val session = maxOf(learned ?: 0, lane)
-        val asked = turn?.asked ?: model
+        val asked = turn?.read?.asked ?: model
         val bound = (request as? ClientWindow.Bound)?.tokens
         val launch = launched(call, catalog, model)
         val stated = (request as? ClientWindow.Stated)?.tokens?.takeIf { it > 0 }

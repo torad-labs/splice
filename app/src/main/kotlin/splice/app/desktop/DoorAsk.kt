@@ -4,7 +4,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.model.ClientWindow
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 
 /** What a door turn asks: its body, the model it names, the session it is a turn of, whether it is an auto-mode
  *  security review ([autoModeReview]), and, for a request of Claude Desktop's app mode, what the request reveals
@@ -25,8 +24,7 @@ internal data class DoorAsk(
             JsonScalars.str(request, REQUEST_STREAM) != "true"
 
     /** The body as a head takes it: the same request, asking for [upstream], the ID that head runs the model as. */
-    fun asking(upstream: String): ByteArray =
-        JsonWire.bytes(JsonObject(request + (REQUEST_MODEL to JsonPrimitive(upstream))))
+    fun asking(upstream: String): JsonObject = JsonObject(request + (REQUEST_MODEL to JsonPrimitive(upstream)))
 }
 
 internal const val REQUEST_MODEL: String = "model"

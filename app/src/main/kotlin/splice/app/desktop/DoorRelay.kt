@@ -18,7 +18,9 @@ import splice.core.model.ModelTierSuffix
 import splice.core.parse.lenientJson
 import splice.core.speed.SessionSpeeds
 import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
 import splice.core.util.WallClock
+import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import java.time.Instant
 
@@ -34,12 +36,12 @@ internal class DoorRelay(
         val askedModel = route.canonicalId?.let { canonical ->
             if (ModelTierSuffix.isOneMillion(ask.model)) "$canonical[1m]" else canonical
         } ?: ask.model
+        val request = ask.asking(route.upstream)
         val turn = GatewayTurn(
-            ask.asking(route.upstream),
+            JsonWire.bytes(request),
             caller.named,
             ask.callerWindow ?: caller.window(),
-            asked = askedModel,
-            requestWindow = caller.requestWindowOf(ask),
+            read = GatewayRead(askedModel, caller.requestWindowOf(ask), request),
         )
         if (counting) return route.provider.countTokens(call, turn)
         val at = Instant.ofEpochMilli(clock()).toString()

@@ -45,6 +45,7 @@ import splice.core.model.ModelServeWindows
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFull
+import splice.core.util.JsonWire
 import splice.head.GatewayTurn
 import splice.models.catalog.CatalogModel
 import splice.models.catalog.GatewayModelPolicy
@@ -176,7 +177,7 @@ internal class DoorPickerRowsTest {
         assertEquals("claude-opus-5-5", routed.upstream)
         assertEquals(
             """{"model":"claude-opus-5-5","output_config":{"effort":"high"}}""",
-            selected.asking(routed.upstream).decodeToString(),
+            JsonWire.string(selected.asking(routed.upstream)),
         )
         assertNull(routing.of(lineup, ask("claude-opus-99"), null, named = true))
     }

@@ -19,8 +19,10 @@ import splice.core.client.SESSION_HEADER
 import splice.core.topology.Topology
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.util.JsonScalars
+import splice.core.util.JsonWire
 import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
+import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import splice.head.ListenerSays
 import splice.http.JsonReply
@@ -129,8 +131,9 @@ internal class TeamDoor : TeamGateway {
         override val provider: String = route.provider.key
 
         override suspend fun serve(meta: TeamTurnMeta) {
+            val request = ask.asking(route.upstream)
             val turn = GatewayTurn(
-                ask.asking(route.upstream),
+                JsonWire.bytes(request),
                 TERMINAL_DOOR,
                 null,
                 listener = ListenerSays(
@@ -141,6 +144,7 @@ internal class TeamDoor : TeamGateway {
                     meta.streamIdleMs,
                 ),
                 withheldHeaders = meta.withheldHeaders,
+                read = GatewayRead(request = request),
             )
             if (counting) route.provider.countTokens(call, turn) else route.provider.serve(call, turn)
         }

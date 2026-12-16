@@ -56,6 +56,7 @@ import splice.head.AnthropicBodyParse
 import splice.head.BodyRead
 import splice.head.ClientWindowWitness
 import splice.head.GatewayBody
+import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.MessageEdges
 import splice.head.OtherAnswer
@@ -220,7 +221,7 @@ internal class TurnPreparation(
         // Read once as the request arrives: a switch flipped now applies to the next request, never to this one. Taken
         // before the parse, so a body refused as unparseable is in the trace that records its refusal.
         val inbound = deps.stores.captures.trace?.takeIf { it.recording.on }?.let { inbound(call, body.text) }
-        val parsing = bodyParse.parse(body.text)
+        val parsing = bodyParse.parse(body.text, GatewayTurns.of(call)?.read?.request)
         val parsed = parsing.getOrNull() ?: return RefusedRequest(sessionId = headerSession, inbound = inbound).badBody(
             body.bytes,
             call.request.headers[HttpHeaders.ContentLength] ?: "no content-length",

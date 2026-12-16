@@ -272,8 +272,8 @@ field = "expected_upstream_requests[].input[0]"
 kind = "inserted-item"
 status = "sanctioned"
 authority = "Decision of 2026-10-28, in a493ed3e5: ship splice by default with a pre-defined configured append system prompt that the user can change. Since a493ed3e5 a head on the OpenAI Responses dialect that sets neither system_prompt nor system_prompt_file appends splice's standing-prompt.md beside Claude Code's own prompt"
-# 6280a370d9 changed the shipped Codex instructions, not the insertion point or the remaining wire bytes.
-pinned_sha256 = "95af2e3ec0a190218947a77e6a279fb9a77cca788aa507f020248defe4c57ae7"
+# Re-pinned for wrap_up standing-authorization override in standing-prompt.md (insertion point and other wire bytes unchanged).
+pinned_sha256 = "27aff244bf38f55dfdfbc2360fce02c4aa81b9ec2b3fb0cf8cb984087701f55c"
 affects = "every request the responses dialect sends for a head with no prompt of its own, which is every request of this replay (its splice.toml sets none)"
 reason = """
 Since a493ed3e5 the shipped standing prompt rides as one developer item, placed after the input's leading

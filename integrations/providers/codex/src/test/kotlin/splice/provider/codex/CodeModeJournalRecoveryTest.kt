@@ -23,6 +23,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.core.memory.HeapBudget
 import splice.provider.codex.state.CodeModeStateDelta
 import splice.provider.codex.state.CodeModeStateJournal
 import splice.provider.codex.state.CodeModeStateText
@@ -536,6 +537,78 @@ class CodeModeJournalRecoveryTest {
         CodeModeStateJournal.write(file, CodeModeStateJournal.encode("alpha", checkpoint, next, Json))
         assertEquals(listOf(second.id), CodeModeStateJournal.read(file, Json).records.map { it.id })
         assertFalse(Files.readString(file).contains("private-expired-payload"))
+    }
+}
+
+class CodeModeJournalValidationTest(@param:TempDir private val dir: Path) {
+    private val codec = Json { encodeDefaults = true }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `committed invalid fields cannot be repaired by later patches`(inserting: Boolean) {
+        val file = dir.resolve("superseded.jsonl")
+        val first = CodeModeRecords.of("alpha", 1).snapshot()
+        val target = if (inserting) CodeModeRecords.of("alpha", 2).snapshot() else first
+        val checkpoint = codec.encodeToString(CodeModePersistedState(records = listOf(first)))
+        val full = codec.encodeToJsonElement(target).jsonObject
+        val base = if (inserting) full else emptyMap()
+        fun patch(fields: JsonObject): String =
+            """{"key":"alpha","patches":[{"id":"${target.id}","fields":$fields}],"expired":[]}"""
+
+        val invalid = mapOf(
+            "phase" to JsonPrimitive("INVALID"),
+            "sourceState" to JsonObject(mapOf("complete" to JsonArray(emptyList()))),
+            "replayAnchors" to JsonObject(emptyMap()),
+        )
+        invalid.forEach { (name, bad) ->
+            val broken = patch(JsonObject(base + (name to bad)))
+            Files.writeString(file, "$checkpoint\n$broken\n${patch(full)}\n")
+            assertThrows<IllegalArgumentException> { CodeModeStateJournal.read(file, codec) }
+        }
+    }
+
+    @Test
+    fun `patches can add and clear optional payloads in a journal larger than the restore budget`() {
+        val file = dir.resolve("bounded-patches.jsonl")
+        val cell = CodeModeRecords.of("alpha", 1).snapshot().also { it.sessionId = "kept" }
+        val state = CodeModePersistedState(records = listOf(cell))
+        val payload = JsonArray(listOf(JsonPrimitive("x".repeat(8 * 1024))))
+        fun patch(value: JsonArray): String {
+            val changed = """{"id":"${cell.id}","fields":{"nativeNotifications":$value}}"""
+            return """{"key":"alpha","patches":[$changed],"expired":[]}"""
+        }
+
+        Files.newBufferedWriter(file).use { writer ->
+            // The sparse checkpoint has no nativeNotifications entry until the first patch adds it.
+            writer.appendLine(Json.encodeToString(state))
+            val grow = patch(payload)
+            val clear = patch(JsonArray(emptyList()))
+            repeat(100) {
+                writer.appendLine(grow)
+                writer.appendLine(clear)
+            }
+            writer.appendLine(grow)
+        }
+        val heap = HeapBudget(Long.MAX_VALUE, 512 * 1024)
+        assertTrue(Files.size(file) > heap.limitBytes)
+        val loaded = CodeModeStateJournal.read(file, codec, heap)
+        cell.nativeNotifications = payload
+        assertEquals(codec.encodeToJsonElement(state), codec.encodeToJsonElement(loaded))
+    }
+
+    @Test
+    fun `unknown fields in a patch follow the journal codec`() {
+        val file = dir.resolve("unknown-field.jsonl")
+        val record = CodeModeRecords.of("alpha", 1).snapshot()
+        val checkpoint = codec.encodeToString(CodeModePersistedState(records = listOf(record)))
+        val cell = """{"id":"${record.id}","fields":{"future":1,"postedOn":100}}"""
+        val patch = """{"key":"alpha","patches":[$cell],"expired":[]}"""
+        val replacement = CodeModeStateDelta("alpha", listOf(record), emptySet(), emptyList())
+        Files.writeString(file, "$checkpoint\n$patch\n${codec.encodeToString(replacement)}\n")
+        assertThrows<IllegalArgumentException> { CodeModeStateJournal.read(file, codec) }
+        Files.writeString(file, "$checkpoint\n$patch\n")
+        val tolerant = Json(codec) { ignoreUnknownKeys = true }
+        assertEquals(100L, CodeModeStateJournal.read(file, tolerant).records.single().postedOn)
     }
 }
 

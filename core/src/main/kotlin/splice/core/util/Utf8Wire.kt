@@ -80,13 +80,24 @@ public class Utf8Wire(private val output: OutputStream) {
         var index = 0
         while (index < count) {
             if (bytes.size - filled < UTF8_SUPPLEMENTARY_WIDTH) drain()
-            val code = chars[index].code
-            if (code < UTF8_ASCII_CEILING) {
-                val escape = escapes?.get(code)
-                if (escape == null) bytes[filled++] = code.toByte() else spelled(escape)
+            // Keep the same room for a full sequence before each character, checking capacity once per run.
+            var cursor = filled
+            val limit = minOf(count, index + bytes.size - cursor - UTF8_SUPPLEMENTARY_WIDTH + 1)
+            while (index < limit) {
+                val code = chars[index].code
+                if (code >= UTF8_ASCII_CEILING || escapes?.get(code) != null) break
+                bytes[cursor++] = code.toByte()
                 index++
-            } else {
-                index = wide(chars, index, count)
+            }
+            filled = cursor
+            if (index < limit) {
+                val escape = escapes?.getOrNull(chars[index].code)
+                if (escape == null) {
+                    index = wide(chars, index, count)
+                } else {
+                    spelled(escape)
+                    index++
+                }
             }
         }
     }

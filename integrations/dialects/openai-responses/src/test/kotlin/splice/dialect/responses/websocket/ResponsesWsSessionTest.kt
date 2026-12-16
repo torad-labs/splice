@@ -463,6 +463,31 @@ class ResponsesWsSessionTest {
     }
 
     @Test
+    fun `prefixes compare wire bytes and retain only padded digests`() {
+        fun message(text: String) = buildJsonObject {
+            put("role", JsonPrimitive("user"))
+            put("content", JsonPrimitive(text))
+        }
+        fun request(vararg items: JsonObject) = buildJsonObject { put("input", JsonArray(items.toList())) }
+
+        val head = message("quoted\n\"\\𝄞")
+        val prior = request(head, message("\uD800-\uDC00"))
+        val next = message("continue")
+        val sameBytes = request(head, message("?-?"), next)
+        val changed = request(head, message("\uFFFD-\uFFFD"), next)
+        // Two items and the properties, each a 44-byte padded Base64 SHA-256.
+        val budget = 132L
+        val session = ResponsesWsSession(maxTotalBytes = budget)
+        session.completed(KEY, PendingCommit(prior, GEN, session.epochOf(KEY)), "resp_1")
+        assertEquals(listOf(next), session.frameFor(KEY, sameBytes, GEN).frameItems())
+        assertEquals("input_prefix_changed", session.frameFor(KEY, changed, GEN, compaction = true).fullSendCode)
+
+        val smaller = ResponsesWsSession(maxTotalBytes = budget - 1)
+        smaller.completed(KEY, PendingCommit(prior, GEN, smaller.epochOf(KEY)), "resp_1")
+        assertEquals("no_prior_chain", smaller.frameFor(KEY, sameBytes, GEN).fullSendCode)
+    }
+
+    @Test
     fun `a chain larger than the total byte cap is evicted to full-send status quo`() {
         val s = ResponsesWsSession(maxTotalBytes = 1)
         s.completed(KEY, PendingCommit(build(convo(1)), GEN, s.epochOf(KEY)), "resp_1", evidence = CALL_2_EVIDENCE)

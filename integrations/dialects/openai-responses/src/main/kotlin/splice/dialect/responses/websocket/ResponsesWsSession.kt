@@ -144,9 +144,23 @@ internal class ResponsesWsSession(
             it.at = now
             chains[key] = it
         }
-        val chained = if (chain == null) null else chainableDelta(chain, request, generation, compaction)
+        val input = WsFrameInput(request)
+        // Hash the held prefix once, before either chaining path. Diagnostics use the same verdict.
+        val prefixCode = if (chain == null) {
+            "no_prior_chain"
+        } else {
+            val digests = WsItemDigests()
+            WsFullSendDiagnostic.prefixCode(
+                WsSendExpectation(chain.input, chain.generation, chain.props),
+                input,
+                generation,
+                propsOf(request, digests),
+                digests,
+            )
+        }
+        val chained = if (chain == null || prefixCode != null) null else chainableDelta(chain, input.items, compaction)
         val frame = if (chain == null || chained == null) {
-            fullSend(chain, request, generation, clientMetadata, compaction)
+            fullSend(chain, input, clientMetadata, compaction, prefixCode)
         } else {
             WsFrame(
                 frame(request, previousResponseId = chain.responseId, input = JsonArray(chained.send), clientMetadata),
@@ -165,10 +179,10 @@ internal class ResponsesWsSession(
     /** The whole input for a round that cannot chain, with the code and reason its full-send lines give. */
     private fun fullSend(
         chain: Chain?,
-        request: JsonObject,
-        generation: Long,
+        input: WsFrameInput,
         clientMetadata: JsonObject?,
         compaction: Boolean,
+        prefixCode: String?,
     ): WsFrame {
         // Claude Code's auto-compaction was the live case for this reason (2026-09-05): it
         // fires between a tool call and its execution, so the compaction body ends at the
@@ -177,18 +191,13 @@ internal class ResponsesWsSession(
         // call …"). Since 2026-10-25 a compaction closes those calls and chains (WsCompactionClose), and since
         // 2026-10-27 every turn does. A full send here with calls left open is code mode's own call on an
         // ordinary turn, or a turn whose history the server never held.
-        val items = (request[FIELD_INPUT] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
+        val items = input.items
         return WsFrame(
-            frame(request, previousResponseId = null, input = null, clientMetadata),
+            frame(input.request, previousResponseId = null, input = null, clientMetadata),
             chained = false,
-            fullSendCode = chain?.let { held ->
-                WsFullSendDiagnostic.code(
-                    WsSendExpectation(held.input, held.generation, held.props, held.pendingCalls),
-                    request,
-                    generation,
-                    propsOf(request),
-                ) { current -> deltaOf(held.input, current, held.evidence) }
-            } ?: "no_prior_chain",
+            fullSendCode = prefixCode ?: chain?.let {
+                WsFullSendDiagnostic.suffixCode(it.pendingCalls, deltaOf(it.input, items, it.evidence))
+            },
             fullSendReason = chain?.let {
                 WsFullSendDiagnostic.reason(
                     it.runtimeOpen(items, policy),
@@ -203,16 +212,9 @@ internal class ResponsesWsSession(
      *  [compaction] the ordinary delta refuses may still chain by closing the calls it left open. */
     private fun chainableDelta(
         chain: Chain,
-        request: JsonObject,
-        generation: Long,
+        items: List<JsonObject>,
         compaction: Boolean,
     ): WsChainedSend? {
-        // Reconnect (server context died with the socket) or a changed pinned property.
-        val reusable = chain.generation == generation && chain.props == propsOf(request)
-        val array = (request[FIELD_INPUT] as? JsonArray)?.takeIf { reusable } ?: return null
-        // A non-object item is a shape this classifier does not model, so bail: filterIsInstance
-        // would otherwise silently drop it from the comparison and produce a WRONG delta.
-        val items = array.filterIsInstance<JsonObject>().takeIf { it.size == array.size } ?: return null
         // An empty delta means the same input was re-sent (a client retry), not a continuation:
         // chaining it would ask the server to continue from a response with nothing to react to.
         val delta = deltaOf(chain.input, items, chain.evidence)
@@ -253,8 +255,9 @@ internal class ResponsesWsSession(
             return
         }
         // Digests, not text: the chain only ever asks whether a later input starts with these items.
-        val logicalInput = input.map { WsChainingChecks.digest(JsonWire.string(it)) }
-        val props = propsOf(request)
+        val digests = WsItemDigests()
+        val logicalInput = input.map(digests::digest)
+        val props = propsOf(request, digests)
         val bytes = logicalInput.sumOf(JsonWire::byteSize) +
             JsonWire.byteSize(props) +
             evidence.assistantTexts.sumOf(JsonWire::byteSize) +
@@ -339,29 +342,20 @@ internal class ResponsesWsSession(
         if (previousResponseId != null) put("previous_response_id", previousResponseId)
     }.let(JsonWire::string)
 
-    private fun propsOf(request: JsonObject): String =
-        JsonObject(request.filterKeys { it != FIELD_INPUT && it != FIELD_GENERATE }).let(JsonWire::string)
-            .let(WsChainingChecks::digest)
+    private fun propsOf(request: JsonObject, digests: WsItemDigests): String =
+        digests.digest(JsonObject(request.filterKeys { it != FIELD_INPUT && it != FIELD_GENERATE }))
 
     /**
      * The suffix beyond [previous] that must be sent, or null to bail.
      *
-     * Bails when the new input does not EXTEND the previous one elementwise (a rewritten
-     * prefix means the builder changed history — cache-key drift, a compaction, an amended
-     * body), or when the suffix holds any item that is neither a known server-held rebuild nor
-     * a known client-new item. An assistant `message`, call or reasoning item is server-held
-     * only when the committed response proves the bytes the client rebuilt.
-     *
-     * A member rather than the companion function it used to be (Kotlin main sources carry no
-     * `companion` blocks); it reads only its arguments, and its one caller is [chainableDelta]
-     * inside this class, so the call site is unchanged.
+     * [frameAndEpoch] already verified the prefix. An assistant `message`, call or reasoning item
+     * is server-held only when the committed response proves the bytes the client rebuilt.
      */
     private fun deltaOf(
         previous: List<String>,
         current: List<JsonObject>,
         evidence: WsServerEvidence,
     ): List<JsonObject>? {
-        if (!WsChainingChecks.extendsPrefix(previous, current)) return null
         val send = mutableListOf<JsonObject>()
         val matchedCalls = mutableListOf<String>()
         val matchedReasoning = mutableListOf<String>()

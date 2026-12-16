@@ -74,6 +74,48 @@ class HeaderRedactionTest {
     }
 
     @Test
+    fun `plain values preserve separators and redact arrays and cut strings`() {
+        val prefix = "\"Vendor_2.0-ToKeN\"\u000b:\t\n"
+        val kept = ""","bad--key":"a","prompt_cache_key":"b","$KEPT":"$KEPT_VALUE","""
+        val array = """"x-cookie" : [ "one", "two" ]"""
+        val cut = """"x-password":"part\"more"""
+        assertEquals(
+            """$prefix"[redacted]"$kept"x-cookie" : "[redacted]","x-password":"[redacted]"""",
+            HeaderRedaction.redactText("""$prefix"a\"b\\c"$kept$array,$cut"""),
+        )
+        assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText("""$prefix["a", "b""""))
+        val danglingEscape = prefix + "\"cut\\"
+        assertEquals(danglingEscape, HeaderRedaction.redactText(danglingEscape))
+    }
+
+    @Test
+    fun `kept matches consume overlapping members but do not block the next pass`() {
+        val kept = """"$KEPT":["x-key":"inside"],"$KEPT":"x-key":"overlap""""
+        val quoted = """\"x-key\":\"inside\""""
+        val nestedOverlap = """\"$KEPT\":\"x-key\":\"overlap\""""
+        assertEquals(
+            """$kept,"$KEPT":"\"x-key\":\"[redacted]\"",$nestedOverlap,"x-key":"[redacted]"""",
+            HeaderRedaction.redactText("""$kept,"$KEPT":"$quoted",$nestedOverlap,"x-key":"after""""),
+        )
+    }
+
+    @Test
+    fun `quoted delimiters use a suffix of longer runs and skip shorter runs`() {
+        val short = "\\\""
+        val quote = "\\$short"
+        val longer = "\\$quote"
+        val prefix = "${longer}x-key$quote : $quote"
+        val masked = "$prefix[redacted]$quote"
+        assertEquals(
+            "$masked tail",
+            HeaderRedaction.redactText("$prefix$TOKEN$short\n$TOKEN$longer tail"),
+        )
+        assertEquals(masked, HeaderRedaction.redactText("$prefix$TOKEN\\"))
+        val mismatch = "${short}x-key$quote:$quote$TOKEN$quote,${quote}x-key$quote:$longer$TOKEN$quote"
+        assertEquals(mismatch, HeaderRedaction.redactText(mismatch))
+    }
+
+    @Test
     fun `redact keeps names and order, replaces only the secret values`() {
         val redacted = HeaderRedaction.redact(
             linkedMapOf("anthropic-version" to "2023-06-01", "x-api-key" to "sk-live", "x-request-id" to "r1"),

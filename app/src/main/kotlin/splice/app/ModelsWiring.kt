@@ -7,6 +7,9 @@ import splice.app.auth.claude.AddedLoginHeaders
 import splice.app.provider.local.JdkLocalHttp
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
+import splice.core.topology.HeadModel
+import splice.core.topology.ProviderFamilyRule
+import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
 import splice.models.list.HeldLogin
@@ -28,6 +31,19 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 internal object ModelsWiring {
+    fun declaredHeads(topology: Topology): DeclaredHeads = DeclaredHeads {
+        topology.heads.mapValues { (_, head) ->
+            val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
+            val tiers = head.tierModels()
+            // One row per declared tier: a model behind two tiers is two declared slots.
+            val declared = head.models?.flatMap { model ->
+                tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
+                    .ifEmpty { listOf(model.copy(slot = null)) }
+            } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
+            DeclaredHead(head.provider, declared, family)
+        }
+    }
+
     fun run(
         args: List<String>,
         env: EnvReader = EnvReader(System::getenv),
@@ -37,10 +53,7 @@ internal object ModelsWiring {
         val topology by lazy { TopologyLoader.loadOrMaterialize(path) }
         val credentials = object : ModelCredentialSource by StoredModelCredentials() {
             private val added by lazy {
-                val declared = DeclaredHeads {
-                    topology.heads.mapValues { (_, head) -> DeclaredHead(head.provider, head.models) }
-                }
-                AddedLoginHeaders(TopologyStatePaths(env).of(topology).stateDir, declared)
+                AddedLoginHeaders(TopologyStatePaths(env).of(topology).stateDir, declaredHeads(topology))
             }
 
             override fun heldLogins(key: String): List<HeldLogin> = added.of(BooksKeys(topology).forProvider(key))

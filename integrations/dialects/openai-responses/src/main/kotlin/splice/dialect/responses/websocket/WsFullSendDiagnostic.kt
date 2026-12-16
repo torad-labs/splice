@@ -1,9 +1,12 @@
 package splice.dialect.responses.websocket
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
+import java.io.OutputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -12,11 +15,26 @@ internal data class WsSendExpectation(
     val input: List<String>,
     val generation: Long,
     val properties: String,
-    val pendingCalls: Set<String>,
 )
 
-internal fun interface WsSuffixCheck {
-    operator fun invoke(items: List<JsonObject>): List<JsonObject>?
+/** Keep the original array: filtering alone would silently drop non-objects and admit a wrong delta. */
+internal data class WsFrameInput(val request: JsonObject) {
+    val array = request[FIELD_INPUT] as? JsonArray
+    val items = array?.filterIsInstance<JsonObject>().orEmpty()
+}
+
+/** One frame or commit owns the scratch. Each write drains the encoder and digest() resets SHA-256. */
+internal class WsItemDigests {
+    private val sha = MessageDigest.getInstance("SHA-256")
+    private val wire = JsonWire.encoder(DigestOutputStream(OutputStream.nullOutputStream(), sha))
+
+    fun digest(item: JsonElement): String {
+        wire.write(item)
+        return Base64.getEncoder().encodeToString(sha.digest())
+    }
+
+    fun extendsPrefix(previous: List<String>, current: List<JsonObject>): Boolean =
+        current.size >= previous.size && previous.indices.all { previous[it] == digest(current[it]) }
 }
 
 /** Diagnostics share the prefix and answer checks used by the actual delta classifier. */
@@ -33,34 +51,24 @@ internal object WsFullSendDiagnostic {
                 "(${unanswered.joinToString(", ")}); a chained send would be refused"
     }
 
-    fun code(
+    /** Only a null result admits the suffix to either ordinary chaining or call closure. */
+    fun prefixCode(
         expected: WsSendExpectation,
-        request: JsonObject,
+        input: WsFrameInput,
         generation: Long,
         properties: String,
-        suffix: WsSuffixCheck,
-    ): String = when {
+        digests: WsItemDigests,
+    ): String? = when {
         expected.generation != generation -> "connection_generation_changed"
         expected.properties != properties -> "request_properties_changed"
-        else -> inputCode(expected, request[FIELD_INPUT] as? JsonArray, suffix)
+        input.array == null -> "input_missing_or_not_array"
+        input.items.size != input.array.size -> "input_contains_non_object"
+        !digests.extendsPrefix(expected.input, input.items) -> "input_prefix_changed"
+        input.items.size == expected.input.size -> "no_new_input"
+        else -> null
     }
 
-    private fun inputCode(
-        expected: WsSendExpectation,
-        input: JsonArray?,
-        suffix: WsSuffixCheck,
-    ): String {
-        val items = input?.filterIsInstance<JsonObject>().orEmpty()
-        return when {
-            input == null -> "input_missing_or_not_array"
-            items.size != input.size -> "input_contains_non_object"
-            !WsChainingChecks.extendsPrefix(expected.input, items) -> "input_prefix_changed"
-            items.size == expected.input.size -> "no_new_input"
-            else -> suffixCode(expected.pendingCalls, suffix(items))
-        }
-    }
-
-    private fun suffixCode(pendingCalls: Set<String>, delta: List<JsonObject>?): String = when {
+    fun suffixCode(pendingCalls: Set<String>, delta: List<JsonObject>?): String = when {
         delta == null -> "unverified_suffix_or_server_echo"
         delta.isEmpty() -> "suffix_has_no_client_input"
         WsChainingChecks.unansweredCalls(pendingCalls, delta).isNotEmpty() -> "unanswered_tool_call"
@@ -69,15 +77,6 @@ internal object WsFullSendDiagnostic {
 }
 
 internal object WsChainingChecks {
-    /** [previous] holds the [digest] of each item the chain committed. */
-    fun extendsPrefix(previous: List<String>, current: List<JsonObject>): Boolean =
-        current.size >= previous.size &&
-            previous.indices.all { previous[it] == digest(JsonWire.string(current[it])) }
-
-    /** SHA-256 of an item's canonical text: what a chain keeps instead of the text. */
-    fun digest(text: String): String =
-        Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
-
     /** Echoing a call is not answering it; only a same-ID non-call item settles the held call. */
     fun unansweredCalls(pendingCalls: Set<String>, items: List<JsonObject>): List<String> =
         pendingCalls.filterNot { id ->

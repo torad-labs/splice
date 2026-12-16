@@ -186,27 +186,26 @@ public object JsonWire {
     /** UTF-8 wire length, including the JVM encoder's single-byte replacement for an unpaired surrogate. */
     public fun byteSize(text: String): Long = byteSize(text, 0, text.length)
 
-    private fun byteSize(text: String, start: Int, end: Int): Long {
+    // The writer's ASCII spellings as widths, so quoting costs one lookup rather than splitting and rescanning.
+    private val quotedWidths = IntArray(UTF8_ASCII_CEILING) { WIRE_ESCAPE_BYTES[it]?.size ?: 1 }
+
+    private fun byteSize(text: String, start: Int, end: Int, asciiWidths: IntArray? = null): Long {
         var bytes = 0L
         var offset = start
         while (offset < end) {
-            val point = spanCodePoint(text, offset, end)
-            offset += Character.charCount(point)
+            val character = text[offset++]
             bytes += when {
-                point < UTF8_ASCII_CEILING -> 1
-                point < UTF8_TWO_BYTE_CEILING -> 2
-                point in Character.MIN_SURROGATE.code..Character.MAX_SURROGATE.code -> 1
-                point <= Character.MAX_VALUE.code -> UTF8_BMP_WIDTH
-                else -> UTF8_SUPPLEMENTARY_WIDTH
+                character.code < UTF8_ASCII_CEILING -> asciiWidths?.get(character.code) ?: 1
+                character.code < UTF8_TWO_BYTE_CEILING -> 2
+                !character.isSurrogate() -> UTF8_BMP_WIDTH
+                offset < end && Character.isSurrogatePair(character, text[offset]) -> {
+                    offset++
+                    UTF8_SUPPLEMENTARY_WIDTH
+                }
+                else -> 1
             }
         }
         return bytes
-    }
-
-    /** A pair outside this borrowed span is replaced by the writer, not joined to its next span. */
-    private fun spanCodePoint(text: String, offset: Int, end: Int): Int {
-        val point = Character.codePointAt(text, offset)
-        return if (offset + Character.charCount(point) <= end) point else text[offset].code
     }
 
     private class SizeWire : WireText {
@@ -219,6 +218,10 @@ public object JsonWire {
 
         override fun ascii(character: Char) {
             bytes += 1
+        }
+
+        override fun quoted(text: String) {
+            bytes += 2 + byteSize(text, 0, text.length, quotedWidths)
         }
     }
 

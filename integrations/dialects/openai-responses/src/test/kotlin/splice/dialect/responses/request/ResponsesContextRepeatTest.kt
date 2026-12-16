@@ -5,6 +5,7 @@
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -65,6 +66,29 @@ class ResponsesContextRepeatTest {
 
         assertEquals(listOf(STYLE), contextTexts(build(rounds(5), builder)), "the repeat is judged per request")
     }
+
+    @Test
+    fun `a style reminder bundled two or three times is still one reminder even on first appearance`() {
+        val pair = "$STYLE\n\n$STYLE"
+        val builder = ResponsesRequestBuilder(LITE)
+        val first = build(context(pair), builder)
+        val next = build(context(pair) + rounds(1) + context("$pair\n\n$STYLE"), builder)
+
+        assertEquals(listOf(STYLE), contextTexts(next))
+        assertEquals(first, next.take(first.size))
+    }
+
+    @Test
+    fun `removing repeated styles keeps peer text and other repeated paragraphs intact`() {
+        val detail = "$PEER\n\nline one\n\nline one"
+        val changed = "Concise output style is active. Be brief."
+        val messages = context(STYLE) + context("$STYLE\n\n$detail\n\n$STYLE") + context("$changed\n\n$changed")
+
+        assertEquals(listOf(STYLE, detail, changed), contextTexts(build(messages)))
+    }
+
+    private fun context(text: String): List<String> =
+        listOf("""{"role":"system","content":${JsonPrimitive(text)}}""")
 
     private fun contextTexts(input: List<JsonObject>): List<String> =
         input.filter(ResponsesContextMessage::isContext).map { it.getValue("content").jsonPrimitive.content }

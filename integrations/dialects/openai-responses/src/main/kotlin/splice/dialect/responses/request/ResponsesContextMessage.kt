@@ -23,7 +23,7 @@ public object ResponsesContextMessage {
     public fun item(text: String): JsonObject = buildJsonObject {
         put("type", "message")
         put("role", "developer")
-        put("content", text)
+        put(CONTENT, text)
     }
 
     public fun isContext(item: JsonObject?): Boolean =
@@ -43,10 +43,39 @@ public object ResponsesContextMessage {
      */
     public fun withoutRepeats(items: JsonArray): JsonArray {
         val seen = HashSet<JsonElement>()
-        val kept = items.filter { item ->
-            val message = item as? JsonObject
-            message == null || !isContext(message) || seen.add(message["content"] ?: return@filter true)
+        val styles = HashSet<String>()
+        var changed = false
+        val kept = items.mapNotNull { entry ->
+            val message = entry as? JsonObject ?: return@mapNotNull entry
+            if (!isContext(message)) return@mapNotNull entry
+            val content = message[CONTENT] ?: return@mapNotNull entry
+            val next = if (seen.add(content)) {
+                withoutRepeatedStyles(message, styles)?.takeIf { it === message || seen.add(it.getValue(CONTENT)) }
+            } else {
+                null
+            }
+            if (next !== entry) changed = true
+            next
         }
-        return if (kept.size == items.size) items else JsonArray(kept)
+        return if (changed) JsonArray(kept) else items
     }
+
+    // The client can bundle several style reminders with another notice in one text block. Only the style
+    // paragraphs are independent: deduplicating arbitrary paragraphs would edit peer messages and hook output.
+    private fun withoutRepeatedStyles(message: JsonObject, styles: MutableSet<String>): JsonObject? {
+        val text = JsonScalars.str(message, CONTENT) ?: return message
+        if (STYLE_MARKER !in text) return message
+        val kept = text.splitToSequence("\n\n").filter { paragraph ->
+            !style.matches(paragraph) || styles.add(paragraph)
+        }.joinToString("\n\n")
+        return when {
+            kept.isEmpty() -> null
+            kept == text -> message
+            else -> item(kept)
+        }
+    }
+
+    private const val CONTENT = "content"
+    private const val STYLE_MARKER = " output style is active."
+    private val style = Regex("""\S+${Regex.escape(STYLE_MARKER)}.*""")
 }

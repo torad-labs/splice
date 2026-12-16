@@ -189,7 +189,7 @@ dated = "2026-11-08"
 names = ["PerfSamplingWork", "PerfPhaseClose", "PerfCheckpointPass"]
 reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfPhaseClose performs final checkpoints and closes dependent owners only after those producers and alert delivery have stopped. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles could close sources while draining a page, or leave shutdown resources alive after one extra sample."""
 
-# ── 31 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
+# ── 35 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Boolean"
 dated = "2026-11-07"
@@ -198,6 +198,7 @@ names = [
     "ClientGone",
     "ConfigRepair",
     "CodeModeJournaling",
+    "CodeModeOwnerExit",
     "CodeModeReplayReasoning",
     "CodeModeSweepOwnership",
     "ConsolePresence",
@@ -233,7 +234,10 @@ reason = """THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own heade
 client hung up, so abandon the turn) and ClientFrameEmitted (the client already saw output, so a \
 retry would duplicate it) are read a few lines apart on the same retry path and drive OPPOSITE \
 decisions; swapping them compiled before HD-22 and produced either an abandoned healthy turn or \
-duplicate bytes on the wire. The remaining names describe distinct decisions about different \
+duplicate bytes on the wire. CodeModeOwnerExit confirms that every process witnessed at a parked \
+callback has exited and no replacement is registered. ClientGone only signals a disconnected \
+request; using it here would destroy a live program between requests. The remaining names describe \
+distinct decisions about different \
 subjects: ContentReached (has any content frame left the emitter yet — the question the pre-content \
 wire-type rule turns on), WatchdogTripped (did the turn watchdog fire), TerminalSeen (has the WS \
 stream produced its terminal event), TopologyStale (has splice.toml changed under the running \

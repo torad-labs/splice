@@ -7,13 +7,12 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.core.util.SecureFile
+import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 
-private const val OWNER = ".splice-provider"
+private const val ACCOUNT_PROVIDER_FILE = ".splice-provider"
 
 /**
  * Retiring a command leaves its head live and restorable. Remember its provider while declared. Move the
@@ -49,12 +48,12 @@ internal class ClaudeAccountMigration(state: Path, private val log: LogSink) {
     // Bind the folder to both destinations that can receive a token. Store no URL or credential.
     private fun binding(name: String, provider: ProviderConfig): String {
         val route = listOf(name, provider.baseUrl, provider.rosterUrl).joinToString("\u0000")
-        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(route.toByteArray()))
+        return TopologyLoader.sha256Hex(route.toByteArray())
     }
 
     private fun remember(head: String, owner: String) {
         if (!paths.names(head) || Files.isSymbolicLink(paths.accounts(head))) return
-        val file = paths.accounts(head).resolve(OWNER)
+        val file = paths.accounts(head).resolve(ACCOUNT_PROVIDER_FILE)
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS) || Files.readString(file) != owner) {
             SecureFile.writeAtomic0600(file, owner)
         }
@@ -65,7 +64,7 @@ internal class ClaudeAccountMigration(state: Path, private val log: LogSink) {
         if (Files.exists(destination, NOFOLLOW_LINKS)) return
         val owner = binding(name, provider)
         val candidates = former.filter { head ->
-            val file = paths.accounts(head).resolve(OWNER)
+            val file = paths.accounts(head).resolve(ACCOUNT_PROVIDER_FILE)
             when {
                 Files.isRegularFile(file, NOFOLLOW_LINKS) -> Files.readString(file) == owner
                 Files.exists(file, NOFOLLOW_LINKS) -> false

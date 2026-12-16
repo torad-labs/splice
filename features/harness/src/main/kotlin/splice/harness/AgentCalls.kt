@@ -78,6 +78,7 @@ internal class AgentCalls(
         }
         val ports = ported.tools.filter { it.name !in clients }
         val carried = (offering.map { it.second } + ports.map { it.tool } + kept.flatMap { it.call.tools })
+            .filter { tool -> turn.toolPolicy?.isToolAllowed(name(tool).orEmpty()) != false }
             .distinctBy(::name)
         val body = system.placed(wire.withTools(history.restored(sent, kept), carried), ported.prompts)
         val names = carried.mapNotNull(::name).toSet()

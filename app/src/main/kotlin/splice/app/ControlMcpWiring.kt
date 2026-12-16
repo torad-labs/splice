@@ -39,6 +39,7 @@ internal class ControlMcpWiring(
     /** v0.4.0 shared MCP hosting knobs ([daemon] mcp_hosting / mcp_hosting_exclude). */
     private val mcpHosting: McpHostingSettings,
     private val own: InProcessMcp,
+    private val policies: splice.control.mcp.McpPolicyLookup,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
@@ -152,6 +153,7 @@ internal class ControlMcpWiring(
         // declared default rather than being passed through.
         runtime = McpHostConfig.Runtime(
             observations = observations,
+            policyResolver = policies,
             slice = (config.getConfig().asMap()[Knob.MCP_SLICE.key] as? String)?.takeIf { it.isNotBlank() }
                 ?: APP_MCP_SLICE,
             capture = McpHostConfig.Capture(McpToolResultStore(statePaths), ProcessDispatchers().io()),

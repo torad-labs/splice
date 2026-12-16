@@ -11,9 +11,9 @@ import splice.core.pool.UpstreamPool
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
+import splice.server.caller.NativeChatAccess
 import splice.server.caller.NativeGym
 import splice.server.caller.TurnIdentity
-import splice.server.client.ClientMinimum
 import splice.server.client.OpenAiNotice
 import splice.server.ledger.LedgerTurn
 import splice.server.ledger.ROUTE_CHAT
@@ -27,16 +27,14 @@ import splice.share.OutwardHeaders
 import splice.share.RefusalShape
 import splice.share.RefusalVoice
 import splice.share.ShareCatalog
-import kotlin.time.Duration
 
 internal class OpenAiRoute(
     private val parts: ServerParts,
     private val io: CoroutineDispatcher,
     log: LogSink,
-    private val keepalive: Duration?,
-    private val minimum: ClientMinimum,
-    private val streamIdleMs: Long,
+    private val routing: HeadRouting,
     private val gym: NativeGym? = null,
+    private val access: NativeChatAccess = NativeChatAccess(),
 ) {
     val voice = RefusalVoice(SERVER_ERROR_PREFIX, RefusalShape.OPENAI)
     private val catalog = ShareCatalog(parts.heads, io, voice)
@@ -81,7 +79,7 @@ internal class OpenAiRoute(
 
     suspend fun answer(call: ApplicationCall, asked: Asked, api: Api) {
         if (api.completion) {
-            val told = minimum.told(call, TurnIdentity.of(call, asked.key).person)
+            val told = routing.minimum.told(call, TurnIdentity.of(call, asked.key).person)
             if (told != null) return outdated(call, asked, told)
             admission.served(call, asked.key, asked.command, ROUTE_CHAT, ChatRelay(call, asked, api))
         } else {
@@ -99,7 +97,8 @@ internal class OpenAiRoute(
 
     private suspend fun outdated(call: ApplicationCall, asked: Asked, told: String) {
         if (admission.refusesAccess(call, asked.key, asked.command)) return
-        if (admission.refusesNotice(call, asked.key, asked.command) || minimum.refused(call, voice, told)) return
+        val denied = admission.refusesNotice(call, asked.key, asked.command)
+        if (denied || routing.minimum.refused(call, voice, told)) return
         val sent = sent(call, asked.endpoint) ?: return
         notice.answer(call, sent, told)
     }
@@ -108,37 +107,6 @@ internal class OpenAiRoute(
         val limits = endpoint.limits()
         return bodies.read(call, limits.maxBytes, limits.readTimeoutMs)
     }
-
-    /** Dispatches the already parsed native request without touching its wire bytes or metering. */
-    private suspend fun relayed(call: ApplicationCall, asked: Asked, api: Api, native: NativeRelay) {
-        val chat = native.chat
-        val every = keepalive?.takeIf { chat.stream != null }
-        val ask = OutwardAsk(chat.body, headers(call, asked), chat.stream, chat.whole, every, streamIdleMs, chat.gym)
-        val path = api.path + bound.query(paths.query(call))
-        val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
-        val way = ProviderWay(
-            asked.command,
-            path,
-            asked.endpoint.server.base,
-            parts.upstreams,
-            preferred,
-            native.turn?.id,
-            native.placement,
-        )
-        native.turn?.chat = chat
-        native.turn?.way = way
-        try {
-            relay.outward(call, ask, way)
-        } finally {
-            way.end()
-        }
-    }
-
-    private data class NativeRelay(
-        val chat: ChatAsk,
-        val turn: LedgerTurn? = null,
-        val placement: PoolModelTurn? = null,
-    )
 
     private inner class ChatRelay(
         private val call: ApplicationCall,
@@ -180,10 +148,44 @@ internal class OpenAiRoute(
         }
 
         override suspend fun relay(turn: LedgerTurn) {
+            val policy = access.resolve(call, asked)
             val chat = parsed ?: readChat() ?: return
             val observed = gym?.begin(call, asked)?.let { chat.copy(gym = it) } ?: chat
             if (observed.gym != null) turn.chat = observed
-            relayed(call, asked, api, NativeRelay(observed, turn, placement))
+            val outgoing = if (policy == null) observed else policy.apply(call, voice, observed) ?: return
+            // The ledger still reads the provider's meter and the client's original streaming preference.
+            turn.chat = observed
+            val every = routing.keepalive?.takeIf { observed.stream != null }
+            val ask = OutwardAsk(
+                outgoing.body,
+                headers(call, asked),
+                outgoing.stream,
+                outgoing.whole,
+                every,
+                routing.streamIdleMs,
+                outgoing.gym,
+            )
+            forward(turn, ask)
+        }
+
+        private suspend fun forward(turn: LedgerTurn, ask: OutwardAsk) {
+            val path = api.path + bound.query(paths.query(call))
+            val preferred = parts.people.of(TurnIdentity.of(call, asked.key).person).preferred
+            val way = ProviderWay(
+                asked.command,
+                path,
+                asked.endpoint.server.base,
+                parts.upstreams,
+                preferred,
+                turn.id,
+                placement,
+            )
+            turn.way = way
+            try {
+                relay.outward(call, ask, way)
+            } finally {
+                way.end()
+            }
         }
     }
 

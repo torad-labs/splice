@@ -16,7 +16,6 @@ import splice.server.ServerReach
 import splice.server.TeamGateway
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
-import splice.server.caller.NativeGymAdmission
 import splice.share.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
@@ -29,7 +28,7 @@ internal data class ServerAttachments(
     val served: ServedTurnBoard,
     val gateway: TeamGateway?,
     val mods: ServerModRoutes?,
-    val gym: NativeGymAdmission,
+    val gym: splice.app.gym.GymGrants?,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */
@@ -60,7 +59,10 @@ internal class DaemonServerBinding(
             BackupRun(io, Clock.systemUTC(), ProcessWaiter(), log),
         ).restoreIfEmpty(env)
         return ServerMode(topology.server, folder, io, log, upstreams = upstreams)
-            .also { it.open(address, offered, reach, configDir, secret(topology)) }
+            .also { mode ->
+                mode.nativeChat.policyResolver = attached.gym
+                mode.open(address, offered, reach, configDir, secret(topology))
+            }
     }
 
     /** The sign-in's client secret from the variable `client_secret_env` names; a variable named and unset is said,

@@ -19,12 +19,25 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
+import splice.core.turn.ToolSurfacePolicy
 import splice.upstream.BuiltTurn
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.CodeModeStep
 
 class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
+    @Test
+    fun `denying the bridge preserves the direct tools and installs no executor`() {
+        val builder = builder(ScriptedRuntime(ArrayDeque()))
+        val direct = built(listOf(READ, SEARCH))
+        val policy = ToolSurfacePolicy(denyTools = listOf("splice_exec"))
+        val request = builder.prepare(body(loaded = false), SESSION, direct, policy = policy)
+
+        assertEquals(direct.requestBody, request.requestBody)
+        assertFalse(request.meta.tools.codeMode)
+        assertEquals(null, request.roundInterceptor)
+    }
+
     @Test
     fun `a tool loaded mid-conversation leaves the first item byte for byte as the turn before sent it`() {
         val builder = builder(ScriptedRuntime(ArrayDeque()))

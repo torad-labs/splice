@@ -50,6 +50,8 @@ internal class ScriptedBox(private val name: String) {
 
     val asked = CopyOnWriteArrayList<Asked>()
 
+    @Volatile var response: String = """{"choices":[{"message":{"content":"from $name"}}],$BOX_USAGE}"""
+
     /** The events a streamed completion answers with. */
     @Volatile var events: List<String> = listOf(WORD_EVENT, USAGE_EVENT, DONE_EVENT)
 
@@ -121,7 +123,7 @@ internal class ScriptedBox(private val name: String) {
             hangsUp -> Unit
             refused != null -> whole(exchange, said(refused), refused)
             "\"stream\":true" in body -> stream(exchange)
-            else -> whole(exchange, """{"choices":[{"message":{"content":"from $name"}}],$BOX_USAGE}""")
+            else -> whole(exchange, response)
         }
     }
 

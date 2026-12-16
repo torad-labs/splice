@@ -28,6 +28,7 @@ import splice.control.mcp.hosted.McpSweeper
 import splice.control.mcp.hub.McpHubCalls
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpHost
+import splice.core.turn.ActiveToolSurface
 import splice.core.util.LogSink
 
 internal const val RPC_SERVER_ERROR = -32000
@@ -37,7 +38,12 @@ public data class McpReply(val status: Int, val body: String?, val sessionId: St
 
 /** What a client's entry names about the client: the [head] it is on and who it is ([caller], a mode's word for its
  *  caller), each null where the entry says nothing. Only a server the daemon answers itself is told the caller. */
-public data class McpEntryNames(val head: String? = null, val caller: String? = null)
+public data class McpEntryNames(
+    val head: String? = null,
+    val caller: String? = null,
+    /** Local authorization only; never forwarded to the tool server. */
+    val activeSurface: ActiveToolSurface? = null,
+)
 
 /** Reads the operator's global `mcpServers` object as it is on disk NOW; a seam for tests and for
  *  keeping ~/.claude.json parsing where it already lives (the app wires a tolerant read). */
@@ -62,6 +68,7 @@ public class McpHost(
      *  serves no front. Its per-session holders are stopped by this host's sweep once their session ends. */
     public val hub: McpHubCalls? = null,
 ) {
+    internal val policyResolver: McpPolicyLookup? get() = config.runtime.policyResolver
     private val codec = JsonRpcCodec()
 
     /** The servers the daemon answers itself (a mode whose kind is mcp), assigned by the daemon before routes serve
@@ -121,8 +128,8 @@ public class McpHost(
         body: String,
         protocolVersion: String? = null,
         entry: McpEntryNames = McpEntryNames(),
-    ): McpReply = own()?.post(name, sessionId, body, entry.head, entry.caller)
-        ?: posts.post(name, sessionId, body, protocolVersion, entry.head)
+    ): McpReply = own(entry.activeSurface)?.post(name, sessionId, body, entry.head, entry.caller)
+        ?: posts.post(name, sessionId, body, protocolVersion, entry)
 
     internal fun requiresUtf8(name: String, entry: McpEntryNames): Boolean =
         inProcess?.server(name, entry.head, entry.caller)?.requiresUtf8 == true
@@ -134,7 +141,8 @@ public class McpHost(
         own()?.answers(name, head, caller) == true
 
     /** The protocol side of [inProcess] as it stands now: it keeps nothing between requests. */
-    private fun own(): InProcessMcpHost? = inProcess?.let { InProcessMcpHost(it) }
+    private fun own(surface: ActiveToolSurface? = null): InProcessMcpHost? =
+        inProcess?.let { InProcessMcpHost(surface, it) }
 
     /** GET and DELETE validate the same server-negotiated protocol as POST, including adopted sessions. */
     public fun protocolAccepted(name: String, sessionId: String?, protocolVersion: String?): Boolean =

@@ -5,6 +5,7 @@ package splice.server
 
 import splice.core.server.ServerModRoutes
 import splice.server.budget.BudgetGate
+import splice.server.caller.NativeChatAccess
 import splice.server.ledger.TurnLedger
 import splice.share.ShareRelay
 import splice.share.SharedHeads
@@ -31,4 +32,8 @@ internal data class TurnCarriers(val relay: ShareRelay, val gateway: TeamGateway
 internal data class ServerBooks(val turns: TurnLedger, val budgets: BudgetGate, val tokens: MinuteTokens)
 
 /** The listener's optional sign-ins and the modes the daemon offers under `/server/mod/...`. */
-internal data class OptionalRoutes(val signins: ListenerSignins, val mods: ServerModRoutes?)
+internal data class OptionalRoutes(
+    val signins: ListenerSignins,
+    val mods: ServerModRoutes?,
+    val nativeChat: NativeChatAccess = NativeChatAccess(),
+)

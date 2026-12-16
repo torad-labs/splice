@@ -3,9 +3,12 @@ package splice.app.gym
 import io.ktor.http.Headers
 import io.ktor.server.application.ApplicationCall
 import splice.app.control.ConsolePorts
+import splice.control.mcp.McpPolicyLookup
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.turn.GymHeaders
 import splice.core.turn.GymRequestObservation
+import splice.core.turn.ToolSurfacePolicyCodec
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.head.observe.GymDoor
 import splice.launch.LaunchNotice
 import splice.server.caller.GymPrincipal
@@ -14,8 +17,11 @@ import splice.server.caller.NativeGymAdmission
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-/** A control listener's epoch. After retirement only the single-use episode and session fences survive. */
-internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
+/** Observation retires; session fences and tool restrictions survive for the listener's epoch. */
+internal class GymGrants(
+    private val ports: ConsolePorts,
+    private val policies: GymSessionPolicies = GymSessionPolicies(),
+) : NativeGymAdmission, ToolSurfacePolicyResolver by policies {
     private val epoch = UUID.randomUUID().toString()
     private val active = ConcurrentHashMap<String, GymGrant>()
     private val episodes = mutableSetOf<String>()
@@ -31,7 +37,8 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
             GYM_MESSAGES -> if (ports.modLaunches == null) "launch_unavailable" else null
             else -> "unsupported_ingress"
         }
-        val stream = GymStream(binding.run, binding.episode, epoch)
+        val digest = if (reason == null) binding.toolPolicy?.let(ToolSurfacePolicyCodec::digest) else null
+        val stream = GymStream(binding.run, binding.episode, epoch, digest)
         val episode = GymEpisode(stream, launcher, binding.capacity, reason)
         return GymGrant(binding, episode).takeIf { install(it, launcher) }
     }
@@ -57,6 +64,7 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
         if (!reserve(request)) return false
         val id = request.episode
         episodes.add(id)
+        policies.install(grant)
         active[id] = grant
         launcher.process.onExit().thenRun { retire(id) }
         return true
@@ -94,6 +102,13 @@ internal class GymGrants(private val ports: ConsolePorts) : NativeGymAdmission {
 
     private fun lookup(headers: Headers): GymGrant? =
         headers.getAll(GymHeaders.GYM_EPISODE_ID)?.singleOrNull()?.let(active::get)
+
+    val mcp = McpPolicyLookup { session, owner, _ ->
+        policies.mcp(session, owner)?.let { binding ->
+            val episode = find(binding.episodeId)?.takeIf { it.accepting() }
+            binding.surface.copy(events = episode)
+        }
+    }
 
     fun find(id: String): GymEpisode? = active[id]?.episode
 

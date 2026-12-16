@@ -3,11 +3,22 @@ package splice.provider.codex.request
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.parse.AnthropicTurnBody
+import splice.core.turn.ToolSurfaceRules
+import splice.core.wire.ToolDefinition
+import splice.provider.codex.CODE_MODE_TOOL_NAME
+import splice.provider.codex.CODE_MODE_WAIT_TOOL_NAME
 import splice.provider.codex.CodexCodeModeBridge
+import splice.provider.codex.LEGACY_CODE_MODE_TOOL_NAME
 import splice.upstream.BuiltTurn
 
 /** A preferred unavailable mode preserves the dialect's direct request bytes and keeps refusal handling armed. */
 internal object CodeModePreparedSurface {
+    private val bridgeNames = setOf(CODE_MODE_TOOL_NAME, CODE_MODE_WAIT_TOOL_NAME, LEGACY_CODE_MODE_TOOL_NAME)
+
+    // The current bridge offers exec and wait together and still accepts its legacy spelling.
+    fun permitted(policy: ToolSurfaceRules?, catalog: List<ToolDefinition>): Boolean =
+        policy == null || bridgeNames.all(policy::isToolAllowed) && catalog.all { policy.isToolAllowed(it.name) }
+
     fun prepare(
         manager: CodexCodeModeBridge,
         body: AnthropicTurnBody,

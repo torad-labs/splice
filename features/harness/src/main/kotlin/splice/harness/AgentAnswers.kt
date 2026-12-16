@@ -75,6 +75,11 @@ internal class AgentAnswers(
     } ?: asked.map { Settled.Stopped }
 
     private suspend fun settled(asked: ModelCall, on: CallFor, voice: HeldVoice, posted: WorkerPosted): Settled {
+        val capability = (asked.tool as? AgentTool.OfCapability)?.capability
+        val name = capability?.call?.tool?.name ?: asked.tool.name
+        if (on.turn.toolPolicy?.isToolAllowed(name) == false) {
+            return Settled.Refused("Tool '$name' is disallowed by active session tool-surface policy.")
+        }
         val session = on.agentSession()
         val effective = when (val before = applyBefore(session, asked)) {
             is HookRuns.ToolBefore.Refused -> return Settled.Refused(before.reason)

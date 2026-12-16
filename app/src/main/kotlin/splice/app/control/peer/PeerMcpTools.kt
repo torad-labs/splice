@@ -14,6 +14,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.app.peer.owner.PeerOwnerRetirement
 import splice.client.mcp.PEER_MCP_SERVER
+import splice.control.mcp.McpPolicyLookup
 import splice.control.mcp.inprocess.InProcessMcpHost
 import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.core.util.JsonScalars
@@ -29,6 +30,7 @@ internal class PeerMcpTools(
     private val parts: PeerParts,
     private val sends: PeerSendRoute,
     private val self: PeerSelfRoutes,
+    private val policies: McpPolicyLookup?,
 ) {
     private val processes = PeerOwnerProcesses()
     private val sessions = PeerMcpSessionTools(parts)
@@ -43,7 +45,8 @@ internal class PeerMcpTools(
             ).send(call)
             return
         }
-        val host = InProcessMcpHost { name, _, _ -> Tools(principal).takeIf { name == PEER_MCP_SERVER } }
+        val surface = policies?.forRequest(call.request.headers, parts.store.get(principal.name)?.sessionId)
+        val host = InProcessMcpHost(surface) { name, _, _ -> Tools(principal).takeIf { name == PEER_MCP_SERVER } }
         val reply = checkNotNull(host.post(PEER_MCP_SERVER, null, call.receiveText(), null, null))
         call.respondText(reply.body.orEmpty(), ContentType.Application.Json, HttpStatusCode.fromValue(reply.status))
     }

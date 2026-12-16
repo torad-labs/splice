@@ -58,6 +58,7 @@ internal class GymServer(private val home: Path, private val firstMember: String
     val wires = CopyOnWriteArrayList<String>()
     val logs = CopyOnWriteArrayList<String>()
     val throttle = AtomicBoolean()
+    val toolNext = AtomicBoolean()
     var usage = BILL
     var cutoff = false
     var empty = false
@@ -154,7 +155,9 @@ internal class GymServer(private val home: Path, private val firstMember: String
         }
         val bill = usage.takeIf(String::isNotEmpty)
         val stream = Json.parseToJsonElement(body).jsonObject["stream"].toString() == "true"
-        if (stream) {
+        if (toolNext.getAndSet(false)) {
+            toolAnswer(exchange, stream)
+        } else if (stream) {
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
             val measured = bill?.let { """{"choices":[],$it}""" }
             val frames = listOfNotNull(DELTA, STOP, measured, "[DONE]".takeUnless { cutoff })
@@ -163,6 +166,22 @@ internal class GymServer(private val home: Path, private val firstMember: String
             val content = if (empty) "" else "answer-sentinel"
             val choices = """"choices":[{"index":0,"message":{"role":"assistant","content":"$content"}}]"""
             respond(exchange, 200, listOfNotNull(choices, bill).joinToString(",", "{", "}"))
+        }
+    }
+
+    private fun toolAnswer(exchange: HttpExchange, stream: Boolean) {
+        val function = """{"name":"private_action","arguments":"{}"}"""
+        val call = """{"index":0,"id":"call-sentinel","type":"function","function":$function}"""
+        val message = """{"role":"assistant","tool_calls":[$call]}"""
+        val end = """"finish_reason":"tool_calls""""
+        if (stream) {
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            val start = """{"choices":[{"index":0,"delta":$message}]}"""
+            val stop = """{"choices":[{"index":0,"delta":{},$end}]}"""
+            val frames = listOf(start, stop, """{"choices":[],$BILL}""", "[DONE]")
+            respond(exchange, 200, frames.joinToString("") { "data: $it\n\n" })
+        } else {
+            respond(exchange, 200, """{"choices":[{"index":0,"message":$message,$end}],$BILL}""")
         }
     }
 

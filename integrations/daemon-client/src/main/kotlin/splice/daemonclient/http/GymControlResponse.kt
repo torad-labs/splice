@@ -9,6 +9,9 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.turn.GYM_EPISODE_FIELD
 import splice.core.turn.GYM_SCHEMA
+import splice.core.turn.GYM_TOOL_POLICY
+import splice.core.turn.GYM_TOOL_POLICY_DIGEST
+import splice.core.turn.ToolSurfacePolicyCodec
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.HttpURLConnection
@@ -51,6 +54,7 @@ internal object GymControlWire {
         put("person", request.principal.person)
         put(GYM_COMMAND, request.principal.command)
         put("queue_capacity", request.queueCapacity)
+        request.toolPolicy?.let { put(GYM_TOOL_POLICY, ToolSurfacePolicyCodec.toJsonObject(it)) }
     }
 
     fun parse(bytes: ByteArray): JsonObject? = try {
@@ -107,11 +111,12 @@ internal class GymControlResponse(
             proof,
             request.ingress,
             reason(),
+            text(GYM_TOOL_POLICY_DIGEST),
         )
     }
 
     private fun matches(request: GymEnrollRequest): Boolean = listOf(
-        body?.keys == GymControlWire.receiptFields,
+        policyMatches(request),
         text("schema") == GYM_SCHEMA,
         text("run_id") == request.identity.runId,
         text(GYM_EPISODE_FIELD) == request.identity.episodeId,
@@ -119,6 +124,13 @@ internal class GymControlResponse(
         GymControlWire.uuid.matches(request.identity.runId),
         GymControlWire.uuid.matches(request.identity.episodeId),
     ).all { it }
+
+    private fun policyMatches(request: GymEnrollRequest): Boolean {
+        val policy = request.toolPolicy
+        if (policy == null || flag("supported") == false) return body?.keys == GymControlWire.receiptFields
+        return body?.keys == GymControlWire.receiptFields + GYM_TOOL_POLICY_DIGEST &&
+            text(GYM_TOOL_POLICY_DIGEST) == ToolSurfacePolicyCodec.digest(policy)
+    }
 
     private fun validSupport(): Boolean = when (flag("supported")) {
         true -> body?.get(GYM_REASON) == JsonNull

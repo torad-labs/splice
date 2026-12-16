@@ -26,7 +26,10 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
-internal class PeersWiring(private val env: EnvReader = EnvReader(System::getenv)) {
+internal class PeersWiring(
+    private val env: EnvReader = EnvReader(System::getenv),
+    private val policies: splice.control.mcp.McpPolicyLookup? = null,
+) {
 
     /** The registered peers, under the folder holding splice.toml; reading a missing folder creates nothing. A folder
      *  that cannot be read boots with no peers and says so in [log], so no peer key opens a route until it is fixed.
@@ -49,7 +52,7 @@ internal class PeersWiring(private val env: EnvReader = EnvReader(System::getenv
     ): PeersMount {
         val outbox = PeerNoteSocket(ProcessDispatchers().io(), registryDirs = registryDirs())
         val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env))
-        return PeersMount(PeerParts(store, sessions, outbox, services, log, seatd = seatd), guard)
+        return PeersMount(PeerParts(store, sessions, outbox, services, log, seatd = seatd), guard, policies)
     }
 
     /**

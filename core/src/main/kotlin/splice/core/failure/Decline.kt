@@ -67,6 +67,9 @@ public sealed class Decline {
     /** A turn shared from another machine runs on a login this machine holds, and this head has none free for it. */
     public data object NoSharedLogin : Decline()
 
+    /** The session does not permit a requested or returned tool. */
+    public data class ToolPolicyDisallowed(val detail: String) : Decline()
+
     /** A request feature the head cannot carry or guarantee. */
     public data class Untranslatable(val what: RequestFeature) : Decline()
 

@@ -19,21 +19,24 @@ import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
 import splice.client.mcp.MCP_CALLER_HEADER
 import splice.client.mcp.MCP_HEAD_HEADER
+import splice.control.mcp.compact.UPSTREAM_SESSION_HEADER
 import splice.core.util.HandledFailures
 import splice.http.SseChannelResponse
 import splice.http.SseWrite
 import java.nio.charset.CharacterCodingException
 
-private const val SESSION_HEADER = "Mcp-Session-Id"
 private const val PROTOCOL_HEADER = "MCP-Protocol-Version"
 private const val PING_MS = 15_000L
 
-public class McpRoutes(private val host: McpHost) {
-
+public class McpRoutes(
+    private val host: McpHost,
+    private val policyResolver: McpPolicyLookup? = host.policyResolver,
+) {
     public suspend fun post(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
         val headers = call.request.headers
-        val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER])
+        val policy = policyResolver?.forRequest(headers)
+        val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER], policy)
         val body = try {
             document(call, name, entry)
         } catch (failure: CharacterCodingException) {
@@ -45,8 +48,8 @@ public class McpRoutes(private val host: McpHost) {
             )
             return
         }
-        val reply = host.post(name, headers[SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry)
-        reply.sessionId?.let { call.response.header(SESSION_HEADER, it) }
+        val reply = host.post(name, headers[UPSTREAM_SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry)
+        reply.sessionId?.let { call.response.header(UPSTREAM_SESSION_HEADER, it) }
         val answer = reply.body
         if (answer == null) {
             call.respond(HttpStatusCode.fromValue(reply.status))
@@ -64,7 +67,7 @@ public class McpRoutes(private val host: McpHost) {
 
     public suspend fun stream(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
-        val sessionId = call.request.headers[SESSION_HEADER]
+        val sessionId = call.request.headers[UPSTREAM_SESSION_HEADER]
         // a server the daemon answers itself sends nothing between requests: MCP's answer for no stream is 405
         if (answeredHere(call, name)) {
             call.respond(HttpStatusCode.MethodNotAllowed)
@@ -101,7 +104,7 @@ public class McpRoutes(private val host: McpHost) {
 
     public suspend fun delete(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
-        val sessionId = call.request.headers[SESSION_HEADER]
+        val sessionId = call.request.headers[UPSTREAM_SESSION_HEADER]
         // nothing is kept for a client of a server the daemon answers itself, so there is nothing to end
         if (answeredHere(call, name)) {
             call.respond(HttpStatusCode.OK)
@@ -119,7 +122,8 @@ public class McpRoutes(private val host: McpHost) {
     public suspend fun compactPost(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
         val headers = call.request.headers
-        val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER])
+        val policy = policyResolver?.forRequest(headers)
+        val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER], policy)
         val body = try {
             document(call, name, entry)
         } catch (failure: CharacterCodingException) {
@@ -131,8 +135,8 @@ public class McpRoutes(private val host: McpHost) {
             )
             return
         }
-        val reply = host.compact.post(name, headers[SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry)
-        reply.sessionId?.let { call.response.header(SESSION_HEADER, it) }
+        val reply = host.compact.post(name, headers[UPSTREAM_SESSION_HEADER], body, headers[PROTOCOL_HEADER], entry)
+        reply.sessionId?.let { call.response.header(UPSTREAM_SESSION_HEADER, it) }
         val answer = reply.body
         if (answer == null) {
             call.respond(HttpStatusCode.fromValue(reply.status))
@@ -148,7 +152,7 @@ public class McpRoutes(private val host: McpHost) {
 
     public suspend fun compactDelete(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
-        host.compact.endSession(name, call.request.headers[SESSION_HEADER])
+        host.compact.endSession(name, call.request.headers[UPSTREAM_SESSION_HEADER])
         call.respond(HttpStatusCode.OK)
     }
 

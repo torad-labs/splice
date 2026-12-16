@@ -71,6 +71,9 @@ import splice.head.compaction.CompactionReplay
 import splice.head.compaction.HeldReply
 import splice.head.port.HarnessRequests
 import splice.head.port.HarnessShape
+import splice.head.surface.SessionRequest
+import splice.head.surface.SessionSurface
+import splice.head.surface.Shaping
 import splice.head.turn.fallback.HeldModelFallback
 import splice.head.turn.review.AUTO_MODE_REVIEW
 import splice.head.wire.ClientInbound
@@ -103,7 +106,11 @@ internal sealed class Preparation {
         fun takeInbound(): ClientInbound? = inbound.also { inbound = null }
     }
 
-    data class ReplyShape(val stream: Boolean, val usage: UsageSizing = UsageSizing())
+    data class ReplyShape(
+        val stream: Boolean,
+        val usage: UsageSizing = UsageSizing(),
+        val surface: SessionSurface? = null,
+    )
 
     /** Refused while it was prepared: [cause] decides the answer (ClientWire at admission) and the line the client
      *  reads (the head's voice, failure-handling slice 2); [request] is what the refusal's log line, perf row and
@@ -170,6 +177,7 @@ internal class TurnPreparation(
     private val replay: CompactionReplay = CompactionReplay(),
     private val others: OtherHeads? = null,
 ) {
+    private val sessions = SessionRequest(deps.seams.session.policyResolver)
     private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
     private val compactClassifier = CompactClassifier()
     private val activityLabel = ActivityLabel()
@@ -222,25 +230,29 @@ internal class TurnPreparation(
         // does not (verified on Claude Code 2.1.257, spec 7 identification).
         splice.head.observe.GymDoor.parsed(call, parsed.sessionId)
         val asked = RefusedRequest(parsed.typed.model, parsed.sessionId ?: headerSession, parsed.typed.stream, inbound)
-        // door-default, decision 9: a model of another head is that head's to answer, before this head reads anything
-        // else of the request.
-        others?.claim(OtherAsk(parsed.typed.model, parsed.raw, asked.sessionId, counting = false))
-            ?.let { return Preparation.Relayed(it) }
-        // The pre-drive boundary (2026-11-09 audit): everything from here to a Ready turn runs provider and prompt code
-        // (refusal tables, buildTurn, the prompt layers, the tool loop), and a defect thrown there used to answer an
-        // empty 500 with no log line, no perf row and no trace. It is now a refusal like any other, recorded as
-        // unexpected. Total, like the turn's own boundary (TurnFailures) and the control plane's (ControlGuard):
-        // cancellation and an Error still propagate.
-        return Cancellables.runCatchingBestEffort { preparedParsed(call, perf, parsed, asked) }
-            .getOrElse(asked::unprepared)
+        val shape = Cancellables.runCatchingBestEffort {
+            sessions.shape(parsed, asked, headerSession)
+        }.getOrElse { return asked.unprepared(it) }
+        return when (shape) {
+            is Shaping.Refused -> shape.rejection
+            is Shaping.Accepted -> {
+                val received = shape.body
+                val other = OtherAsk(received.typed.model, received.raw, asked.sessionId, counting = false)
+                // Relay failures belong to the other head, not this head's preparation boundary.
+                others?.claim(other)?.let { Preparation.Relayed(it) } ?: Cancellables.runCatchingBestEffort {
+                    preparedParsed(call, perf, shape, asked)
+                }.getOrElse(asked::unprepared)
+            }
+        }
     }
 
     private fun preparedParsed(
         call: ApplicationCall,
         perf: TurnPerf,
-        received: AnthropicTurnBody,
+        shape: Shaping.Accepted,
         named: RefusedRequest,
     ): Preparation {
+        val received = shape.body
         // A turn the server listener hands on to be answered with its notice alone (server mode, F9: a laptop older
         // than the server's minimum is told what to upgrade to), in the conversation, whatever model it asked.
         val notice = RelayHeaders.notice(call)
@@ -269,7 +281,7 @@ internal class TurnPreparation(
             local(action, parsed.typed, sessionId, perf)
         } else {
             sampleActivity(parsed.typed, sessionId)
-            build(call, parsed, Arrival(sessionId, inbound), perf)
+            build(call, parsed, Arrival(sessionId, inbound, shape.surface), perf)
         }
     }
 
@@ -305,7 +317,7 @@ internal class TurnPreparation(
     /** What the request arrived with, beyond its parsed body: the client's session, and the request
      *  itself when the head's trace will want it (V4-174) — one value, so the build path's
      *  signatures did not grow a parameter each. */
-    private data class Arrival(val sessionId: String?, val inbound: ClientInbound?)
+    private data class Arrival(val sessionId: String?, val inbound: ClientInbound?, val surface: SessionSurface?)
 
     /** V4-174: the client's request for the trace — method, path, headers with every credential-
      *  class value redacted (HeaderRedaction), and the exact body. */
@@ -409,13 +421,14 @@ internal class TurnPreparation(
         // A non-stream turn of any kind is held the same way since 2026-11-09 (CollectTurn): a Claude Code subagent
         // re-sent one stream:false request 228 times in 25 hours, each re-send restarting its five minutes from zero.
         val usage = clientWindow.sizing(call, provider.catalog, route.originalModel, scope.sessionId)
-        val replayed = heldFor(built, parsed.typed.stream, usage)
+        val reply = Preparation.ReplyShape(parsed.typed.stream, usage, arrival.surface)
+        val replayed = heldFor(built, reply)
         val answered = parsed.typed.messages.any { it.role == "assistant" }
         // V4-165: a replayed turn is never driven, so what its build holds ends here, not at a drive.
         replayed?.let { built.onEnd?.ended() }
         return replayed ?: Preparation.Ready(
             built,
-            Preparation.ReplyShape(parsed.typed.stream, usage),
+            reply,
             arrival.inbound,
             // V4-319: what a stop of this turn marks. A collect is never listed, so only a stream carries it there.
             messagesHash.takeIf { parsed.typed.stream },
@@ -443,10 +456,11 @@ internal class TurnPreparation(
     }
 
     /** A streamed compaction's recording, or a non-stream turn's held reply (a compaction's or not). */
-    private fun heldFor(built: BuiltTurn, stream: Boolean, usage: UsageSizing): Preparation? {
-        if (stream && !built.meta.compact) return null
-        val key = replay.key(built.meta, built.requestBody, usage) ?: return null
-        return if (stream) replayFor(built, key) else collectedFor(built, key)
+    private fun heldFor(built: BuiltTurn, reply: Preparation.ReplyShape): Preparation? {
+        if (reply.stream && !built.meta.compact) return null
+        val digest = reply.surface?.active?.policyDigest
+        val key = replay.key(built.meta, built.requestBody, reply.usage, digest) ?: return null
+        return if (reply.stream) replayFor(built, key) else collectedFor(built, key)
     }
 
     private fun replayFor(built: BuiltTurn, key: String): Preparation.Replay? {

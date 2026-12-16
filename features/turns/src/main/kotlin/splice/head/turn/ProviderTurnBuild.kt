@@ -11,13 +11,13 @@ package splice.head.turn
 import kotlinx.serialization.json.JsonObject
 import splice.core.compaction.EffectiveCompactionInstructions
 import splice.core.parse.AnthropicTurnBody
-import splice.core.parse.lenientJson
 import splice.core.perf.TurnPerf
+import splice.core.turn.ToolSurfaceRules
 import splice.core.turn.TurnCompaction
-import splice.core.wire.AnthropicRequest
 import splice.head.HeadDeps
 import splice.head.compaction.CompactionReplay
 import splice.head.port.HarnessRequest
+import splice.head.surface.SurfaceBody
 import splice.head.turn.review.AutoModeReview
 import splice.head.turn.review.SideRequest
 import splice.upstream.BuiltTurn
@@ -118,8 +118,8 @@ internal class TurnRebuild(
     /** The provider's request for [body], with what routes [first] (its routing fields) kept as [first] has it. A
      *  build that leased something gives it back at once: the turn already holds what [first] leased. */
     fun built(body: JsonObject, first: BuiltTurn): BuiltTurn {
-        val typed = lenientJson.decodeFromJsonElement(AnthropicRequest.serializer(), body)
-        val again = build.build(AnthropicTurnBody(body, typed, parsed.agentId), compact, sessionId, perf, client)
+        val rebound = SurfaceBody.parse(body, parsed.typed.tools as? ToolSurfaceRules, parsed.agentId)
+        val again = build.build(rebound, compact, sessionId, perf, client)
         again.onEnd?.ended()
         val routed = first.routingFields.mapNotNull { field -> first.requestBody[field]?.let { field to it } }
         return first.sending(JsonObject(again.requestBody + routed))

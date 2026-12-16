@@ -1,6 +1,10 @@
 package splice.app.gym.protocol
 
 import kotlinx.serialization.json.Json
+import splice.app.gym.DECLARED_TOOLS
+import splice.app.gym.DISALLOWED_CALLS
+import splice.app.gym.DISALLOWED_EVENT
+import splice.app.gym.FILTERED_TOOLS
 import splice.app.gym.GYM_LINE_BYTES
 import splice.app.gym.MAX_DATA
 import splice.app.gym.MAX_UPSTREAM
@@ -29,12 +33,14 @@ internal class GymEvidenceValidator(
     private val episodeId: String,
     private val producerEpoch: String,
     private val expectUnsupported: Boolean = false,
+    private val toolPolicyDigest: String? = null,
 ) {
     private val events = mutableSetOf<String>()
     private val requests = mutableMapOf<String, Progress>()
     private val turns = mutableSetOf<String>()
     private var upstreams = 0L
     private var completions = 0L
+    private var mcpCalls = 0L
     private var lastSeq = 0L
     private var hasSeqGap = false
     private var terminal: String? = null
@@ -67,6 +73,8 @@ internal class GymEvidenceValidator(
         }
     }
 
+    private val acceptsData: Boolean get() = !expectUnsupported && lastSeq <= MAX_DATA
+
     private fun validate(text: String): String? {
         val body = JsonScalars.strictObjectOrNull(Json, text) ?: return "invalid_json"
         val row = EvidenceRecord(body)
@@ -74,14 +82,15 @@ internal class GymEvidenceValidator(
             !matches(row) -> "invalid_envelope"
             !advance(row) -> "invalid_sequence"
             row.kind == "terminal" -> seal(row)
-            expectUnsupported || lastSeq > MAX_DATA -> "unexpected_data"
+            !acceptsData -> "unexpected_data"
+            row.mcpDenial -> observeMcp(row)
             !observe(row) -> "invalid_request_event"
             else -> null
         }
     }
 
     private fun matches(row: EvidenceRecord): Boolean = listOf(
-        row.closed(),
+        row.closed(toolPolicyDigest),
         row.text("schema") == GYM_SCHEMA,
         gymUuid.matches(runId) && row.text("run_id") == runId,
         gymUuid.matches(episodeId) && row.text("episode_id") == episodeId,
@@ -96,16 +105,24 @@ internal class GymEvidenceValidator(
         return (seq > lastSeq && seq <= MAX_DATA + 1).also { lastSeq = seq }
     }
 
+    private fun observeMcp(row: EvidenceRecord): String? {
+        val count = row.number(DISALLOWED_CALLS) ?: return "invalid_mcp_count"
+        val limit = if (hasSeqGap) MAX_DATA.toLong() else mcpCalls + 1
+        if (count !in (mcpCalls + 1)..limit) return "invalid_mcp_count"
+        mcpCalls = count
+        return null
+    }
+
     private fun observe(row: EvidenceRecord): Boolean {
         val id = row.text("request_id")
         val binding = row.binding() ?: return false
-        if (row.kind == "request") return begin(id, binding) != null
+        if (row.kind == "request") return begin(id, binding, row) != null
         val seen = activeRequest(id, binding)
         return when {
             seen == null -> false
             row.kind == "upstream" -> send(row, seen)
-            row.kind == "turn_complete" && row.validEnd() -> {
-                seen.completed = true
+            row.kind == DISALLOWED_EVENT -> seen.denied(row, hasSeqGap)
+            row.kind == "turn_complete" && seen.complete(row, hasSeqGap) -> {
                 completions++
                 true
             }
@@ -113,10 +130,10 @@ internal class GymEvidenceValidator(
         }
     }
 
-    private fun begin(id: String, binding: RequestBinding): Progress? {
+    private fun begin(id: String, binding: RequestBinding, row: EvidenceRecord? = null): Progress? {
         if (!gymUuid.matches(id) || id in requests) return null
         if (!turns.add(binding.turn)) return null
-        return Progress(binding).also { requests[id] = it }
+        return Progress(binding, row).also { requests[id] = it }
     }
 
     private fun activeRequest(id: String, binding: RequestBinding): Progress? {
@@ -137,7 +154,13 @@ internal class GymEvidenceValidator(
 
     private fun seal(row: EvidenceRecord): String? {
         val coverage = row.text("coverage")
-        val totals = listOf("request_count", "upstream_count", "turn_count").map {
+        val keys = listOfNotNull(
+            "request_count",
+            "upstream_count",
+            "turn_count",
+            toolPolicyDigest?.let { DISALLOWED_CALLS },
+        )
+        val totals = keys.map {
             row.number(it) ?: return "invalid_totals"
         }
         val unexpected = expectUnsupported && coverage != "unsupported"
@@ -153,22 +176,53 @@ internal class GymEvidenceValidator(
     }
 
     private fun consistent(coverage: String, totals: List<Long>): Boolean {
-        val observed = listOf(requests.size.toLong(), upstreams, completions)
+        val calls = toolPolicyDigest?.let { mcpCalls + requests.values.sumOf { turn -> turn.calls } }
+        val observed = listOfNotNull(requests.size.toLong(), upstreams, completions, calls)
         if (coverage == "lost") return totals.indices.all { totals[it] >= observed[it] }
-        if (coverage == "revoked") return true
+        if (coverage == "revoked" && calls == null) return true
         return !hasSeqGap && totals == observed && settled(coverage)
     }
 
     private fun settled(coverage: String): Boolean = when (coverage) {
         "complete" -> completions == requests.size.toLong()
-        "interrupted" -> true
+        "interrupted", "revoked" -> true
         "unsupported" -> lastSeq == 1L
         else -> false
     }
 
-    private class Progress(val binding: RequestBinding) {
+    private class Progress(val binding: RequestBinding, start: EvidenceRecord?) {
+        private val declared = start?.number(DECLARED_TOOLS)
+        private val filtered = start?.number(FILTERED_TOOLS)
+        private var completed = false
         var lastAttempt = 0L
-        var completed = false
+        var calls = 0L
+            private set
+
+        fun denied(row: EvidenceRecord, gap: Boolean): Boolean {
+            val count = row.number(DISALLOWED_CALLS) ?: return false
+            if (!ordered(count, calls + 1, gap)) return false
+            calls = count
+            return true
+        }
+
+        fun complete(row: EvidenceRecord, gap: Boolean): Boolean {
+            val count = row.number(DISALLOWED_CALLS)
+            if (!row.validEnd() || !matchesCounts(row)) return false
+            if (count != null) {
+                if (!ordered(count, calls, gap)) return false
+                calls = count
+            }
+            completed = true
+            return true
+        }
+
+        private fun ordered(count: Long, minimum: Long, gap: Boolean): Boolean =
+            if (gap) count in minimum..MAX_DATA.toLong() else count == minimum
+
+        private fun matchesCounts(row: EvidenceRecord): Boolean {
+            if (declared == null) return true
+            return declared == row.number(DECLARED_TOOLS) && filtered == row.number(FILTERED_TOOLS)
+        }
 
         fun active(expected: RequestBinding): Boolean = !completed && binding == expected
     }

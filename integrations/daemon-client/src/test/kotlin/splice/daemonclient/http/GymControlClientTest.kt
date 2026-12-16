@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.turn.ToolSurfacePolicy
+import splice.core.turn.ToolSurfacePolicyCodec
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.util.concurrent.CompletableFuture
@@ -188,6 +190,37 @@ class GymControlClientTest {
                 assertEquals(wire == RECEIPT, actual.supported)
                 assertFalse(PROOF in result.toString())
             }
+        }
+    }
+
+    @Test
+    fun `enrollment pins the policy digest and cannot silently downgrade to the legacy schema`() {
+        val policy = ToolSurfacePolicy(emptyList(), listOf("Write"))
+        val request = enrollment.copy(toolPolicy = policy)
+        val digest = ToolSurfacePolicyCodec.digest(policy)
+        val receipt = RECEIPT.dropLast(1) + ""","tool_policy_digest":"$digest"}"""
+        serving({ call ->
+            val sent = call.requestBody.readAllBytes().decodeToString()
+            assertTrue(""""tool_policy":{"allow_tools":[],"deny_tools":["Write"]""" in sent)
+            reply(call, 201, receipt)
+        }) { client ->
+            val reply = assertInstanceOf(GymEnrollReply.Enrolled::class.java, client.enroll(request))
+            assertEquals(digest, reply.receipt.toolPolicyDigest)
+        }
+        val unsupported = RECEIPT.replace("true", "false").replace("null", """"server_off"""")
+        serving({ reply(it, 201, unsupported) }) { client ->
+            val reply = assertInstanceOf(GymEnrollReply.Enrolled::class.java, client.enroll(request))
+            assertEquals("server_off", reply.receipt.reason)
+            assertEquals(null, reply.receipt.toolPolicyDigest)
+        }
+        val extra = receipt.dropLast(1) + ""","other":0}"""
+        for (bad in listOf(RECEIPT, extra, receipt.replace(digest, "a".repeat(64)), receipt.replace(digest, "bad"))) {
+            serving({ reply(it, 201, bad) }) { client ->
+                assertInstanceOf(GymEnrollReply.Malformed::class.java, client.enroll(request))
+            }
+        }
+        serving({ reply(it, 201, receipt) }) { client ->
+            assertInstanceOf(GymEnrollReply.Malformed::class.java, client.enroll(enrollment))
         }
     }
 

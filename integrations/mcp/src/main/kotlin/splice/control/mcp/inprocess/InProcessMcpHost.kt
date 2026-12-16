@@ -10,8 +10,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpReply
+import splice.control.mcp.McpToolSurface
 import splice.control.mcp.RpcKind
 import splice.core.GATEWAY_VERSION
+import splice.core.turn.ActiveToolSurface
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 
@@ -31,7 +33,10 @@ private const val RPC_BAD_PARAMS = -32602
 private const val RPC_NO_SUCH_RESOURCE = -32002
 
 /** Answers a client's POST for a server [servers] holds, and nothing for a name it does not hold. */
-public class InProcessMcpHost(private val servers: InProcessMcp) {
+public class InProcessMcpHost(
+    private val activeSurface: ActiveToolSurface? = null,
+    private val servers: InProcessMcp,
+) {
     private val codec = JsonRpcCodec()
 
     // the protocol revisions spoken here, newest first: a client that asks for one of them gets it back
@@ -49,7 +54,10 @@ public class InProcessMcpHost(private val servers: InProcessMcp) {
         val message = (if (read == null) codec.parse(body) else read.message)
             ?: return refusal(JsonPrimitive(0), RPC_NOT_A_REQUEST, "not a JSON-RPC object")
         return when (codec.kind(message)) {
-            RpcKind.REQUEST -> answer(Asked(name, server, sessionId), message)
+            RpcKind.REQUEST -> {
+                val gate = activeSurface?.let { McpToolSurface(name, it) }
+                answer(Asked(name, server, sessionId, gate), message)
+            }
             // a notification (initialized, cancelled) or a response to nothing asked: taken, and nothing to say back
             RpcKind.NOTIFICATION, RpcKind.RESPONSE -> McpReply(HttpStatus.ACCEPTED, null)
             RpcKind.INVALID -> refusal(message["id"] ?: JsonPrimitive(0), RPC_NOT_A_REQUEST, "invalid JSON-RPC")
@@ -57,7 +65,12 @@ public class InProcessMcpHost(private val servers: InProcessMcp) {
     }
 
     /** Who is asked: the server's name, the server, and the client's session. */
-    private data class Asked(val name: String, val server: InProcessMcpServer, val session: String?)
+    private data class Asked(
+        val name: String,
+        val server: InProcessMcpServer,
+        val session: String?,
+        val gate: McpToolSurface?,
+    )
 
     private suspend fun answer(asked: Asked, message: JsonObject): McpReply {
         val id = message.getValue("id")
@@ -65,8 +78,11 @@ public class InProcessMcpHost(private val servers: InProcessMcp) {
         return when (val method = codec.method(message)) {
             "initialize" -> ok(id, initialized(asked, params), asked.server.initializeSession(asked.session))
             "ping" -> ok(id, buildJsonObject {})
-            "tools/list" -> ok(id, buildJsonObject { put("tools", asked.server.tools()) })
-            "tools/call" -> called(asked, id, params)
+            "tools/list" -> {
+                val tools = asked.server.tools()
+                ok(id, buildJsonObject { put("tools", asked.gate?.visible(tools) ?: tools) })
+            }
+            "tools/call" -> asked.gate?.refusal(codec, id, params["name"]) ?: called(asked, id, params)
             else -> resource(asked, id, params, method)
         }
     }

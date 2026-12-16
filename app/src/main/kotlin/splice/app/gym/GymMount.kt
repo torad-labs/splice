@@ -35,6 +35,9 @@ import splice.server.caller.NativeKeyVerdict
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 
+// A policy can hold two lists of 512 patterns of 256 UTF-16 units. Only enrollment
+// may grow beyond one v1 line, and only a valid tool_policy unlocks the extra space.
+private const val ENROLLMENT_BYTES = 1_048_576
 private const val GYM_REQUESTS = "/api/gym/requests/v1"
 private val ndjson = ContentType.parse("application/x-ndjson")
 
@@ -81,7 +84,7 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
     }
 
     private suspend fun enroll(call: ApplicationCall) {
-        val binding = read(call)?.let(GymEnrollment.Reader::parse)
+        val binding = read(call, ENROLLMENT_BYTES)?.let(GymEnrollment.Reader::parse)
             ?: return error(call, HttpStatusCode.BadRequest, "invalid_enrollment")
         val launcher = GymLauncher.Capture.of(binding.pid)
             ?: return error(call, HttpStatusCode.BadRequest, "invalid_launcher")
@@ -90,16 +93,17 @@ internal class GymMount(private val grants: GymGrants, private val guard: Contro
         reply(call, HttpStatusCode.Created, grant.receipt())
     }
 
-    private suspend fun read(call: ApplicationCall): String? {
+    private suspend fun read(call: ApplicationCall, limit: Int = GYM_LINE_BYTES): String? {
         val input = call.receiveChannel()
-        val buffer = ByteArray(GYM_LINE_BYTES + 1)
+        var buffer = ByteArray(GYM_LINE_BYTES + 1)
         var size = 0
-        while (size <= GYM_LINE_BYTES && input.awaitContent(1)) {
+        while (size <= limit && input.awaitContent(1)) {
+            if (size == buffer.size) buffer = buffer.copyOf(minOf(limit + 1, size * 2))
             val count = input.readAvailable(buffer, size, buffer.size - size)
             if (count < 0) break
             size += count
         }
-        if (size > GYM_LINE_BYTES) return null
+        if (size > limit) return null
         return try {
             buffer.decodeToString(0, size, throwOnInvalidSequence = true)
         } catch (invalid: CharacterCodingException) {

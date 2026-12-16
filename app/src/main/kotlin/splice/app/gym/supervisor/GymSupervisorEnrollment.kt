@@ -28,7 +28,14 @@ internal class GymSupervisorEnrollment(
     fun admit(ready: HandoffInbound.Ready): GymEnrollRequest? {
         if (!config.scope.admit(ready.runId, ready.episodeId, ready.ordinal)) return null
         val identity = GymEnrollIdentity(ready.runId, ready.episodeId, UUID.randomUUID().toString(), owner)
-        return GymEnrollRequest(identity, principal, ProcessHandle.current().pid(), config.queueCapacity, NATIVE)
+        return GymEnrollRequest(
+            identity,
+            principal,
+            ProcessHandle.current().pid(),
+            config.queueCapacity,
+            NATIVE,
+            toolPolicy = config.scope.toolPolicy(ready.episodeId),
+        )
     }
 
     fun refusal(identity: GymEnrollIdentity, receipt: GymEnrollReceipt): String? {

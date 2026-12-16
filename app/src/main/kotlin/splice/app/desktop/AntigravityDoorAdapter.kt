@@ -7,13 +7,14 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.client.SESSION_HEADER
 import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.ServerFault
 import splice.core.index.WireBlockIndex
 import splice.core.model.ModelCatalog
+import splice.core.turn.ToolShapeOutcome
+import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
 import splice.core.util.JsonScalars
@@ -21,6 +22,7 @@ import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 import splice.head.GatewayTurn
 import splice.head.wire.direct.DirectAnthropicTurn
+import splice.head.wire.direct.DirectToolSurface
 import splice.head.wire.direct.DirectTurnOutcome
 import splice.http.JsonReply
 import splice.provider.antigravity.ANTIGRAVITY_KEY
@@ -33,6 +35,7 @@ import splice.upstream.sse.WireSink
 internal class AntigravityDoorAdapter(
     catalog: ModelCatalog,
     private val engine: AntigravityDoorEngine,
+    private val policies: ToolSurfacePolicyResolver? = null,
 ) {
     private val voice = RefusalVoice("splice: ")
     private val directTurn = DirectAnthropicTurn(catalog, HeadVoice(ANTIGRAVITY_KEY, loginCommand = "agy acp --login"))
@@ -41,30 +44,37 @@ internal class AntigravityDoorAdapter(
     suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
         val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())
             ?: return voice.refuse(call, HttpStatus.BAD_REQUEST, "the request body is not a JSON object")
+        val surface = DirectToolSurface(call, turn, body, policies)
+        val request = when (val shape = surface.shape) {
+            null -> body
+            is ToolShapeOutcome.Refused -> return voice.refuse(call, HttpStatus.BAD_REQUEST, shape.reason)
+            is ToolShapeOutcome.Shaped -> shape.request
+        }
         val upstreamModel = JsonScalars.str(body, "model").orEmpty()
         val stream = JsonScalars.str(body, "stream") == "true"
-        val sessionHint = call.request.headers[SESSION_HEADER]
-        directTurn.serve(call, upstreamModel, stream, turn) { wire ->
-            val sink = DoorWireSink(wire)
-            when (val res = engine.serve(body, upstreamModel, sink, sessionHint)) {
-                is DoorAgyTurnResult.Completed -> DirectTurnOutcome(
-                    hasToolUse = res.hasToolUse,
-                    incomplete = res.incomplete,
-                    usage = Usage(
-                        inputTokens = res.inputTokens,
-                        outputTokens = res.outputTokens,
-                        reported = UsageField.entries.toSet(),
-                    ),
-                )
-                is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
-                    error = FailureCause.Provider.ServerError(
-                        ServerFault.BAD_GATEWAY,
-                        ProviderWordsFilter.of(res.message),
-                    ),
-                )
-            }
+        surface.serve(directTurn, upstreamModel, stream) { wire ->
+            result(engine.serve(request, upstreamModel, DoorWireSink(wire), surface.sessionHint))
         }
     }
+
+    private fun result(res: DoorAgyTurnResult): DirectTurnOutcome =
+        when (res) {
+            is DoorAgyTurnResult.Completed -> DirectTurnOutcome(
+                hasToolUse = res.hasToolUse,
+                incomplete = res.incomplete,
+                usage = Usage(
+                    inputTokens = res.inputTokens,
+                    outputTokens = res.outputTokens,
+                    reported = UsageField.entries.toSet(),
+                ),
+            )
+            is DoorAgyTurnResult.Failed -> DirectTurnOutcome(
+                error = FailureCause.Provider.ServerError(
+                    ServerFault.BAD_GATEWAY,
+                    ProviderWordsFilter.of(res.message),
+                ),
+            )
+        }
 
     suspend fun countTokens(call: ApplicationCall, turn: GatewayTurn) {
         val estimate = (turn.body.size / CHARS_PER_TOKEN).coerceAtLeast(1)

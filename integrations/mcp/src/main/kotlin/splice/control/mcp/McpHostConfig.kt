@@ -78,6 +78,7 @@ public data class McpHostConfig(
         val slice: String = APP_MCP_SLICE,
         val capture: Capture? = null,
         val observations: McpPerfRecorders? = null,
+        val policyResolver: McpPolicyLookup? = null,
     )
 
     public data class Capture(val store: McpToolResultStore, val io: CoroutineDispatcher)

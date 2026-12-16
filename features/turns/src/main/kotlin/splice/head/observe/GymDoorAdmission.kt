@@ -3,6 +3,7 @@ package splice.head.observe
 import io.ktor.server.application.ApplicationCall
 import io.ktor.util.AttributeKey
 import splice.core.turn.GymRequestObservation
+import splice.head.GatewayTurn
 import splice.head.GatewayTurns
 
 /** Only the local control listener plants this capability, never the share, team or direct-head routes. */
@@ -23,10 +24,18 @@ public object GymDoor {
     }
 
     internal fun begin(call: ApplicationCall, session: String?): GymRequestObservation? {
+        if (session != call.attributes.getOrNull(bodySession)) return null
+        return direct(call, GatewayTurns.of(call) ?: return null, session)
+    }
+
+    /** A direct provider has the gateway turn and parsed body session without entering head admission. */
+    internal fun direct(call: ApplicationCall, gateway: GatewayTurn, session: String?): GymRequestObservation? {
         val admission = call.attributes.getOrNull(local) ?: return null
-        if (session == null || session != call.attributes.getOrNull(bodySession)) return null
-        val gateway = GatewayTurns.of(call)
-        val localDoor = gateway?.door == splice.core.turn.TERMINAL_DOOR && gateway.listener.servedTurn == null
-        return if (localDoor) admission.admit(session, ObservedCredentials(call.request.headers)) else null
+        val localDoor = gateway.door == splice.core.turn.TERMINAL_DOOR && gateway.listener.servedTurn == null
+        return if (localDoor && session != null) {
+            admission.admit(session, ObservedCredentials(call.request.headers))
+        } else {
+            null
+        }
     }
 }

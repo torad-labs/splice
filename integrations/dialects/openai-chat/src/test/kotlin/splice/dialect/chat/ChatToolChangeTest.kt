@@ -23,6 +23,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
+import splice.core.turn.ToolSurfacePolicy
 import java.util.function.Supplier
 import kotlin.random.Random
 
@@ -224,6 +225,18 @@ private fun declaredAsFunctions(request: JsonObject): JsonArray = JsonArray(
 )
 
 class ChatToolChangeTest {
+    @Test
+    fun `an inline definition cannot bring a denied tool back`() {
+        val body = AnthropicParse.parseAnthropicBody(
+            """{"messages":[{"role":"system","content":[{"type":"tool_addition",
+                "tool":{"type":"tool_definition","definition":{"name":"Write","input_schema":{"type":"object"}}}
+            }]},{"role":"user","content":"go"}]}""",
+        )
+        val policy = ToolSurfacePolicy(denyTools = listOf("Write"))
+        val offered = ChatToolChanges().current(body.typed, policy)
+        assertEquals(emptyList<String>(), offered.map { it.name })
+    }
+
     private val quirks = ChatQuirks(providerTag = "claude-grok")
 
     private fun built(request: JsonObject): JsonObject {

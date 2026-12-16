@@ -33,6 +33,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.AgentConversationKey
 import splice.core.reasoning.ReasoningHistory
+import splice.core.turn.ToolSurfaceRules
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
@@ -49,6 +50,7 @@ import splice.dialect.responses.tools.ResponsesToolPlan
 import splice.dialect.responses.tools.TOOL_CALLER_NAME
 import splice.dialect.responses.tools.ToolCaller
 import splice.upstream.ToolNameShortener
+import splice.upstream.ToolSearchWire
 
 internal class ResponsesRequestBuilder(
     private val quirks: ResponsesQuirks,
@@ -70,17 +72,19 @@ internal class ResponsesRequestBuilder(
         raw: JsonObject,
         opts: BuildOptions,
         availability: ResponsesDynamicToolChanges.Availability? = null,
+        policy: ToolSurfaceRules? = body.tools as? ToolSurfaceRules,
     ): BuiltRequest {
         val output = ResponsesOutputSchema.plan(body, raw, quirks.tools.outputSchema)
         val rawControls = controls.wire(raw)
         val wireBody = ResponsesOutputSchema.wireBody(body, output.format)
         val forcedSchema = output.format != null && ResponsesOutputSchema.forcesTool(body)
-        val tools = directTools(body, wireBody, forcedSchema, availability)
+        val tools = directTools(body, wireBody, forcedSchema, availability, policy)
         val surfaceBody = surface(wireBody, tools.offered, tools.listed)
-        val partition = toolPlan.partition(surfaceBody, opts)
+        val partition = toolPlan.partition(surfaceBody, tools.searchOptions(opts, policy))
         val historyTools = HistoryTools(
             declareByName = toolPlan.declarationCandidates(surfaceBody, partition),
             listed = tools.listed,
+            policy = policy,
         )
         val reasoning = knobs.resolve(body, raw, opts)
         val walked = messages.walk(body, raw, opts, historyTools, reasoning)
@@ -117,7 +121,17 @@ internal class ResponsesRequestBuilder(
         val offered: List<ToolDefinition>,
         val listed: List<ToolDefinition>? = null,
         val allowed: List<String>? = null,
-    )
+    ) {
+        // No synthetic search declaration, history injection or executor when search is denied.
+        // Even when stripping is off, never index denied declarations for local discovery.
+        fun searchOptions(opts: BuildOptions, policy: ToolSurfaceRules?): BuildOptions {
+            if (policy == null) return opts
+            val allowed = policy.isToolAllowed(ToolSearchWire.TOOL_SEARCH_NAME) && offered.all {
+                policy.isToolAllowed(it.name)
+            }
+            return if (allowed) opts else opts.copy(toolSurfaceOpen = false)
+        }
+    }
 
     /** A schema-only turn can strip the wire tools, but the caller's history still uses the original list.
      *  Only inline and current-list profiles need to walk the tool changes to build the direct surface. */
@@ -126,18 +140,28 @@ internal class ResponsesRequestBuilder(
         wireBody: AnthropicRequest,
         forcedSchema: Boolean,
         availability: ResponsesDynamicToolChanges.Availability?,
-    ): DirectTools = when (quirks.tools.toolChanges) {
+        policy: ToolSurfaceRules?,
+    ): DirectTools = when (changes(policy)) {
         ResponsesToolChanges.THROUGH_CALLER -> {
             val listed = ResponsesDynamicToolChanges.initiallyAvailable(body.tools) + caller.definition
             DirectTools(if (forcedSchema) emptyList() else listed, listed = listed)
         }
         ResponsesToolChanges.INLINE -> {
-            val tools = availabilityFor(body, wireBody, availability)
+            val tools = availabilityFor(body, wireBody, availability, policy)
             DirectTools(tools.initiallyAvailable, allowed = tools.currentNames.takeIf { tools.requiresRestriction })
         }
         ResponsesToolChanges.LISTED -> DirectTools(
-            if (forcedSchema) emptyList() else availabilityFor(body, wireBody, availability).currentDefinitions,
+            if (forcedSchema) emptyList() else availabilityFor(body, wireBody, availability, policy).currentDefinitions,
         )
+    }
+
+    private fun changes(policy: ToolSurfaceRules?): ResponsesToolChanges {
+        val mode = quirks.tools.toolChanges
+        return if (mode == ResponsesToolChanges.THROUGH_CALLER && policy?.isToolAllowed(TOOL_CALLER_NAME) == false) {
+            ResponsesToolChanges.LISTED
+        } else {
+            mode
+        }
     }
 
     /** Reuse the request-local availability when the wire body kept the caller's tools; recompute otherwise. */
@@ -145,10 +169,11 @@ internal class ResponsesRequestBuilder(
         body: AnthropicRequest,
         wireBody: AnthropicRequest,
         availability: ResponsesDynamicToolChanges.Availability?,
+        policy: ToolSurfaceRules?,
     ): ResponsesDynamicToolChanges.Availability = if (wireBody === body && availability != null) {
         availability
     } else {
-        ResponsesDynamicToolChanges.availability(wireBody)
+        ResponsesDynamicToolChanges.availability(wireBody, policy)
     }
 
     /** The request as this head sends it: [wireBody] with the [tools] it lists. On a head with a caller ([listed]),

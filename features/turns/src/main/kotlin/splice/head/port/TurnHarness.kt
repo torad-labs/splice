@@ -6,6 +6,7 @@ package splice.head.port
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.failure.Decline
+import splice.core.turn.ToolSurfaceRules
 import splice.upstream.RoundInterceptor
 import java.nio.file.Path
 
@@ -25,6 +26,9 @@ public interface TurnHarness {
 
 /** What the harness needs of one turn: its id, whether it can be held, its session's folder, and a way to hold it. */
 public interface HarnessTurn : TurnHolding {
+    /** The session's active tool permissions, independent of observation and correlation headers. */
+    public val toolPolicy: ToolSurfaceRules? get() = null
+
     /** The id the turn is known by upstream, which the harness's records and its workers carry. */
     public val id: String
 

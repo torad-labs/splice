@@ -15,13 +15,17 @@ recovery or handover.
 
 Relative to `/api/gym/requests/v1/episodes`:
 
-* **POST** a flat JSON object (at most 16 KiB, no duplicate or unknown fields) before the first
-  request. Required: `run_id`, fresh `episode_id` (both UUID below), `launcher_pid` (positive
+* **POST** one JSON object (no duplicate or unknown fields) before the first request.
+  The limit is 16 KiB, or 1 MiB with a valid optional [`tool_policy`](tool-surface-policy.md)
+  object. Required: `run_id`, fresh `episode_id` (both UUID below), `launcher_pid` (positive
   integer), `ingress` and the binding below. Optional `queue_capacity`: 1–4096, default 1024.
   The launcher must be alive, not PID 1 or the daemon, and owned by the daemon's OS user.
   Its start instant must be available and match on subsequent checks. A reused PID cannot
   inherit the grant. A session or episode ID cannot be enrolled twice in one daemon epoch.
   201 returns `schema, producer_epoch, run_id, episode_id, proof, ingress, supported, reason`.
+  Only a policy-bearing receipt adds `tool_policy_digest` (lowercase SHA-256 hex).
+  A supported enrollment binds enforcement to the session for this daemon epoch. Missing
+  or invalid observation credentials, close, revocation and launcher exit do not lift it.
   The proof is random and grants no inference privilege. Reason is null on success, otherwise a
   fixed unsupported code. Invalid enrollment returns 400; duplicate bindings return 409.
 * **GET** `/{episode_id}/stream` once, before or after close. Read UTF-8
@@ -68,6 +72,19 @@ a symlink or replacing a file. Validated UTF-8 evidence lines are written unchan
 their LF. Concurrent episodes may interleave: group by run, episode and producer epoch,
 not file position. The supervisor syncs the file at teardown. A failure can leave a prefix;
 never treat the existence of the file as evidence of complete coverage.
+
+#### Optional tool policy
+
+Pass `--tool-policy-file <path>` (UTF-8 JSON policy object, at most 64 KiB) **or** inline
+options: repeatable `--allow-tool <glob>` and `--deny-tool <glob>`, `--max-tool-result-bytes N`,
+`--compact-tool-results`, `--strip-disallowed-from-request true|false` and
+`--disallowed-call-mode refuse|return_tool_error`. Quote globs to prevent shell expansion.
+
+Alternatively, a manifest (at most 1 MiB) can add a top-level `tool_policy` default alongside
+`run_id` and `episode_ids` or `episodes`. An `episodes` object entry with `episode_id` and
+optional `ordinal` may specify its own `tool_policy`, replacing rather than merging the
+default. Do not combine a policy-bearing manifest with CLI policy options. The supervisor
+enrolls the selected policy and checks its digest. The child handoff does not change.
 
 ### Handoff: qgre.gym.splice-handoff.v1
 
@@ -136,13 +153,13 @@ added to model bodies, cache keys, logs, captures or inference responses.
 
 ## Wire: splice.gym-requests.v1
 
-One JSON object per LF-terminated line, at most 16 KiB including LF. Closed field sets, no
-optional keys. UUID means canonical lowercase UUIDv4 with RFC variant. N is a JSON integer
+One JSON object per LF-terminated line, at most 16 KiB including LF. Closed field sets; only a
+policy-bearing enrollment selects the additional fields below. UUID means canonical lowercase UUIDv4 with RFC variant. N is a JSON integer
 0–9007199254740991; P is 1–9007199254740991. A nullable field remains present.
 
 Every record: `schema:"splice.gym-requests.v1"`, `run_id:UUID`, `episode_id:UUID`,
 `producer_epoch:UUID` (fresh on restart), `event_id:UUID` (unique), `seq:P`, `kind`.
-All nonterminals add `decision:1..4096`, `attempt:1..4`, `request_id:UUID`, `turn_id:UUID`.
+Model request events (all nonterminals except MCP denials) add `decision:1..4096`, `attempt:1..4`, `request_id:UUID`, `turn_id:UUID`.
 
 | kind | Additional fields |
 | --- | --- |
@@ -150,6 +167,27 @@ All nonterminals add `decision:1..4096`, `attempt:1..4`, `request_id:UUID`, `tur
 | `upstream` | `upstream_attempt:P` contiguous from 1 **per request**, `transport:http\|ws`, `status:100..599\|null`, `elapsed_ms:N`. Zero to 262141 per request. No HTTP headers or WS means null status. |
 | `turn_complete` | `outcome:ok\|stopped\|error\|empty`, `usage:{input:N,output:N,cacheRead:N,cacheWrite:N}\|null`. One per settled request. |
 | `terminal` | `coverage:complete\|interrupted\|lost\|revoked\|unsupported`, `last_seq:P` equal to this record's seq, `request_count:N`, `upstream_count:N`, `turn_count:N`. At most one, always last. |
+
+### Policy evidence
+
+With no policy, all extensions below are **absent**, not null. With one, every record except
+`upstream` carries the receipt's `tool_policy_digest`. No pattern, tool name, call ID, arguments
+or results appear in evidence.
+
+* `request` and `turn_complete` add `declared_tools_count:N` (client declarations) and
+  `filtered_tools_count:N` (declarations removed, not the number remaining).
+  `turn_complete` also adds `disallowed_calls_count:N` for that turn.
+* `disallowed_tool_call` identifies the same model request and turn and adds
+  `enforcement_mode:refuse|return_tool_error` and `disallowed_calls_count:P`, starting at one
+  and increasing per denied call in that turn.
+* A denied JVM MCP invocation during a live episode can fall between turns. Its
+  `disallowed_tool_call` has `source:"mcp"`, `enforcement_mode:"refuse"` and a separate
+  episode-wide MCP `disallowed_calls_count:P`. It has no decision, attempt, request ID or
+  turn ID. Lists and descriptions do not count as executions.
+* `terminal` adds `disallowed_calls_count:N`, the total across model turns and MCP calls.
+  No extra request, upstream attempt or bill is attributed to an MCP denial.
+
+### Accounting and completeness
 
 Client cancellation is stopped, upstream failures and cutoffs are errors, and a genuinely empty
 answer is empty. Input includes cache reads and writes. Do not add them again. Usage covers the

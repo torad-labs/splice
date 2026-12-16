@@ -24,6 +24,8 @@ import splice.core.capability.CapabilityCaller
 import splice.core.capability.CapabilityCalling
 import splice.core.capability.CapabilityTool
 import splice.core.turn.GATHERS_FOR_HEADER
+import splice.core.turn.ToolSurfacePolicy
+import splice.head.scripted.SessionPolicy
 import java.nio.file.Path
 
 class AgentCallTest(@param:TempDir private val tmp: Path) {
@@ -69,6 +71,20 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
 
         val tools = Json.parseToJsonElement(rig.provider.single()).jsonObject.getValue("tools").jsonArray
         assertEquals(listOf("Read"), tools.map { it.jsonObject.getValue("name").jsonPrimitive.content })
+    }
+
+    @Test
+    fun `a disallowed advisor is neither offered nor dispatched even if the provider calls it`() = runBlocking {
+        val policy = SessionPolicy("s1", ToolSurfacePolicy(denyTools = listOf(TOOL)))
+        val head = rig.head(listOf(advisor()), workers = RigWorkers(policyResolver = policy))
+        model()
+
+        val stream = rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        assertTrue("invalid_request_error" in stream, stream)
+        assertFalse(CALL_ID in stream, stream)
+        assertFalse(TOOL in rig.provider.first(), rig.provider.first())
+        assertTrue(rig.asked.isEmpty(), "a denied tool sent data to its worker")
     }
 
     @Test

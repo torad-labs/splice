@@ -84,6 +84,7 @@ internal class TurnRoundRun(
                 interceptor = drive.roundInterceptor,
                 rawRoundObserved = drive::recordRawRound,
                 postingRow = drive.sourceRow,
+                policy = drive.toolRounds,
             ),
         ).run(drive.requestBody, fold, reanchor, drive.perf)
     }

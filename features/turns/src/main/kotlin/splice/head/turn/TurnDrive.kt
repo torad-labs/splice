@@ -17,6 +17,8 @@ import splice.head.perf.SourceRowHold
 import splice.head.pipeline.TurnPipeline
 import splice.head.round.RoundUsage
 import splice.head.round.RunnerSignals
+import splice.head.round.ToolSurfaceRounds
+import splice.head.surface.ToolErrorContinuation
 import splice.head.transport.EmptyReasoningRun
 import splice.head.transport.TurnAccountHandoff
 import splice.head.transport.TurnAccountLabel
@@ -179,6 +181,8 @@ internal data class TurnDrive(
 
     /** This turn's run of empty reasoning, across its rounds, read by both transports' round drivers. */
     val emptyReasoning = EmptyReasoningRun()
+
+    val toolRounds = inputs.surface?.let { ToolSurfaceRounds(it, ToolErrorContinuation(inputs), channel.statusGate) }
 
     /** This turn's row, held while a source round it posted still streams ([splice.upstream.PostingTurnRow]). */
     val sourceRow = SourceRowHold()

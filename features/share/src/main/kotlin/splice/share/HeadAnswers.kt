@@ -206,9 +206,10 @@ internal class HeadAnswers(
                             wire.error(said(HttpStatus.BAD_GATEWAY, answered.cut))
                             return@coroutineScope
                         }
-                        if (piece == null) return@coroutineScope ended(answered, wire, edited)
+                        if (piece == null) return@coroutineScope ended(call, answered, wire, edited)
                         idle.heard(piece)
                         if (edited == null) wire.write(piece, piece.size) else edited.write(piece, piece.size)
+                        if (edited?.refusal != null) return@coroutineScope ended(call, answered, wire, edited)
                     }
                 } finally {
                     idle.stop()
@@ -233,8 +234,12 @@ internal class HeadAnswers(
     /** [answered]'s stream reached the end of its body. One that ended with an event its blank line never came for was
      *  cut short, however cleanly its connection closed, and its client hears that as the relay's error event, never
      *  half an event. */
-    private suspend fun ended(answered: Sent.Answered, wire: QuietWire, edited: EditedWire?) {
+    private suspend fun ended(call: ApplicationCall, answered: Sent.Answered, wire: QuietWire, edited: EditedWire?) {
         val whole = edited?.end() ?: wire.end()
+        edited?.refusal?.let {
+            AnsweredStatus.late(call, it.status)
+            return wire.error(it.event)
+        }
         if (whole) return
         log("[${speaker.tag}] ${answered.cut}: its stream ended before its last event did\n")
         wire.error(said(HttpStatus.BAD_GATEWAY, answered.cut))

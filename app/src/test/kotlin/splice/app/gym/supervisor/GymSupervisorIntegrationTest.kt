@@ -24,6 +24,8 @@ import splice.app.gym.protocol.EvidenceLineVerdict
 import splice.app.gym.protocol.GymEvidenceValidator
 import splice.app.gym.text
 import splice.app.server.ChatBoxServer
+import splice.core.turn.ToolSurfacePolicy
+import splice.core.turn.ToolSurfacePolicyCodec
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -243,6 +245,33 @@ class GymSupervisorIntegrationTest(@param:TempDir private val home: Path) {
             val result = jvm.submit(trial)
             withdrawn(trial, result, reason)
             assertEquals(baseline.descriptors, result.descriptors, mode)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `overlapping sessions pin independent manifest policies in their evidence`() = serve { jvm ->
+        val trial = GymTrial("overlapping-reversed")
+        val body = """{"run_id":"${trial.run}","tool_policy":{"deny_tools":["private-name"]},"episodes":[
+            {"episode_id":"${trial.first}"},{"episode_id":"${trial.second}","tool_policy":{"allow_tools":[]}}]}"""
+        val path = Files.writeString(home.resolve("policies.json"), body)
+        val result = jvm.submit(trial, scope = listOf("--manifest", path.toString()))
+        result.success()
+        val lines = Files.readAllLines(result.output)
+        assertTrue(lines.none { "private-name" in it })
+        val rows = lines.map { Json.parseToJsonElement(it).jsonObject }
+        val policies = mapOf(
+            trial.first to ToolSurfacePolicy(denyTools = listOf("private-name")),
+            trial.second to ToolSurfacePolicy(emptyList()),
+        )
+        for ((id, policy) in policies) {
+            val group = rows.filter { it.text("episode_id") == id }
+            val digest = ToolSurfacePolicyCodec.digest(policy)
+            assertEquals("complete", group.last().text("coverage"))
+            assertEquals("0", group.last().text("disallowed_calls_count"))
+            for (row in group.filterNot { it.text("kind") == "upstream" }) {
+                assertEquals(digest, row.text("tool_policy_digest"))
+            }
         }
     }
 

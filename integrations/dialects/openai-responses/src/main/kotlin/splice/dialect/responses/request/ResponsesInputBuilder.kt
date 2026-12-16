@@ -35,7 +35,14 @@ internal class ResponsesInputBuilder(
 
     private val parts = ResponsesInputParts(quirks.request.minImageEdgePx)
     private val documents = ResponsesDocumentParts(quirks)
-    private val tools = ResponsesInputTools(quirks, loopGuardDirectives, names, knownTools, historyTools.listed)
+    private val tools = ResponsesInputTools(
+        quirks,
+        loopGuardDirectives,
+        names,
+        knownTools,
+        historyTools.listed,
+        historyTools.policy,
+    )
 
     internal fun appendMessage(
         sink: JsonArrayBuilder,

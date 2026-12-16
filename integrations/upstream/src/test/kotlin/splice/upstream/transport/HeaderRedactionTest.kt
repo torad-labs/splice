@@ -85,7 +85,9 @@ class HeaderRedactionTest {
         )
         assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText("""$prefix["a", "b""""))
         val danglingEscape = prefix + "\"cut\\"
-        assertEquals(danglingEscape, HeaderRedaction.redactText(danglingEscape))
+        assertEquals("""$prefix"[redacted]"""", HeaderRedaction.redactText(danglingEscape))
+        val diagnostic = "\"$KEPT\":\"cut\\"
+        assertEquals(diagnostic, HeaderRedaction.redactText(diagnostic))
     }
 
     @Test

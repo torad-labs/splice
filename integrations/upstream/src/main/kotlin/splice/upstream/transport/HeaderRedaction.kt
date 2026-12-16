@@ -40,7 +40,7 @@ public object HeaderRedaction {
     /** A header-named JSON member with a string value (one the text's cut may have cut short) or an array of them.
      *  Possessive throughout, so a long value is scanned once. */
     private val headerMember = Regex(
-        """"(?<name>$HEADER_NAME)"\s*+:\s*+(?<value>"(?:[^"\\]++|\\.)*+(?:"|\z)|\[[^\]]*+(?:]|\z))""",
+        """"(?<name>$HEADER_NAME)"\s*+:\s*+(?<value>"(?:[^"\\]++|\\.)*+(?:"|\\?\z)|\[[^\]]*+(?:]|\z))""",
     )
 
     /** Match through the opening value quote. [nestedEnd] finds the same delimiter without retrying a

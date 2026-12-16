@@ -93,8 +93,8 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   const platforms = run.args.find((arg) => arg.startsWith(ALL_PLATFORMS));
   const portableJar = jarOnly && (platforms === undefined || platforms === `${ALL_PLATFORMS}=true`);
   const portable = portableJar || portableConsoleRun(run.args);
-  // A portable check or jar can use the Mac without occupying the Linux test runner.
-  const runner = portable && SYSTEM_RUNNER === "on-box" ? runners.other ?? runners.matching : runners.matching ?? (portable ? runners.other : null);
+  // Prefer the native runner even for portable work: Linux builds must not crowd out Mac-only checks.
+  const runner = runners.matching ?? (portable ? runners.other : null);
   if (runner === null) {
     console.error(`gradle-slot: ${run.label} did not run: no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}. Nothing ran here in its place.`);
     return NOT_STARTED;

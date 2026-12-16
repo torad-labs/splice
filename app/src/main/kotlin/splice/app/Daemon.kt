@@ -76,9 +76,7 @@ import splice.core.config.StatePaths
 import splice.core.config.TurnKey
 import splice.core.retired.RetiredHeads
 import splice.core.topology.HeadConfig
-import splice.core.topology.HeadModel
 import splice.core.topology.ProviderConfig
-import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.gateway.BooksKeys
@@ -86,8 +84,6 @@ import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.compaction.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
-import splice.models.roster.DeclaredHead
-import splice.models.roster.DeclaredHeads
 import splice.modes.api.ModeCaller
 import splice.modes.api.ModeKind
 import splice.oauth.codex.CodexRefresh
@@ -222,7 +218,7 @@ public class Daemon(
             digest = topologyDigest,
             path = topologyPath,
             models = BootedModelSources(
-                declaredHeads(),
+                ModelsWiring.declaredHeads(topology),
                 poolCatalogKeys.filterValues { topology.providers[it]?.discovery?.disabledByExclude != true },
             ),
             running = topologyWindows,
@@ -521,19 +517,6 @@ public class Daemon(
                 providers,
                 splice.app.provider.AntigravityChanged { desktop.republish() },
             )
-        }
-    }
-
-    private fun declaredHeads(): DeclaredHeads = DeclaredHeads {
-        topology.heads.mapValues { (_, head) ->
-            val family = topology.providers[head.provider]?.let { ProviderFamilyRule().of(head.provider, it) }
-            val tiers = head.tierModels()
-            // One row per declared tier: a model behind two tiers is two declared slots.
-            val declared = head.models?.flatMap { model ->
-                tiers.filterValues { it == model.id }.keys.map { model.copy(slot = it) }
-                    .ifEmpty { listOf(model.copy(slot = null)) }
-            } ?: tiers.map { (slot, id) -> HeadModel(id, slot) }
-            DeclaredHead(head.provider, declared, family)
         }
     }
 

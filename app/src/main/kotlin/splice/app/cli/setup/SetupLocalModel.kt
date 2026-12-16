@@ -87,10 +87,10 @@ internal class SetupLocalModel(
         if (chosen) listOf("Local model: $WHAT_HAPPENS; head '$LOCAL_KEY' as $LOCAL_COMMAND") else emptyList()
 
     /** After the heads were added, before sign-in. Never throws past the wizard. */
-    suspend fun install(chosen: Boolean) {
-        if (!chosen) return
-        Cancellables.runCatchingBestEffort { ensureRig() && prepared() && served() && added() }
-            .onFailure { stopped(listOf(SafeFailureText.render(it))) }
+    suspend fun install(chosen: Boolean): Boolean {
+        if (!chosen) return true
+        return Cancellables.runCatchingBestEffort { ensureRig() && prepared() && served() && added() }
+            .getOrElse { stopped(listOf(SafeFailureText.render(it))) }
     }
 
     private fun configured(path: Path): Boolean = Files.exists(path) &&

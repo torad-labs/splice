@@ -9,6 +9,7 @@ import splice.core.terminal.CYAN
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
@@ -28,7 +29,11 @@ internal class RemoteNames(
 
     // splice's own command. `claude` may name another machine's command once `claude` is wrapped: the wrapped `claude`
     // launches there, and its link stays Claude Code's (Topology.remoteLinks).
-    private val reserved = setOf("splice")
+    private val reserved = setOf("splice", CLAUDE_SPLICE_COMMAND)
+
+    fun conflict(command: String?): String? = command?.takeIf { it in reserved }?.let {
+        "'$it' is reserved for the local launcher. Choose another name, e.g. --as claude-remote"
+    }
 
     /** The [entries] whose names are free in [topology]; each one that is not is said, with why. */
     fun free(topology: Topology, entries: Map<String, RemoteConfig>): Free {
@@ -65,14 +70,15 @@ internal class RemoteNames(
         val elsewhere = "add this one under another name with $CYAN--as <command>$RESET"
         val held = topology.remote[command]
         return when {
+            command in reserved -> conflict(command)
             !commandName.matches(command) -> "${quoted(command)} can't be a command's name; $elsewhere"
             command == CLAUDE_COMMAND && !runsShim(command) ->
-                "claude here is Claude Code itself, not wrapped, so it would still run on this machine's own login; " +
-                    "wrap it with ${CYAN}splice setup$RESET first, or $elsewhere"
+                "plain claude uses your personal login. Keep it unchanged and add the remote " +
+                    "with $CYAN--as claude-remote$RESET (or another free name)"
             held?.url == remote.url -> null
             held != null -> "${quoted(command)} already runs on ${held.url}; $elsewhere, or take that one out first " +
                 "with ${CYAN}splice remote remove $command$RESET"
-            command in reserved || relays.runsHere(topology, command) ->
+            relays.runsHere(topology, command) ->
                 "${quoted(command)} is already a command here; $elsewhere"
             else -> null
         }

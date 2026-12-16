@@ -305,3 +305,35 @@ test("gateway.html shows standalone PATH seatd and wrapper states accurately and
     await page.close();
   }
 }, 30_000);
+
+test("an empty gateway explains local setup and remote commands without claiming readiness", async () => {
+  fixture = makeFixture();
+  fixture.state.providers = [];
+  const noModel = { starting_model: null, starting_model_selector: null, starting_model_label: null };
+  Object.assign(fixture.state.terminal, noModel, { starting_from: null, door_available: false });
+  Object.assign(fixture.state.desktop, noModel, {
+    enabled: false, mode: null, mode_said: "off", seatd_installed: false, seatd_version: null,
+    managed_policy_status: null, managed_policy_detail: null,
+  });
+  fixture.recompute();
+  const shots = process.env.GATEWAY_SHOTS;
+  const sizes = shots ? [1440, 3600] : [1440];
+  for (const width of sizes) {
+    for (const theme of ["day", "night"]) {
+      const page = await browser.newPage({ viewport: { width, height: 1100 } });
+      try {
+        await page.addInitScript((value) => localStorage.setItem("splice-console-theme", value), theme);
+        await page.goto(`${s.url}/gateway.html`);
+        const empty = page.locator("#gwProviders");
+        await expect(page.locator("#gwStatus")).toContainText("No models served");
+        await expect(page.locator(".gw-summary")).toContainText("No models discovered");
+        await expect(empty).toContainText("splice setup");
+        await expect(empty).toContainText("splice remote");
+        await expect(empty).not.toContainText("No models match");
+        if (shots) await page.screenshot({ path: `${shots}/gateway-${theme}-${width}.png`, fullPage: true });
+      } finally {
+        await page.close();
+      }
+    }
+  }
+}, 30_000);

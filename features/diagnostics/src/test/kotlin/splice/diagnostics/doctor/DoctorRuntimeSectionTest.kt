@@ -438,7 +438,7 @@ class DoctorRuntimeSectionTest {
             assertTrue(out.contains("nothing to report"), "an empty section must say so:\n$out")
             // ...and the report must still COMPLETE, not stop at the section that was empty.
             assertTrue(
-                out.contains("Everything checks out.") || out.contains("issue(s)") || out.contains("No blockers"),
+                out.contains("warning(s) above") || out.contains("issue(s)") || out.contains("Everything checks out."),
                 "the summary line must still be reached:\n$out",
             )
         } finally {

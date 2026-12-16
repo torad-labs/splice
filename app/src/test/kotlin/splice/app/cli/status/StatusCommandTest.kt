@@ -109,7 +109,7 @@ class StatusCommandTest {
         assertTrue(out.contains(unknown), out)
         assertFalse(out.lines().any { it.trimStart().startsWith("provider") }, "no table is drawn:\n$out")
         assertFalse(out.contains("ready"), out)
-        assertTrue(out.contains("start    `splice launch claude`, then /model to pick a model"), out)
+        assertFalse(out.contains("then /model to pick a model"), out)
     }
 
     @Test
@@ -129,7 +129,7 @@ class StatusCommandTest {
         val out = UserHome.within(home) { printed { status.status(EnvReader { null }) } }
 
         assertTrue(out.contains("the daemon is not running; `claude-splice` starts it"), out)
-        assertTrue(out.contains("start    `claude-splice`, then /model to pick a model"), out)
+        assertFalse(out.contains("then /model to pick a model"), out)
     }
 
     @Test

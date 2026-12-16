@@ -274,7 +274,10 @@ describe("install.sh records the release when nothing fails", () => {
     expect(slots(box)).toEqual(["current", "9.9.9"].sort());
     expect(existsSync(join(box.share, "managed-install"))).toBe(true);
     expect(r.out).toContain("claude-splice");
-    expect(r.out).toContain("default claude stays untouched");
+    expect(r.out).toContain("leaving your default claude,");
+    expect(r.out).toContain("personal skills untouched.");
+    // This fixture models a release without setup --next. Do not guess at its configuration.
+    expect(r.out).toContain("splice doctor");
   });
 
   test("over a flat install, the old build becomes previous in a folder of its own", async () => {

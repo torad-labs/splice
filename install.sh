@@ -1310,27 +1310,29 @@ if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
   desktop_offer+=(--show)
 fi
 if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${desktop_offer[@]}"; then
-  echo "splice: to turn on Claude Desktop support later, run: splice desktop on"
+  echo "splice: Desktop setup did not finish. Check local models with splice status before retrying."
 fi
 
 # A command an earlier release left linked to the shim is doctor's row above, with the rm that clears it:
 # only the topology knows whether a command is still claimed. The hardcoded claudeor notice that stood here
 # told an operator whose topology names `command = "claudeor"` to delete a working command (2026-09-23).
 
-if [ "$HAD_CONFIG" = 1 ]; then
-  NEXT_CMD="splice setup --update"
-  NEXT_HINT="# pick up new features and check existing settings"
-else
-  NEXT_CMD="splice setup"
-  NEXT_HINT="# connect the plan you pay for"
+# The installer itself creates a starter. Ask the same topology reader as setup,
+# including after a previous install was interrupted or an interactive offer completed.
+if ! NEXT_CMD="$(SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" setup --next)"; then
+  NEXT_CMD="splice doctor"
 fi
+case "$NEXT_CMD" in
+  "splice setup") NEXT_HINT="# connect a local provider; no local models configured yet" ;;
+  "splice remote") NEXT_HINT="# check saved remote commands; these are terminal-only" ;;
+  "splice setup --update") NEXT_HINT="# review optional features; splice status shows available models" ;;
+  *) NEXT_CMD="splice doctor"; NEXT_HINT="# check the configuration before launching" ;;
+esac
 
-CLAUDE_SPLICE_READY=0
 if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/dev/null)" = "$SHIM_DST" ] &&
   [ -e "$BIN_DIR/claude-splice" ]; then
-  CLAUDE_SPLICE_READY=1
   echo
-  echo "splice: claude-splice is installed ($BIN_DIR/claude-splice): runs Claude Code on Splice's gateway"
+  echo "splice: claude-splice is installed ($BIN_DIR/claude-splice): a shortcut for Claude Code on Splice"
   echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
   echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
 fi
@@ -1343,40 +1345,32 @@ _mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
 if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
   if managed_mac_launcher "$_mac_apps_dir/Claude (Splice).app" ||
     managed_mac_launcher "$HOME/Applications/Claude (Splice).app"; then
-    echo "splice: Claude (Splice) in Applications (or 'splice launch claude-desktop') opens Claude (Splice)"
-    echo "        gateway mode while your regular Claude Desktop stays untouched."
+    echo "splice: Claude (Splice) is installed in Applications. Its gateway needs local models."
+    echo "        Your regular Claude Desktop stays untouched."
   else
-    echo "splice: run 'splice desktop on' to set up Claude (Splice) gateway mode and install Claude (Splice)"
+    echo "splice: once local models are available, run 'splice desktop on' to install Claude (Splice)"
     echo "        in Applications (your regular Claude Desktop stays untouched)."
   fi
 elif [ "$(uname -s)" = Linux ] && { command -v claude-desktop >/dev/null 2>&1 || [ -x /usr/bin/claude-desktop ] || [ -x /opt/Claude/claude-desktop ]; }; then
   _linux_desktop_entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop"
   if [ -f "$_linux_desktop_entry" ] && grep -q '^# Managed by splice$' "$_linux_desktop_entry" 2>/dev/null; then
-    echo "splice: Claude (Splice) (or 'splice launch claude-desktop') opens Claude (Splice) gateway mode"
-    echo "        while your regular Claude Desktop stays untouched."
+    echo "splice: Claude (Splice) app shortcut installed. Its gateway needs local models."
+    echo "        Your regular Claude Desktop stays untouched."
   else
-    echo "splice: run 'splice desktop on' to set up Claude (Splice) gateway mode and install the Claude (Splice)"
+    echo "splice: once local models are available, run 'splice desktop on' to install the Claude (Splice)"
     echo "        app launcher (your regular Claude Desktop stays untouched)."
   fi
-fi
-
-if [ "$CLAUDE_SPLICE_READY" = 1 ]; then
-  LAUNCH_CLI="claude-splice"
-else
-  LAUNCH_CLI="splice launch claude"
 fi
 
 case ":$PATH:" in
   *":$BIN_DIR:"*)
     echo
     echo "Next:  ${NEXT_CMD}     ${NEXT_HINT}"
-    echo "       ${LAUNCH_CLI}   # run Claude Code on splice (default claude stays untouched)"
     echo "       (splice doctor checks the install and prints the fix for anything wrong)"
     ;;
   *)
     echo
     echo "Add $BIN_DIR to your PATH (export PATH=\"$BIN_DIR:\$PATH\"), then run:  ${NEXT_CMD}"
-    echo "Then run  ${LAUNCH_CLI}  to use Claude Code on splice (default claude stays untouched)."
     echo "(splice doctor checks the install and prints the fix for anything wrong)"
     ;;
 esac

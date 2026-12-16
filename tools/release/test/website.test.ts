@@ -328,7 +328,7 @@ describe("splice.torad.ai's website", () => {
     const source = (path: string) => readFileSync(join(REPO, path), "utf8");
     const port = /SHARE_DEFAULT_PORT: Int = (\d+)/.exec(source("core/src/main/kotlin/splice/core/topology/LanShareConfig.kt"))?.[1];
     expect(port).toBeDefined();
-    const one = `splice remote add http://tower.lan:${port}`;
+    const one = `splice remote add http://tower.lan:${port} --as claude-remote`;
     const text = words(band);
     expect(["splice share on", one, "splice remote", "splice share off"].filter((s) => !text.includes(s))).toEqual([]);
     // A machine shares its door alone: an address per command, a login or a list of models is gone from the band.

@@ -79,11 +79,12 @@ internal class RemoteAdd(
 ) {
     /** [text] added, as [name] when given and as the server calls it otherwise; null, said, when nothing was. */
     suspend fun add(text: String, name: String?): RemoteAdded? {
+        names.conflict(name)?.let { return names.refused(it) }
         val topology = file.loadedOrStarter() ?: return null
         val address = names.address(text)
         val server = names.serverOnly(address)
-        val offered = (if (server != null) every(server, name) else one(address, name)) ?: return null
-        return kept(topology, offered)
+        val offered = if (server != null) every(server, name) else one(address, name)
+        return offered?.let { kept(topology, it) }
     }
 
     /** [offered] written into [topology], each entry whose name is free here; one that is not is said. A first-build
@@ -111,7 +112,13 @@ internal class RemoteAdd(
      *  a machine that shares its door, that door, as `claude` or [name]. */
     private suspend fun every(server: String, name: String?): Offered? {
         val held = asks.profiles.held(server)
-        if (held != null) return profiled(server, held)
+        if (held != null) {
+            return if (name == null) {
+                profiled(server, held)
+            } else {
+                names.refused("Name one team command to use --as: splice remote add $server/<command> --as $name")
+            }
+        }
         // A door that is only starting is said, not mistaken for a machine with none.
         return when (val read = door(names.onSharePort(server), name)) {
             is Asked.Had -> read.value
@@ -154,7 +161,7 @@ internal class RemoteAdd(
      *  that door. */
     private fun doorOnly(server: String): String =
         "$server shares its door, not one command at an address of its own; on another machine, run: " +
-            "splice remote add $server"
+            "splice remote add $server --as claude-remote"
 
     /** The door [address] names, as [name], or refused: a door serves every model of every account, so no login or
      *  model can be asked of it. */

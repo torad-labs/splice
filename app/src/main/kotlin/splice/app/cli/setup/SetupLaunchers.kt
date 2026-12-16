@@ -63,11 +63,11 @@ internal class SetupLaunchers(
     private fun intro(prompts: SetupPrompts, desktopFound: Boolean) {
         prompts.frame.step(
             "Default claude and your regular Claude Desktop stay on your personal account. " +
-                "Run `$CLAUDE_SPLICE_COMMAND` (or `splice launch claude`) or `splice launch claude-desktop` anytime.",
+                "These shortcuts need a local provider with available models.",
         )
         prompts.frame.step(
             if (desktopFound) {
-                "To set up Claude (Splice) gateway mode (leaving regular Claude Desktop untouched): $DESKTOP_ON"
+                "Once models are available, enable Claude (Splice) with $DESKTOP_ON."
             } else {
                 "Claude Desktop is not installed here, so its Claude (Splice) launcher is not offered."
             },

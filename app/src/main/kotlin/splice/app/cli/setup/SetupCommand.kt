@@ -16,9 +16,14 @@ import splice.configuration.add.DaemonUpProbe
 import splice.configuration.add.LAUNCH_CLAUDE
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
+import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.daemonclient.gateway.GatewayRead
+import splice.daemonclient.gateway.GatewayReadiness
+import splice.daemonclient.gateway.GatewayState
+import splice.daemonclient.gateway.LoopbackGateway
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallLayout
 import splice.launch.install.InstallResult
@@ -106,6 +111,9 @@ internal class SetupCommand(
         val local = localModel.offer(path)
         val hasProvider = selection.heads.isNotEmpty() || local || hasExistingProviders(path)
         val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop, hasProvider)
+        if (!hasProvider && !confirmDeferral()) {
+            return WizardAnswer.Cancelled("Setup cancelled. Run splice setup to choose a provider.")
+        }
         val share = mcpShare.ask(path) ?: return WizardAnswer.Cancelled("cancelled")
         val hooksChoice = codexHooks.offer(facts)
         val agyBinary = facts.capabilities?.harness?.agy
@@ -125,9 +133,18 @@ internal class SetupCommand(
             mcpShare.summary(share) + codexHooks.summary(hooksChoice) + modes.summary(extras.modes) +
             autoUpdate.summary(extras.autoUpdate)
         frame.note("Summary", summary + seatd.summary(extras.seatd))
-        if (!frame.confirm("Install now?", true)) return WizardAnswer.Cancelled("not installing")
-        effects.choose(selection.choices)
-        return WizardAnswer.Plan(path, launchers, launcherChoice, selection.picker, selection.heads, extras, agyBinary)
+        return if (frame.confirm("Install now?", true)) {
+            effects.choose(selection.choices)
+            WizardAnswer.Plan(path, launchers, launcherChoice, selection.picker, selection.heads, extras, agyBinary)
+        } else {
+            WizardAnswer.Cancelled("not installing")
+        }
+    }
+
+    private fun confirmDeferral(): Boolean {
+        if (!prompts.hasConsole()) return true
+        frame.step("No local provider selected. Shortcuts alone won't connect one. Desktop gateway mode stays off.")
+        return frame.confirm("Continue without connecting a local provider?", false)
     }
 
     private fun hasExistingProviders(path: Path): Boolean {
@@ -156,18 +173,17 @@ internal class SetupCommand(
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {
         if (!linked()) return false
-        val landed = plan.picker.addAll(plan.heads)
-        plan.launchers.apply(plan.launcherChoice, frame)
-        localModel.install(plan.extras.local)
-        seatd.apply(plan.extras.seatd)
+        val companion = seatd.prepare(plan.extras.seatd)
+        if (companion == SetupSeatd.Result.CANCELLED) {
+            frame.outroWarn("Setup cancelled after linking commands. Run splice setup to resume.")
+            return false
+        }
+        val added = plan.picker.addAll(plan.heads)
+        val complete = added.restarted && added.landed.size == plan.heads.size
+        val linked = plan.launchers.apply(plan.launcherChoice, frame) == 0
+        val local = localModel.install(plan.extras.local)
+        val saved = saveOptions(plan.path, plan.extras)
         val topology = TopologyLoader.loadOrMaterialize(plan.path)
-        mcpShare.save(plan.path, plan.extras.share)
-        mcpShare.hub(plan.path, plan.extras.share)
-        codexHooks.apply(plan.extras.codexHooks)
-        modes.save(plan.path, plan.extras.modes)
-        autoUpdate.save(plan.path, plan.extras.autoUpdate)
-        if (plan.extras.modes.isNotEmpty()) effects.restart()
-        applyDesktopAndAgy(plan)
         val signIn = SetupSignIn(
             loginHead ?: HeadSignIn { key ->
                 val provider = topology.providers.getValue(key)
@@ -176,38 +192,56 @@ internal class SetupCommand(
             env,
         )
         // Without a terminal there is no consent to launch OAuth. The next steps still name each missing login.
-        val ok = !prompts.hasConsole() || signIn.signInPending(topology)
-        headChoices.checkLive(landed, topology, env)
+        val signedIn = !prompts.hasConsole() || signIn.signInPending(topology)
+        val desktop = applyDesktopAndAgy(plan, companion)
+        val live = headChoices.checkLive(added.landed, topology, env)
         effects.checkup(env)
+        val ok = listOf(complete, linked, local, saved, signedIn, desktop, live).all { it }
+        return finish(topology, signIn, ok)
+    }
+
+    private suspend fun saveOptions(path: Path, extras: SetupExtras): Boolean {
+        val shared = mcpShare.save(path, extras.share) && mcpShare.hub(path, extras.share)
+        val hooks = !extras.codexHooks.apply || codexHooks.apply(extras.codexHooks)
+        val modesSaved = modes.save(path, extras.modes) == 0
+        val updates = autoUpdate.save(path, extras.autoUpdate)
+        val restarted = extras.modes.isEmpty() || effects.restart()
+        return listOf(shared, hooks, modesSaved, updates, restarted).all { it }
+    }
+
+    private fun finish(topology: Topology, signIn: SetupSignIn, ok: Boolean): Boolean {
         val quiet = TerminalOutput { }
         val cliReady = InstallCommand(quiet, quiet).runsShim(CLAUDE_SPLICE_COMMAND, env)
-        signIn.printNextSteps(topology, if (cliReady) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
-        val outro = if (topology.providers.isEmpty() && topology.heads.isEmpty()) {
-            "No provider configured yet. Run `splice setup` or `splice add <provider>` to connect one."
-        } else {
-            "You're set."
+        val gateway = LoopbackGateway().read(AdminSupport.controlPort(topology), env)
+        val readiness = GatewayReadiness(topology, (gateway as? GatewayRead.Read)?.lineup)
+        signIn.printNextSteps(topology, readiness, if (cliReady) CLAUDE_SPLICE_COMMAND else LAUNCH_CLAUDE)
+        when {
+            !ok -> frame.outroWarn("Setup incomplete. Review the failed steps above. Changes already saved are kept.")
+            readiness.state == GatewayState.MODELS -> frame.outro(readiness.state.summary)
+            else -> frame.outroWarn(readiness.state.summary)
         }
-        frame.outro(outro)
         return ok
     }
 
-    private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan) {
+    private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan, companion: SetupSeatd.Result): Boolean {
         if (plan.extras.enableDesktop) {
-            val enabled = Cancellables.runCatchingBestEffort { effects.desktop.on() }.getOrElse { failure ->
+            val enabled = Cancellables.runCatchingBestEffort {
+                effects.desktop.on.enable(companion)
+            }.getOrElse { failure ->
                 HandledFailures.record("cli.setup.enable_desktop", failure)
                 false
             }
-            if (enabled) {
-                managedPolicy.install(allowSudo = prompts.hasConsole() && System.console() != null)
-            } else {
-                frame.step("Could not enable Claude Desktop gateway now; run `splice desktop on` after setup.")
-            }
-        } else if (plan.launcherChoice.desktopApp && prompts.hasConsole()) {
+            if (!enabled) frame.step("Desktop setup did not finish. Check: splice desktop")
+            // DesktopCommand already handled the wrapper and agy, including any refusal.
+            return enabled
+        }
+        val policy = if (plan.launcherChoice.desktopApp && prompts.hasConsole()) {
             managedPolicy.install(allowSudo = System.console() != null)
+        } else {
+            null
         }
-        if (plan.agyBinary != null) {
-            agyCheck.check(plan.agyBinary)
-        }
+        if (plan.agyBinary != null) agyCheck.check(plan.agyBinary)
+        return policy != ManagedPolicyOutcome.FAILED
     }
 
     /** The install step under its spinner: true when every wrapper is linked. */

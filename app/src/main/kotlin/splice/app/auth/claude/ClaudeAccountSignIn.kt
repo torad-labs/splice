@@ -37,6 +37,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
@@ -215,7 +216,12 @@ internal class ClaudeAccountSignIn(
             }
             outcome.exceptionOrNull()?.let { why ->
                 HandledFailures.record("auth.claude_sign_in.run", why, log)
-                val said = "Claude Code's sign-in stopped unexpectedly (${why::class.simpleName})"
+                val said = when (why) {
+                    is IOException ->
+                        "Claude Code sign-in could not finish. Check the browser and " +
+                            "local account folder, then retry from splice console."
+                    else -> "Claude Code's sign-in stopped unexpectedly (${why::class.simpleName})"
+                }
                 attempt.recordFailure(LoginFailure.STOPPED, said)
             }
         } catch (cancelled: CancellationException) {
@@ -227,7 +233,14 @@ internal class ClaudeAccountSignIn(
 
     private suspend fun authenticate(attempt: Attempt, restart: HeadRestart?) {
         val cell = attempt.status
-        val child = when (val begun = auth.begin(attempt.pending.directory)) {
+        val begun = try {
+            auth.begin(attempt.pending.directory)
+        } catch (failure: IOException) {
+            HandledFailures.record("auth.claude_sign_in.start", failure, log)
+            attempt.recordFailure(LoginFailure.CONFIG, "Could not start Claude Code sign-in. Run splice doctor.")
+            return
+        }
+        val child = when (begun) {
             is NativeSignIn.Refused -> {
                 attempt.recordFailure(LoginFailure.CONFIG, begun.reason)
                 return

@@ -156,12 +156,13 @@
     } else {
       say(ey, state.readOk === false ? (state.error || 'splice is not answering') : 'Gateway configuration');
     }
-    const lampState = state.readOk === false ? 'stalled' : d ? 'working' : 'idle';
+    const serving = d && d.total_served_models > 0;
+    const lampState = state.readOk === false ? 'stalled' : serving ? 'working' : 'idle';
     if (st._state !== lampState) {
       st._state = lampState;
       st.replaceChildren(Deck.lamp(lampState), h('span'), h('span', 'faint', '·'), h('span'));
     }
-    say(st.children[1], state.readOk === false ? 'Not answering' : d ? 'Serving' : 'Loading');
+    say(st.children[1], state.readOk === false ? 'Not answering' : !d ? 'Loading' : serving ? 'Serving' : 'No models served');
     say(st.lastElementChild, Deck.clock());
   }
 
@@ -213,7 +214,8 @@
     const allLatest = providers.length > 0 && providers.every(p =>
       (p.mode || 'latest') === 'latest' && !(p.enabled_ids || []).length && !(p.disabled_ids || []).length
     );
-    const servedSub = d.total_served_models === d.total_discovered_models
+    const servedSub = !d.total_discovered_models ? 'No models discovered'
+      : d.total_served_models === d.total_discovered_models
       ? 'All discovered models'
       : allLatest ? 'Latest per family (default)' : 'Filtered live on /door/v1/models';
     sModels.append(
@@ -350,7 +352,10 @@
       rendered++;
     });
     if (!rendered) {
-      list.append(h('p', 'faint', providers.length || unbuilt.length ? 'No models match this filter.' : 'No providers configured yet.'));
+      const message = providers.length || unbuilt.length
+        ? 'No models match this filter.'
+        : 'No local providers. Run splice setup to connect one, or splice remote to check remote terminal commands.';
+      list.append(h('p', 'faint', message));
     }
   }
 

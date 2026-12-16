@@ -24,6 +24,8 @@ import java.nio.file.Path
  *  Claude accounts added on splice's accounts page, and `splice add claude` adds the provider by command. */
 internal const val CLAUDE_PROFILE: String = "claude"
 
+internal data class AddedPlans(val landed: List<String>, val restarted: Boolean)
+
 /** One provider the wizard can still sign in, by its key. Shared with SetupSignIn.kt across the 2026-09-16
  *  split, hence internal rather than file-private. */
 internal data class PendingSignIn(val key: String)
@@ -77,19 +79,20 @@ internal class SetupHeads(
      *  taken key or a topology that stops parsing. The daemon restarts once, after the last plan, so it boots
      *  serving every provider that landed; with none landed nothing restarts. There is nothing to retire after: an add
      *  writes a provider and links no command (Nov 30, 2026, 0.7.0). */
-    suspend fun addAll(names: List<String>): List<String> {
-        if (names.isEmpty()) return emptyList()
+    suspend fun addAll(names: List<String>): AddedPlans {
+        if (names.isEmpty()) return AddedPlans(emptyList(), restarted = true)
         val landed = mutableListOf<String>()
         val failed = mutableListOf<String>()
         for (name in names) {
             if (add(name)) landed += name else failed += name
         }
-        if (landed.isNotEmpty()) restart()
+        val restarted = landed.isEmpty() || restart()
+        if (!restarted) frame.step("Providers saved, but the daemon did not restart. Run: splice restart")
         val parts = mutableListOf<String>()
         if (landed.isNotEmpty()) parts += "added ${landed.joinToString(", ")}"
         if (failed.isNotEmpty()) parts += "failed ${failed.joinToString(", ")}"
         println(parts.joinToString("; "))
-        return landed
+        return AddedPlans(landed, restarted)
     }
 
     /** The rows the list cannot add, after it, each as what it is and the command that adds it. Until Nov 11, 2026

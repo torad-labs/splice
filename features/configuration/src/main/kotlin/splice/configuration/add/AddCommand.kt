@@ -151,11 +151,12 @@ internal class AddCommand(
             output.line("  $RED✗$RESET $daemonLabel restart failed. '${c.key}' is saved; $then")
             return
         }
-        val pick = when {
-            c.resolved.ownModels -> "Claude's models are in /model"
-            else -> staticSelector(c)?.let { "/model $CYAN$it$RESET" }
-                ?: "'${c.key}' models are discovered automatically in /model"
+        if (c.resolved.ownModels) {
+            output.line("  Claude provider saved. Personal Claude logins stay separate. Check models: splice status")
+            return
         }
+        val pick = staticSelector(c)?.let { "/model $CYAN$it$RESET" }
+            ?: "'${c.key}' models are discovered automatically in /model"
         output.line("  ${"use".padEnd(ADD_PAD)} $CYAN$LAUNCH_CLAUDE$RESET, then $pick")
     }
 

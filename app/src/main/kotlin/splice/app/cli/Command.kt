@@ -209,6 +209,21 @@ public sealed class Command {
         override suspend fun run(): Int = outcomeExitCode(SetupCommand().setup(update))
     }
 
+    /** Read-only installer handoff. A starter file by itself is not an existing connection. */
+    public data object SetupNext : Command() {
+        override suspend fun run(): Int = success {
+            val config = TopologyLoader.parse(java.nio.file.Files.readString(TopologyLoader.configPath()))
+            val readiness = splice.daemonclient.gateway.GatewayReadiness(config, null)
+            println(
+                when {
+                    readiness.remoteOnly -> "splice remote"
+                    config.providers.isEmpty() && config.heads.isEmpty() -> "splice setup"
+                    else -> "splice setup --update"
+                },
+            )
+        }
+    }
+
     /** v0.4.0 (FEATURES.md §1): `splice add <profile> [...]` — a second provider without editing TOML. */
     public data class Add(val args: List<String>) : Command() {
         override suspend fun run(): Int = outcomeExitCode(AddWiring.add().add(args, EnvReader(System::getenv)))

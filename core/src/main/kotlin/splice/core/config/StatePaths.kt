@@ -430,20 +430,20 @@ public class StatePaths(
      *  next source, exactly as an unset variable does. */
     private fun pathOrNull(raw: String?): Path? = raw?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
 
-    /** One stat, three answers. A typed catch rather than `runCatching(...).getOrNull()` precisely
+    /** Three answers: absent, usable, or a real failure. Use a typed catch rather than `getOrNull()`
      *  because the whole point is to KEEP the distinction the collapse would throw away. [kind] is
      *  the attribute that makes the path [RootProbe.Found]: [DIRECTORY] for a root, [FILE] for a key. */
-    private fun probe(path: Path, kind: String): RootProbe = try {
-        // The ATTRIBUTE-NAME overload, not `BasicFileAttributes::class.java`: a class literal is
-        // reflection to kt-no-reflection-in-production, and the string form is the same single stat
-        // with the same typed failures — which are the whole point of this function.
-        val found = Files.readAttributes(path, "basic:$kind")[kind] == true
-        val wrongKind = if (kind == FILE) "is not a file" else "is not a directory"
-        if (found) RootProbe.Found else RootProbe.Unusable(wrongKind, unresolved = false)
-    } catch (failure: NoSuchFileException) {
-        HandledFailures.record("state_paths.probe_absent", failure)
-        RootProbe.Absent
-    } catch (failure: IOException) {
-        RootProbe.Unusable("could not be read (${SafeFailureText.render(failure)})", unresolved = true)
+    private fun probe(path: Path, kind: String): RootProbe {
+        if (Files.notExists(path)) return RootProbe.Absent
+        return try {
+            val found = Files.readAttributes(path, "basic:$kind")[kind] == true
+            val wrongKind = if (kind == FILE) "is not a file" else "is not a directory"
+            if (found) RootProbe.Found else RootProbe.Unusable(wrongKind, unresolved = false)
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("state_paths.probe_disappeared", failure)
+            RootProbe.Absent
+        } catch (failure: IOException) {
+            RootProbe.Unusable("could not be read (${SafeFailureText.render(failure)})", unresolved = true)
+        }
     }
 }

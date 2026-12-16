@@ -154,12 +154,48 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(run.text).toContain("To add seatd later, run: splice setup --update");
     expect(run.text).toContain("Next:  splice setup");
     expect(run.text).not.toContain("Next:  splice setup --update");
+    expect(run.text).not.toContain("Everything checks out.");
+    expect(run.text).not.toContain("then turns on Claude");
+    expect(run.text).not.toContain("# run Claude Code on splice");
 
     expect(existsSync(join(sb.box.bin, "splice"))).toBe(true);
     expect(existsSync(join(sb.box.share, "splice.jar"))).toBe(true);
     expect(existsSync(join(sb.box.share, "splice-launch"))).toBe(true);
     expect(existsSync(join(sb.box.share, "managed-install"))).toBe(true);
   }, 60_000);
+
+  test("empty install: rerun and setup never confuse a starter with a connection", async () => {
+    const sb = newSandbox();
+    const opts = { cwd: sb.box.work, env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.latestUrl }) };
+    const cli = join(sb.box.bin, "splice");
+    for (const pass of ["install", "rerun"]) {
+      const result = await runQuiet(["bash", r2.installerCopy], opts);
+      expect(result.code, pass + result.text).toBe(0);
+      expect(result.text).toContain("Next:  splice setup ");
+      expect(result.text).not.toContain("Next:  splice setup --update");
+    }
+    const setup = await runQuiet([cli, "setup"], opts);
+    expect(setup.code, setup.text).toBe(0);
+    expect(setup.text).toContain("No provider configured yet");
+    expect(setup.text).not.toMatch(/^ +claude-splice *$/m);
+    expect(setup.text).not.toContain("Everything checks out.");
+    const alias = await runQuiet([cli, "remote", "add", "http://127.0.0.1:1", "--as", "claude-splice"], opts);
+    expect(alias.code).not.toBe(0);
+    expect(alias.text).toContain("reserved");
+    writeFileSync(sb.configFile, '[remote.claude-remote]\nurl = "http://127.0.0.1:3097/door"\n');
+    const remote = await runQuiet([cli, "setup", "--next"], opts);
+    expect(remote.code, remote.text).toBe(0);
+    expect(remote.text).toMatch(/^splice remote$/m);
+    sb.seedMinimalProviderTopology();
+    const existing = await runQuiet([cli, "setup", "--next"], opts);
+    expect(existing.code, existing.text).toBe(0);
+    expect(existing.text).toMatch(/^splice setup --update$/m);
+    writeFileSync(sb.configFile, '[providers.claude]\ndialect = "anthropic-passthrough"\nbase_url = "https://api.anthropic.com"\nauth = { kind = "client" }\n');
+    const login = await runQuiet([cli, "login", "claude"], opts);
+    expect(login.code, login.text).not.toBe(0);
+    expect(login.text).toContain("splice login --no-browser");
+    expect(login.text).not.toContain("IOException");
+  }, 120_000);
 
   // ── 1b. Interactive TTY install.sh installing full seatd bundle ───────────────────────────────
   test("1b. interactive bash install.sh verifies R2 SHA-256 without calling gh and installs full seatd bundle + bin links", async () => {
@@ -441,7 +477,8 @@ describe("Tier 1 Environment E2E Matrix", () => {
       timeoutMs: 30_000,
     });
 
-    expect(run.code, run.text).toBe(0);
+    // Choosing the terminal alternative does not mean Desktop was enabled.
+    expect(run.code, run.text).toBe(1);
     expect(run.text).toContain("Organization managed configuration blocks Claude Desktop (including side-by-side profiles)");
     expect(run.text).not.toContain("Launch isolated side-by-side");
     expect(run.text).toContain("[1] Use terminal splice launch claude");

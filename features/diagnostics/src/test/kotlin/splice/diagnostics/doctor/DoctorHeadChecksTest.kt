@@ -54,12 +54,12 @@ class DoctorHeadChecksTest {
     }
 
     @Test
-    fun `a gateway that serves no provider is not set up yet`() {
+    fun `a configured provider without models needs diagnosis not another setup`() {
         val lineup = GatewayLineup(listOf(GatewayProvider("kimi", leftOut = "it is signed out")))
         val summary = checks.gatewayChecks(gatewayOn(GatewayRead.Read(lineup))).single { it.name == "gateway" }
         assertEquals(CheckStatus.INFO, summary.status)
-        assertEquals("not set up yet: the gateway serves no provider", summary.detail)
-        assertEquals("splice setup", summary.fix)
+        assertEquals("no local models available; check provider details", summary.detail)
+        assertEquals("splice status", summary.fix)
     }
 
     @Test

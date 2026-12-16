@@ -149,6 +149,16 @@ class ServerRemoteCliTest {
     }
 
     @Test
+    fun `an alias on a whole team profile never silently installs the original commands`() {
+        laptop()
+        login(KEY)
+        val added = remote("add", server, "--as", "claude-remote")
+        assertEquals(1, added.code, added.toString())
+        assertTrue("$server/<command> --as claude-remote" in added.toString(), added.toString())
+        assertTrue(remotes.isEmpty())
+    }
+
+    @Test
     fun `refresh follows what the server adds and drops, and leaves what the person took out out`() {
         laptop()
         login(KEY)

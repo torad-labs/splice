@@ -25,7 +25,7 @@ internal class SetupUpdate(
     private val env: EnvReader,
     private val effects: SetupEffects,
     private val detect: SetupProbe,
-    desktopOn: DesktopOn = DefaultUpdateChecks.defaultDesktopOn(env),
+    desktopOn: DesktopOn = EnableDesktop(env),
     private val modes: SetupModes = SetupModes(prompts, env),
     checks: UpdateChecks = DefaultUpdateChecks.create(prompts, env, effects),
 ) {

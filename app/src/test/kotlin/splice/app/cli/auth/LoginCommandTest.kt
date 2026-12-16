@@ -180,7 +180,10 @@ class LoginCommandTest {
 
         val ok = UserHome.within(tmp) {
             assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
-            runBlocking { LoginCommand(output, claudeCli = ClaudeCliSignIn(output, client = daemon)).login("claude") }
+            runBlocking {
+                val cli = ClaudeCliSignIn(output, client = daemon)
+                LoginCommand(output, claudeCli = cli, input = config).login("claude")
+            }
         }
 
         assertTrue(ok, "$lines")

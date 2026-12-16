@@ -5,7 +5,6 @@ import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.cli.setup.RecoveryOption
 import splice.app.cli.setup.SetupAgyCheck
-import splice.app.cli.setup.SetupCommand
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
 import splice.app.mcp.McpHarnessDiscovery
@@ -35,7 +34,6 @@ internal data class DesktopCommandHooks(
     val recovery: SetupRecovery,
     val managedPolicy: SetupManagedPolicy,
     val agyCheck: SetupAgyCheck,
-    val setup: SetupFallback,
     val agyMcpSync: AgyMcpSyncHook = AgyMcpSyncHook {},
 ) {
     /** Prompts on a terminal after seatd is declined or fails to install: 0 retry, 1 continue, else cancel. */
@@ -62,9 +60,8 @@ internal data class DesktopCommandHooks(
     }
 
     /** Maps a daemon refusal string to an interactive recovery menu instead of a dead-end exit. */
-    suspend fun recoverRefusal(reason: String, out: TerminalOutput): Int = when {
+    fun recoverRefusal(reason: String, out: TerminalOutput): Int = when {
         MDM_REFUSAL_MARKER in reason -> recoverMdmBlock(reason, out)
-        NO_PROVIDER_MARKER in reason -> recoverNoProvider()
         else -> 1
     }
 
@@ -81,7 +78,7 @@ internal data class DesktopCommandHooks(
         return when (picked) {
             0 -> {
                 out.line("Run: splice launch claude")
-                0
+                1
             }
             1 -> {
                 val blockingPath = reason.removePrefix("splice desktop: ").substringBefore(" exists:")
@@ -90,15 +87,6 @@ internal data class DesktopCommandHooks(
             }
             else -> 1
         }
-    }
-
-    private suspend fun recoverNoProvider(): Int {
-        val picked = recovery.choose(
-            "No provider is configured in Splice yet. Choose how to continue:",
-            NO_PROVIDER_RECOVERY_OPTIONS,
-            defaultIndex = 0,
-        )
-        return if (picked == 0 && setup.run()) 0 else 1
     }
 }
 
@@ -114,7 +102,6 @@ internal object DefaultDesktopHooks {
             recovery = recovery,
             managedPolicy = SetupManagedPolicy(env, out, recovery),
             agyCheck = SetupAgyCheck(env, out, recovery, seatd = seatd),
-            setup = SetupFallback { SetupCommand(env = env).setup() },
             agyMcpSync = AgyMcpSyncHook { syncAgyMcpIfInstalled(env, out) },
         )
     }
@@ -156,10 +143,4 @@ private val MDM_RECOVERY_OPTIONS = listOf(
     RecoveryOption("Show blocking path"),
 )
 
-private val NO_PROVIDER_RECOVERY_OPTIONS = listOf(
-    RecoveryOption("Connect a provider now (splice setup)"),
-    RecoveryOption("Cancel"),
-)
-
 private const val MDM_REFUSAL_MARKER = "a managed configuration decides"
-private const val NO_PROVIDER_MARKER = "no provider is in the door"

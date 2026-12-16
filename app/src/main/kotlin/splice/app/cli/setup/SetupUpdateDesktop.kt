@@ -6,7 +6,6 @@ import splice.app.capability.Gap
 import splice.app.capability.GapKind
 import splice.app.capability.WrapperSettings
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
-import splice.app.cli.desktop.DesktopCommand
 import splice.app.desktop.setup.DesktopMode
 import splice.app.seatd.SeatdChoice
 import splice.core.terminal.TerminalOutput
@@ -22,10 +21,6 @@ internal data class UpdateChecks(
 )
 
 internal object DefaultUpdateChecks {
-    fun defaultDesktopOn(env: EnvReader): DesktopOn = DesktopOn {
-        DesktopCommand(env).run(listOf("on", "--yes")) == 0
-    }
-
     fun create(prompts: SetupPrompts, env: EnvReader, effects: SetupEffects): UpdateChecks = UpdateChecks(
         managedPolicy = SetupManagedPolicy(
             env,
@@ -109,13 +104,10 @@ internal class SetupUpdateDesktop(
     private suspend fun desktopNeedingSeatd(): SetupUpdate.Outcome {
         frame.step("Claude (Splice) gateway mode needs seatd for Code-tab Gemini and live model switching.")
         val optIn = frame.confirm("Install seatd and enable Claude (Splice) gateway mode?", true)
-        return when {
-            !optIn -> SetupUpdate.Outcome(SetupOffer.DECLINED)
-            !seatd.apply(SeatdChoice.OPTED_IN) -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
-            Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->
-                SetupUpdate.Outcome(SetupOffer.DONE)
-            else -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
-        }
+        if (!optIn) return SetupUpdate.Outcome(SetupOffer.DECLINED)
+        val result = seatd.prepare(SeatdChoice.OPTED_IN)
+        val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(result) }.getOrDefault(false)
+        return if (enabled) SetupUpdate.Outcome(SetupOffer.DONE) else SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
     }
 }
 

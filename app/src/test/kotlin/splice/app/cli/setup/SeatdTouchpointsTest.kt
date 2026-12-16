@@ -99,7 +99,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     @Test
     fun `desktop yes is not install consent on a terminal or without one`() = inHome {
         val installer = SeatdRehearsal(env).installer()
-        assertEquals(0, desktop(installer, answer = false, flags = listOf("--yes")))
+        assertEquals(1, desktop(installer, answer = false, flags = listOf("--yes")))
         assertOffer()
         assertTrue("run `splice desktop on`" in said, said.toString())
         said.clear()
@@ -224,6 +224,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
                             assertFalse(default)
                             checkNotNull(answer)
                         }
+                        "Continue without connecting a local provider?" -> true
                         "Install now?" -> confirmPlan
                         else -> false
                     }

@@ -18,6 +18,9 @@ import splice.core.util.SafeFailureText
 import splice.core.util.TopologySlotsFailure
 import splice.core.util.TopologyTypeFailure
 import splice.daemonclient.DaemonSettings
+import splice.daemonclient.gateway.GatewayRead
+import splice.daemonclient.gateway.GatewayReadiness
+import splice.daemonclient.gateway.GatewayState
 import splice.diagnostics.doctor.accounts.AccountHealthChecks
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.AccountPoolText
@@ -105,6 +108,8 @@ public class DoctorCommand(
                     "  " + palette.paint(palette.dead, "$failures issue(s)") + ": fixes listed above. Re-run " +
                         palette.paint(palette.signal, "splice doctor") + " after.",
                 )
+            run.gateway != GatewayState.MODELS ->
+                output.line("  " + palette.paint(palette.strain, run.gateway.summary))
             warnings > 0 ->
                 output.line("  " + palette.paint(palette.live, "No blockers") + " ($warnings warning(s) above).")
             else -> output.line("  " + palette.paint(palette.live, "Everything checks out."))
@@ -270,7 +275,8 @@ public class DoctorCommand(
             // this one reads the runtime instruments (health counters + perf outcome tail).
             "runtime" to guarded { doctorRuntime.runtimeChecks(snapshot, envReader, reads, topology) },
         ).filterNot { (title, checks) -> title == TOOLS_SECTION && checks.isEmpty() }
-        return DoctorRun(topology, sections, read, heads)
+        val lineup = (snapshot.gateway as? GatewayRead.Read)?.lineup
+        return DoctorRun(topology, sections, read, heads, GatewayReadiness(topology, lineup).state)
     }
 
     // Null only when /health did not answer, which the snapshot names; an unread projection says why,

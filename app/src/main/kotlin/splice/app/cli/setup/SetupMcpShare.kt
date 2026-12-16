@@ -46,8 +46,8 @@ internal class SetupMcpShare(
     }
 
     /** Writes [answer]'s share flag to `[daemon] mcp_share`, changing nothing else in [path]. */
-    fun save(path: Path, answer: McpSetupAnswer) {
-        val share = answer.share ?: return
+    fun save(path: Path, answer: McpSetupAnswer): Boolean {
+        val share = answer.share ?: return true
         val result = Cancellables.runCatchingBestEffort {
             val current = TopologyLoader.parse(Files.readString(path))
             val writer = TopologyWriter(path, StatePaths().configBackupsDir, TopologyParse(TopologyLoader::parse))
@@ -58,12 +58,13 @@ internal class SetupMcpShare(
         why?.let {
             System.err.println("splice: the MCP sharing answer was not saved ($it); set [daemon] mcp_share by hand")
         }
+        return refused == null && result.isSuccess
     }
 
     /** Turns the hub on when sharing is enabled and applies any opted-in MCP import/harness sync. */
-    suspend fun hub(path: Path, answer: McpSetupAnswer) {
+    suspend fun hub(path: Path, answer: McpSetupAnswer): Boolean {
         if ((answer.share ?: held(path)) == true) units?.enable()
-        sync.apply(answer.sync, frame)
+        return sync.apply(answer.sync, frame).failed == 0
     }
 
     private fun held(path: Path): Boolean? =

@@ -72,17 +72,20 @@ internal object LoopGuard {
             }
         }
 
+        // A structured success wins even if it quotes the marker. With no verdict the marker may span
+        // multiple text blocks; the entire error, not just the matching block, identifies a streak.
+        private fun errorText(block: ToolResultBlock): String? {
+            if (block.isError == false) return null
+            val text = (block.content.singleOrNull() as? TextBlock)?.text
+                ?: block.content.filterIsInstance<TextBlock>().joinToString("") { it.text }
+            return text.takeIf { block.isError == true || ERROR_MARKER in it }
+        }
+
         private fun onResult(block: ToolResultBlock) {
             val (name, input) = calls[block.toolUseId] ?: return
-            val key = "$name|$input"
-            val text = block.content.filterIsInstance<TextBlock>().joinToString("") { it.text }
-            // CX-11: prefer Anthropic's structured verdict; ERROR_MARKER is a Claude Code
-            // formatting detail with no canary, so it is the fallback for clients that omit
-            // is_error — never an override of a client that sent is_error:false (a tool whose
-            // output merely quotes the marker is not a failed call).
-            // On drift: if Claude Code renames the marker, add the new spelling HERE, next to
-            // the structured signal that keeps working regardless.
-            if (block.isError ?: (ERROR_MARKER in text)) {
+            val text = errorText(block)
+            if (text != null) {
+                val key = "$name|$input"
                 // The directive tells the model the call failed N times WITH THE SAME ERROR, so only
                 // the same error extends the run: a test command that fails differently after each
                 // edit is the model making progress, and a new error starts a new run at one.

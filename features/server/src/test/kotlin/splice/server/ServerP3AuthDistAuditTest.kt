@@ -72,6 +72,15 @@ internal class ServerP3AuthDistAuditTest {
     }
 
     @Test
+    fun `a plaintext mirror cannot provide the executable installer`() = runBlocking {
+        val config = rig.config.copy(client = ServerClient(downloadUrl = "http://mirror.example/splice"))
+        rig.open(state, listOf(StandInHead(1)), config)
+        val response = send("GET", "/server/install")
+        assertEquals(409, response.statusCode())
+        assertTrue(response.body().contains("HTTPS client download_url"))
+    }
+
+    @Test
     fun `client distribution advertises download_url in profile and serves one-command install script`() = runBlocking {
         val config = rig.config.copy(
             client = ServerClient(minimum = "0.10.0", downloadUrl = "https://releases.team.example/splice"),

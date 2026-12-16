@@ -16,7 +16,7 @@ per head; and the tailnet is part of "the network", which reverses the Oct 24 "T
 - On the box: `splice share on` (the share listener, port 3097) now also answers the door. `splice share status` prints
   the door's address, how many models it serves, the one command another machine runs, and the gateway variables a
   Claude Code without splice runs on it.
-- On another machine: `splice remote add http://<box>` and its plain `claude` runs on the box's door. `/model` lists
+- On another machine: `splice remote add http://<box> --as claude-remote` links `claude-remote` to the box’s door. `/model` lists
   every model the box serves, labelled `splice · <command> on <box>`. The session runs over that machine's own
   `~/.claude`, and no credential lands there.
 - A Claude Code without splice runs on it from the gateway variables `splice share status` prints:
@@ -59,8 +59,8 @@ and a turn's row reads as a `claude` session of this door.
 
 ### 4. The launch on the other machine
 
-`splice remote add http://<box>` writes `[remote.claude] url = "http://<box>:3097/door"` (the share port is taken when
-the address names none; `--as <name>` links another command instead of `claude`). Each launch asks `GET /door/launch`
+`splice remote add http://<box> --as claude-remote` writes `[remote.claude-remote] url = "http://<box>:3097/door"`.
+The share port is used when the address names none. Plain `claude` stays personal unless already wrapped. Each launch asks `GET /door/launch`
 for the box's models, window and starting model, so a sign-in on the box reaches the next session with no restart, and
 builds the launch `claude` on the door has here (`DoorSession`), with the box's door as the base URL. A `[remote.claude]`
 is asked before this machine's own door and head. A box that can't be reached, or refuses, is said before Claude Code

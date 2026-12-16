@@ -75,7 +75,11 @@ internal class SetupSeatd(
 
     enum class Result { READY, BASIC, CANCELLED }
 
-    fun apply(choice: SeatdChoice?): Boolean = prepare(choice) == Result.READY
+    fun apply(choice: SeatdChoice?): Boolean = when (prepare(choice)) {
+        Result.READY -> true
+        Result.BASIC -> choice == SeatdChoice.DECLINED
+        Result.CANCELLED -> false
+    }
 
     fun prepare(choice: SeatdChoice?): Result {
         if (choice == null) return Result.READY

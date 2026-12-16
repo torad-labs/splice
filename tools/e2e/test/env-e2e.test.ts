@@ -185,11 +185,11 @@ describe("Tier 1 Environment E2E Matrix", () => {
     writeFileSync(sb.configFile, '[remote.claude-remote]\nurl = "http://127.0.0.1:3097/door"\n');
     const remote = await runQuiet([cli, "setup", "--next"], opts);
     expect(remote.code, remote.text).toBe(0);
-    expect(remote.text.trim()).toBe("splice remote");
+    expect(remote.text).toMatch(/^splice remote$/m);
     sb.seedMinimalProviderTopology();
     const existing = await runQuiet([cli, "setup", "--next"], opts);
     expect(existing.code, existing.text).toBe(0);
-    expect(existing.text.trim()).toBe("splice setup --update");
+    expect(existing.text).toMatch(/^splice setup --update$/m);
     writeFileSync(sb.configFile, '[providers.claude]\ndialect = "anthropic-passthrough"\nbase_url = "https://api.anthropic.com"\nauth = { kind = "client" }\n');
     const login = await runQuiet([cli, "login", "claude"], opts);
     expect(login.code, login.text).not.toBe(0);

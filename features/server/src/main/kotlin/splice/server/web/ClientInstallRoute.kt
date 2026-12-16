@@ -32,6 +32,9 @@ internal class ClientInstallRoute(
     suspend fun answer(call: ApplicationCall) {
         val base = server.client.downloadUrl?.trim()?.trimEnd('/')
             ?: return voice.refuse(call, HttpStatus.NOT_FOUND, "client distribution is not configured on this server")
+        if (!base.startsWith("https://", ignoreCase = true)) {
+            return voice.refuse(call, HttpStatus.CONFLICT, "set an HTTPS client download_url before installing")
+        }
         val origin = reachedAt(call)
         val header = """
             #!/bin/sh

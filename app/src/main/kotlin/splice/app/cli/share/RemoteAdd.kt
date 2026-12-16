@@ -112,7 +112,13 @@ internal class RemoteAdd(
      *  a machine that shares its door, that door, as `claude` or [name]. */
     private suspend fun every(server: String, name: String?): Offered? {
         val held = asks.profiles.held(server)
-        if (held != null) return profiled(server, held)
+        if (held != null) {
+            return if (name == null) {
+                profiled(server, held)
+            } else {
+                names.refused("Name one team command to use --as: splice remote add $server/<command> --as $name")
+            }
+        }
         // A door that is only starting is said, not mistaken for a machine with none.
         return when (val read = door(names.onSharePort(server), name)) {
             is Asked.Had -> read.value

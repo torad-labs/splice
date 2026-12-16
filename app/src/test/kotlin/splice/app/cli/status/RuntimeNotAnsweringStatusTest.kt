@@ -39,7 +39,7 @@ class RuntimeNotAnsweringStatusTest {
 
     /** The gateway's providers for [runtimes]. */
     private val lineup = GatewayLineup(
-        listOf(GatewayProvider("bonsai-rt", servedModels = 1), GatewayProvider("glml-rt", servedModels = 1)),
+        listOf(GatewayProvider("bonsai-rt", servedModels = 0), GatewayProvider("glml-rt", servedModels = 1)),
     )
 
     @Test

@@ -112,7 +112,7 @@ internal class SetupCommand(
         val hasProvider = selection.heads.isNotEmpty() || local || hasExistingProviders(path)
         val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop, hasProvider)
         if (!hasProvider && !confirmDeferral()) {
-            return WizardAnswer.Cancelled("Not installed. Run splice setup to choose a provider.")
+            return WizardAnswer.Cancelled("Setup cancelled. Run splice setup to choose a provider.")
         }
         val share = mcpShare.ask(path) ?: return WizardAnswer.Cancelled("cancelled")
         val hooksChoice = codexHooks.offer(facts)

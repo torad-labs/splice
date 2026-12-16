@@ -704,24 +704,19 @@ Toolless turns and forced named-tool choices keep the ordinary path. A compactio
 
 ### Runtime: hosts and engines
 
-The runner needs no Codex or Node installation because it runs inside splice; the launch shim is plain `sh` and `curl`, so no Node is needed anywhere.
+Splice bundles its native code-mode host. You do not need a separate Codex or Node installation.
 
-- Each script has an independent GraalJS context with no guest host or file access.
-- Scripts with the same persisted session, conversation and model key share one engine, isolate, guest heap and collector; another key gets its own.
-- Hosts start only when a cell is admitted. A new session goes to the fullest existing host with a free slot, up to four engines, before another host starts, subject to the host and memory caps. It stays pinned there. An emptied host drains, and its JVM exits after the idle time.
-- A host JVM starts with a 16 MiB heap that grows on demand up to its configured heap.
-
-The provider's quirks set the head's host and memory admission limits:
+The provider's quirks set the head's admission limits:
 
 | Setting | Default | What it limits |
 | --- | --- | --- |
-| `code_mode_workers` | 6 | On-demand host JVMs per head |
-| `code_mode_heap` | 512 MiB | Each host JVM's heap; each session's guest heap is 384 MiB at this default |
+| `code_mode_workers` | 6 | Four cell slots per configured worker |
+| `code_mode_heap` | 512 MiB | The native session's guest heap |
 | `code_mode_memory_mb` | 24576 MiB | The head-wide admission reservation, not an operating-system resident-memory limit |
 
-The reservation includes doubled heap allowances and native reserves. At the default heap size, each host reserves 1152 MiB and each session engine reserves 832 MiB. Six host reservations and 21 engines reserve 24384 MiB; retaining a 22nd engine would need 25216 MiB, over the default budget. Admission fills existing hosts to four engines before reserving another host. When no empty engine can be reclaimed, admission refuses before dispatch: the refusal names the memory budget, host cap, engines-per-host cap and both admission settings in the script's interrupted tool output, and the turn continues rather than returning an HTTP 502. Capacity pressure reclaims only known-dead sessions or unknown sessions past their 5-minute lease; live and fresh-unknown parked cells keep their pending calls resumable.
+The host reserves 128 MiB, and each cell reserves twice the heap plus 64 MiB. The lower of the slot count and the number of cells that fit in memory wins. At the defaults that's 22 cells, not 24.
 
-For a 40–50 session sizing profile, these provider overrides admit 50 engines under the current reservation model; they do not change the defaults:
+For example, these overrides allow 128 slots but only **56 cells**: 128 MiB for the host plus 56 × 576 MiB for the cells.
 
 ```toml
 [providers.codex.quirks]
@@ -730,15 +725,10 @@ code_mode_heap = 256
 code_mode_memory_mb = 32768
 ```
 
-At a 256 MiB host heap, each host reserves 640 MiB and each guest engine reserves 448 MiB. Packing 50 engines uses 13 host reservations and 50 engine reservations (30,720 MiB total), within the 32,768 MiB budget. This is an accounting profile; it is not a measured runtime guarantee.
-
 ### When engines and cells close
 
-- An engine closes on explicit session close, whole-session state expiry, or session death after its last active record. Empty engines are eligible for idle eviction after one minute, and admission reclaims the least-recently-used empty engine first.
-- Silence alone never reclaims a parked live cell. If a host dies, only its pinned cells fail; their next cells use a fresh host in the same slot, and lost source is not rerun.
-- Parked script contexts hold no permit or thread, but their session's engine still counts toward the head's admission limits. Known-dead sessions are reclaimed on the next sweep, and unknown sessions after 5 minutes idle, by the sweep or, oldest first, by a full pool.
-- A session is unknown when the Claude Code registry does not list it: every subagent and headless client and every ended session. A listed session idle at its prompt leases its parked cells the same way, from the last moment it was seen at work, because it cannot be running the calls they wait on; a busy, waiting or shell session keeps them however long it is quiet.
-- Known-alive and fresh-unknown parked cells remain resumable under capacity pressure, and known-live persisted records remain protected from stored-byte eviction.
+- Yielded scripts and scripts waiting for client tools still reserve capacity. Neither an idle prompt nor a missing registration ends a native script. If every slot belongs to a live or unconfirmed owner, new scripts can be refused.
+- If a registered client removes its registration on exit or a known headless launch ends, Splice can reclaim a parked callback after confirming that all processes witnessed at handoff have exited. A live registration takes precedence. A sweep or a new admission can reclaim the slot; an executing or borrowed cell stays protected.
 - A capacity refusal becomes an exec result asking the model to retry after a running script finishes. A closed script is never rerun; its evidence (results so far, unresolved calls, the reason) is what the model sees. That evidence is bounded only by the output ceiling of 1,048,576 characters; past it, each result is cut to an equal share behind a `[truncated N chars]` marker rather than the turn failing.
 - An admitted script's failure that no retry can change ends the turn with a readable line (the warning mark and `splice`, then a bracketed code and the reason) instead of an API error, so the failure stays visible without starting an identical retry.
 

@@ -9,6 +9,13 @@ import java.util.concurrent.TimeUnit
  *  absence from the interactive registry is never evidence that a session died. */
 public fun interface CodeModeSessionAlive {
     public operator fun invoke(sessionId: String): Boolean?
+
+    /** Evidence tied to the processes present at handoff, never to a later use of the same session id. */
+    public fun owner(sessionId: String): CodeModeOwnerExit? = null
+}
+
+public fun interface CodeModeOwnerExit {
+    public fun confirmed(): Boolean
 }
 
 /** Whether a live session sits at its prompt with no turn in flight, as Claude Code's own status says. Its client
@@ -19,7 +26,7 @@ public fun interface CodeModeSessionIdle {
 
 /** How a parked cell is kept alive: session-liveness evidence and the monotonic clock its lease runs on. */
 public data class CodeModeCellLease(
-    /** Alive cells survive timer sweeps; capacity may reclaim any parked cell past its five-minute lease. */
+    /** Native cells survive both pressure and timer sweeps until the owner is positively gone. */
     val sessionAlive: CodeModeSessionAlive = CodeModeSessionAlive { null },
     /** A live session idle at its prompt leases its parked cells as an unknown one does. Records are unaffected. */
     val sessionIdle: CodeModeSessionIdle = CodeModeSessionIdle { false },

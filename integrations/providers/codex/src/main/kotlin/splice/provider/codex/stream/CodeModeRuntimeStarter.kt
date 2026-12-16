@@ -171,7 +171,6 @@ internal class CodeModeRuntimeStarter(
     }
 
     fun capacity(record: CodeModeRecord, error: CodeModeCapacityException, machine: CodexCodeModeMachine): TurnOutcome {
-        if (record.nativeRuntime) return failed(record, CodeModeStartException(error))
         val detail = "$CAPACITY_DETAIL: ${error.message}"
         config.log(
             "[code-mode] ${record.id.take(CODE_MODE_RECORD_LOG_CHARS)} (outer ${record.origin.outerCallId}): $detail",
@@ -192,4 +191,4 @@ internal class CodeModeRuntimeStarter(
 }
 
 private const val CAPACITY_DETAIL: String =
-    "code-mode worker capacity reached; nothing was executed. Call exec again once a running script finishes"
+    "code-mode worker capacity reached; this script did not start. Retry when a slot is free"

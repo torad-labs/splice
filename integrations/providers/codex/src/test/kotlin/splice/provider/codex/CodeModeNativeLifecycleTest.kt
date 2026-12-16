@@ -19,6 +19,10 @@ import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.util.JsonScalars
+import splice.provider.codex.state.lease.CodeModeCellLease
+import splice.provider.codex.state.lease.CodeModeOwnerExit
+import splice.provider.codex.state.lease.CodeModeSessionAlive
+import splice.provider.codex.state.lease.CodeModeSessionIdle
 import splice.provider.codex.stream.CodeModeNativeInvocations
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
@@ -27,6 +31,8 @@ import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.NativeCodeModeOptions
+import splice.upstream.failure.CodeModeCapacityException
+import kotlin.time.Duration.Companion.hours
 
 class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
     @Test
@@ -252,6 +258,86 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         Usage(),
         handoffs = RoundHandoffs(customCalls = listOf(call)),
     )
+
+    @Test
+    fun `only confirmed process exit frees a slot and a late result never repeats the effect`() = runTest {
+        val clock = MutableClock(0)
+        var exited = false
+        var registered = true
+        val clients = object : CodeModeSessionAlive {
+            override fun invoke(sessionId: String): Boolean? = when (sessionId) {
+                "idle" -> true
+                "withdrew" -> true.takeIf { registered }
+                else -> null
+            }
+
+            override fun owner(sessionId: String): CodeModeOwnerExit? =
+                CodeModeOwnerExit { exited }.takeIf { sessionId == "withdrew" && registered }
+        }
+        val lease = CodeModeCellLease(clients, CodeModeSessionIdle { it == "idle" }, clock::millis)
+        val config = CodeModeBridgeConfig({ occupied }, stateLocation(), clock = clock, cellLease = lease)
+        val bridge = CodexCodeModeBridge(config)
+        try {
+            suspend fun park(session: String): String {
+                val sink = RecordingSink()
+                bridge.interceptor(turn(sessionId = session), outer(session), false)
+                    .intercept(BASE_REQUEST, sink) { RoundResult.Outcome(outerOutcome(session)) }
+                return sink.tools.single().id
+            }
+            val idle = park("idle")
+            val missing = park("missing")
+            val withdrew = park("withdrew")
+            registered = false
+            clock.now += 2.hours.inWholeMilliseconds
+            var posted = ""
+            val replies = ArrayDeque(listOf(outerOutcome("no-room"), completedOutcome()))
+            val outcome = bridge.interceptor(turn(sessionId = "other"), disableParallel = false)
+                .intercept(BASE_REQUEST, RecordingSink()) { body ->
+                    posted = body
+                    RoundResult.Outcome(replies.removeFirst())
+                }.turn()
+            assertTrue(outcome is TurnOutcome.Success && !outcome.hasToolUse)
+            assertTrue("capacity reached" in posted && "this script did not start" in posted, posted)
+            exited = true
+            val incoming = park("incoming")
+            assertEquals(incoming, park("incoming"), "a retry must retain the callback id")
+            val receipts = mapOf("idle" to idle, "missing" to missing, "withdrew" to withdrew, "incoming" to incoming)
+            for ((session, id) in receipts) {
+                val sink = RecordingSink()
+                val result = bridge.interceptor(turn(id, "receipt", session), disableParallel = false)
+                    .intercept(requestWithResult(id, "receipt"), sink) { body ->
+                        posted = body
+                        RoundResult.Outcome(completedOutcome())
+                    }.turn()
+                assertTrue(result is TurnOutcome.Success && sink.tools.isEmpty(), result.toString())
+                if (session == "withdrew") {
+                    assertTrue("source was not rerun" in posted && "receipt" in posted, posted)
+                } else {
+                    assertTrue("continued" in posted, posted)
+                }
+            }
+        } finally {
+            bridge.onHeadStop()
+        }
+    }
+
+    private val occupied = object : NativeCodeModeLifecycle {
+        private val active = mutableListOf<NativeCell>()
+
+        override suspend fun startNativeSession(
+            sessionKey: String,
+            source: String,
+            tools: Set<String>,
+            descriptions: Map<String, String>,
+            options: NativeCodeModeOptions,
+        ): NativeCodeModeCell {
+            if (active.count { !it.closed } == 3) throw CodeModeCapacityException()
+            val read = CodeModeStep.Calls(listOf(call("read", "Read")))
+            return NativeCell(ArrayDeque(listOf(read, CodeModeStep.Completed("continued")))).also(active::add)
+        }
+
+        override fun close() = active.forEach(NativeCell::close)
+    }
 
     private class NativeRuntime(private val cells: ArrayDeque<NativeCell>) : NativeCodeModeLifecycle {
         override suspend fun start(

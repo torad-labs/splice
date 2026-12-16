@@ -259,6 +259,7 @@ class NativeCodeModeRuntimeTest {
                 failure
             }
             assertNotNull(refused)
+            assertTrue("1/1 live cells" in refused?.message.orEmpty())
             cell.terminate()
             val resumed = runtime.startSession("capacity", "text('after release');", emptySet()).advance()
             assertEquals("after release", (resumed as CodeModeStep.Completed).output)

@@ -1,5 +1,6 @@
 package splice.codemode.nativehost
 
+import kotlinx.coroutines.CompletableDeferred
 import splice.codemode.host.PoolLimits
 import splice.codemode.nativehost.sessions.NativeLogicalSession
 import splice.codemode.nativehost.sessions.STALE_NATIVE_CELL_ERROR
@@ -29,23 +30,36 @@ internal class NativeCellAdmission(private val limits: PoolLimits, cellHeapMb: I
     val heapBytes: Long = Math.multiplyExact(cellHeapMb.toLong(), NATIVE_MIB)
     private val cellBytes = Math.addExact(heapBytes * NATIVE_HEAP_COPY_RESERVE, NATIVE_CELL_RESERVE_MB * NATIVE_MIB)
     private val budget = Math.multiplyExact(limits.memoryBudgetMb, NATIVE_MIB)
-    private val maxCells = Math.multiplyExact(limits.maxWorkers, NATIVE_CELLS_PER_WORKER)
+    private val slots = Math.multiplyExact(limits.maxWorkers, NATIVE_CELLS_PER_WORKER)
+    private val usableBytes = (budget - NATIVE_HOST_RESERVE_MB * NATIVE_MIB).coerceAtLeast(0)
+    private val maxCells = minOf(slots.toLong(), usableBytes / cellBytes).toInt()
     private val leases = ConcurrentHashMap.newKeySet<NativeCellLease>()
 
     init {
         require(cellHeapMb > 0) { "Native cell heap must be positive" }
     }
 
-    @Synchronized
-    fun reserve(): NativeCellLease {
+    /** Closing a reclaimed cell abandons its operation asynchronously. Wait for that release, not
+     *  for an executing or yielded script, before deciding whether another cell must be reclaimed. */
+    suspend fun reserve(): NativeCellLease {
+        while (true) {
+            val closing = synchronized(this) {
+                if (leases.size < maxCells) return reserveNow()
+                leases.firstOrNull { it.retiring } ?: return reserveNow()
+            }
+            closing.released.await()
+        }
+    }
+
+    private fun reserveNow(): NativeCellLease {
         NativeStartTiming.record("tool_admission_depth", 0.0)
         NativeStartTiming.record("tool_admission_capacity", maxCells.toDouble())
         NativeStartTiming.record("tool_occupied_cells", leases.size.toDouble())
-        val reserved = (leases.size + 1L) * cellBytes + NATIVE_HOST_RESERVE_MB * NATIVE_MIB
-        if (leases.size >= maxCells || reserved > budget) {
+        if (leases.size >= maxCells) {
             throw CodeModeCapacityException(
                 "Native code-mode capacity reached: ${leases.size}/$maxCells live cells; " +
-                    "${limits.memoryBudgetMb} MiB memory budget",
+                    "${limits.memoryBudgetMb} MiB memory budget (quirks.code_mode_memory_mb), " +
+                    "$slots worker slots (quirks.code_mode_workers)",
             )
         }
         return NativeCellLease(this).also(leases::add)
@@ -69,10 +83,17 @@ internal class NativeCellAdmission(private val limits: PoolLimits, cellHeapMb: I
 }
 
 internal class NativeCellLease(private val admission: NativeCellAdmission) : AutoCloseable {
-    private val released = AtomicBoolean()
+    private val closed = AtomicBoolean()
+
+    @Volatile var retiring = false
+
+    val released = CompletableDeferred<Unit>()
 
     override fun close() {
-        if (released.compareAndSet(false, true)) admission.release(this)
+        if (closed.compareAndSet(false, true)) {
+            admission.release(this)
+            released.complete(Unit)
+        }
     }
 }
 
@@ -85,7 +106,6 @@ internal data class NativePendingStart(
 internal data class NativePreparedSession(
     val owner: NativeLogicalSession,
     val binding: NativeSessionBinding,
-    val lease: NativeCellLease,
 ) {
     val host: NativeConnection get() = binding.host
     val sessionId: String get() = binding.id

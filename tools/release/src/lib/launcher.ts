@@ -494,11 +494,11 @@ const ARMS: readonly Arm[] = [
     // SPLICE_CLI_JVM_OPTS replaces the ceiling. The real JVM is asked what it ends up with, as for the daemon above.
     name: "a command's heap ceiling is 4 GiB, or the JVM's own quarter of the memory where that is less",
     run: async (ctx) => {
-      const command = async (env: Record<string, string>): Promise<string[] | undefined> => {
+      const command = async (env: Record<string, string>, argv = ["status"]): Promise<string[] | undefined> => {
         rmSync(ctx.captures.javaArgv, { force: true });
-        await ctx.launch({ SPLICE_HEAD: "splice", ...env }, ["status"]);
+        await ctx.launch({ SPLICE_HEAD: "splice", ...env }, argv);
         return read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[])
-          .find((javaArgv) => javaArgv.includes("status"));
+          .find((javaArgv) => javaArgv.includes(argv[0]!));
       };
       const plain = await command({});
       if (plain === undefined) return "java never ran the command";
@@ -512,6 +512,15 @@ const ARMS: readonly Arm[] = [
       const ceiling = Math.min(FOUR_GIB, own.MaxHeapSize);
       if (given.MaxHeapSize !== ceiling) {
         return `a command's heap ceiling is ${given.MaxHeapSize} bytes, want ${ceiling} (4 GiB, or the JVM's own: ${own.MaxHeapSize})`;
+      }
+      const bridge = ["peer", "mcp"];
+      const peer = await command({}, bridge);
+      if (!peer || !peer.includes("-XX:+UseSerialGC") || !peer.includes("-XX:TieredStopAtLevel=1")) {
+        return "peer mcp did not select the small stdio JVM";
+      }
+      const empty = await command({ SPLICE_CLI_JVM_OPTS: "" }, bridge);
+      if (!empty || empty.some((word) => word.startsWith("-X")) || plain.includes("-XX:+UseSerialGC")) {
+        return "the small JVM must be confined to peer mcp with no CLI override";
       }
       const custom = await command({ SPLICE_CLI_JVM_OPTS: "-Xmx96m -Xss2m" });
       const flags = custom?.slice(0, custom.indexOf("-jar")) ?? [];

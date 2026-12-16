@@ -67,7 +67,10 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         val cutoff = minute(
             at,
         ) - (PerfObservationLimits.RETAINED_MINUTES - 1) * PerfObservationLimits.AGGREGATE_MINUTE_MS
-        retentionFrom = maxOf(retentionFrom, cutoff)
+        // Every observation arrives here, but only a new minute can age another cell out. Both insertion
+        // and marking dirty already reject minutes before retentionFrom, including late observations.
+        if (cutoff <= retentionFrom) return
+        retentionFrom = cutoff
         evictedMinutes.removeIf { it < cutoff }
         val expiredDirty = dirtyPages.expireBefore(cutoff)
         if (expiredDirty.isNotEmpty()) {
@@ -93,6 +96,7 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
     }
 
     fun settlePage(minute: Long, generation: Long, durable: Boolean, empty: Boolean = false) {
+        capacity.changed()
         if (empty) {
             if (dirtyPages.discardEmpty(minute, generation)) emptyPages++
             return
@@ -156,7 +160,10 @@ internal class PerfCells(private val memory: PerfMemoryAccount?) {
         }
         if (!mayAdd(key.minute)) return null
         return PerfCell(PerfMetricRegistry.definition(key.metric)?.type == PerfMetricType.HISTOGRAM)
-            .also { entries[key] = it }
+            .also {
+                entries[key] = it
+                capacity.changed()
+            }
     }
 
     private fun mayAdd(at: Long): Boolean {

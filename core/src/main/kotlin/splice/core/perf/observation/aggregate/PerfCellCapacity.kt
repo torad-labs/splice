@@ -7,11 +7,20 @@ internal class PerfCellCapacity(
     private val memory: PerfMemoryAccount?,
     private val evictedMinutes: MutableSet<Long>,
 ) {
+    // A full recorder with no clean minute gets the same miss on every stream event. A new cell or a
+    // settled page can make an earlier minute eligible again; marking a page dirty can only rule one out.
+    private var blockedBefore = Long.MIN_VALUE
+
+    fun changed() {
+        blockedBefore = Long.MIN_VALUE
+    }
+
     fun evictOldestBefore(at: Long): Long? {
         if (entries.size < PerfObservationLimits.MAX_CELLS || memory == null) return null
+        if (at <= blockedBefore) return null
         val oldest = entries.keys.asSequence().map(PerfCellKey::minute).distinct()
-            .filter { it < at && !dirtyPages.contains(it) }.minOrNull() ?: return null
-        evict(oldest)
+            .filter { it < at && !dirtyPages.contains(it) }.minOrNull()
+        if (oldest == null) blockedBefore = at else evict(oldest)
         return oldest
     }
 

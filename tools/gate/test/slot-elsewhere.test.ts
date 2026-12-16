@@ -46,6 +46,7 @@ function worktree(runners = [matching, other]) {
   for (const name of runners) {
     writeFileSync(join(bin, name), [
       "#!/bin/sh",
+      'if [ "${UNAVAILABLE_RUNNER:-}" = "${0##*/}" ]; then exit 75; fi',
       'if [ -n "${RUNNER_STATUS:-}" ]; then exit "$RUNNER_STATUS"; fi',
       `if [ -n "\${WRONG_SYSTEM:-}" ]; then PATH="${wrong}:$PATH"; export PATH; fi`,
       `cd "${remote}" || exit`,
@@ -108,6 +109,14 @@ describe("Gradle on another machine", () => {
     expect(await tree.run(args, { WRONG_SYSTEM: "1", GRADLE_STATUS: "3" })).toBe(3);
     expect(await tree.run([...args, ":integrations-mcp-hub:check"])).toBe(75);
     expect(tree.builtHere()).toBe(false);
+  });
+
+  test("portable Gradle work uses the native runner when both are installed", async () => {
+    const tree = worktree();
+    const env = { UNAVAILABLE_RUNNER: other };
+    expect(await tree.run([":app:shadowJar"], env)).toBe(0);
+    expect(tree.localJar()).toEqual(bytes);
+    expect(await tree.run([...CONSOLE_JVM, "lawSuites", CONSOLE_BROWSER], env)).toBe(0);
   });
 
   test("a portable jar can return from the other platform, with no build logs in its bytes", async () => {

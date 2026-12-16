@@ -14,12 +14,12 @@ import java.nio.file.Path
 
 /** Resolves the harness owner and auto-attaches live agy or Desktop seatd-pipe before opening its peer credential. */
 internal class PeerStdioOwner(
-    private val env: EnvReader,
+    private val place: PeerStdioPlace,
     private val processes: PeerStdioProcesses,
     private val post: PeerMcpPost,
     private val registerEndpoint: String,
 ) {
-    private val settings = KeyStorePath.defaultPath(env).toAbsolutePath().parent
+    private val settings = place.settings
 
     fun resolve(): ResolvedPeer {
         // Reopen the store so discovery can see registrations made after stdio was launched.
@@ -65,7 +65,7 @@ internal class PeerStdioOwner(
     private fun resolveExisting(current: PeerStore, ancestors: List<NativeProcess>): OwnedPeer? {
         val owners = current.nativeOwners
         val candidates = current.list().filter { it.name in current.harnesses || it.name in current.codexThreads }
-        val namedThread = env(CODEX_THREAD_ENV)
+        val namedThread = place.codexThread
         val match = ancestors.firstNotNullOfOrNull { owner ->
             val matching = candidates.filter { owners[it.name] == owner }
             matching.singleOrNull() ?: matching.singleOrNull { current.codexThreads[it.name]?.thread == namedThread }
@@ -83,8 +83,8 @@ internal class PeerStdioOwner(
         desktop: OwnedHarness?,
     ): ResolvedPeer {
         if (owner in store.nativeOwners.values || store.get(name) != null) return ResolvedPeer(null)
-        val mgmtKey = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key ?: return ResolvedPeer(null)
-        val cwd = Path.of("").toAbsolutePath().normalize().toString()
+        val mgmtKey = place.mgmtKey() ?: return ResolvedPeer(null)
+        val cwd = place.cwd.toAbsolutePath().normalize().toString()
         val body = PeerRegistrationBody.buildOwned(
             name = name,
             values = mapOf("--cwd" to cwd),
@@ -112,4 +112,21 @@ internal data class OwnedPeer(
     val store: PeerStore,
 ) {
     fun key(): String? = store.ownedKeys.read(name, sessionId, owner)
+}
+
+/** What a stdio bridge reads from where it runs: the peers' settings folder, the control plane, the management key, the
+ *  harness's working folder and its Codex thread. A bridge in its own process reads them from its own environment; the
+ *  daemon answering a session's relay supplies its own store and port, and the relay's folder and thread. */
+internal class PeerStdioPlace(
+    env: EnvReader,
+    val settings: Path = KeyStorePath.defaultPath(env).toAbsolutePath().parent,
+    val controlBase: String = "http://127.0.0.1:${AdminSupport.controlPort(env)}",
+    val mgmtKey: StdioMgmtKey = StdioMgmtKey { (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key },
+    val cwd: Path = Path.of(""),
+    val codexThread: String? = env(CODEX_THREAD_ENV),
+)
+
+/** Where a bridge reads the management key it registers an unattached agy or Desktop owner with: absent is null. */
+internal fun interface StdioMgmtKey {
+    operator fun invoke(): String?
 }

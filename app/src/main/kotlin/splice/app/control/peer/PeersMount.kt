@@ -18,7 +18,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.cli.peer.PeerMcpLaunch
+import splice.app.cli.peer.StdioMgmtKey
 import splice.app.control.mount.ControlGuard
+import splice.app.control.mount.Door
 import splice.core.harness.HarnessCatalog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -66,6 +68,7 @@ internal class PeersMount(
     private val limit = PeerLimitRoute(parts, limits)
     private val codex = PeerCodexRoutes(parts)
     private val tools = PeerMcpTools(parts, sending, self, policies)
+    private val relay = PeerMcpRelay(parts.store.root.parent, StdioMgmtKey(guard::mintKey))
 
     suspend fun launched(caller: LaunchCaller, recipe: LaunchRecipe): LaunchRecipe {
         if (!subscribe(caller)) return recipe
@@ -98,6 +101,7 @@ internal class PeersMount(
         route.post("/api/peer/send") { guard.peer.guarded(call) { peer -> sending.send(call, peer) } }
         route.get("/api/peer/status/{msgId}") { guard.peer.guarded(call) { peer -> self.sent(call, peer) } }
         route.post(PEER_MCP_ENDPOINT) { guard.peer.guarded(call) { peer -> tools.post(call, peer) } }
+        route.post(PEER_MCP_RELAY_ENDPOINT) { guard.guarded(call, Door.MANAGEMENT_KEY) { relay.answer(call) } }
     }
 }
 

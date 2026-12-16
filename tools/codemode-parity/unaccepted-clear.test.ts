@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assertUnacceptedClear } from "./gateway-cases";
+import { assertClearedResults, assertUnacceptedClear } from "./gateway-cases";
 
 const nonce = "0123456789abcdef0123456789abcdef";
 function observation(): any {
@@ -43,4 +43,51 @@ test("rejects destroying retained authority or claiming an owned callback was un
   expect(() => assertUnacceptedClear(owned, nonce)).toThrow();
   const clock = observation(); clock.afterRecords = structuredClone(clock.beforeRecords); clock.afterRecords[0].updatedAt = 999;
   expect(() => assertUnacceptedClear(clock, nonce)).toThrow();
+});
+
+function acceptedClear(): any {
+  const unknown = observation();
+  const record = unknown.beforeRecords[0];
+  const prefix = ["start", "branch"].map(name => ({ role: "user", content: `${name}-${nonce}` }));
+  const output = `accepted-client-result-${nonce}`;
+  record.phase = "COMPLETED";
+  record.issued[0].calls[0].runtimeId = "read";
+  record.results.owned = { output, isError: false };
+  unknown.clientInput = [...prefix, ...unknown.clientInput, { role: "user", content: `continue-unaccepted-${nonce}` }];
+  unknown.postedInput = structuredClone(unknown.clientInput);
+  return {
+    callbackId: "owned", unacceptedClear: unknown, records: [structuredClone(record)],
+    accepted: [{ id: "read", output, isError: false }],
+    canonical: [...prefix,
+      { type: "reasoning", encrypted_content: `opaque-${nonce}` },
+      { type: "custom_tool_call", call_id: record.outerCallId, input: record.source },
+      { type: "custom_tool_call_output", call_id: record.outerCallId, output: `accepted-native-output-${nonce}` },
+    ],
+    postedInput: [...prefix,
+      { type: "function_call", call_id: "owned", name: "Read", arguments: "{}" },
+      { type: "function_call_output", call_id: "owned", output: "[Old tool result content cleared]" },
+      { role: "user", content: `continue-${nonce}` },
+    ],
+  };
+}
+
+test("a verified clear posts the client's changed result while retaining the original native branch", () => {
+  expect(() => assertClearedResults(acceptedClear(), nonce)).not.toThrow();
+});
+
+test("rejects stale canonical replay, leaks, altered callback packets, missing continuation or lost authority", () => {
+  for (const edit of [
+    (value: any) => value.postedInput = [...value.canonical, value.postedInput.at(-1)],
+    (value: any) => value.postedInput.splice(2, 0, value.canonical[2]),
+    (value: any) => value.postedInput[2].call_id = "unowned",
+    (value: any) => value.postedInput[2].arguments = '{"changed":true}',
+    (value: any) => value.postedInput[3].output = value.accepted[0].output,
+    (value: any) => value.postedInput.pop(),
+    (value: any) => value.canonical.pop(),
+    (value: any) => value.records[0].source = "changed",
+    (value: any) => value.unacceptedClear.afterRecords = [],
+  ]) {
+    const value = acceptedClear(); edit(value);
+    expect(() => assertClearedResults(value, nonce)).toThrow();
+  }
 });

@@ -44,7 +44,8 @@ internal class CodeModeStateReplay(
         ?: throw HeapCapacityException()
     private val key: String
     private val descriptor = CodeModeRecordSnapshot.serializer().descriptor
-    private val fields = (0 until descriptor.elementsCount).map(descriptor::getElementName).toSet()
+    private val fields = (0 until descriptor.elementsCount).map(descriptor::getElementName)
+    private val required = fields.filterIndexed { index, _ -> !descriptor.isElementOptional(index) }.toSet()
 
     init {
         var opened = false
@@ -86,17 +87,34 @@ internal class CodeModeStateReplay(
     }
 
     private fun patched(id: String, before: JsonObject?, fields: JsonObject) {
-        val bytes = HeapJson.add(before?.let(HeapJson::bytes) ?: 0L, HeapJson.bytes(fields))
+        val prior = if (before == null) REPLAY_ENTRY_BYTES else charges.getValue(id).bytes
+        val bytes = HeapJson.add(prior, HeapJson.bytes(fields))
         val peak = heap.reserve(
-            HeapWeights.multiply(bytes + REPLAY_ENTRY_BYTES, REPLAY_DECODE_FACTOR),
+            HeapWeights.multiply(bytes, REPLAY_DECODE_FACTOR),
             HeapCategory.REPLAY,
         ) ?: throw HeapCapacityException()
         peak.use {
             val next = JsonObject(before.orEmpty() + fields)
-            val restored = json.decodeFromJsonElement<CodeModeRecordSnapshot>(next)
+            // Unchanged optional fields were validated at their last write. Validate every commit, even
+            // if a later patch overwrites it, but never replace the stored graph with serializer defaults.
+            val validation = if (before == null) {
+                next
+            } else {
+                JsonObject(next.filterKeys { it in required || it in fields })
+            }
+            val restored = json.decodeFromJsonElement<CodeModeRecordSnapshot>(validation)
             require(restored.id == id && restored.key == key) { "code-mode journal crosses cell identities" }
-            replace(id, next)
+            replace(id, next, replacementBytes(before, fields, next, bytes))
         }
+    }
+
+    private fun replacementBytes(before: JsonObject?, fields: JsonObject, next: JsonObject, bytes: Long): Long {
+        if (before == null) return bytes
+        if (bytes == Long.MAX_VALUE || fields.size >= before.size) return HeapJson.bytes(next) + REPLAY_ENTRY_BYTES
+        // The old slice and patch each count one object header. Subtracting the slice cancels
+        // that header and only the old entries overwritten by this patch.
+        val replaced = JsonObject(before.filterKeys(fields::containsKey))
+        return bytes - HeapJson.bytes(replaced)
     }
 
     private fun delta(change: JsonObject) {
@@ -113,8 +131,8 @@ internal class CodeModeStateReplay(
         }
     }
 
-    private fun replace(id: String, value: JsonObject) {
-        val next = heap.reserve(HeapJson.bytes(value) + REPLAY_ENTRY_BYTES, HeapCategory.REPLAY)
+    private fun replace(id: String, value: JsonObject, bytes: Long = HeapJson.bytes(value) + REPLAY_ENTRY_BYTES) {
+        val next = heap.reserve(bytes, HeapCategory.REPLAY)
             ?: throw HeapCapacityException()
         val prior = charges.put(id, next)
         records[id] = value

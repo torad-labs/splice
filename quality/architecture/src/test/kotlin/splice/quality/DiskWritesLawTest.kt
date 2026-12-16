@@ -341,6 +341,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
     "app/src/main/kotlin/splice/app/capability/CodexPeerHooks.kt" to mapOf("writeAtomic0600(" to 2),
     "app/src/main/kotlin/splice/app/auth/claude/ClaudeAccountFolders.kt" to mapOf("writeAtomic0600(" to 4),
+    "app/src/main/kotlin/splice/app/auth/claude/ClaudeAccountMigration.kt" to mapOf(
+        "Files.move(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     "app/src/main/kotlin/splice/app/auth/claude/ClaudeCredentialProfiles.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/auth/claude/ClaudeRemovedOwnLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // A console Claude sign-in's BROWSER script, and the links it appends, in the splice-claude-signin disk page row.

@@ -13,7 +13,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.EndpointModels
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
+import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.Topology
 import splice.core.util.WallClock
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
@@ -84,6 +86,78 @@ class AddedLoginHeadersTest {
         val headers = AddedLoginHeaders(tmp, declared, WallClock { NOW })
         assertEquals(listOf("Bearer live-token"), tried(headers, "anthropic"))
         assertEquals(headers.watched(HEAD), headers.watched("anthropic"), "the same account, watched under both keys")
+    }
+
+    @Test
+    fun `a pre-migration Claude account survives removal of its head without a link`(@TempDir tmp: Path) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val topology = Topology(providers = mapOf("anthropic" to forwarding))
+        boot.beforeDiscovery(topology)
+        boot.beforeDiscovery(topology)
+
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertEquals(listOf("Bearer live-token"), tried(headers, "anthropic"))
+        assertEquals(emptyList<String>(), tried(headers))
+        val folders = ClaudeAccountFolders(tmp)
+        assertEquals("live-token", folders.token("anthropic", "work"))
+        folders.remove("anthropic", "work")
+        assertNull(headers.watched("anthropic"))
+    }
+
+    @Test
+    fun `an empty second head does not hide the only managed account after both are removed`(@TempDir tmp: Path) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val topology = Topology(providers = mapOf("work" to forwarding))
+        val heads = mapOf(HEAD to HeadConfig("work", 3099, "test"), "other" to HeadConfig("work", 3100, "other"))
+        boot.beforeDiscovery(topology.copy(heads = heads))
+        boot.beforeDiscovery(topology)
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertEquals(listOf("Bearer live-token"), tried(headers, "work"))
+    }
+
+    @Test
+    fun `a renamed provider inherits only its own former head, never a different model endpoint`(@TempDir tmp: Path) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val topology = Topology(providers = mapOf("work" to forwarding))
+        boot.beforeDiscovery(topology.copy(heads = mapOf(HEAD to HeadConfig("work", 3099, "work"))))
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertEquals(listOf("Bearer live-token"), tried(headers))
+        val changed = forwarding.copy(modelsUrl = "https://example.invalid/models")
+        boot.beforeDiscovery(Topology(providers = mapOf("work" to changed)))
+        assertNull(headers.watched("work"))
+        boot.beforeDiscovery(topology)
+        assertEquals(listOf("Bearer live-token"), tried(headers, "work"))
+    }
+
+    @Test
+    fun `a custom endpoint cannot claim a legacy or previously bound first party folder`(@TempDir tmp: Path) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val changed = forwarding.copy(baseUrl = "https://example.invalid")
+        boot.beforeDiscovery(Topology(providers = mapOf("anthropic" to changed)))
+        val renamed = Topology(providers = mapOf("work" to forwarding))
+        boot.beforeDiscovery(renamed.copy(heads = mapOf(HEAD to HeadConfig("work", 3099, "test"))))
+        boot.beforeDiscovery(Topology(providers = mapOf("anthropic" to forwarding)))
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertNull(headers.watched("anthropic"))
+        assertEquals(listOf("Bearer live-token"), tried(headers))
+    }
+
+    @Test
+    fun `an existing provider pool and a live head never lose ownership`(@TempDir tmp: Path) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val topology = Topology(providers = mapOf("anthropic" to forwarding))
+        boot.beforeDiscovery(topology.copy(heads = mapOf(HEAD to HeadConfig("anthropic", 3099, "test"))))
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertNull(headers.watched("anthropic"))
+        Files.createDirectories(ClaudeAccountPaths(tmp).accounts("anthropic"))
+        boot.beforeDiscovery(topology)
+        assertEquals(listOf("Bearer live-token"), tried(headers))
+        assertNull(headers.watched("anthropic"))
     }
 
     @Test

@@ -56,7 +56,9 @@ internal class ClaudeAccountPaths(private val stateDir: Path) {
     fun label(label: String): Boolean = AccountLabelPolicy.isSafe(label)
 
     /** [head]'s own accounts root. Every label it holds is a directory directly under this. */
-    fun accounts(head: String): Path = stateDir.resolve(ACCOUNTS_DIR).resolve(head)
+    fun accounts(head: String): Path = root.resolve(head)
+
+    val root: Path = stateDir.resolve(ACCOUNTS_DIR)
 
     /** [label]'s own folder on [head]. */
     fun account(head: String, label: String): Path = accounts(head).resolve(label)

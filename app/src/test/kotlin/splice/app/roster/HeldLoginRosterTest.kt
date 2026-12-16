@@ -17,13 +17,18 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import splice.app.ModelsWiring
 import splice.app.auth.EndpointModels
 import splice.app.auth.claude.AddedLoginHeaders
+import splice.app.auth.claude.ClaudeAccountMigration
 import splice.app.provider.ModelRosters
 import splice.core.config.StatePaths
+import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
+import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
+import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -45,6 +50,21 @@ private const val REFUSAL = """{"type":"error","error":{"type":"authentication_e
 
 @Timeout(90)
 class HeldLoginRosterTest {
+    @Test
+    fun `a provider probes its live list after losing its head without a new sign-in`(@TempDir tmp: Path) =
+        runBlocking {
+            val fixture = HeldLoginFixture(tmp, this)
+            try {
+                fixture.backend.serve("existing-login", "newly-listed-model")
+                fixture.add("existing", "existing-login", addedAt = 1)
+                assertEquals(listOf("newly-listed-model"), fixture.listAfterRemoval())
+                val report = fixture.cli(tmp)
+                assertTrue("newly-listed-model" in report, report)
+            } finally {
+                fixture.close()
+            }
+        }
+
     @Test
     fun `a refused account passes the list to the next, and is asked again once it is signed in again`(
         @TempDir tmp: Path,
@@ -132,6 +152,34 @@ private class HeldLoginFixture(tmp: Path, parent: CoroutineScope) {
             """{"claudeAiOauth":{"accessToken":"$token","refreshToken":"r-$label","expiresAt":$expiresAt}}""",
         )
         Files.writeString(folder.resolve(".splice-account.json"), """{"added_at":$addedAt}""")
+    }
+
+    fun cli(tmp: Path): String {
+        val config = tmp.resolve("splice.toml")
+        Files.writeString(
+            config,
+            """
+            [providers.my-provider]
+            dialect = "anthropic-passthrough"
+            base_url = "${backend.baseUrl}"
+            auth = { kind = "client" }
+            local = false
+            """.trimIndent(),
+        )
+        val values = mapOf("SPLICE_CONFIG" to config.toString(), "SPLICE_STATE_DIR" to paths.stateDir.toString())
+        val lines = mutableListOf<String>()
+        ModelsWiring.run(listOf("my-provider", "--all"), EnvReader(values::get), TerminalOutput { lines.add(it) })
+        return lines.joinToString("\n")
+    }
+
+    suspend fun listAfterRemoval(): List<String> {
+        val provider = "my-provider"
+        val after = Topology(providers = mapOf(provider to heads.getValue(HELD_HEAD)))
+        val boot = ClaudeAccountMigration(paths.stateDir, log)
+        boot.beforeDiscovery(after.copy(heads = mapOf(HELD_HEAD to HeadConfig(provider, 3099, "test"))))
+        boot.beforeDiscovery(after)
+        rosters.resolve(after.providers)
+        return rosters.forHead(provider).map { it.id }
     }
 
     /** What the daemon does at its start: ask every head's list, then start both roster loops. */

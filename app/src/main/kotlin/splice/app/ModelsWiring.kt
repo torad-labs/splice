@@ -3,35 +3,55 @@
 package splice.app
 
 import splice.app.auth.StoredModelCredentials
+import splice.app.auth.claude.AddedLoginHeaders
 import splice.app.provider.local.JdkLocalHttp
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
+import splice.models.list.HeldLogin
 import splice.models.list.LocalListAuthority
 import splice.models.list.LocalRuntimeModel
 import splice.models.list.LocalRuntimeReading
 import splice.models.list.LocalRuntimes
 import splice.models.list.ModelConfiguration
 import splice.models.list.ModelConfigurationSource
+import splice.models.list.ModelCredentialSource
 import splice.models.list.ModelsCommand
+import splice.models.roster.DeclaredHead
+import splice.models.roster.DeclaredHeads
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalRuntimeKind
 import splice.upstream.local.LocalRuntimeProbe
 import java.nio.file.Files
 import java.nio.file.Path
 
 internal object ModelsWiring {
-    fun run(args: List<String>): Boolean {
+    fun run(
+        args: List<String>,
+        env: EnvReader = EnvReader(System::getenv),
+        output: TerminalOutput = TerminalOutput(::println),
+    ): Boolean {
+        val path = TopologyLoader.configPath(env)
+        val topology by lazy { TopologyLoader.loadOrMaterialize(path) }
+        val credentials = object : ModelCredentialSource by StoredModelCredentials() {
+            private val added by lazy {
+                val declared = DeclaredHeads {
+                    topology.heads.mapValues { (_, head) -> DeclaredHead(head.provider, head.models) }
+                }
+                AddedLoginHeaders(TopologyStatePaths(env).of(topology).stateDir, declared)
+            }
+
+            override fun heldLogins(key: String): List<HeldLogin> = added.of(BooksKeys(topology).forProvider(key))
+        }
         val command = ModelsCommand(
-            configuration = ModelConfigurationSource {
-                val path = TopologyLoader.configPath()
-                ModelConfiguration(path.toString(), TopologyLoader.loadOrMaterialize(path).providers)
-            },
-            credentials = StoredModelCredentials(),
-            output = TerminalOutput(::println),
+            configuration = ModelConfigurationSource { ModelConfiguration(path.toString(), topology.providers) },
+            credentials = credentials,
+            output = output,
             listAuthority = AuthoritativeLocalList(),
         )
-        return command.models(args, EnvReader(System::getenv))
+        return command.models(args, env)
     }
 
     /** §9i: each local provider in the file the daemon booted from ([path]), re-read per call like [reporter]. */

@@ -42,7 +42,12 @@ internal class ClaudeAccountMigration(state: Path, private val log: LogSink) {
         val active = topology.heads.keys + topology.providers.keys
         return Files.list(paths.root).use { dirs ->
             dirs.filter { Files.isDirectory(it, NOFOLLOW_LINKS) }.map { it.fileName.toString() }.toList()
-        }.filter { paths.names(it) && it !in active }
+        }.filter { paths.names(it) && it !in active }.filter(::hasAccounts)
+    }
+
+    // An unused head has a binding too. It must neither block nor stand in for a populated folder.
+    private fun hasAccounts(head: String): Boolean = Files.list(paths.accounts(head)).use { entries ->
+        entries.anyMatch { Files.isDirectory(it, NOFOLLOW_LINKS) && paths.label(it.fileName.toString()) }
     }
 
     // Bind the folder to both destinations that can receive a token. Store no URL or credential.

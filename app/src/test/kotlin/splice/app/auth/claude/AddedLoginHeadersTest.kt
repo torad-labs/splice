@@ -106,6 +106,18 @@ class AddedLoginHeadersTest {
     }
 
     @Test
+    fun `an empty second head does not hide the only managed account after both are removed`(@TempDir tmp: Path) {
+        add(tmp, "work", "live-token", NOW + 60_000, 1)
+        val boot = ClaudeAccountMigration(tmp) {}
+        val topology = Topology(providers = mapOf("work" to forwarding))
+        val heads = mapOf(HEAD to HeadConfig("work", 3099, "test"), "other" to HeadConfig("work", 3100, "other"))
+        boot.beforeDiscovery(topology.copy(heads = heads))
+        boot.beforeDiscovery(topology)
+        val headers = AddedLoginHeaders(tmp, now = WallClock { NOW })
+        assertEquals(listOf("Bearer live-token"), tried(headers, "work"))
+    }
+
+    @Test
     fun `a renamed provider inherits only its own former head, never a different model endpoint`(@TempDir tmp: Path) {
         add(tmp, "work", "live-token", NOW + 60_000, 1)
         val boot = ClaudeAccountMigration(tmp) {}

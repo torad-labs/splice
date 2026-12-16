@@ -36,6 +36,7 @@ public sealed class Discovery {
         val models: List<DiscoveredModel>,
         val ruledOut: Int = 0,
         val metadata: List<DiscoveredModel> = models,
+        val cacheKey: String? = null,
     ) : Discovery()
 
     /** No list this time: [reason], in the operator's terms. [url] is where it was asked, or null
@@ -66,6 +67,14 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
         return answer(probe.probe(key, provider, env, round))
     }
 
+    /** The one-way request cache keys [discover] would send for [key] and [provider], so an offline start reads the
+     *  single kept list shared by every key that sends the same request. */
+    public fun cacheKeys(key: String, provider: ProviderConfig, env: EnvReader): List<String> {
+        if (provider.isLocal && !provider.discovery.enabled(provider)) return emptyList()
+        if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) return emptyList()
+        return probe.cacheKeys(key, provider, env)
+    }
+
     /** What one probe's answer means for a catalog — the whole decision, apart from the socket. */
     internal fun answer(probed: ProbedProvider): Discovery = when (val roster = probed.roster) {
         is UpstreamRoster.Published -> roster.models.mapNotNull(DiscoveryFacts::usable).let { usable ->
@@ -74,6 +83,7 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
                 usable,
                 ruledOut = roster.models.size - usable.size,
                 metadata = roster.models.filter { it.id.isNotBlank() }.map(DiscoveryFacts::metadata),
+                cacheKey = probed.cacheKey,
             )
         }
         is UpstreamRoster.Unpublished -> Discovery.Unavailable(probed.url, roster.reason, roster.miss)

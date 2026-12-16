@@ -132,10 +132,10 @@ class LocalRuntimeWatchTest {
         return LocalRuntimeWatch(
             topology = mixed,
             log = LogSink { logged += it },
-            // The gateway keeps remote-rt's rows under its own key (no head is named remote-rt), so the runtime is
-            // refreshed for it too. Only the head's asks go to the runtime here, so their order reads plainly.
-            windows = LocalWindowRefresh { key, selection, provider ->
-                if (key in mixed.heads) probeInputs.check(provider, "secret", provider.catalogFor(selection))
+            // Both the head (`remote`) and the gateway's provider (`remote-rt`) refresh against the same runtime;
+            // the tick's LocalProbeRound asks the endpoint once for both.
+            windows = LocalWindowRefresh { _, selection, provider, round ->
+                probeInputs.check(provider, "secret", provider.catalogFor(selection), round = round)
             },
             reach = LocalRuntimeReach(
                 http = LocalHttp { _, url, _ ->

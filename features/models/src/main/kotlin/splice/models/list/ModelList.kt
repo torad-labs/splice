@@ -24,23 +24,9 @@ public object ModelList {
         }
 
     /** Null is an unreadable answer; a valid empty roster is an empty list. Each row answers to the names a provider's
-     *  own discovered list gives it, the undated one included ([undated]). */
+     *  own discovered list gives it, the undated one included (ListedRows.aliases). */
     public fun rows(body: String, dialect: Dialect): List<ListedModel>? {
-        val roster = undated(parser.parse(body, "model endpoint"), dialect) as? UpstreamRoster.Published ?: return null
+        val roster = parser.parse(body, "model endpoint", dialect) as? UpstreamRoster.Published ?: return null
         return roster.models.map { ListedModel(it.id, it.fields, it.aliases) }
-    }
-
-    /** [roster] with each model answering to the other name [dialect] lists it under too (Dialect.undated). Anthropic
-     *  lists a model under its dated snapshot ID (`claude-haiku-4-5-20251001`), which its undated ID names too, so a
-     *  row splice.toml declares under it covers the listing and the picker shows that model once, not twice under one
-     *  name. Every list discovery reads is undated here: a provider's own (ModelsProbe) and a pool member's ([rows]). */
-    internal fun undated(roster: UpstreamRoster, dialect: Dialect): UpstreamRoster = when {
-        roster is UpstreamRoster.Published -> UpstreamRoster.Published(
-            roster.models.map { model ->
-                val bare = dialect.undated(model.id)
-                if (bare == null || bare in model.aliases) model else model.copy(aliases = model.aliases + bare)
-            },
-        )
-        else -> roster
     }
 }

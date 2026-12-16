@@ -56,6 +56,7 @@ import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.codemode.ProcessTicker
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
@@ -142,6 +143,7 @@ internal class ModelRosters(
      *  the rows the endpoint rules out, which are not among those ids, so a row it newly marks unusable is said too. */
     private val listedSaid = ConcurrentHashMap<String, Pair<List<String>, String>>()
     private val boundary = DaemonBoundary()
+    private val keptStore = KeptRosterStore(cache, source, boundary, log)
 
     /** What [key]'s provider published most recently, or last published when it did not answer. Empty
      *  before [resolve], and for a head whose provider discovered nothing. */
@@ -245,23 +247,17 @@ internal class ModelRosters(
             runInterruptible(ProcessDispatchers().io()) { ask(key, provider, round) }
         } ?: Discovery.Unavailable(provider.rosterUrl, "no answer within $deadline", RosterMiss.ENDPOINT)
         return when (answer) {
-            is Discovery.Found -> Observation(
-                KeptRoster.Kept(answer.models, answer.metadata),
-                DiscoveredRoster(answer.models, answer.models),
-            ).also { reading ->
-                misses.answered(key)
-                val recovered = said.remove(key) != null
-                val previous = byHead[key]
-                if (previous?.kept != reading.kept) {
-                    Cancellables.runCatchingCancellable { cache.write(key, answer) }.onFailure {
-                        log("[$key] models: could not keep the discovered list (${SafeFailureText.render(it)})\n")
-                    }
+            is Discovery.Found -> {
+                val canonical = keptStore.keep(key, answer)
+                Observation(canonical, DiscoveredRoster(canonical.models, canonical.models)).also { reading ->
+                    misses.answered(key)
+                    val recovered = said.remove(key) != null
+                    // A price or window tick changes a row, not what is listed, and is not said.
+                    val line = "[$key] models: ${listed(answer, provider)}\n"
+                    val listing = reading.kept.models.map { it.id } to line
+                    val relisted = listedSaid.put(key, listing) != listing
+                    if (recovered || relisted) log(line)
                 }
-                // A price or window tick changes a row, not what is listed, and is not said.
-                val line = "[$key] models: ${listed(answer, provider)}\n"
-                val listing = reading.kept.models.map { it.id } to line
-                val relisted = listedSaid.put(key, listing) != listing
-                if (recovered || relisted) log(line)
             }
             is Discovery.Unavailable -> fallback(key, provider, answer).let {
                 Observation(it, DiscoveredRoster(it.models, emptyList()))
@@ -294,11 +290,10 @@ internal class ModelRosters(
         misses.missed(key, missed.miss)
         val at = missed.url?.takeUnless { it in missed.reason }?.let { " (asked at $it)" }.orEmpty()
         val held = byHead[key]?.kept?.takeIf { it.models.isNotEmpty() || it.metadata.isNotEmpty() }
-        val kept = held ?: cache.read(key, provider)
         // A list read back from disk says when it was last written, in daemon.log's own clock and shape, so a start
         // that runs on an old one shows it.
-        val written = if (held == null) cache.writtenAt(key) else null
-        val since = written?.let { LocalDateTime.ofInstant(it, ZoneId.systemDefault()) }
+        val (kept, writtenAt) = if (held != null) held to null else keptStore.read(key, provider)
+        val since = writtenAt?.let { LocalDateTime.ofInstant(it, ZoneId.systemDefault()) }
         val line = "[$key] models: ${missed.reason}$at; ${instead(kept, since)}\n"
         if (said.put(key, line) != line) log(line)
         return (kept as? KeptRoster.Kept) ?: KeptRoster.Kept(emptyList())
@@ -313,5 +308,58 @@ internal class ModelRosters(
         KeptRoster.None -> NONE_KEPT
         is KeptRoster.OtherUrl -> "the list kept was published at ${kept.url}, so the picker is splice.toml's rows"
         is KeptRoster.Unreadable -> "${kept.reason}, so the picker is splice.toml's rows"
+    }
+}
+
+/** One kept model list per identical request: coordinates disk writes and reads under request cache keys so keys
+ *  sending the exact same request share one kept file on disk and one kept snapshot in memory. */
+private class KeptRosterStore(
+    private val cache: RosterCache,
+    private val source: HeadModelsSource,
+    private val boundary: DaemonBoundary,
+    private val log: LogSink,
+) {
+    private val written = ConcurrentHashMap<String, KeptRoster.Kept>()
+    private val writing = ConcurrentHashMap<String, Mutex>()
+
+    suspend fun keep(key: String, found: Discovery.Found): KeptRoster.Kept {
+        val cacheKey = found.cacheKey ?: key
+        val kept = KeptRoster.Kept(found.models, found.metadata)
+        return writing.computeIfAbsent(cacheKey) { Mutex() }.withLock {
+            val prior = written[cacheKey]
+            if (prior == kept) {
+                prior
+            } else {
+                Cancellables.runCatchingCancellable {
+                    cache.write(cacheKey, found)
+                    written[cacheKey] = kept
+                }.onFailure {
+                    log("[$key] models: could not keep the discovered list (${SafeFailureText.render(it)})\n")
+                }
+                kept
+            }
+        }
+    }
+
+    fun read(key: String, provider: ProviderConfig): Pair<KeptRoster, Instant?> {
+        val keys = boundary.runCatchingDaemonBoundary { source.cacheKeys(key, provider) }
+            .getOrElse { failure ->
+                HandledFailures.record("provider.model_rosters.cache_keys", failure, log)
+                emptyList()
+            }
+        var problem: KeptRoster? = null
+        for (cacheKey in keys) {
+            when (val found = cache.read(cacheKey, provider)) {
+                is KeptRoster.Kept -> return found to cache.writtenAt(cacheKey)
+                KeptRoster.None -> Unit
+                is KeptRoster.OtherUrl, is KeptRoster.Unreadable -> if (problem == null) problem = found
+            }
+        }
+        val legacy = cache.read(key, provider)
+        return when {
+            legacy !is KeptRoster.None -> legacy to cache.writtenAt(key)
+            problem != null -> problem to null
+            else -> KeptRoster.None to null
+        }
     }
 }

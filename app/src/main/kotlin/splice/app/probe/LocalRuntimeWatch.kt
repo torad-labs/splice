@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.app.cli.status.LocalRuntimeReach
+import splice.app.provider.local.LocalProbeRound
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
@@ -41,15 +42,16 @@ import splice.upstream.codemode.ProcessTicker
 import java.util.concurrent.atomic.AtomicReference
 
 /** What the watch does for each local runtime that answers: re-read the window it serves (#399), under the key the
- *  head or the gateway's provider keeps its rows by, as [selection] serves it. */
+ *  head or the gateway's provider keeps its rows by, as [selection] serves it. [round] shares replies across every
+ *  head and provider that points at the same runtime within one tick. */
 internal fun interface LocalWindowRefresh {
-    fun refresh(key: String, selection: ServingSelection, provider: ProviderConfig)
+    fun refresh(key: String, selection: ServingSelection, provider: ProviderConfig, round: LocalProbeRound)
 }
 
 internal class LocalRuntimeWatch(
     private val topology: Topology,
     private val log: LogSink,
-    private val windows: LocalWindowRefresh = LocalWindowRefresh { _, _, _ -> },
+    private val windows: LocalWindowRefresh = LocalWindowRefresh { _, _, _, _ -> },
     private val reach: LocalRuntimeReach = LocalRuntimeReach(),
     private val intervalMs: Long = WATCH_INTERVAL_MS,
     // The blocking probe rides the injected dispatcher and the cadence the injected ticker, as in
@@ -143,23 +145,26 @@ internal class LocalRuntimeWatch(
      *  loaded a model since boot, moves its head's window, and the gateway's provider's, instead of keeping the boot
      *  answer (#399). Remote `local = true` runtimes refresh only on remote ticks (#703). */
     private fun refreshAnswering(silentNow: Map<String, String>, includeRemote: Boolean) {
+        val tick = RefreshTick(silentNow, includeRemote)
         heads.forEach { (key, head) ->
             val provider = topology.providers[head.provider]?.takeIf { it.isLocal } ?: return@forEach
-            refreshDue(key, head.servedOn(provider), provider, silentNow, includeRemote)
+            refreshDue(key, head.servedOn(provider), provider, tick)
         }
-        served.forEach { (key, route) -> refreshDue(key, route.selection, route.provider, silentNow, includeRemote) }
+        served.forEach { (key, route) ->
+            refreshDue(key, route.selection, route.provider, tick)
+        }
     }
 
-    private fun refreshDue(
-        key: String,
-        selection: ServingSelection,
-        provider: ProviderConfig,
-        silentNow: Map<String, String>,
-        includeRemote: Boolean,
-    ) {
-        val due = includeRemote || reach.isLoopback(provider.baseUrl)
-        if (due && key !in silentNow) windows.refresh(key, selection, provider)
+    private fun refreshDue(key: String, selection: ServingSelection, provider: ProviderConfig, tick: RefreshTick) {
+        val due = tick.includeRemote || reach.isLoopback(provider.baseUrl)
+        if (due && key !in tick.silentNow) windows.refresh(key, selection, provider, tick.round)
     }
+
+    private data class RefreshTick(
+        val silentNow: Map<String, String>,
+        val includeRemote: Boolean,
+        val round: LocalProbeRound = LocalProbeRound(),
+    )
 
     /** One probe of every local runtime, then a line for each runtime that changed. Exposed for tests,
      *  which drive ticks directly instead of waiting on the loop. */

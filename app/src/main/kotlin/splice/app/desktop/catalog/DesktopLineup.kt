@@ -205,8 +205,9 @@ internal class DesktopProviders(
 
     /** The door now, with the catalog published last and the live gateway model serving policy. */
     suspend fun lineup(): DesktopLineup {
+        val before = published.baseline
         val now = read()
-        drift(now.providers + now.desktopOnly)
+        drift(now.providers + now.desktopOnly, before)
         return now.copy(catalog = published.current, modelPolicy = modelPolicy())
     }
 
@@ -224,13 +225,26 @@ internal class DesktopProviders(
      *  or a local runtime moved (a catalog read is what re-reads splice.toml, TopologyWindows), left Desktop's model
      *  list, which it reads only at launch, on the catalog of before until a request came in. */
     suspend fun check() {
-        drift(serving().filter { it.login() == ProviderLogin.Ready } + desktopOnly())
+        val before = published.baseline
+        drift(serving().filter { it.login() == ProviderLogin.Ready } + desktopOnly(), before)
     }
 
-    /** The catalog of the providers signed in now, built, written and served from here on. */
-    suspend fun publish() {
-        published.publish(read(), serving.unbuilt().keys + desktopOnly.pendingKeys())
+    /** The providers signed in right now, without running a drift check: for callers already holding the publish lock. */
+    suspend fun readSnapshot(): DesktopLineup = read()
+
+    /** The catalog of [lineup]'s (or the current) signed-in providers, built, written and served from here on. */
+    suspend fun publish(lineup: DesktopLineup? = null) {
+        published.publish(lineup ?: read(), serving.unbuilt().keys + desktopOnly.pendingKeys())
     }
+
+    /** [lineup] paired with the catalog published last and live model policy, without re-reading providers. */
+    fun withPublished(lineup: DesktopLineup): DesktopLineup =
+        lineup.copy(catalog = published.current, modelPolicy = modelPolicy())
+
+    fun windowsOf(lineup: DesktopLineup): Map<String, ProviderWindows> =
+        (lineup.providers + lineup.desktopOnly).associate { it.key to published.windowsOf(it) }
+
+    fun builtFrom(): Map<String, ProviderWindows> = published.builtFrom
 
     private suspend fun read(): DesktopLineup {
         val providers = mutableListOf<ServedProvider>()
@@ -258,10 +272,11 @@ internal class DesktopProviders(
         )
     }
 
-    private fun drift(signedIn: List<ServedProvider>) {
+    private fun drift(signedIn: List<ServedProvider>, before: CatalogBaseline) {
+        val after = published.baseline
+        if (after.version != before.version) return
         val now = signedIn.associate { it.key to published.windowsOf(it) }
-        val builtFrom = published.builtFrom
-        if (now != builtFrom) drifted(now, builtFrom)
+        if (now != after.builtFrom) drifted(now, after.builtFrom)
     }
 
     private fun modelsOf(provider: ServedProvider): List<DoorModel> {

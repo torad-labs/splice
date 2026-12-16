@@ -29,12 +29,14 @@ import java.time.Instant
 private const val NONE_HELD = "this provider forwards your own Claude login, and no Claude account is added to " +
     "splice to ask with: "
 
-/** One provider's answer, with the URL that produced it so the operator can re-run it by hand. */
+/** One provider's answer, with the URL that produced it so the operator can re-run it by hand, and the one-way
+ *  request key ([cacheKey]) so keys sending the exact same request share one kept list on disk. */
 internal data class ProbedProvider(
     val key: String,
     val provider: ProviderConfig,
     val url: String,
     val roster: UpstreamRoster,
+    val cacheKey: String? = null,
 )
 
 internal class ModelsProbe(
@@ -49,12 +51,26 @@ internal class ModelsProbe(
         val url = provider.rosterUrl
         val asked = paged(provider, url)
         if (provider.auth.kind == AuthKind.Client.wire) {
-            return ProbedProvider(key, provider, url, held(key, provider, url, asked, round))
+            val (roster, cacheKey) = held(key, provider, url, asked, round)
+            return ProbedProvider(key, provider, url, roster, cacheKey)
         }
         val bearer = credentials.bearer(provider, key, env)
-        val answer = round.answer(asked, headers(provider, bearer), http)
+        val sent = headers(provider, bearer)
+        val answer = round.answer(asked, sent, http)
         val roster = read(answer, url, provider, key, bearer != null)
-        return ProbedProvider(key, provider, url, ModelList.undated(roster, provider.dialect))
+        return ProbedProvider(key, provider, url, roster, RosterRequestKey.of(asked, sent, provider.dialect))
+    }
+
+    /** The request cache key(s) [probe] would send for [key] and [provider], in the order it tries them. */
+    fun cacheKeys(key: String, provider: ProviderConfig, env: EnvReader): List<String> {
+        val asked = paged(provider, provider.rosterUrl)
+        if (provider.auth.kind == AuthKind.Client.wire) {
+            return credentials.heldLogins(key).map { login ->
+                RosterRequestKey.of(asked, ModelListHeaders.holding(provider, login.headers), provider.dialect)
+            }
+        }
+        val sent = headers(provider, credentials.bearer(provider, key, env))
+        return listOf(RosterRequestKey.of(asked, sent, provider.dialect))
     }
 
     /** An Anthropic list is asked for its largest page, by the rule `splice add` asks by too (Dialect.listPage). The
@@ -73,19 +89,21 @@ internal class ModelsProbe(
         url: String,
         asked: String,
         round: AskRound,
-    ): UpstreamRoster {
+    ): Pair<UpstreamRoster, String?> {
         val logins = credentials.heldLogins(key)
-        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL)
+        if (logins.isEmpty()) return UpstreamRoster.Unpublished(NONE_HELD + url, CREDENTIAL) to null
         val refusals = mutableListOf<Int>()
         for (login in logins) {
-            val answer = round.answer(asked, ModelListHeaders.holding(provider, login.headers), http)
+            val sent = ModelListHeaders.holding(provider, login.headers)
+            val answer = round.answer(asked, sent, http)
             if (answer !is ModelsAnswer.Answered || !refuses(answer.status)) {
-                return ModelList.undated(read(answer, url, provider, key, held = true), provider.dialect)
+                val roster = read(answer, url, provider, key, held = true)
+                return roster to RosterRequestKey.of(asked, sent, provider.dialect)
             }
             login.refused()
             refusals += answer.status
         }
-        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals), CREDENTIAL)
+        return UpstreamRoster.Unreadable(refusedEvery(url, key, refusals), CREDENTIAL) to null
     }
 
     /** The line when every added account it was asked with is refused: how many it was asked with, since an expired
@@ -132,7 +150,7 @@ internal class ModelsProbe(
         key: String,
         held: Boolean,
     ): UpstreamRoster = when {
-        answer.status == HttpStatus.OK -> parser.parse(answer.body, url)
+        answer.status == HttpStatus.OK -> parser.parse(answer.body, url, provider.dialect)
         !refuses(answer.status) ->
             UpstreamRoster.Unreadable("HTTP ${answer.status} from $url", statusMiss(answer.status))
         held -> UpstreamRoster.Unreadable(

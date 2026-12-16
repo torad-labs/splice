@@ -46,7 +46,8 @@ internal class LocalRuntimeReach(
             val provider = config.takeIf { it.isLocal } ?: return@mapNotNull null
             if (!includeRemote && !isLoopback(provider.baseUrl)) return@mapNotNull null
             val headers = probeInputs.headers(provider, probeInputs.bearer(key, provider, env))
-            key to ProbeTarget(provider.baseUrl, headers)
+                .entries.associate { (name, value) -> name.lowercase() to value }
+            key to ProbeTarget(provider.baseUrl.trimEnd('/'), headers)
         }
         if (targets.isEmpty()) return emptyMap()
         val silent = Executors.newVirtualThreadPerTaskExecutor().use { executor ->
@@ -75,7 +76,9 @@ internal class LocalRuntimeReach(
     }
 }
 
-private data class ProbeTarget(val baseUrl: String, val headers: Map<String, String>)
+private data class ProbeTarget(val baseUrl: String, val headers: Map<String, String>) {
+    override fun toString(): String = "ProbeTarget($baseUrl)"
+}
 
 // Long enough for a runtime that is up but slow to reach the first byte, short enough that status
 // stays a command you wait on; a refused connection answers at once, so only a wedge spends it.

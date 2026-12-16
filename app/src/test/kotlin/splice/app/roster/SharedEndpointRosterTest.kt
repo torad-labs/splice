@@ -23,6 +23,7 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -66,6 +67,10 @@ class SharedEndpointRosterTest {
 
     private fun ModelRosters.ids(key: String) = forHead(key).map { it.id }
 
+    private fun keptFiles(tmp: Path): List<String> = Files.list(tmp).use { entries ->
+        entries.map { it.fileName.toString() }.filter { it.endsWith("-models.json") }.sorted().toList()
+    }
+
     @Test
     fun `keys that send one endpoint the same request hold its one answer, each read its own way`(@TempDir tmp: Path) =
         runBlocking {
@@ -79,6 +84,7 @@ class SharedEndpointRosterTest {
             rosters.resolve(keys)
             assertEquals(listOf("synthetic-1"), rosters.ids("muse"))
             assertEquals(listOf("synthetic-1"), rosters.ids("claude-muse"), "one request, one answer for both keys")
+            assertEquals(1, keptFiles(tmp).size, "one kept list on disk for identical requests: ${keptFiles(tmp)}")
             assertTrue("[muse] models: 1 listed at $url\n" in lines, "$lines")
             val filtered = "[claude-muse] models: 1 listed at $url, 1 kept out by its discovery filter\n"
             assertTrue(filtered in lines, "each key reads the answer through its own filter: $lines")
@@ -86,28 +92,54 @@ class SharedEndpointRosterTest {
             rosters.resolve(keys)
             assertEquals(listOf("synthetic-2"), rosters.ids("muse"), "the next round asks again")
             assertEquals(listOf("synthetic-2"), rosters.ids("claude-muse"))
+            assertEquals(1, keptFiles(tmp).size, "refresh updates the same kept file: ${keptFiles(tmp)}")
 
             endpoint.close()
             val next = rosters(tmp)
             next.resolve(keys)
-            assertEquals(listOf("synthetic-2"), next.ids("muse"), "each key kept the list under its own name")
+            assertEquals(listOf("synthetic-2"), next.ids("muse"), "both keys read the shared kept list on restart")
             assertEquals(listOf("synthetic-2"), next.ids("claude-muse"))
             val kept = lines.filter { "nothing answers at $url" in it && "kept on disk since" in it }
             assertEquals(2, kept.size, "each key says its own fallback: $lines")
         }
 
     @Test
-    fun `keys that send the endpoint another request are each asked`(@TempDir tmp: Path) = runBlocking {
-        CountingListEndpoint().use { endpoint ->
+    fun `keys that send the endpoint another request are each asked and keep separate lists`(@TempDir tmp: Path) =
+        runBlocking {
+            val endpoint = CountingListEndpoint()
             val head = provider(endpoint.baseUrl)
             val team = head.copy(extraHeaders = mapOf("x-synthetic-plan" to "team"))
+            val keys = mapOf("muse" to head, "claude-muse" to team)
             val rosters = rosters(tmp)
-            rosters.resolve(mapOf("muse" to head, "claude-muse" to team))
-            assertNotEquals(rosters.ids("muse"), rosters.ids("claude-muse"), "two requests, two answers")
-            assertEquals(
-                setOf("synthetic-1", "synthetic-2"),
-                (rosters.ids("muse") + rosters.ids("claude-muse")).toSet(),
-            )
+            rosters.resolve(keys)
+            val museFirst = rosters.ids("muse")
+            val teamFirst = rosters.ids("claude-muse")
+            assertNotEquals(museFirst, teamFirst, "two requests, two answers")
+            assertEquals(setOf("synthetic-1", "synthetic-2"), (museFirst + teamFirst).toSet())
+            assertEquals(2, keptFiles(tmp).size, "distinct requests keep distinct files: ${keptFiles(tmp)}")
+
+            endpoint.close()
+            val next = rosters(tmp)
+            next.resolve(keys)
+            assertEquals(museFirst, next.ids("muse"), "each key recovers its own request's kept list")
+            assertEquals(teamFirst, next.ids("claude-muse"))
         }
+
+    @Test
+    fun `a legacy per-head kept list still loads on an offline start before any request-keyed write`(
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        val endpoint = CountingListEndpoint()
+        val head = provider(endpoint.baseUrl)
+        endpoint.close()
+        val paths = StatePaths(baseOverride = tmp)
+        Files.createDirectories(paths.modelRosterFile("muse").parent)
+        Files.writeString(
+            paths.modelRosterFile("muse"),
+            """{"url":"${head.rosterUrl}","models":[{"id":"legacy-model"}]}""",
+        )
+        val next = rosters(tmp)
+        next.resolve(mapOf("muse" to head))
+        assertEquals(listOf("legacy-model"), next.ids("muse"))
     }
 }

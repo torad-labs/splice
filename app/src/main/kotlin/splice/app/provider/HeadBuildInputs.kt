@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
 import splice.app.auth.SignInPlanner
 import splice.app.provider.local.LocalProbeInputs
+import splice.app.provider.local.LocalProbeRound
 import splice.app.provider.local.LocalRosterWindows
 import splice.app.provider.local.LocalRowsCheck
 import splice.core.config.ConfigService
@@ -106,6 +107,7 @@ internal class HeadBuildInputs(
         head: ServingSelection,
         provider: ProviderConfig,
         headCfg: SpliceConfig,
+        round: LocalProbeRound = LocalProbeRound(),
     ): LocalRowsCheck {
         val lists = provider.discovery.enabled(provider, head)
         val roster = discovered.rosterFor(key).takeIf { lists }
@@ -116,17 +118,24 @@ internal class HeadBuildInputs(
             roster?.live.orEmpty(),
         )
         val bearer = localProbe.bearer(key, provider, EnvReader(System::getenv))
-        return localProbe.check(provider, bearer, base, lists || head.listsEvery(provider))
+        return localProbe.check(provider, bearer, base, lists || head.listsEvery(provider), round)
     }
 
     /** A local runtime that answers again, or serves a model it did not at boot, moves the window of what keeps its
      *  rows under [key] (#399), a head or the gateway's provider, as [selection] serves it: the rows it serves now
      *  replace the ones held, only when they differ and only when it listed them. A runtime that is down or lists
      *  nothing keeps the window in force. The published catalog follows on its drift check (DesktopProviders.check).
+     *  [round] shares replies across every head and provider pointing at the same runtime within one watch tick.
      *  Blocking network: never on a request thread. */
-    internal fun refreshLocalModels(key: String, selection: ServingSelection, provider: ProviderConfig) {
+    internal fun refreshLocalModels(
+        key: String,
+        selection: ServingSelection,
+        provider: ProviderConfig,
+        round: LocalProbeRound = LocalProbeRound(),
+    ) {
         if (!provider.isLocal || provider.baseUrl.isBlank()) return
-        val found = askRuntime(key, selection, provider, config.getConfig(key)) as? LocalRowsCheck.Checked ?: return
+        val found = askRuntime(key, selection, provider, config.getConfig(key), round) as? LocalRowsCheck.Checked
+            ?: return
         localModels.update(key, found.models)
     }
 

@@ -30,6 +30,10 @@ internal fun interface HeadModelsSource {
      *  credential. */
     fun presenting(key: String, provider: ProviderConfig): String? = null
 
+    /** One-way request cache keys for [key] and [provider], so keys sending the exact same request share one kept
+     *  list on disk. Empty for a test fake that sends no HTTP request, which falls back to per-key storage. */
+    fun cacheKeys(key: String, provider: ProviderConfig): List<String> = emptyList()
+
     /** Null leaves the endpoint in charge. An authoritative empty roster still replaces any kept list. */
     fun authoritativeRosterFor(key: String): DiscoveredRoster? = null
 }
@@ -52,6 +56,9 @@ internal class EndpointModels(
 
     override fun discover(key: String, provider: ProviderConfig, round: AskRound): Discovery =
         discovery.discover(key, provider, env, round)
+
+    override fun cacheKeys(key: String, provider: ProviderConfig): List<String> =
+        discovery.cacheKeys(key, provider, env)
 
     /** A head that forwards the caller's own login is asked with its added accounts, and its turns never run on them,
      *  so it presents which account is tried first and how its token stands (AddedLoginHeaders.watched), never the

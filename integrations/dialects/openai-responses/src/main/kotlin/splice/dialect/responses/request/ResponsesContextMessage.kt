@@ -30,27 +30,23 @@ public object ResponsesContextMessage {
         JsonScalars.str(item, "type") == "message" && JsonScalars.str(item, "role") == "developer"
 
     /**
-     * [items] without each context message whose content repeats the context message before it.
+     * [items] without each context message whose content an earlier context message in them already carried.
      *
-     * Claude Code re-sends a static reminder (an output style's, for one) as a system message after every tool round,
-     * and each became its own developer item: 52 identical copies of one sentence in a single gpt-6.3-astra request on
-     * Dec 15, 2026. Only an exact repeat of the PREVIOUS context message goes, so a distinct reminder, and the same one
-     * after a different one, still ride where the client put them. Whether an item goes depends only on the items
-     * before it, so a turn's input is still the previous turn's plus a new tail and the cached prefix holds.
-     * Unchanged input comes back as the same instance.
+     * Claude Code re-sends static reminders as system messages after every tool round, and each became its own
+     * developer item: 52 identical copies of the output-style sentence in one gpt-6.3-astra request on Dec 15, 2026.
+     * It also interleaves them (the style reminder, then a "user hasn't heard from you" nudge, every round), so a rule
+     * that only dropped a repeat of the PREVIOUS message kept all 41 of an alternating pair in one gpt-6.1-terra
+     * request the same day. The text reaches the model once, where it first appeared; every distinct message still
+     * rides where the client put it. Whether an item goes depends only on the items before it, so a turn's input is
+     * still the previous turn's plus a new tail and the cached prefix holds. That is also why a later copy cannot be
+     * the one kept. Unchanged input comes back as the same instance.
      */
     public fun withoutRepeats(items: JsonArray): JsonArray {
-        var previous: JsonElement? = null
-        var dropped = false
+        val seen = HashSet<JsonElement>()
         val kept = items.filter { item ->
             val message = item as? JsonObject
-            if (message == null || !isContext(message)) return@filter true
-            val content = message["content"]
-            val repeat = content == previous
-            previous = content
-            if (repeat) dropped = true
-            !repeat
+            message == null || !isContext(message) || seen.add(message["content"] ?: return@filter true)
         }
-        return if (dropped) JsonArray(kept) else items
+        return if (kept.size == items.size) items else JsonArray(kept)
     }
 }

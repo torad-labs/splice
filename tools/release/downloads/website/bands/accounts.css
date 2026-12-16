@@ -23,7 +23,7 @@
 .ac-p-current { margin: 0; }
 .ac-p-current picture, .ac-p-current img { display: block; inline-size: 100%; }
 .ac-p-current img { block-size: auto; border-radius: var(--r-obj); }
-.ac-p-current figcaption { padding: var(--pg-sp-1) var(--ac-inset) 0; font-size: var(--pg-t-1); color: var(--text-body); }
+.ac-p-current figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--gap-text); padding: var(--pg-sp-1) var(--ac-inset) 0; font-size: var(--pg-t-1); color: var(--text-body); }
 
 /* ---------- type: the plate's console parts read the page's steps (--kicker, --fr-ts, --fr-tm, --fig-focal, --fig-hero) ---------- */
 .ac-plate .provider > header h2 { font-size: var(--fig-focal); line-height: 1.3; }
@@ -208,24 +208,16 @@
 }
 
 /* ---------- the three views: radios hold the choice, :has() shows the chosen one in place ----------
-   Where the Accounts board lies in two columns (the page's container 1,280 px and wider) the three views stand in one grid cell, so the
-   plate keeps the height of the tallest in every view and the band below never moves as the tab changes; the chosen view stretches to
-   that height (the Budget's hour strip and the Usage rows take the room). Narrower, each view is its own height and the closed ones
-   leave the page. The chosen view fades in over --t-snap (240 ms) on --e-out and settles .5rem. A closed view leaves the tab order. */
-.ac-panes { display: block; }
+   Only the selected view sets the height. Otherwise a tall Rotation list leaves a gap below the Accounts image. */
 .ac-in:has(.ac-rd-current:checked) .ac-tab-current, .ac-in:has(.ac-rd-acc:checked) .ac-tab-acc, .ac-in:has(.ac-rd-bud:checked) .ac-tab-bud, .ac-in:has(.ac-rd-cmd:checked) .ac-tab-cmd { background: var(--sel-face); color: var(--sel-ink); box-shadow: inset 0 0 0 .1rem var(--sel-line); }
 .ac-in:has(.ac-rd-current:focus-visible) .ac-tab-current, .ac-in:has(.ac-rd-acc:focus-visible) .ac-tab-acc, .ac-in:has(.ac-rd-bud:focus-visible) .ac-tab-bud, .ac-in:has(.ac-rd-cmd:focus-visible) .ac-tab-cmd { outline: var(--ink-w) solid var(--text); outline-offset: .18rem; }
-.ac-pane { display: none; grid-area: 1 / 1; flex-direction: column; min-width: 0; visibility: hidden; opacity: 0; transform: translateY(.5rem); transition: opacity var(--t-snap) var(--e-out), transform var(--t-snap) var(--e-out), visibility 0s linear var(--t-snap); }
+.ac-pane { display: none; flex-direction: column; min-width: 0; visibility: hidden; opacity: 0; transform: translateY(.5rem); transition: opacity var(--t-snap) var(--e-out), transform var(--t-snap) var(--e-out), visibility 0s linear var(--t-snap); }
 .ac-pin { flex: 1; display: flex; flex-direction: column; }
 .ac-pin > .board { flex: 1; align-items: stretch; }
 .ac-pin > .board > .col { display: flex; flex-direction: column; }
 .ac-pin > .board > .col > section { flex: 1; display: flex; flex-direction: column; }
 .ac-in:has(.ac-rd-current:checked) .ac-p-current, .ac-in:has(.ac-rd-acc:checked) .ac-p-acc, .ac-in:has(.ac-rd-bud:checked) .ac-p-bud, .ac-in:has(.ac-rd-cmd:checked) .ac-p-cmd { display: flex; visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
 
-@container pg (min-width: 1280px) {
-  .ac-panes { display: grid; }
-  .ac-pane { display: flex; }
-}
 @keyframes ac-pane { from { opacity: 0; transform: translateY(.5rem); } }
 @media (prefers-reduced-motion: no-preference) {
   @container pg (max-width: 1279px) {

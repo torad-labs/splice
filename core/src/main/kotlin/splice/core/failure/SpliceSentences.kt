@@ -47,7 +47,7 @@ internal class SpliceSentences(private val spoken: Spoken) {
         if (cause.beforeFirstAttempt) {
             "$head could not start this turn within ${spoken.span(cause.budgetMs)}"
         } else if (cause.atWall) {
-            "$head made no progress before this session's time limit"
+            "$head reached this session's time limit"
         } else {
             "$head made no progress for ${spoken.span(cause.budgetMs)}"
         },

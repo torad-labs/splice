@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-35"
+SPLICE_SHIM_VERSION="shim-36"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -627,7 +627,12 @@ exec_cli() {
       supervise_daemon "$@"
     fi
   else
+    # One stdio bridge lives with each harness and spends most of its time waiting for input. Keep the
+    # ordinary CLI ceiling, but start small and skip the server compiler and parallel GC worker pools.
     ec_cli=${SPLICE_CLI_JVM_OPTS-$(cli_heap_flag)}
+    if [ "${1-}" = peer ] && [ "${2-}" = mcp ] && [ -z "${SPLICE_CLI_JVM_OPTS+x}" ]; then
+      ec_cli="$ec_cli -Xms16m -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+    fi
     ec_jar=$JAR
     if [ -L "$ec_jar" ]; then
       ec_jar=$(real_path "$ec_jar")

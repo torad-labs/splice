@@ -58,7 +58,12 @@ The built-in `splice-peers` server provides `list_peers`, `send_peer_message` an
 uses that peer's key from its 0600 file; discovery works before the launch hook
 has attached, but tool calls need the peer. Codex receives the stdio entry through
 MCP harness sync. For another launcher the entry is the command
-`splice peer mcp`. A holder attestation is about an MCP holder, not the client
+`splice peer mcp`. That command is the launcher relaying its stdio to the daemon
+(`POST /api/peers/mcp-relay`, management key only), one line per request; the
+daemon resolves the peer from the relay process's ancestry, exactly as the stdio
+bridge does, so a session holds no JVM of its own. A daemon that is down or cannot
+take the relay leaves the session on the JVM bridge, and `SPLICE_PEER_MCP=jvm`
+chooses it. A holder attestation is about an MCP holder, not the client
 harness, so it does not grant authority. Neither tool arguments nor an MCP
 session header identify a sender. Scope, rate, process pins and send IDs all use
 the same admission as the CLI. The key goes only in the loopback Authorization

@@ -114,13 +114,18 @@ public class McpCompactHost internal constructor(
         val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
         val tool = JsonScalars.strIfString(params["name"])
         val target = (params["arguments"] as? JsonObject)?.get("tool")
-        return when {
-            tool.isBlank() -> bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "Expected a nonblank tool name")
-            tool != COMPACT_DISPATCH_TOOL && tool != COMPACT_DESCRIBE_TOOL -> dispatchRaw(call, body, msg)
-            JsonScalars.strIfString(target).isBlank() ->
-                bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "$tool requires a nonblank arguments.tool")
-            else -> call.gate?.refusal(codec, id, target, describe = tool == COMPACT_DESCRIBE_TOOL)
+        val wrapper = tool == COMPACT_DISPATCH_TOOL || tool == COMPACT_DESCRIBE_TOOL
+        if (call.gate != null) {
+            if (tool.isBlank()) return bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "Expected a nonblank tool name")
+            if (wrapper && JsonScalars.strIfString(target).isBlank()) {
+                return bad(HttpStatus.OK, id, RPC_INVALID_PARAMS, "$tool requires a nonblank arguments.tool")
+            }
+        }
+        return if (wrapper) {
+            call.gate?.refusal(codec, id, target, describe = tool == COMPACT_DESCRIBE_TOOL)
                 ?: projectCall(call, body, msg, params)
+        } else {
+            dispatchRaw(call, body, msg)
         }
     }
 

@@ -34,8 +34,17 @@ internal class ToolSurfaceRounds(
             val posted = post(sent, guard)
             val outcome = (posted as? RoundResult.Outcome)?.outcome ?: return posted
             val billed = billed(outcome, spent)
-            // A hidden call must not replace a provider failure or change its retry semantics.
-            if (billed !is TurnOutcome.Success) return RoundResult.Outcome(billed)
+            if (billed !is TurnOutcome.Success) {
+                // Even a completed hidden call cannot be salvaged as a client-visible tool use.
+                val failure = billed as? TurnOutcome.Failure
+                val partial = failure?.partial
+                val kept = if (partial != null && guard.calls.hidden.isNotEmpty()) {
+                    failure.copy(partial = partial.copy(toolTearOpen = true))
+                } else {
+                    billed
+                }
+                return RoundResult.Outcome(kept)
+            }
             val calls = guard.calls
             val checked = checkedHandoffs(billed, calls)
             val next = next(calls, sent, checked)

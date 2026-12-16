@@ -29,6 +29,7 @@ import java.nio.file.Path
 private const val SESSION = "enrolled"
 private const val DENIED = "Tool 'Write' is disallowed by active session tool-surface policy."
 private const val INVALID = "invalid_request_error"
+private const val API_ERROR = "api_error"
 private const val BAD_REQUEST = 400
 private const val WITH_TWO_EXCHANGES = 5
 private const val TOOLS = """"tools":[{"name":"Write","input_schema":{"type":"object"}}]"""
@@ -219,12 +220,33 @@ class SessionToolSurfaceTest {
     fun `an upstream error after a hidden call retains its provider failure`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, sessions = sessions()) {
             val client = anthropic().client
-            provider.script(blocked(preface = true, failure = "Internal"))
+            provider.script(blocked(preface = true) { anthropicError(API_ERROR, "Internal") })
             val answer = client.send(ClientRequest(session = SESSION))
             assertHidden(answer)
-            assertEquals("api_error", answer.error?.type, answer.describe())
+            assertEquals(API_ERROR, answer.error?.type, answer.describe())
             assertFalse(answer.shouldRetry == "false", answer.describe())
             assertFalse(answer.completed)
+        }
+    }
+
+    @Test
+    fun `a closed hidden call cannot turn a provider error or EOF into tool use`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp, sessions = sessions()) {
+            val client = anthropic().client
+            for (reported in listOf(true, false)) {
+                val interrupted = blocked(preface = true) {
+                    event("""{"type":"content_block_stop","index":0}""", "content_block_stop")
+                    if (reported) anthropicError(API_ERROR, "Internal")
+                }
+                provider.script(interrupted)
+                val answer = client.send(ClientRequest(session = SESSION))
+                assertHidden(answer)
+                assertTrue(answer.contentBeforeError, answer.describe())
+                val expected = if (reported) API_ERROR else "overloaded_error"
+                assertEquals(expected, answer.error?.type, answer.describe())
+                assertFalse(answer.shouldRetry == "false", answer.describe())
+                assertFalse(answer.stopReason == USE || answer.completed, answer.describe())
+            }
         }
     }
 
@@ -274,7 +296,11 @@ class SessionToolSurfaceTest {
         }
     }
 
-    private fun blocked(type: String = USE, preface: Boolean = false, failure: String? = null) = reply {
+    private fun blocked(
+        type: String = USE,
+        preface: Boolean = false,
+        end: AnthropicFrames.() -> Unit = { anthropicEnd(USE) },
+    ) = reply {
         if (preface) {
             anthropicStart()
             anthropicText("starting")
@@ -286,7 +312,7 @@ class SessionToolSurfaceTest {
         event("""{"type":"content_block_start","index":0,"content_block":$block}""", "content_block_start")
         val delta = """{"type":"input_json_delta","partial_json":"{\"key\":\"$ARGUMENT\"}"}"""
         event("""{"type":"content_block_delta","index":0,"delta":$delta}""", "content_block_delta")
-        if (failure == null) anthropicEnd(USE) else anthropicError("api_error", failure)
+        end()
     }
 
     private fun refused(answer: ClientAnswer, stream: Boolean) {

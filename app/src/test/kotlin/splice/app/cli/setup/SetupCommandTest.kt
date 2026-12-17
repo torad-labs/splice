@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.seatd.SeatdAdvice
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonRestart
 import splice.core.config.UserHome
@@ -310,7 +311,7 @@ class SetupCommandTest {
                 seedOauthTopology(home, extra = GROK_PROVIDER)
                 runBlocking {
                     SetupCommand(
-                        prompts = SetupPrompts(hasConsole = { true }, spinner = Spinner(tty = false)),
+                        prompts = promptsDecliningSeatd,
                         loginHead = { key ->
                             signedIn += key
                             true
@@ -876,6 +877,15 @@ private val NO_REAL_LOGIN = HeadSignIn { true }
 
 /** An add that refuses to run: for a setup where nothing is ticked, so nothing real is added, retired or checked. */
 private val NOTHING_TICKED = ProfileAdd { error("nothing is ticked") }
+
+/** Setup's prompts with seatd declined, so a run reaches the sign-ins whether or not this machine has seatd. Read
+ *  inside a stdout capture: the frame prints to System.out as it is when the prompts are made. */
+private val promptsDecliningSeatd: SetupPrompts
+    get() = SetupPrompts(
+        frame = WizardFrame(ask = { question, default -> question != SeatdAdvice.SEATD_INSTALL_QUESTION && default }),
+        hasConsole = { true },
+        spinner = Spinner(tty = false),
+    )
 
 /** A second plan that signs in, as a providers-only file holds it. */
 private val GROK_PROVIDER = """

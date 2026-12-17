@@ -15,6 +15,10 @@
 // tests anywhere on the machine are ever handed the same port, and a port reserved to stay DEAD (a
 // connection-refused probe) stays dead.
 //
+// The band is 20000 up to the ephemeral range's start. A machine whose range was widened down
+// (buildbox-home runs 10240-65535) leaves too little room there, so its band starts at 4000 instead,
+// still below the range; a development port inside it that is listening fails the bind check.
+//
 // A server a test CONSTRUCTS still binds port 0 and reads back what it bound (kt-tests-bind-port-zero).
 // This is for what cannot: a daemon that renders its ports into launch specs before it binds, a login
 // flow that renders redirect_uri before it listens, and a probe that needs a port nothing listens on.
@@ -41,12 +45,16 @@ object TestPorts {
      *  (3096-3110), 5432, 6379, 8080 — which a test must never collide with. */
     private const val FLOOR = 20_000
 
+    /** The floor where the ephemeral range starts too low to leave [MIN_RANGE] ports above [FLOOR]:
+     *  above splice's own daemon (3096-3110) and the 3000s where development servers crowd. */
+    private const val LOW_FLOOR = 4_000
+
     /** Where the ephemeral range starts when the kernel does not say: Linux's default, and below
      *  macOS's and Windows' 49152. */
     private const val DEFAULT_EPHEMERAL_START = 32_768
 
     /** The smallest reservable range worth having: below it, a machine whose ephemeral range was
-     *  widened down to FLOOR has no safe ports, and pretending otherwise reopens the race. */
+     *  widened down to LOW_FLOOR has no safe ports, and pretending otherwise reopens the race. */
     private const val MIN_RANGE = 1_000
 
     private const val ATTEMPTS = 200
@@ -67,7 +75,8 @@ object TestPorts {
     @Synchronized
     fun reserve(): Int {
         val ceiling = ceiling()
-        return reserveFrom(generateSequence { Random.nextInt(FLOOR, ceiling) }.take(ATTEMPTS).iterator())
+        val floor = floor(ceiling)
+        return reserveFrom(generateSequence { Random.nextInt(floor, ceiling) }.take(ATTEMPTS).iterator())
     }
 
     /** The first of [count] consecutive ports, each reserved the way [reserve] reserves one, for a test
@@ -78,7 +87,8 @@ object TestPorts {
     fun reserveRun(count: Int): Int {
         require(count > 0) { "a run holds at least one port; count=$count" }
         val ceiling = ceiling()
-        val firsts = generateSequence { Random.nextInt(FLOOR, ceiling - count) }.take(ATTEMPTS)
+        val floor = floor(ceiling)
+        val firsts = generateSequence { Random.nextInt(floor, ceiling - count) }.take(ATTEMPTS)
         return reserveRunFrom(firsts.iterator(), count)
     }
 
@@ -146,11 +156,14 @@ object TestPorts {
 
     /** The ephemeral range's start, refusing a machine that leaves too few test ports below it. */
     private fun ceiling(): Int = ephemeralStart().also { ceiling ->
-        check(ceiling - FLOOR >= MIN_RANGE) {
+        check(ceiling - floor(ceiling) >= MIN_RANGE) {
             "no test ports below the ephemeral range: it starts at $ceiling " +
-                "(net.ipv4.ip_local_port_range), which leaves fewer than $MIN_RANGE ports above $FLOOR"
+                "(net.ipv4.ip_local_port_range), which leaves fewer than $MIN_RANGE ports above $LOW_FLOOR"
         }
     }
+
+    /** Where the band below [ceiling] starts: [FLOOR] where that leaves [MIN_RANGE] ports, else [LOW_FLOOR]. */
+    private fun floor(ceiling: Int): Int = if (ceiling - FLOOR >= MIN_RANGE) FLOOR else LOW_FLOOR
 
     private fun ephemeralStart(): Int {
         if (!EPHEMERAL_RANGE_FILE.isFile) return DEFAULT_EPHEMERAL_START

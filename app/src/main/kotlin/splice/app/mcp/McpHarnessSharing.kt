@@ -9,9 +9,9 @@ import splice.client.mcp.McpAccessKey
 import splice.client.mcp.McpBearer
 import splice.client.mcp.McpRootsVerdicts
 import splice.client.mcp.McpServerInput
+import splice.client.mcp.McpServiceRegistry
 import splice.client.mcp.McpShareChoice
 import splice.client.mcp.McpSharing
-import splice.client.mcp.TempleMcpEntry
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.mcp.McpUserRegistry
@@ -32,9 +32,9 @@ internal class McpHarnessSharing(
     private val seams: McpHarnessSyncSeams,
 ) {
     /** The servers every harness is given, for [home]: what the person imported into Splice, `~/.claude.json`'s and
-     *  the Temple's. */
+     *  registered services. */
     fun inputs(home: Path): List<McpServerInput> =
-        McpGlobalRead(home, log, TempleMcpEntry(home, env, paths), McpUserRegistry(paths)).inputs()
+        McpGlobalRead(home, log, McpServiceRegistry(home, env, paths), McpUserRegistry(paths)).inputs()
 
     fun endpointPrefix(): String = if (seams.frontLive.live(paths.stateDir, MCP_HUB_FRONT_PORT)) {
         "http://127.0.0.1:$MCP_HUB_FRONT_PORT/mcp/"

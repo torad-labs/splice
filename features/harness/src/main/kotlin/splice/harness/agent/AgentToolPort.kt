@@ -5,6 +5,7 @@
 package splice.harness.agent
 
 import kotlinx.serialization.json.JsonObject
+import splice.head.port.VerifiedProject
 
 /** What a session's requests are offered, and the answer to a call of one of the offered tools. */
 public interface AgentToolPort {
@@ -18,13 +19,20 @@ public interface AgentToolPort {
 
 /** The session a request is of: its id, its folder when known, its head, its model, and who sends it (`door`, `head`
  *  or `desktop`). */
-public data class AgentSession(
+public data class AgentSession @JvmOverloads constructor(
     val id: String,
     val folder: String?,
     val head: String,
     val model: String,
     val caller: String,
+    /** Evidence from this request, never inferred from [folder]. */
+    val project: ProjectIdentity? = null,
 )
+
+/** A project extension must revalidate its caller at discovery and again at each use. */
+public fun interface ProjectIdentity {
+    public fun root(): VerifiedProject?
+}
 
 /** The tools and the system texts one request is offered. */
 public data class AgentOffer(val tools: List<AgentOfferedTool> = emptyList(), val prompts: List<String> = emptyList())
@@ -36,6 +44,10 @@ public data class AgentOfferedTool(
     val description: String,
     val schema: JsonObject,
     val label: String,
+    /** An answer bound to the same generation that made this offer. */
+    val source: AgentToolPort? = null,
+    /** A request-scoped declaration must be authorized again, not restored from history. */
+    val requestScoped: Boolean = false,
 )
 
 /** A call's answer: the text the model reads as the call's result, an error result when [error]. */

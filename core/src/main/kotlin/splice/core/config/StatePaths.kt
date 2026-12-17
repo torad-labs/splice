@@ -167,6 +167,10 @@ public class StatePaths(
     private val fromEnv: Path? =
         pathOrNull(envReader(STATE_DIR_ENV)) ?: pathOrNull(envReader(LEGACY_STATE_DIR_ENV))
 
+    /** Extension sources follow HOME, never a legacy or overridden state directory. */
+    public val modSource: Path = Path.of(SPLICE_STATE_HOME, "mods")
+    public val globalMods: Path = homeDir.resolve(modSource)
+
     private val defaultDir: Path = homeDir.resolve(SPLICE_STATE_HOME).resolve(STATE_LEAF)
 
     private val legacyDir: Path = homeDir.resolve(LEGACY_STATE_HOME).resolve(STATE_LEAF)

@@ -16,7 +16,7 @@ import splice.app.mcp.McpHarnessCliArgs
 import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpUserRegistry
@@ -67,7 +67,7 @@ internal class McpHarnessCli(
         val registry = McpUserRegistry(paths)
         val snapshot = registry.read()
         val discovery = McpHarnessDiscovery(home, env, seams.osName)
-        val active = McpGlobalRead(home, LogSink {}, TempleMcpEntry(home, env, paths), registry).invoke()
+        val active = McpGlobalRead(home, LogSink {}, McpServiceRegistry(home, env, paths), registry).invoke()
         val discovered = discovery.discover()
         val detected = discovery.detectedHarnesses()
         if (asJson) {

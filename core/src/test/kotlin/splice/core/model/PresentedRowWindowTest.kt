@@ -1,17 +1,13 @@
 // NEW: V4-232's window arithmetic for a row the client resolves as a Claude model it knows (client_model).
 // It can use the named model's built-in window instead of the launch env. The ordinary model used
 // in this fixture has a 200k table window.
-package campaign.v4232
+package splice.core.model
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import splice.core.model.ClientWindow
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.WindowUsage
 
 class PresentedRowWindowTest {
     private val bonsai =
@@ -44,13 +40,13 @@ class PresentedRowWindowTest {
     @Test
     fun `a 294912 local model with legacy client_model never scales 293842 tokens down to 199274`() {
         val tpu = ModelEntry(
-            "Inkling-2-Small-abliterated-W4A8-TPU",
-            "TPU-Inkling",
+            "Local-2-Small-W4A8-TPU",
+            "TPU-Local",
             contextWindow = 294_912L,
             clientModel = "claude-sonnet-4-6",
         )
         val cat = ModelCatalog(
-            discoveryPrefix = "claude-inkling-tpu--",
+            discoveryPrefix = "claude-local-tpu--",
             models = listOf(tpu),
             defaultContextWindow = 294_912L,
             pinnedModel = tpu.id,

@@ -12,6 +12,9 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import java.io.IOException
 
+/** Only the first launch of a hot replacement may overlap its predecessor. */
+internal data class ModBoot(val mod: InstalledMod, val replacing: ModIdentity?)
+
 internal class ModProcessSetup(
     private val paths: StatePaths,
     log: LogSink,
@@ -25,33 +28,40 @@ internal class ModProcessSetup(
     val records = ModRunRecords(paths.modsDir, log)
 
     fun launch(
-        mod: InstalledMod,
+        boot: ModBoot,
         runtime: ModBunRuntime,
         output: ModOutput,
         pipe: ModPipe,
         stop: Deferred<String>,
     ): ModProcess? {
         if (stop.isCompleted) return null
+        val mod = boot.mod
         if (!records.supported) throw IOException("mods run on Linux and macOS only")
         val data = paths.modsDir.toAbsolutePath().normalize().resolve("data").resolve(mod.name)
         ModPrivateDir.create(data)
-        val host = script.install().toAbsolutePath().normalize()
+        val host = script.install(mod.generation != null).toAbsolutePath().normalize()
         val command = ModProcessGroup.isolate(
             env.command(mod, runtime, host, data),
             host.resolveSibling("guardian.ts"),
         )
         val turn: ModStartTurn = records.turn(mod.name)
         return turn.use {
-            records.requireGone(mod.name)
-            if (stop.isCompleted) null else spawn(mod, command, output, pipe)
+            val slot = records.available(mod.name, boot.replacing)
+            if (stop.isCompleted) null else spawn(mod, command, output, pipe, slot)
         }
     }
 
-    private fun spawn(mod: InstalledMod, command: ProcessBuilder, output: ModOutput, pipe: ModPipe): ModProcess {
+    private fun spawn(
+        mod: InstalledMod,
+        command: ProcessBuilder,
+        output: ModOutput,
+        pipe: ModPipe,
+        slot: String,
+    ): ModProcess {
         val child = command.start()
         val admission = Cancellables.runCatchingBestEffort {
             val identity = ModProcessIdentity.of(child.toHandle()) ?: error("could not identify the mod guardian")
-            records.begin(mod.name, identity).also { ModProcessGroup.admit(child) }
+            records.begin(mod.name, slot, identity).also { ModProcessGroup.admit(child) }
         }.onFailure { failure ->
             // EOF before the admission byte releases the guardian without running mod code.
             try {

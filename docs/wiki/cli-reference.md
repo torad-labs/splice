@@ -31,7 +31,7 @@ Every verb the parser accepts, grouped by what you are doing. `splice <verb> --h
 | Team server | `server key\|person\|team\|usage\|budget\|audit\|backup`, `login <server>`, `logout <server>` | [Team-server administration](#team-server-administration) |
 | Mods | `mod install\|list\|enable\|disable\|remove` | [Mod commands](#mod-commands) |
 | Plugin | `plugin install\|uninstall\|status\|show` | [Plugin commands](#plugin-commands) |
-| MCP | `mcp status\|import\|sync\|stdio\|install temple`, `splice-mcp-front`, `splice-mcp-holder` | [MCP commands](#mcp-commands) |
+| MCP | `mcp status\|import\|sync\|stdio\|install NAME`, `splice-mcp-front`, `splice-mcp-holder` | [MCP commands](#mcp-commands) |
 | Launchers and internal entry points | `splice-launch`, installed command links, Desktop shims, `--internal-code-mode-parity` | [Installed launchers and internal process entry points](#installed-launchers-and-internal-process-entry-points) |
 | Installer | `install.sh` and the release package | [Bootstrap installer and release package](#bootstrap-installer-and-release-package) |
 | HTTP routes | every route each listener mounts | [HTTP API](#http-api) |
@@ -1335,23 +1335,20 @@ Exit codes:
 | `splice mcp import [--from SOURCE[,SOURCE]...]... [--server NAME]...` | Imports harness registrations into the registry.<br>Sources (case-insensitive, repeatable, comma lists accepted): `claude-code` or `claude`, `claude-desktop` or `desktop`, `agy` or `antigravity`, `codex`, or `all`. The default is all four, and `manual` is refused.<br>A repeated `--server` keeps only those names; a blank name is a usage error.<br>Servers found under the same name are imported once.<br>Prints `Imported N MCP server(s) into Splice MCP (<file>):` and one line per server, or `No matching MCP servers found to import.` (exit 0). A registry write failure exits 1. |
 | `splice mcp sync [--to HARNESS[,HARNESS]...]... [--import]` | Harnesses: `claude` (also `claude-code` and `claude-desktop`), `codex`, `agy` (also `antigravity`), or `all`, case-insensitive.<br>Without `--to`, splice syncs to the connected harnesses, or failing those the detected ones. If there are none it prints `No target harnesses found…` and exits 0.<br>`--import` first imports from every source.<br>Prints `Synced N MCP server(s) (H hosted via Splice MCP):` and `  <harness>: ok\|failed - <detail>`. Exits 1 if any harness failed. |
 | `splice mcp stdio NAME` | The stdio bridge Claude Desktop starts. Takes exactly one non-blank name that does not start with `-`. It looks the server up in splice's own plan: a hosted server goes through splice's `/mcp/<name>` with the MCP access key, a server the daemon answers for Desktop goes through the control port, and a user URL server goes to its own URL and headers, with `${VAR}` and `${VAR:-default}` expanded. It then bridges stdin and stdout to streamable HTTP, or to legacy SSE for `type: "sse"`. Its messages go to stderr and never carry a header value or key. Exits 1 when the server is not active, is a stdio server, or a header cannot be sent; 0 or 1 by whether the bridge reached the server; 2 for a usage error. See [the stdio bridge](mcp-hub-and-sync.md#claude-desktop-gets-splices-servers-through-a-stdio-bridge). [McpStdioCommand.kt](../../app/src/main/kotlin/splice/app/cli/mcp/McpStdioCommand.kt); [McpStdioTargets.kt](../../app/src/main/kotlin/splice/app/mcp/stdio/McpStdioTargets.kt) |
-| `splice mcp install temple --script FILE [--command COMMAND] --url URL [--codex-home DIR]` | Registers the Temple as a process splice launches. `FILE` must be a regular file. `COMMAND` defaults to `bun` and gets the script's absolute path as its one argument. `--url` is the app's address, passed to the process as `TEMPLE_URL`. |
-| `splice mcp install temple --launch-file FILE --url URL [--codex-home DIR]` | The process comes from a JSON descriptor: `command` (a non-blank string) and `args` (an array of strings) are required. `cwd` (an existing folder) and `env` (a map of strings) are optional, and `TEMPLE_URL` is added to `env`. `--command` is refused in this form. A bad descriptor prints `Temple MCP launch descriptor is invalid; verify command, args, cwd, and env.` (exit 2). |
-| `splice mcp install temple --endpoint URL [--codex-home DIR]` | Registers an HTTP endpoint the Temple already serves: `{"type":"http","url":…}`. No other flags are allowed in this form. |
+| `splice mcp install NAME --script FILE [--command COMMAND] [--codex-home DIR]` | Registers a regular file. The command defaults to `bun` and receives the script's absolute path as its only argument. |
+| `splice mcp install NAME --launch-file FILE [--codex-home DIR]` | Reads a JSON descriptor with a non-blank `command` and an `args` array of strings. Optional: `cwd` (an existing directory) and `env` (a map of strings). An invalid descriptor or a separate `--command` exits 2. |
+| `splice mcp install NAME --endpoint URL [--codex-home DIR]` | Registers an existing HTTP MCP server. This form accepts no launch flags. |
 
-Rules for the three `install temple` forms:
+Rules for [installing a service](mcp-hub-and-sync.md#install-name):
 
-- **Parsing.** Flags are read in strict pairs after `install temple`. A repeated flag, an unknown flag or an unpaired word is a usage error (exit 2).
-- **URLs.** Every URL must be `http` or `https` and have a host.
-- **Codex home.** It is `--codex-home`, else the previously stored home, else `TEMPLE_CODEX_HOME`, else `CODEX_HOME`.
-- **Where it is written.** The registration goes to `<state>/mcp-services/temple.json` (0600). A changed file is first saved as `temple.json.bak-<12 hex>`.
-- **Refresh.** splice then calls `POST /api/mcp/services/refresh` with the management key and waits up to 90 s:
-  - `Temple MCP registered and its client entries refreshed through Splice.` (exit 0).
-  - With no daemon or no key: `Temple MCP registered durably. Splice takes it up at its next daemon boot.` (exit 0).
-  - Any other reply: `… the live refresh did not complete. Retry the same install.` (exit 1).
-- **Write failure.** A failed write exits 1.
+- **Name.** Use 1–128 ASCII letters, digits, underscores or hyphens, without a leading hyphen. A name identifies one service across restarts and reinstalls.
+- **Parsing.** Flags are strict pairs after `install NAME`. Repeated, unknown or unpaired flags exit 2. URLs must use `http` or `https` and have a host.
+- **Legacy compatibility.** For `install temple` only, both process forms also require `--url URL`, passed as `TEMPLE_URL`. The endpoint form never takes `--url`. Existing Temple registrations and discovery fallbacks still work.
+- **Codex home.** Splice uses `--codex-home`, then the saved home for this name, then `TEMPLE_CODEX_HOME` (Temple only), then `CODEX_HOME`. With none set, native refresh uses an existing `~/.codex` directory.
+- **Storage.** Splice writes `<state>/mcp-services/NAME.json` (0600). Before replacing a changed registration it saves `NAME.json.bak-<12 hex>`. A write failure exits 1.
+- **Refresh.** After saving, splice calls `POST /api/mcp/services/refresh` with the management key and waits up to 90 s. A successful refresh exits 0. With no daemon or key it exits 0 and the next boot picks up the registration. Other failures exit 1; the registration remains saved. Retry the same install.
 
-[McpServiceRequestParser.kt](../../app/src/main/kotlin/splice/app/cli/mcp/McpServiceRequestParser.kt); [McpServiceRegistration.kt](../../app/src/main/kotlin/splice/app/cli/mcp/McpServiceRegistration.kt); [TempleMcpEntry.kt](../../integrations/claude-code/src/main/kotlin/splice/client/mcp/TempleMcpEntry.kt)
+[McpServiceRequestParser.kt](../../app/src/main/kotlin/splice/app/cli/mcp/McpServiceRequestParser.kt); [McpServiceRegistration.kt](../../app/src/main/kotlin/splice/app/cli/mcp/McpServiceRegistration.kt); [McpServiceRegistry.kt](../../integrations/claude-code/src/main/kotlin/splice/client/mcp/McpServiceRegistry.kt)
 
 `splice mcp status --json`:
 
@@ -2034,7 +2031,7 @@ All rows use **operator** auth and are always registered. Rows that need the dae
 | `GET /api/mcp` | operator | Host state: `hosting`, `servers` by name (hosted rows have `eligible: true`, `hosted`, `sessions`, and optionally `rss_bytes`, `last_activity`, `started_at`, `last_error`; pass-through rows have `eligible: false` and `reason`), `sources.servers` (the census), and `plans` (what Claude Code would load for each running session's folder). |
 | `POST /api/mcp/access-key/rotate` | operator | Body `{"header_files":["/abs/path", …]}`. Rotates the MCP access key, then rewrites the auth headers of entries in those files that point at `http://127.0.0.1:<control port>/mcp/` or `:3095/mcp/`. Reply: `{"rotated":true,"access_key_file","files":[{"file","matched_headers","updated","backup_file"?,"error"?}]}`. The reply is 500 if any file failed; the rotation still stands. `previous_key` in the body is a 400. |
 | `POST /api/mcp/access-key/headers` | operator | Retries the header rewrite without rotating. Body `{"header_files":[…],"previous_key":"<64 hex>"}`. A missing, malformed or still-active `previous_key` is a 400. Same reply, with `rotated: false`. |
-| `POST /api/mcp/services/refresh` | operator | Re-registers splice-managed MCP services (the Temple entry). With no refresher wired it answers `200 {"ok":true,"registered":false}`. |
+| `POST /api/mcp/services/refresh` | operator | Refreshes all installed services and native Codex entries. Returns `200 {"ok":true,"registered":false}` with no registrations or no refresher wired, or `200 {"ok":true,"registered":true}` on success. A failed start or native update returns 503 with `ok:false` and `error`. |
 | `POST /api/mcp/{name}/test` | operator | Probes the server with `initialize`: `{"ok","started","round_trip_ms","tools"?,"error"?,"kind"?}`. |
 | `GET /api/mcp/{name}/replacement` | operator | `{"phase":"serving\|draining\|replacing\|stopped","pid","active_requests","unsettled_request_ids","backend_state_transfer"}`, or 404 `MCP server is not running`. |
 | `POST /api/mcp/{name}/drain`, `POST /api/mcp/{name}/resume` | operator | Pause or reopen admission to the child. Same reply, or 404. `resume` is a 503 while a replacement runs. |

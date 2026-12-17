@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
-/** Rebuilds only registered Bun launches whose script is the anchored Temple tools server. */
+/** Rebuilds only registered Bun launches whose script is the anchored legacy tools server. */
 internal class NativeCodexBridgeCommand {
     private data class ScriptArgument(val position: Int, val path: Path)
 
@@ -82,14 +82,11 @@ internal class NativeCodexBridgeCommand {
 
     private fun scriptArgument(arguments: List<String>): ScriptArgument? =
         arguments.mapIndexedNotNull { position, argument ->
-            Path.of(argument).takeIf(::isTempleScript)?.let { ScriptArgument(position, it) }
+            Path.of(argument).takeIf(::isBridgeTarget)?.let { ScriptArgument(position, it) }
         }.singleOrNull()
 
-    private fun isTempleScript(path: Path): Boolean =
-        path.isAbsolute && isRegisteredTempleScript(path)
-
-    private fun isRegisteredTempleScript(path: Path): Boolean =
-        path.fileName?.toString() == "tools-server.ts" && Files.isRegularFile(path)
+    private fun isBridgeTarget(path: Path): Boolean =
+        path.isAbsolute && path.fileName?.toString() == "tools-server.ts" && Files.isRegularFile(path)
 
     /** The registered runtime remains opaque. Only its one anchored tools-server target is substituted. */
     private fun invocation(

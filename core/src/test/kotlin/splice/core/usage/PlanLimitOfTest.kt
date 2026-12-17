@@ -1,16 +1,11 @@
 // NEW: V4-233's reading of Anthropic's unified plan family. A spent PLAN window is exactly three
 // members together: status `rejected`, a window claim, and the plain reset still ahead. Every other
 // shape is a burst or nothing, and must stay on V4-61's path.
-package campaign.v4233
+package splice.core.usage
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.core.usage.FIVE_HOURS_SECONDS
-import splice.core.usage.PlanLimit
-import splice.core.usage.PlanLimits
-import splice.core.usage.QuotaHeaderRead
-import splice.core.usage.SEVEN_DAYS_SECONDS
 
 class PlanLimitOfTest {
     private val now = 1_790_000_000L

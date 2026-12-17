@@ -32,7 +32,7 @@ public class TopologyStatePaths(
         val declared = topology?.daemon?.stateDir?.takeIf { it.isNotBlank() } ?: return fromEnvironment()
         // an unparseable path is the documented fallback above, not a swallowed failure
         val path = UserHome.declared(declared, homeDir) ?: return fromEnvironment()
-        return StatePaths(baseOverride = path)
+        return StatePaths(baseOverride = path, envReader = envReader, homeDir = homeDir)
     }
 
     /** [of] the splice.toml on disk, read WITHOUT materializing a starter: a process asking where the

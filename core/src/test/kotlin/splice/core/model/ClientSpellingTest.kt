@@ -2,17 +2,11 @@
 // makes telling it safe. Claude Code keeps 100 images in a request, 600 for an id it counts as 1M-context;
 // a row whose window holds far more than 100 screenshots is handed to the client with the 1M hint, and
 // usage scaling carries the client's 1e6 back to the row's real window so it still compacts there.
-package campaign.v4358
+package splice.core.model
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.model.CLAUDE_CODE_ONE_MILLION
-import splice.core.model.ClientSpelling
-import splice.core.model.ClientWindow
-import splice.core.model.ModelCatalog
-import splice.core.model.ModelEntry
-import splice.core.model.WindowUsage
 
 class ClientSpellingTest {
     private fun catalog(vararg rows: ModelEntry, pinned: String = rows.first().id) = ModelCatalog(

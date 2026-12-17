@@ -22,8 +22,18 @@ internal class ModRunRecords(modsDir: Path, log: LogSink) {
     fun turn(name: String): ModStartTurn =
         locks.acquire(name, MOD_START_TURN_MS) ?: throw IOException("another start of mod $name is in progress")
 
-    suspend fun awaitGone(name: String) {
-        val old = files.read(name) ?: return
+    // Only a supervised replacement can overlap, and only its own still-live predecessor.
+    // Keep both guardians recoverable under the same cross-daemon start lock.
+    private fun slots(name: String) = listOf(name, "$name.next")
+
+    suspend fun awaitGone(name: String, replacing: ModIdentity?) {
+        for (slot in slots(name)) {
+            val old = files.read(slot) ?: continue
+            if (old.guardian != replacing || !ModProcessIdentity.matches(old.guardian)) waitFor(old)
+        }
+    }
+
+    private suspend fun waitFor(old: ModRunOwner) {
         var pid = ownership.stillRunning(old) ?: return
         val cleared = withTimeoutOrNull(MOD_PREVIOUS_OWNER_GRACE_MS) {
             while (true) {
@@ -35,21 +45,26 @@ internal class ModRunRecords(modsDir: Path, log: LogSink) {
         if (cleared == null) throw ModStillRunning(pid)
     }
 
-    fun requireGone(name: String) {
-        val old = files.read(name) ?: return
-        ownership.stillRunning(old)?.let { throw ModStillRunning(it) }
+    fun available(name: String, replacing: ModIdentity?): String {
+        val free = slots(name).filter { slot ->
+            val old = files.read(slot) ?: return@filter true
+            if (old.guardian == replacing && ModProcessIdentity.matches(old.guardian)) return@filter false
+            ownership.stillRunning(old)?.let { throw ModStillRunning(it) }
+            true
+        }
+        return free.first()
     }
 
-    fun begin(name: String, guardian: ModIdentity): ModRunAdmission {
-        files.write(name, ModRunOwner(guardian))
-        return ModRunAdmission(this, name, guardian)
+    fun begin(name: String, slot: String, guardian: ModIdentity): ModRunAdmission {
+        files.write(slot, ModRunOwner(guardian))
+        return ModRunAdmission(this, name, slot, guardian)
     }
 
-    fun admit(name: String, guardian: ModIdentity, host: Long) {
+    fun admit(name: String, slot: String, guardian: ModIdentity, host: Long) {
         turn(name).use {
-            check(files.read(name)?.guardian == guardian) { "the mod launch no longer owns its run record" }
+            check(files.read(slot)?.guardian == guardian) { "the mod launch no longer owns its run record" }
             val group = ModProcessIdentity.of(host) ?: throw IOException("the new Bun host could not be identified")
-            files.write(name, ModRunOwner(guardian, group))
+            files.write(slot, ModRunOwner(guardian, group))
         }
     }
 }
@@ -61,7 +76,8 @@ internal class ModStillRunning(pid: Long) : IOException() {
 internal class ModRunAdmission(
     private val records: ModRunRecords,
     private val name: String,
-    private val guardian: ModIdentity,
+    private val slot: String,
+    val guardian: ModIdentity,
 ) {
-    fun host(pid: Long) = records.admit(name, guardian, pid)
+    fun host(pid: Long) = records.admit(name, slot, guardian, pid)
 }

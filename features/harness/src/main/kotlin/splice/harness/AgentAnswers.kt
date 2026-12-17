@@ -135,7 +135,8 @@ internal class AgentAnswers(
     private suspend fun ported(tool: AgentTool.OfPort, input: JsonElement, posted: WorkerPosted): Settled {
         posted.posted()
         val answer = withContext(ProcessDispatchers().io()) {
-            tool.port.answer(tool.offered.name, input as? JsonObject ?: JsonObject(emptyMap()), tool.session)
+            val source = tool.offered.source ?: tool.port
+            source.answer(tool.offered.name, input as? JsonObject ?: JsonObject(emptyMap()), tool.session)
         }
         return if (answer.error) Settled.Error(answer.text) else Settled.Text(answer.text)
     }

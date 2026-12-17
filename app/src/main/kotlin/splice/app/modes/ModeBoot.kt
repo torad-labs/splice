@@ -1,9 +1,8 @@
-// NEW: the modes this jar carries (modes/README.md), read once through the catalog: at boot, the daemon keeps this one
-// reading for its life and the list, the door, the routes and the switch all read it; `splice check-config` reads the
-// same jar the same way. What the catalog finds wrong is a boot finding beside splice.toml's own.
+// Boot and preflight share the built-in, pinned and folder catalogs. Only the daemon continues watching.
 package splice.app.modes
 
 import splice.app.control.engine.ControlRouteClaims
+import splice.app.mods.install.InstalledMods
 import splice.core.mode.FoundModes
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
@@ -18,19 +17,31 @@ import splice.topology.TopologyStatePaths
 internal class ModeBoot(private val loader: ClassLoader = ClassLoader.getSystemClassLoader()) {
     private val builtIn = ModeCatalogReader(loader).read()
     private var external: LoadedMods? = null
-    val catalog: ModeCatalog get() = external?.catalog ?: builtIn
+    var folder: FolderModes? = null
+        private set
+    val fixed: ModeCatalog get() = external?.catalog ?: builtIn
+    val catalog: ModeCatalog get() = folder?.catalog ?: fixed
     val externalNames: Set<String> get() = external?.externalNames.orEmpty()
 
     fun beside(env: EnvReader): BootSettings {
         val paths = TopologyStatePaths(env)
-        return BootSettings(RetiredSettings(env)) { mods, configDir, topology ->
+        return BootSettings(RetiredSettings(env)) { mods, configDir, topology, discover ->
             val statePaths = paths.of(topology)
             external = if (mods.dir != null || mods.jars.isNotEmpty()) {
                 ExternalModes(loader, builtIn, mods, configDir, statePaths.stateDir).read()
             } else {
                 null
             }
-            found(ControlRouteClaims(env).of(catalog, statePaths))
+            val claims = ControlRouteClaims(env)
+            val pins = external
+            folder = if (discover && pins?.findings.isNullOrEmpty()) {
+                FolderModes(statePaths, loader, fixed, claims, pins?.pinnedPaths.orEmpty()).also {
+                    it.refresh(InstalledMods(statePaths))
+                }
+            } else {
+                null // Don't execute an archive whose explicit pin failed, even during config preflight.
+            }
+            found(claims.of(fixed, statePaths))
         }
     }
 
@@ -41,6 +52,7 @@ internal class ModeBoot(private val loader: ClassLoader = ClassLoader.getSystemC
 
     fun log(log: LogSink) {
         external?.log(log)
+        folder?.report(log)
     }
 
     /** The names of the modes found, every one the index lists (a broken one too, so a table naming it is not also

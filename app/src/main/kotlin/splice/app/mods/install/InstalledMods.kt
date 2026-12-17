@@ -11,7 +11,6 @@ import splice.app.mods.sessions.InstalledModNames
 import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.io.IOException
@@ -42,11 +41,22 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
     private val present = MutableStateFlow(records.isNotEmpty())
     val presence = present.asStateFlow()
 
-    fun all(): List<InstalledMod> = records.values.map { InstalledMod(it, installed) }
+    // Never serialize a folder discovery or let a management mutation adopt its private snapshot.
+    @Volatile private var folders = emptyMap<String, InstalledMod>()
 
-    fun find(name: String): InstalledMod? = records[name]?.let { InstalledMod(it, installed) }
+    fun all(): List<InstalledMod> = names().mapNotNull(::find)
 
-    override fun names(): Set<String> = records.keys.toSet()
+    fun find(name: String): InstalledMod? = records[name]?.let { InstalledMod(it, installed) } ?: folders[name]
+
+    override fun names(): Set<String> = records.keys + folders.keys
+
+    @Synchronized
+    fun discover(name: String, mod: InstalledMod?): Boolean {
+        if (mod != null && name in records) return false
+        folders = if (mod == null) folders - name else folders + (name to mod)
+        present.value = records.isNotEmpty() || folders.isNotEmpty()
+        return true
+    }
 
     @Synchronized
     fun install(input: ModInstall): InstalledMod {
@@ -61,7 +71,7 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
             )
             val mod = InstalledMod(record, installed)
             // Replacing a copied mod with a link removes only the managed copy.
-            if (find(mod.name)?.linked == false) {
+            if (records[mod.name]?.linkedPath == null && mod.name in records) {
                 withStage { it.publish(mod, payload = null) { save(mod) } }
             } else {
                 save(mod)
@@ -86,7 +96,7 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
             val verdict = current.verify()
             if (verdict is HashVerdict.Refused) throw ModRefusal(verdict.why, ModRefusal.Kind.CONFLICT)
         }
-        val updated = if (requested.accept || current.linked) refreshManifest(current) else current.record
+        val updated = if (requested.accept || current.linked) current.refreshManifest() else current.record
         val mod = InstalledMod(updated.copy(enabled = true), installed)
         if (requested.accept && !mod.linked) {
             withStage { staged ->
@@ -116,7 +126,7 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
 
     private fun requireMod(name: String): InstalledMod {
         ready()
-        return find(name)
+        return records[name]?.let { InstalledMod(it, installed) }
             ?: throw ModRefusal("no installed mod named $name; see splice mod list", ModRefusal.Kind.MISSING)
     }
 
@@ -137,14 +147,6 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
         return real
     }
 
-    private fun refreshManifest(mod: InstalledMod): ModRecord {
-        val declaration = ModFolderCheck(mod.root).check().requireManifest()
-        if (JsonScalars.str(declaration, "name") != mod.name) {
-            throw ModRefusal("mod.json names a different mod; reinstall it under its new name")
-        }
-        return mod.record.copy(manifest = declaration)
-    }
-
     private inline fun <T> withStage(block: (ModStage) -> T): T {
         ModPrivateDir.create(directory)
         ModPrivateDir.create(installed)
@@ -160,7 +162,8 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
         ModPrivateDir.create(directory)
         SecureFile.writeAtomic0600(file, Json.encodeToString(next.values.toList()))
         records = next
-        present.value = next.isNotEmpty()
+        folders = folders - next.keys
+        present.value = next.isNotEmpty() || folders.isNotEmpty()
     }
 
     private fun read(): Map<String, ModRecord> {

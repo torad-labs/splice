@@ -9,6 +9,10 @@ Extend what every session can do without touching the client: **modes** give the
 [Gym request evidence](../specs/gym-requests-v1.md) is a separate, opt-in management stream for
 bound local turns. A mod, label or manifest cannot enable it. It does not change `requesttags`.
 
+**Adding a local extension?** See [folder discovery, isolation and rollback](../../plugin/skills/splice-mods/SKILL.md)
+or run `splice plugin show splice-mods`. The table and installation commands below describe built-ins and
+managed installations; a folder package does not require an install record or a TOML pin.
+
 ## What is what
 
 Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: the ones that ship are built into `splice.jar`, and you can add more as a JAR. A **mod** is a folder of TypeScript that `splice mod` installs and runs in its own Bun process. Three names cross over, and all three are modes: the `splice.toml` table that loads an external mode JAR is `[[mods.jar]]`, a team server serves a mode's routes under `/server/mod/<name>/`, and the console's Settings part that lists and switches modes is called **Splice Mods**, where each mode is shown by a display name (`visual` is "Visual Stage"). The console's Splice Mods window does not list TypeScript mods, but Console Sessions draws the rows a mod adds.
@@ -19,7 +23,7 @@ Splice uses two words. A **mode** is Kotlin code on the JVM, inside the daemon: 
 | **Request-lifecycle extensions with no tools and no UI**: [request-lifecycle-only modes](#a-request-lifecycle-only-mode) such as the built-in [`gather`](#gather) (off), any mode's [door hooks](#door-hooks), and [capabilities](#capabilities), among them the built-in [Context Getter](#the-context-getter) (off) | A mode manifest's `[hooks]`, or a `[capabilities.<name>]` table in `splice.toml` | A mode's switches (`[modes.gather] on = true` for `gather`); a capability's `heads` list | Add context to a session's first message, choose its model, rewrite or refuse requests, responses and tool calls, gather context before the first turn |
 | **Starter templates**: `template`, `templateapp` | `modes/template/`, `modes/templateapp/`, built in and off | Built to be copied into a new mode; `splice setup` never offers them, and the console lists them apart under **Starter Templates** | One tool each, to show the shape of a door mode and of an mcp mode with an MCP App |
 | **TypeScript mods** (Mods v2) | A folder with `.splice-mod/mod.json`, installed into `~/.splice/state/mods/` | `splice mod install`, `enable`, `disable`, `remove` | Observe sessions and turns, keep a store, write a log; serve its own tools at `/mcp/<name>`, `ui://` views, rows with buttons in Console Sessions, pages and commands. A mod cannot change, answer or slow a turn |
-| **External JAR modes** | A JAR you build, named in `[[mods.jar]]` | `splice check-config`, then `splice restart` | Everything a built-in mode can do, from code splice did not ship |
+| **Pinned external JAR modes** | A JAR you build, named in `[[mods.jar]]` | `splice check-config`, then `splice restart` | Everything a built-in mode can do, from code splice did not ship |
 
 ## Which extension do I want?
 
@@ -123,7 +127,7 @@ worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "POLICY
 - **How a client finds it:** every launch on a head where the mode is on for its caller gets one more `--mcp-config` file (for `claude` on the door, which runs no head, where the mode is on for every head for `door`), `~/.splice/state/own-mcp-<command>-<caller>.json`, or `own-mcp-door.json` for `claude` on the door (owner-only, with an MCP-scoped key). A caller on `[callers] off` gets none, nor does a caller the mode is not on for (a terminal's launch of `visual` while `splice.toml` says nothing), nor a launch that passes `--strict-mcp-config`, which asked for its own servers alone.
 - **Timing:** a session already running when the mode is turned on sees it only on its next launch; turned off, the server stops answering at once.
 - **Claude Desktop:** with Desktop on the gateway, a mode on for every head for `desktop` (by `splice.toml`'s `on`, else the manifest's `on` or `on_for`; no `[heads] only`, and no `"desktop"` on `[callers] off`) is listed in Desktop's `claude_desktop_config.json` as an entry naming splice's `desktop-mcp` bridge and the server, with no address or key; the bridge reaches the daemon with the MCP access key from the state folder. Splice updates that file at daemon start, at `splice desktop on` and when the mode is switched in the console or with `PUT /api/modes/<name>`, with no daemon restart, but Desktop reads it only when it starts: quit the whole app and reopen it.
-- **Same name as one of yours:** a server of yours (imported, in `~/.claude.json`, the Temple's, in your usual Desktop's `claude_desktop_config.json`, or one you added to a gateway profile's, where every entry but splice's `desktop-mcp` bridge entry is yours) with the mode's server name keeps it everywhere: splice's `/mcp/<server>` answers yours, and no launch or Desktop configuration lists the mode. `splice status` and `GET /api/modes` (`server_taken`) say so. Rename yours to have the mode.
+- **Same name as one of yours:** a server of yours (imported, in `~/.claude.json`, installed with `splice mcp install NAME`, in your usual Desktop's `claude_desktop_config.json`, or one you added to a gateway profile's, where every entry but splice's `desktop-mcp` bridge entry is yours) with the mode's server name keeps it everywhere: splice's `/mcp/<server>` answers yours, and no launch or Desktop configuration lists the mode. `splice status` and `GET /api/modes` (`server_taken`) say so. Rename yours to have the mode.
 - **Who calls:** the mode is told the caller a request names: `door` for `claude` (on the door, or wrapped on the Claude head, whose entry also names that head), `head` for a head's own command, `desktop` for Claude Desktop, and a named caller is answered where the mode is on for it (`[callers] off` and `on_for` included). A request that names none, such as a host reading a page with the management key, is answered while the mode is on for any caller, and the mode is told no caller. The caller is the `X-Splice-Caller` header the client sends: any holder of the MCP access key can write any caller in it, so it grants nothing, and a mode must not decide anything that matters on it. `[callers] off` only chooses where the mode is offered.
 - **Pages:** a tool whose `tools/<tool>.meta.json` says `{ "ui": { "resourceUri": "ui://<server>/<page>" } }` shows that page in clients that draw MCP Apps. Others show the tool's answer as any tool's result.
 - **The session it is told:** an mcp mode's call carries the client's MCP session id, not the id `/api/sessions` gives the session, and no folder or model: the MCP transport does not carry them.
@@ -155,6 +159,10 @@ A mode can answer HTTP requests in two places. Neither exists until a mode decla
 The team listener's own refusals (401 without a live key, 404 `no mode named '<name>' serves this server`, 403 for an admins-only mode) are on [Team server mode](team-server-mode.md#mode-routes). The full shapes are in [`docs/specs/server-mode.md`](../specs/server-mode.md#mode-routes).
 
 ## Install an external mode
+
+For automatic discovery and replacement, follow the [folder workflow](../../plugin/skills/splice-mods/SKILL.md).
+
+### Pin a release instead
 
 Add a `[[mods.jar]]` entry in `splice.toml` with a unique archive name, exactly one of `path` or `url`, and the trusted SHA-256 of the exact JAR. Replace the example hash with the publisher's trusted 64-digit hex digest. Relative paths start in `[mods].dir`, which defaults to `mods/` beside the configuration.
 

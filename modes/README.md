@@ -3,6 +3,8 @@
 A mode is a set of tools splice gives the model of every session on its door, with the guidance for using them and
 the code that answers them. One folder holds all of it, and adding a mode changes no file outside that folder.
 
+For external packages, see [folder discovery, project isolation and hot replacement](../plugin/skills/splice-mods/SKILL.md).
+
 ## The folder
 
 ```

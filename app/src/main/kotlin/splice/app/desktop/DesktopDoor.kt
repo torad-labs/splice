@@ -85,7 +85,7 @@ internal class DesktopDoor(
      *  when it presents none, a wrong one or one that was replaced. */
     private suspend fun answer(call: ApplicationCall, counting: Boolean) {
         val caller = admitted(call) ?: return
-        routed(call, caller, counting)
+        routed(call, caller, counting, local = true)
     }
 
     /** [call], which something other than a key admitted (the share listener, by where the machine is: door-network),
@@ -109,7 +109,7 @@ internal class DesktopDoor(
     }
 
     /** [call], from [caller], read and sent to the provider the model it names picks. */
-    private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean) {
+    private suspend fun routed(call: ApplicationCall, caller: DoorCaller, counting: Boolean, local: Boolean = false) {
         val lineup = providers.lineup()
         val request = read(call, caller, lineup) ?: return
         val model = JsonScalars.str(request, REQUEST_MODEL).orEmpty()
@@ -125,7 +125,9 @@ internal class DesktopDoor(
         val route = routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        val resolved = windows.resolve(headers, ask, lineup, route).copy(callerWindow = caller.window(lineup))
+        val project = if (local && !counting) DoorProjects.witness(call, caller, request) else null
+        val admission = DoorAdmission(caller.window(lineup), project)
+        val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         toProvider.send(call, caller, route, resolved, counting)
     }
 

@@ -1,5 +1,5 @@
 // Automatic MCP harness synchronization in the daemon lifecycle: runs once at daemon startup and
-// watches `~/.claude.json` (plus Splice's registry and Temple registration) for changes with a
+// watches `~/.claude.json` (plus Splice's registry and registered services) for changes with a
 // debounced stat/mtime loop. Strictly opt-in: only harnesses already recorded in `McpUserRegistry`
 // are synced; unconnected harnesses (including `agy` when not opted in) are never touched.
 // Shares the control plane's harness sync mutex so in-daemon manual syncs and auto-syncs serialize.
@@ -10,10 +10,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonElement
 import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.client.mcp.McpServerInput
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpUserRegistry
@@ -32,7 +31,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 
-// why: 2 seconds keeps `~/.claude.json` edits responsive across harnesses while doing only three stat calls per tick.
+// why: 2 seconds keeps `~/.claude.json` edits responsive across harnesses without re-parsing unchanged registrations.
 private const val MCP_WATCH_POLL_MS = 2_000L
 
 // why: 500ms coalesces rapid atomic write-temp-and-rename bursts from Claude Code before re-reading and syncing.
@@ -47,7 +46,7 @@ internal data class McpAutoSyncTiming(
     val waiter: Waiter = ProcessWaiter(),
 )
 
-/** Keeps connected harnesses synchronized with `~/.claude.json`, the Splice registry, and Temple at boot and on edits. */
+/** Keeps connected harnesses synchronized with `~/.claude.json`, the Splice registry, and services at boot and on edits. */
 internal class McpHarnessAutoSync(
     private val home: Path,
     private val paths: StatePaths,
@@ -62,7 +61,7 @@ internal class McpHarnessAutoSync(
     private val discovery = McpHarnessDiscovery(home, env, seams.osName)
     private val agyEligibility = AgyAutoSyncEligibility(home, paths, env, seams.osName)
     private val snapshotReader = McpStrictSyncSnapshot(home, paths, env, registry)
-    private val templeFile = TempleMcpEntry(home, env, paths).registrationFile
+    private val services = McpServiceRegistry(home, env, paths)
     private var lastStamps: List<FileStamp?> = emptyList()
     private var lastFingerprint: SyncFingerprint? = null
     private var pendingRetry: Boolean = false
@@ -115,7 +114,7 @@ internal class McpHarnessAutoSync(
         val effective = agyEligibility.effectiveHarnesses(snapshot.harnesses)
         val fingerprint = SyncFingerprint(
             effective,
-            snapshot.inputs.sortedBy(McpServerInput::name).map { it.name to it.entry },
+            snapshot.inputs.sortedBy(McpServerInput::name),
         )
         return when {
             effective.isEmpty() -> {
@@ -185,13 +184,13 @@ internal class McpHarnessAutoSync(
     }
 
     private fun readStamps(): List<FileStamp?> =
-        listOf(discovery.claudeCodeFile(), registry.file, templeFile, paths.desktopFile).map(::stampOf)
+        (listOf(discovery.claudeCodeFile(), registry.file, paths.desktopFile) + services.files()).map(::stampOf)
 
     private fun stampOf(path: Path): FileStamp? = try {
         if (!Files.isRegularFile(path)) {
             null
         } else {
-            FileStamp(Files.getLastModifiedTime(path), Files.size(path))
+            FileStamp(path, Files.getLastModifiedTime(path), Files.size(path))
         }
     } catch (failure: IOException) {
         HandledFailures.record("mcp_harness_auto_sync.stat", failure)
@@ -205,10 +204,10 @@ internal class McpHarnessAutoSync(
         HandledFailures.recordResult(result, "mcp_harness_auto_sync.$phase")
     }
 
-    private data class FileStamp(val modified: FileTime, val size: Long)
+    private data class FileStamp(val path: Path, val modified: FileTime, val size: Long)
 
     private data class SyncFingerprint(
         val harnesses: Set<McpHarness>,
-        val entries: List<Pair<String, JsonElement>>,
+        val entries: List<McpServerInput>,
     )
 }

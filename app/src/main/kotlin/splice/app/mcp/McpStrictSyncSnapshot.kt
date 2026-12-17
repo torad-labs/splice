@@ -1,12 +1,12 @@
 // Single-read strict snapshot of Splice's global MCP sources (`mcp-registry.json`, `~/.claude.json`,
-// and Temple registration) used by `McpHarnessSync` and `McpHarnessAutoSync` so `~/.claude.json` is
+// and registered services) used by `McpHarnessSync` and `McpHarnessAutoSync` so `~/.claude.json` is
 // read and parsed once per sync without a TOCTOU second read that could silently collapse to empty.
 package splice.app.mcp
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpServerInput
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpUserRegistry
@@ -34,10 +34,10 @@ internal class McpStrictSyncSnapshot(
     fun read(): McpSyncSnapshot {
         val regSnapshot = registry.readStrict()
         val claudeServers = readClaudeJsonStrict(home.resolve(".claude.json"))
-        val templeInputs = TempleMcpEntry(home, env, paths).inputs()
+        val serviceInputs = McpServiceRegistry(home, env, paths).strictInputs(claudeServers)
         val imported = regSnapshot.entryMap().map { (name, entry) -> McpServerInput(name, entry) }
         val declared = claudeServers.map { (name, entry) -> McpServerInput(name, entry) }
-        val combined = (imported + declared + templeInputs).associateBy(McpServerInput::name).values.toList()
+        val combined = (imported + declared + serviceInputs).associateBy(McpServerInput::name).values.toList()
         return McpSyncSnapshot(regSnapshot.harnesses, combined)
     }
 

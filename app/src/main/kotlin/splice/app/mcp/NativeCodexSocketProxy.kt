@@ -1,13 +1,11 @@
 package splice.app.mcp
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.TEMPLE_MCP_PROVENANCE_KEY
-import splice.client.mcp.TEMPLE_MCP_REGISTERED_SERVICE
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceCompatibility
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.HandledFailures
-import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -22,15 +20,9 @@ internal class NativeCodexSocketProxy(private val paths: StatePaths) {
     fun present(home: Path): Boolean = socketEndpoint(home) != null
 
     fun command(home: Path): NativeCodexMcpRpc.LaunchContext? = socketEndpoint(home)?.let { endpoint ->
-        TempleMcpEntry(UserHome.dir(), paths = paths).registration().let { registration ->
-            registration.takeIf(::registered)?.get("server")?.let { it as? JsonObject }?.let { server ->
-                bridge(server, endpoint)
-            }
-        }
+        val services = McpServiceRegistry(UserHome.dir(paths.envReader), paths.envReader, paths)
+        McpServiceCompatibility.bridgeServer(services, home)?.let { bridge(it, endpoint) }
     }
-
-    private fun registered(registration: JsonObject): Boolean =
-        JsonScalars.str(registration, TEMPLE_MCP_PROVENANCE_KEY) == TEMPLE_MCP_REGISTERED_SERVICE
 
     private fun bridge(
         server: JsonObject,

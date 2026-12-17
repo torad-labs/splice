@@ -59,6 +59,7 @@ internal class ModProcess(
 
     @Volatile var pid: Long = process.pid()
         private set
+    val guardian: ModIdentity get() = admission.guardian
     val lastError: String? get() = receiver.lastError
 
     fun exitReason(): String {

@@ -13,7 +13,7 @@ import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.McpSyncReport
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
@@ -36,6 +36,9 @@ internal class McpHarnessRouteOps(
     private val seams: McpHarnessSyncSeams,
 ) {
     private val names = McpRegistryNames()
+
+    private fun activeServers(userHome: Path, registry: McpUserRegistry) =
+        McpGlobalRead(userHome, LogSink {}, McpServiceRegistry(userHome, env, paths), registry).invoke()
 
     fun parseSources(raw: List<String>): List<McpImportSource>? {
         val all = listOf(
@@ -80,7 +83,7 @@ internal class McpHarnessRouteOps(
         val chosen = if (filter.isNotEmpty()) {
             candidates.filter { it.name in filter }
         } else {
-            val active = McpGlobalRead(userHome, LogSink {}, TempleMcpEntry(userHome, env, paths), registry).invoke()
+            val active = activeServers(userHome, registry)
             candidates.filter { it.name !in active }
         }
         if (chosen.isEmpty()) return emptyList()
@@ -95,7 +98,7 @@ internal class McpHarnessRouteOps(
         val registry = McpUserRegistry(paths)
         val existing = registry.readStrict()
         if (importFirst) {
-            val active = McpGlobalRead(userHome, LogSink {}, TempleMcpEntry(userHome, env, paths), registry).invoke()
+            val active = activeServers(userHome, registry)
             val found = dedupe(discovery.discover()).filter { it.name !in active }
             if (found.isNotEmpty()) {
                 val now = Instant.now().toString()
@@ -137,7 +140,7 @@ internal class McpHarnessRouteOps(
         val registry = McpUserRegistry(paths)
         val snapshot = registry.read()
         val discovery = McpHarnessDiscovery(userHome, env, seams.osName)
-        val active = McpGlobalRead(userHome, LogSink {}, TempleMcpEntry(userHome, env, paths), registry).invoke()
+        val active = activeServers(userHome, registry)
         val detected = discovery.detectedHarnesses()
         val available = dedupe(discovery.discover()).filter { it.name !in active }
         return buildJsonObject {

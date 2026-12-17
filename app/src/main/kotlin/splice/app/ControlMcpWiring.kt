@@ -9,13 +9,13 @@ import splice.app.control.McpServiceRefresh
 import splice.app.control.api.McpHubVerdict
 import splice.app.mcp.McpHarnessAutoSync
 import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.mcp.TempleMcpStartup
+import splice.app.mcp.McpServiceStartup
 import splice.app.sources.mcp.McpAttached
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpInventory
 import splice.client.mcp.McpRootsVerdicts
+import splice.client.mcp.McpServiceRegistry
 import splice.client.mcp.McpSharing
-import splice.client.mcp.TempleMcpEntry
 import splice.control.mcp.APP_MCP_SLICE
 import splice.control.mcp.McpHandshakeBudget
 import splice.control.mcp.McpHost
@@ -83,7 +83,7 @@ internal class ControlMcpWiring(
         val globalRead = McpGlobalRead(
             home,
             log,
-            TempleMcpEntry(home, paths = statePaths),
+            McpServiceRegistry(home, statePaths.envReader, statePaths),
             splice.core.mcp.McpUserRegistry(statePaths),
         )
         val inventory = McpInventoryWiring(home, sharing, globalRead, launchSpecs).inventory
@@ -113,7 +113,7 @@ internal class ControlMcpWiring(
 
     fun services(host: McpHost, home: Path): McpServiceRefresh = McpServiceRefresh {
         val frontPort = MCP_HUB_FRONT_PORT.takeIf { hubLive.live() }
-        TempleMcpStartup(statePaths, log).refresh(host, home, frontPort)
+        McpServiceStartup(statePaths, log).refresh(host, home, frontPort)
     }
 
     /** Refreshes registered MCP services and starts opt-in background harness sync once the control port is bound. */

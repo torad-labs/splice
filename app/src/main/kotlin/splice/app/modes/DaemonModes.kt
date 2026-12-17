@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 internal class DaemonModes(
-    val catalog: ModeCatalog,
+    catalog: ModeCatalog,
     settings: Map<String, ModeSetting>,
     /** Every provider splice.toml declares, in its order: the names `[modes.<name>] heads.<key>` may switch. */
     val providers: List<String>,
@@ -29,6 +29,10 @@ internal class DaemonModes(
     /** The names of modes loaded from external mod archives. */
     private val externalNames: Set<String> = emptySet(),
 ) {
+    private val fixed = catalog
+    var folder: FolderModes? = null
+    var projects: ProjectTools? = null
+    val catalog: ModeCatalog get() = folder?.catalog ?: fixed
     private val switches = AtomicReference(settings)
     private val stores = ConcurrentHashMap<String, ModeStore>()
 
@@ -66,7 +70,7 @@ internal class DaemonModes(
         mode.manifest.kind == ModeKind.MCP && theirs?.names()?.contains(mode.manifest.server) == true
 
     /** Whether [mode] was loaded from an external mod archive rather than built into splice. */
-    fun isExternal(mode: FoundMode): Boolean = mode.name in externalNames
+    fun isExternal(mode: FoundMode): Boolean = mode.name in externalNames || folder?.discovered(mode) == true
 
     fun store(mode: String): ModeStore = stores.computeIfAbsent(mode) { FileModeStore(stateDir, it) }
 }

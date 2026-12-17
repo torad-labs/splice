@@ -44,10 +44,10 @@ class McpUserRegistryTest {
         val paths = StatePaths(baseOverride = tmp.resolve("state"), homeDir = tmp)
         val registry = McpUserRegistry(paths)
         val first = McpRegistryRecord(
-            name = "eli-brain",
+            name = "dev-notes",
             entry = buildJsonObject {
                 put("type", "http")
-                put("url", "https://mcp.torad.ai/mcp")
+                put("url", "https://mcp.example.invalid/mcp")
             },
             source = McpImportSource.CLAUDE_CODE,
             importedAt = "2026-11-22T00:00:00Z",
@@ -64,7 +64,7 @@ class McpUserRegistryTest {
             source = McpImportSource.CODEX,
         )
         val updated = registry.merge(listOf(second), setOf(McpHarness.CODEX))
-        assertEquals(setOf("eli-brain", "ast-grep"), updated.servers.keys)
+        assertEquals(setOf("dev-notes", "ast-grep"), updated.servers.keys)
         assertEquals(setOf(McpHarness.CLAUDE, McpHarness.AGY, McpHarness.CODEX), updated.harnesses)
 
         val backups = paths.stateDir.resolve("mcp-registry-backups")
@@ -80,10 +80,10 @@ class McpUserRegistryTest {
             names.redactUrl("https://mcp.exa.ai/mcp?exaApiKey=secret-token#frag"),
         )
         assertEquals(
-            "https://mcp.torad.ai:8443/mcp",
-            names.redactUrl("https://user:pass@mcp.torad.ai:8443/mcp?token=abc#h"),
+            "https://mcp.example.invalid:8443/mcp",
+            names.redactUrl("https://user:pass@mcp.example.invalid:8443/mcp?token=abc#h"),
         )
-        assertEquals("https://mcp.torad.ai/mcp", names.redactUrl("https://mcp.torad.ai/mcp"))
+        assertEquals("https://mcp.example.invalid/mcp", names.redactUrl("https://mcp.example.invalid/mcp"))
         assertNull(names.redactUrl(null))
         assertEquals(McpHarness.AGY, names.harness("antigravity"))
         assertEquals(McpImportSource.CODEX, names.source("codex"))

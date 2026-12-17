@@ -30,9 +30,12 @@ internal class ModExchange(
     private val sequence = AtomicLong()
     private val pending = LinkedHashMap<Long, Pending>()
     private var closed = false
+    private val drained = CompletableDeferred<Unit>()
+
+    @Volatile private var retiring = false
 
     @Volatile private var serving: ModSurface? = null
-    val surface: ModSurface? get() = serving?.takeIf { catalog.current(mod) }
+    val surface: ModSurface? get() = serving?.takeIf { !retiring && catalog.current(mod) }
 
     @Synchronized
     fun ready(loaded: ModLoad.Ready) {
@@ -63,8 +66,22 @@ internal class ModExchange(
             return value(name, reply)
         } finally {
             // Cancellation also withdraws a request that the writer has not picked up yet.
-            synchronized(this) { pending.remove(id) }
+            val finished = synchronized(this) {
+                pending.remove(id)
+                retiring && pending.isEmpty()
+            }
+            if (finished) drained.complete(Unit)
         }
+    }
+
+    /** Withdraw handles now, but let even an accepted request still queued for the writer finish. */
+    fun drain(): kotlinx.coroutines.Deferred<Unit> {
+        val empty = synchronized(this) {
+            retiring = true
+            pending.isEmpty()
+        }
+        if (empty) drained.complete(Unit) else wake.trySend(Unit)
+        return drained
     }
 
     @Synchronized
@@ -82,7 +99,8 @@ internal class ModExchange(
 
     @Synchronized
     private fun take(): ByteArray? {
-        if (pending.isEmpty() || surface == null) return null
+        if (pending.isEmpty()) return null
+        if (!retiring && surface == null) return null
         return pending.values.firstNotNullOfOrNull(Pending::take)
     }
 

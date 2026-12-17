@@ -40,8 +40,8 @@ internal class DoorRelay(
         val turn = GatewayTurn(
             JsonWire.bytes(request),
             caller.named,
-            ask.callerWindow ?: caller.window(),
-            read = GatewayRead(askedModel, caller.requestWindowOf(ask), request),
+            ask.admission?.window ?: caller.window(),
+            read = GatewayRead(askedModel, caller.requestWindowOf(ask), request, ask.admission?.project),
         )
         if (counting) return route.provider.countTokens(call, turn)
         val at = Instant.ofEpochMilli(clock()).toString()

@@ -448,6 +448,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("writeAtomic0600(" to 1),
     // Nov 19, 2026: what a mode keeps per session (modes/README.md), owner-only, in the modes/<mode> disk page row.
     "app/src/main/kotlin/splice/app/modes/FileModeStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "app/src/main/kotlin/splice/app/modes/ProjectSandbox.kt" to mapOf("Files.write(" to 1),
     "app/src/main/kotlin/splice/app/modes/ModArtifacts.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/install/ModFiles.kt" to mapOf("Files.newOutputStream(" to 1),

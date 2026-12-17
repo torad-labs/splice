@@ -134,7 +134,7 @@ class AgyMcpAdoptAndLifecycleTest {
         SecureFile.writeAtomic0600(state.resolve("mgmt-key"), "test-key\n")
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"}}}""",
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}}}""",
         )
         val lines = mutableListOf<String>()
         DefaultDesktopHooks.syncAgyMcpIfInstalled(envFor(home, state), TerminalOutput { lines += it })
@@ -142,7 +142,7 @@ class AgyMcpAdoptAndLifecycleTest {
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         assertTrue(Files.isRegularFile(agyFile))
         val servers = readServers(agyFile)
-        assertEquals("http://127.0.0.1:3096/mcp/compact/eli-brain", serverUrl(servers, "eli-brain"))
+        assertEquals("http://127.0.0.1:3096/mcp/compact/dev-notes", serverUrl(servers, "dev-notes"))
         assertTrue("splice-peers" in servers)
         assertTrue(lines.any { "Synced Antigravity (agy) MCP servers" in it }, lines.toString())
     }

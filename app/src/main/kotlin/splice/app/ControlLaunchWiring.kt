@@ -100,7 +100,7 @@ internal class ControlLaunchWiring(
         notices: splice.launch.LaunchNotices,
     ): LaunchService {
         val materializer = materializer(home, sharing, controlPort)
-        val temple = splice.client.mcp.TempleMcpEntry(home, paths = statePaths)
+        val services = splice.client.mcp.McpServiceRegistry(home, statePaths.envReader, statePaths)
         val copying = CopyingOriginals { config.getConfig().keepTranscriptCopies }
         val window = OriginalsCutoff {
             System.currentTimeMillis() - config.getConfig().transcriptCopyDays.days.inWholeMilliseconds
@@ -132,7 +132,7 @@ internal class ControlLaunchWiring(
         return launch.also {
             it.loginGuard = owner
             it.launchNotices = notices
-            it.hubLaunch = buildHubLaunch(home, sharing, temple, hub)
+            it.hubLaunch = buildHubLaunch(home, sharing, services, hub)
             it.ownMcp = OwnMcpLaunch(own, sharing, statePaths.stateDir, log)
         }
     }
@@ -140,18 +140,25 @@ internal class ControlLaunchWiring(
     private fun buildHubLaunch(
         home: Path,
         sharing: McpSharing,
-        temple: splice.client.mcp.TempleMcpEntry,
+        services: splice.client.mcp.McpServiceRegistry,
         hub: McpHubLive,
     ): McpHubLaunch {
         val registry = splice.core.mcp.McpUserRegistry(statePaths)
         return McpHubLaunch(
-            McpLaunchPlanner(home, temple = temple, registry = registry),
+            McpLaunchPlanner(home, services = services, registry = registry),
             sharing,
             daemon.mcpAccess,
             McpHubFront(MCP_HUB_FRONT_PORT, statePaths.stateDir.resolve("mcp-hub"), hub = hub),
             log,
             PluginFlagGate(PLUGIN_FLAG_PROVEN_VERSION, pluginFlags),
-            overlay = HostedMcpOverlay(home, sharing, statePaths.stateDir, log, temple, registry),
+            overlay = HostedMcpOverlay(
+                home,
+                sharing,
+                statePaths.stateDir,
+                log,
+                registry = registry,
+                services = services,
+            ),
         )
     }
 }

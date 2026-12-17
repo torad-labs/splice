@@ -440,7 +440,7 @@ internal class TurnPreparation(
                 harnessRequests.of(
                     parsed,
                     sessionId,
-                    call.request.headers[HttpHeaders.UserAgent],
+                    call,
                     built.meta.route.upstreamModel,
                     HarnessShape(
                         streams = parsed.typed.stream,

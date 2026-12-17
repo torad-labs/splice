@@ -7,6 +7,7 @@
 // the mode is told it, or told none for a request that names none. A person's own server of a mode's name keeps it.
 package splice.app.modes
 
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -22,6 +23,7 @@ import splice.modes.api.ModeCaller
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeSession
 import splice.modes.api.ModeStore
+import splice.upstream.codemode.ProcessDispatchers
 
 /** The modes the daemon holds now, or null before boot assigned them and in a daemon that carries none. */
 internal fun interface ModesNow {
@@ -101,7 +103,12 @@ internal class ModeMcpServer(
     override suspend fun call(tool: String, arguments: JsonObject, session: String?): JsonObject {
         val asked = ModeSession(session.orEmpty(), null, head.orEmpty(), "", caller)
         val call = ModeCall(tool, arguments, asked, store)
-        return when (val run = ModeFailure.run(mode.name) { mode.handler.answer(call) }) {
+        // External handlers are synchronous and may block. Don't hold the channel serving
+        // other clients (including calls already routed to a newer generation).
+        val run = withContext(ProcessDispatchers().io()) {
+            ModeFailure.run(mode.name) { mode.handler.answer(call) }
+        }
+        return when (run) {
             is ModeRun.Threw -> result(run.said, failed = true)
             is ModeRun.Done -> result(run.value.text, failed = run.value is ModeAnswer.Error)
         }

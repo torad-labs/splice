@@ -4,8 +4,8 @@
 // build/reply-view-captures/ in this checkout, with what each scene threw, refused under its CSP or spilled sideways in
 // report.txt beside them. The reader's own page (page, picker, locked) is also drawn at 3840 px, and at every width as
 // the screen shows it (-screen.png), because the whole-page picture of a page pinned to its newest line puts the
-// page's bar where the screen's top was. Run anywhere but a Mac, it sends itself to one through rig and brings the folder back. It
-// never runs Chromium here.
+// page's bar where the screen's top was. Outside macOS, CAPTURE_RUNNER names the executable that runs the same
+// command on a browser host and returns the --out folder. CAPTURE_HERE=1 selects an already prepared host.
 //
 //   bun .campaign/checks/reply-view/capture.ts [scene ...]
 //
@@ -29,7 +29,6 @@ import {
 } from "./lib/rv.ts";
 
 const HERE_SCRIPT = ".campaign/checks/reply-view/capture.ts";
-const NOT_STARTED = 75;
 const SCENES = ["history", "open", "thinking", "live", "settled", "page", "picker", "locked"] as const;
 type Scene = (typeof SCENES)[number];
 // why: the wide desktop a console page is judged at beside 1440 (CLAUDE.md, UI changes).
@@ -54,20 +53,14 @@ if (unknown.length) {
 
 if (process.platform !== "darwin" && process.env.CAPTURE_HERE !== "1") {
   const run = out || join("build", "reply-view-captures", new Date().toISOString().replace(/[:.]/g, "-"));
-  const until = Date.now() + Number(process.env.CAPTURE_WAIT_S ?? 1200) * 1000;
-  const send = () =>
-    spawnSync("rig", ["remote", "run", "--needs", "system=Darwin/arm64", "--fetch", run, "--", "bun", HERE_SCRIPT, "--out", run, ...asked], { cwd: ROOT, stdio: "inherit" });
-  let r = send();
-  while (r.status === NOT_STARTED && Date.now() < until) {
-    console.error("capture: no Mac has room yet; asking again in 30 s");
-    Bun.sleepSync(30_000);
-    r = send();
+  const runner = process.env.CAPTURE_RUNNER;
+  if (!runner) {
+    console.error("capture: set CAPTURE_RUNNER or run on a browser host with CAPTURE_HERE=1.");
+    process.exit(64);
   }
-  if (r.status !== 0) {
-    const why = r.status === NOT_STARTED ? "no Mac had room for it (rig answered 75 throughout)" : `the run on the Mac ended with ${r.status ?? r.signal}`;
-    console.error(`capture: ${why}. Nothing was captured here, and nothing runs here in its place.`);
-    process.exit(r.status ?? 1);
-  }
+  const r = spawnSync(runner, ["bun", HERE_SCRIPT, "--out", run, ...asked], { cwd: ROOT, stdio: "inherit" });
+  if (r.error) throw r.error;
+  if (r.status !== 0) process.exit(r.status ?? 1);
   const dir = join(ROOT, run);
   console.log("\nThe pictures, here (open each one and look at it):");
   for (const f of readdirSync(dir).sort()) console.log(join(dir, f));

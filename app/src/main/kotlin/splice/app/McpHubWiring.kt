@@ -55,7 +55,7 @@ internal class McpHubWiring(
     private val environment = ProcessEnvironment(procRoot, owners)
     private val planner = McpLaunchPlanner(
         UserHome.dir(),
-        temple = splice.client.mcp.TempleMcpEntry(
+        services = splice.client.mcp.McpServiceRegistry(
             UserHome.dir(),
             paths = splice.core.config.StatePaths(baseOverride = stateDir),
         ),

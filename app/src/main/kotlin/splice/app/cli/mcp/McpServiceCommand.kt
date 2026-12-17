@@ -1,7 +1,8 @@
 package splice.app.cli.mcp
 
 import splice.app.cli.AdminSupport
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceCompatibility
+import splice.client.mcp.McpServiceRegistry
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
@@ -13,14 +14,14 @@ import splice.topology.TopologyStatePaths
 internal const val MCP_SERVICE_USAGE =
     "status [--json] | import [--from SOURCE|all] [--server NAME]... | " +
         "sync [--to HARNESS|all] [--import] | $MCP_STDIO_USAGE | " +
-        "install temple ((--script FILE [--command COMMAND] | --launch-file FILE) --url URL | --endpoint URL) " +
-        "[--codex-home DIR]"
+        "install NAME (--script FILE [--command COMMAND] | --launch-file FILE | --endpoint URL) " +
+        "[--codex-home DIR] (temple process installs also require --url URL)"
 
-// why: the refresh call is bounded after the Temple registration has already been persisted.
+// why: the refresh call is bounded after the registration has already been persisted.
 private const val SERVICE_REFRESH_MS = 90_000
 
-/** Routes `splice mcp` subcommands: user MCP status/import/sync across harnesses, plus durable Temple
- *  MCP service registration (`install temple ...`). */
+/** Routes `splice mcp` subcommands: user MCP status/import/sync across harnesses, plus durable
+ *  MCP service registration (`install NAME ...`). */
 internal class McpServiceCommand(
     private val out: TerminalOutput = TerminalOutput(::println),
     private val err: TerminalOutput = TerminalOutput(System.err::println),
@@ -43,18 +44,19 @@ internal class McpServiceCommand(
             err.line(parsed.error ?: "usage: splice mcp $MCP_SERVICE_USAGE")
             return 2
         }
+        val label = "${McpServiceCompatibility.displayName(wanted.name)} MCP"
         return try {
             val home = AdminSupport.home()
-            val source = TempleMcpEntry(home, env, TopologyStatePaths(env, home).current())
+            val source = McpServiceRegistry(home, env, TopologyStatePaths(env, home).current())
             registration.persist(source, wanted)
-            refresh()
+            refresh(label)
         } catch (failure: java.io.IOException) {
-            err.line("Temple MCP was not registered (${failure::class.simpleName}); no credential values were printed.")
+            err.line("$label was not registered (${failure::class.simpleName}); no credential values were printed.")
             1
         }
     }
 
-    private fun refresh(): Int {
+    private fun refresh(label: String): Int {
         val key = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key
         val read = key?.let {
             val url = "http://127.0.0.1:${AdminSupport.controlPort(env)}/api/mcp/services/refresh"
@@ -62,15 +64,15 @@ internal class McpServiceCommand(
         }
         return when {
             read == null || read == PostReading.NotConnected -> {
-                out.line("Temple MCP registered durably. Splice takes it up at its next daemon boot.")
+                out.line("$label registered durably. Splice takes it up at its next daemon boot.")
                 0
             }
             read is PostReading.Answered && read.reply.status == HttpStatus.OK -> {
-                out.line("Temple MCP registered and its client entries refreshed through Splice.")
+                out.line("$label registered and its client entries refreshed through Splice.")
                 0
             }
             else -> {
-                err.line("Temple MCP is registered, but the live refresh did not complete. Retry the same install.")
+                err.line("$label is registered, but the live refresh did not complete. Retry the same install.")
                 1
             }
         }

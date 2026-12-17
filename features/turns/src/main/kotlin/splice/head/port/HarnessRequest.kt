@@ -2,14 +2,18 @@
 // harness reads, taken once as the request is prepared, where the parsed body and the client's headers are both at hand.
 package splice.head.port
 
+import io.ktor.http.HttpHeaders
+import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.AnthropicTurnBody
 import splice.core.util.JsonScalars
+import splice.head.GatewayTurns
+import java.nio.file.Path
 
 /** What the harness reads from one request. */
-public data class HarnessRequest(
+public data class HarnessRequest @JvmOverloads constructor(
     val sessionId: String?,
     /** Claude Code's agent header: null on the main thread, the subagent's id on a subagent's. */
     val agentId: String?,
@@ -20,6 +24,8 @@ public data class HarnessRequest(
     val model: String,
     /** The content of the client's first user message, as the client sent it; null when it sent none. */
     val firstUser: JsonElement?,
+    /** Only a direct, authenticated local door can supply a witness. */
+    val project: ProjectWitness? = null,
 ) {
     /** Whether the history holds an assistant message. */
     public val answered: Boolean get() = shape.answered
@@ -61,14 +67,22 @@ public data class HarnessShape(
     val door: String? = null,
 )
 
+/** Canonical project and the live client working directory inode, witnessed together. */
+public data class VerifiedProject(val path: Path, val directory: String)
+
+/** Neither argument is authority. A witness binds both to the client of this specific request. */
+public fun interface ProjectWitness {
+    public fun root(session: String, candidate: Path): VerifiedProject?
+}
+
 /** Reads a [HarnessRequest] off a prepared request. */
 internal class HarnessRequests {
-    /** [session] is the session the head resolved (the body's, else the header's), [userAgent] the client's header,
+    /** [session] is the session the head resolved (the body's, else the header's), [call] the original request,
      *  [model] the model splice resolved, [shape] what the preparation already knows the request is. */
     fun of(
         parsed: AnthropicTurnBody,
         session: String?,
-        userAgent: String?,
+        call: ApplicationCall,
         model: String,
         shape: HarnessShape,
     ): HarnessRequest {
@@ -77,7 +91,8 @@ internal class HarnessRequests {
         return HarnessRequest(
             sessionId = session,
             agentId = parsed.agentId,
-            client = clientName(userAgent),
+            client = clientName(call.request.headers[HttpHeaders.UserAgent]),
+            project = GatewayTurns.of(call)?.read?.project,
             shape = shape,
             model = model,
             firstUser = first?.get("content"),

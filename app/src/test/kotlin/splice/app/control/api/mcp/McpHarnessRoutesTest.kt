@@ -162,7 +162,7 @@ class McpHarnessRoutesTest {
 
         val agyConfig = Files.readString(homeDir.resolve(".gemini").resolve("config").resolve("mcp_config.json"))
         assertTrue("codex-only" in agyConfig)
-        assertTrue("eli-brain" in agyConfig)
+        assertTrue("dev-notes" in agyConfig)
     }
 
     @Test
@@ -204,7 +204,7 @@ class McpHarnessRoutesTest {
         Files.createDirectories(home.resolve(".codex"))
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp?key=SECRET-URL",""" +
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp?key=SECRET-URL",""" +
                 """"headers":{"Authorization":"Bearer SECRET-BRAIN"}},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )

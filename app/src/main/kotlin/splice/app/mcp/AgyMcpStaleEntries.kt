@@ -11,7 +11,7 @@
 //            `-e`, `-c`, `-lc`, `-ec`, `--command`, `-s`) that is positively confirmed absent.
 //      Relative paths (e.g. `ide.js`), bare package names (e.g. `uvx ast-grep-server`), inline
 //      shell commands, inaccessible paths, and existing scripts are never pruned.
-//   3. HTTP entries are dead ONLY for the Splice-known `temple` service name pointing at a loopback
+//   3. HTTP entries are dead ONLY for the legacy service name pointing at a loopback
 //      endpoint (`127.0.0.1` / `localhost` / `::1`) where nothing is listening on that port.
 //      User-authored remote or loopback HTTP servers under any other name are never pruned.
 package splice.app.mcp
@@ -20,7 +20,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import splice.client.mcp.TEMPLE_MCP_NAME
+import splice.client.mcp.McpServiceCompatibility
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
@@ -92,7 +92,7 @@ internal class AgyMcpStaleEntries(
             ?: JsonScalars.str(entry, "httpUrl")
         return when {
             command != null -> isBrokenStdio(command, entry)
-            url != null && name == TEMPLE_MCP_NAME -> isUnreachableLoopback(url)
+            url != null && name in McpServiceCompatibility.names -> isUnreachableLoopback(url)
             else -> false
         }
     }

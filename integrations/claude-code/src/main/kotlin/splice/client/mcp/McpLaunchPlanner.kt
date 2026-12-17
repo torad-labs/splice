@@ -42,8 +42,9 @@ private const val TURNED_OFF_HERE = "turned off for this folder in /mcp"
 public class McpLaunchPlanner(
     private val home: Path,
     private val managedSettings: Path = ManagedSettings().file,
-    private val temple: TempleMcpEntry = TempleMcpEntry(home),
+    temple: TempleMcpEntry? = null,
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
+    internal val services: McpServiceRegistry = temple?.services ?: McpServiceRegistry(home),
 ) {
     private val json = SourceJson()
     private val realPath = RealPathOrSelf()
@@ -51,7 +52,13 @@ public class McpLaunchPlanner(
 
     /** The plan for Claude Code started in [folder] with [configDir] as its config home: its CLAUDE_CONFIG_DIR, or
      *  `~/.claude` when that is unset. */
-    public fun plan(configDir: Path, folder: Path): McpLaunchPlan {
+    public fun plan(configDir: Path, folder: Path): McpLaunchPlan = plan(configDir, folder, services.read())
+
+    internal fun plan(
+        configDir: Path,
+        folder: Path,
+        installations: List<RegisteredMcpService>,
+    ): McpLaunchPlan {
         val stateFile = stateFile(configDir)
         val state = json.topLevel(stateFile)
         val here = realPath(folder)
@@ -63,7 +70,7 @@ public class McpLaunchPlanner(
         val registered = registry.entries().mapNotNull { (name, entry) ->
             (entry as? JsonObject)?.let { McpPlannedServer(name, McpPlanScope.USER, registry.file, it) }
         }
-        val user = registered + servers(McpPlanScope.USER, stateFile, state) + listOfNotNull(temple.server())
+        val user = registered + servers(McpPlanScope.USER, stateFile, state) + installations.map { it.server }
         val scoped = (user + approved + servers(McpPlanScope.LOCAL, stateFile, record)).associateBy { it.name }
         val plugins = McpPluginServers(configDir.resolve(PLUGINS_DIR), json)
             .servers(enabledPlugins(settings), project, here)

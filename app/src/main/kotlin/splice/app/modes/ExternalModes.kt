@@ -67,7 +67,7 @@ internal class ExternalModes(
 }
 
 /** Shared mode/tool namespaces span shipped and external catalogs even though class loaders are isolated. */
-private class ModeClaimsAcrossJars(builtIn: ModeCatalog) {
+internal class ModeClaimsAcrossJars(builtIn: ModeCatalog) {
     private val names = builtIn.listed.toMutableSet()
     private val servers = builtIn.modes.map { it.manifest.server }.toMutableSet()
     private val tools = builtIn.modes.flatMap(::toolsOf).toMutableSet()
@@ -98,6 +98,7 @@ internal class LoadedMods(
     jars: List<LoadedMod>,
 ) {
     val externalNames: Set<String> = jars.flatMap { it.catalog.modes }.mapTo(LinkedHashSet()) { it.name }
+    val pinnedPaths: Set<Path> = jars.mapTo(mutableSetOf()) { it.path }
     private val paths = jars.map { it.path to it.mod.sha256 }
     private val downloads = jars.mapNotNull { mod -> mod.download?.let { mod.mod to it } }.toMutableList()
 

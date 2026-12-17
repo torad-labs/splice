@@ -7,7 +7,7 @@ import java.nio.file.Path
 
 internal class ModHostScript(modsDir: Path) {
     private val file = modsDir.resolve("host/host.ts")
-    private val installed = modsDir.resolve("installed")
+    private val prepared = mutableSetOf<Path>()
     private var ready = false
 
     /**
@@ -16,14 +16,18 @@ internal class ModHostScript(modsDir: Path) {
      * of the state directory could alias a mod's imports to code Splice never hashed.
      */
     @Synchronized
-    fun install(): Path {
+    fun install(folder: Boolean): Path {
         if (!ready) {
             ModPrivateDir.create(file.parent)
-            ModPrivateDir.create(installed)
             extract(file)
             extract(file.resolveSibling("guardian.ts"))
-            SecureFile.writeAtomic0600(installed.resolve("tsconfig.json"), "{}\n")
             ready = true
+        }
+        val copies = file.parent.parent.resolve(if (folder) "generations" else "installed")
+        if (copies !in prepared) {
+            ModPrivateDir.create(copies)
+            SecureFile.writeAtomic0600(copies.resolve("tsconfig.json"), "{}\n")
+            prepared.add(copies)
         }
         return file
     }

@@ -4,7 +4,7 @@
   (https://modelcontextprotocol.io/extensions/apps/overview) that draws a show_widget call's fragment or a html_render
   call's page in the host's sealed frame. It says ui/initialize, then ui/notifications/initialized, and draws from
   ui/notifications/tool-input (a streaming call's tool-input-partial draws its fragment without running it). A host that
-  holds a page the call did not carry may hand it in tool-result's _meta["torad.ai/visual"].
+  holds a page the call did not carry may send it as structuredContent.html in the tool result.
 
   It reaches nothing: its policy is the empty CSP (inline code only, no network), its origin opaque. The widget's own
   scripts run here, in that frame, and nowhere else. It reports its height with size-changed and follows the host's light
@@ -38,7 +38,6 @@
 (() => {
   "use strict";
   const PROTOCOL = "2026-01-26";
-  const META_KEY = "torad.ai/visual";
   const root = document.documentElement;
   const view = document.getElementById("view");
   const waiting = new Map();
@@ -296,8 +295,11 @@
         draw(params.arguments, true);
         return;
       case "ui/notifications/tool-result": {
-        const kept = params._meta && params._meta[META_KEY];
-        if (kept && typeof kept.html === "string" && !(args && typeof args.html === "string")) draw({ ...(args || {}), html: kept.html }, true);
+        if (params.isError || typeof args?.html === "string" || typeof args?.widget_code === "string") return;
+        // Older hosts sent the kept page in a namespaced extension. Never interpret arbitrary metadata as HTML.
+        const page = params.structuredContent?.html;
+        const html = typeof page === "string" ? page : params._meta?.["torad.ai/visual"]?.html;
+        if (typeof html === "string") draw({ ...args, html }, true);
         return;
       }
       case "ui/notifications/host-context-changed":

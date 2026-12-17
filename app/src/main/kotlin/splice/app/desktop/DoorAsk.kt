@@ -4,6 +4,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.model.ClientWindow
 import splice.core.util.JsonScalars
+import splice.head.port.ProjectWitness
+
+/** The window and optional local project witness supplied by this door, never by the request body. */
+internal data class DoorAdmission(val window: Long?, val project: ProjectWitness?)
 
 /** What a door turn asks: its body, the model it names, the session it is a turn of, whether it is an auto-mode
  *  security review ([autoModeReview]), and, for a request of Claude Desktop's app mode, what the request reveals
@@ -15,7 +19,7 @@ internal data class DoorAsk(
     val appWindow: ClientWindow? = null,
     val appMode: Boolean = false,
     val autoModeReview: Boolean = false,
-    val callerWindow: Long? = null,
+    val admission: DoorAdmission? = null,
 ) {
     /** Whether this is Claude Code's model check: one token, not streamed (desktop-door.md's table). It is sent at
      *  start-up, where no one reads the answer, and before a model switch, where a failure refuses the switch. */

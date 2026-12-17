@@ -78,17 +78,7 @@ class CodeModeCellLeaseTest {
     }
 
     @Test
-    fun `capacity preserves an alive parked cell`() {
-        val fixture = LeaseFixture(dir)
-        fixture.alive["alive"] = true
-        val record = fixture.park("alive", 0)
-        assertNull(fixture.registry.evictIdleCell(), "a pending continuation remains resumable under pressure")
-        assertEquals(CodeModePhase.ACTIVE, record.phase)
-        fixture.registry.onHeadStop()
-    }
-
-    @Test
-    fun `capacity reclaims known dead parked cells and preserves live or fresh unknown cells`() {
+    fun `capacity reclaims an ended session's cell first, then an unknown one, then a live one`() {
         val fixture = LeaseFixture(dir)
         fixture.alive["alive"] = true
         val alive = fixture.park("alive", 0)
@@ -96,9 +86,10 @@ class CodeModeCellLeaseTest {
         val dead = fixture.park("dead", 2_000)
         fixture.alive["dead"] = false
         assertSame(dead, fixture.registry.evictIdleCell())
-        assertNull(fixture.registry.evictIdleCell())
+        assertSame(unknown, fixture.registry.evictIdleCell(), "a fresh unknown cell yields before a live one")
         assertEquals(CodeModePhase.ACTIVE, alive.phase)
-        assertEquals(CodeModePhase.ACTIVE, unknown.phase)
+        assertSame(alive, fixture.registry.evictIdleCell(), "a full pool never refuses while a cell is parked")
+        assertNull(fixture.registry.evictIdleCell())
         fixture.registry.onHeadStop()
     }
 

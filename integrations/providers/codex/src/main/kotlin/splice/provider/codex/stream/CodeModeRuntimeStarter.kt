@@ -75,8 +75,9 @@ internal class CodeModeRuntimeStarter(
             try {
                 return open(record, context, stream)
             } catch (error: CodeModeCapacityException) {
-                // Nothing was dispatched. Reclaim only cells already eligible for session/lifetime cleanup.
-                if (registry.evictIdleCell() == null) {
+                // Nothing was dispatched. Any parked cell yields before the script is refused; only a pool whose
+                // every cell is executing refuses.
+                if (registry.evictIdleCell(error.message.orEmpty()) == null) {
                     registry.retainedCells.logRefusal()
                     throw error
                 }

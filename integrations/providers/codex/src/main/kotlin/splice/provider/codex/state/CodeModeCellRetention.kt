@@ -6,17 +6,15 @@ import splice.provider.codex.CodeModePhase
 import splice.provider.codex.CodeModeRecord
 import splice.provider.codex.state.collection.CodeModeRecordKeys
 import splice.provider.codex.state.diagnostics.CODE_MODE_RECORD_LOG_CHARS
+import splice.provider.codex.state.lease.CodeModeSessionAlive
 import splice.upstream.codemode.CodeModeCell
 import kotlin.concurrent.withLock
 import kotlin.time.Duration.Companion.minutes
 
-// why: a parked cell holds its engine, and one held engine keeps its whole host JVM (400-600 MB resident). A cell of a
-// session the registry does not vouch for (a subagent or a headless client never registers, and an ended session's
-// file is gone, so both read as unknown) has not been resumed for this long when its client is almost surely gone.
-// Codex frees a cell when its owner ends; splice cannot see these owners end, so this bound stands in for it. At 30
-// minutes, 14 hosts held 5.5 GB on Oct 15 with almost nothing executing, and the pool's own idle exit never ran
-// because no host ever emptied. Pressure and the timed sweep share the bound; a session the registry vouches for is
-// never reclaimed, and an executing or borrowed cell never is.
+// why: a parked cell holds its engine, and one held engine keeps its whole host JVM (400-600 MB resident). The timed
+// sweep frees an unknown session's non-native cell after this long idle: at 30 minutes, 14 hosts held 5.5 GB on
+// Oct 15 with almost nothing executing. A session the registry vouches for is never swept, and an executing or
+// borrowed cell never is. A full pool does not wait for this bound (see [CodeModeCellRetention.capacityCandidates]).
 private val CELL_IDLE_MS = 5.minutes.inWholeMilliseconds
 
 /** Runs under the registry monitor. Persistence remains the registry's conversation-key transaction. */
@@ -58,20 +56,23 @@ internal class CodeModeCellRetention(
         return idle.isNotEmpty()
     }
 
-    /** Pressure cannot revoke a live continuation, including one waiting for client tool results. It reclaims a cell
-     *  its session no longer vouches for once it has sat idle for [CELL_IDLE_MS], oldest first. */
-    fun capacityCandidates(): List<CodeModeRecord> =
-        ranked(null, CELL_IDLE_MS, pressure = true).filter { (priority, record) ->
-            priority < 2 && record.id in cells
-        }.map { it.second }
+    /** A full pool never refuses a new script while a cell is only parked. Every cell that is not executing or
+     *  borrowed may yield, in tiers, least recently used first within each: an ended session's (0), one whose owner
+     *  process was witnessed and has exited (1), an unknown session's (2), a live session's subagent's (3), and last a
+     *  live session's own (4). On Dec 16, 56 parked cells held the whole budget, none executing, and every new script
+     *  failed to start for 13 minutes; finished subagents' cells under live parents are the ones that pile up. */
+    fun capacityCandidates(key: String? = null): List<Pair<Int, CodeModeRecord>> =
+        (if (key == null) records else CodeModeRecordKeys.of(records, key))
+            .filter { it.phase == CodeModePhase.ACTIVE && it.id in cells && !running(it) }
+            .map { CodeModePressureTier.of(it, config.cellLease.sessionAlive) to it }
+            .sortedWith(compareBy({ it.first }, { it.second.cellIdleSince ?: Long.MIN_VALUE }))
 
-    fun evict(key: String): CodeModeRecord? {
-        val victim = ranked(key, CELL_IDLE_MS, pressure = true).firstOrNull { (priority, record) ->
-            priority < 2 && record.id in cells
-        }?.second ?: return null
-        val priority = rank(victim, CELL_IDLE_MS, pressure = true)?.takeIf { it < 2 } ?: return null
-        val reason = pressureReasons[priority]
-        park(victim, "$reason to admit a newer script", reclaim = true)
+    /** [pool] is the refusal that made room necessary; the reclaimed program's record carries it, so its client reads
+     *  why its paused program is gone and how full the pool was. */
+    fun evict(key: String, pool: String = ""): CodeModeRecord? {
+        val (tier, victim) = capacityCandidates(key).firstOrNull() ?: return null
+        val full = pool.takeIf(String::isNotBlank)?.let { " ($it)" }.orEmpty()
+        park(victim, "${pressureReasons[tier]} to admit a newer script$full", reclaim = true)
         return victim
     }
 
@@ -112,19 +113,19 @@ internal class CodeModeCellRetention(
             "[code-mode] pool refusal: retained=${retained.size} " +
                 "dead=${liveness.count { it == false }} unknown=${liveness.count { it == null }} " +
                 "alive=${liveness.count { it == true }} executing=${retained.count { running(it) }} " +
-                "oldestIdleMs=$age idleBoundMs=$CELL_IDLE_MS",
+                "oldestIdleMs=$age",
         )
     }
 
-    private fun ranked(key: String?, bound: Long, pressure: Boolean = false): List<Pair<Int, CodeModeRecord>> =
+    private fun ranked(key: String?, bound: Long): List<Pair<Int, CodeModeRecord>> =
         (if (key == null) records else CodeModeRecordKeys.of(records, key)).mapNotNull { record ->
-            rank(record, bound, pressure)?.let { it to record }
+            rank(record, bound)?.let { it to record }
         }.sortedWith(compareBy({ it.first }, { it.second.cellIdleSince ?: Long.MIN_VALUE }))
 
-    private fun rank(record: CodeModeRecord, bound: Long, pressure: Boolean = false): Int? {
+    private fun rank(record: CodeModeRecord, bound: Long): Int? {
         if (record.phase != CodeModePhase.ACTIVE || running(record)) return null
         val owner = record.ownerAlive(config.cellLease.sessionAlive)
-        if (CodeModeNativeCellLifetime.shielded(record, cells[record.id], owner, pressure)) return null
+        if (CodeModeNativeCellLifetime.retained(cells[record.id], owner)) return null
         val liveness = alive(record, owner)
         return when {
             liveness == false -> if (record.id in cells || record.sourceEnd != null) 0 else null
@@ -160,7 +161,12 @@ internal class CodeModeCellRetention(
 
     private val pressureReasons = listOf(
         reasons[0],
-        "code-mode cell closed after unknown session sat idle past the pool-pressure bound",
+        "code-mode cell closed under pool pressure after its owner process exited",
+        "code-mode cell of an unknown session closed under pool pressure as the least recently used parked cell",
+        "code-mode cell of a live session's subagent closed under pool pressure as the least recently used parked " +
+            "cell; values the session stored are kept",
+        "code-mode cell of a live session closed under pool pressure: every other cell was executing or live and " +
+            "this was the least recently used; its paused program is gone, values the session stored are kept",
     )
 
     fun closeEmpty(key: String) {
@@ -200,11 +206,27 @@ internal object CodeModeNativeCellLifetime {
             (cell as? splice.provider.codex.stream.CodeModeStreamingCell)?.nativeObservation != null
         return native && alive != false
     }
+}
 
-    // Pressure may interrupt an old, unwitnessed callback. An idle prompt is still live, and a
-    // vanished registration cannot erase a process we witnessed at handoff.
-    fun shielded(record: CodeModeRecord, cell: CodeModeCell?, owner: Boolean?, pressure: Boolean): Boolean =
-        retained(cell, owner) && (!pressure || owner != null || record.cellOwner != null)
+/** The order a full pool takes parked cells back in, lowest first. */
+internal object CodeModePressureTier {
+    private const val ENDED = 0
+    private const val OWNER_EXITED = 1
+    private const val UNKNOWN = 2
+    private const val SUBAGENT = 3
+    private const val LIVE = 4
+
+    // A witnessed owner whose process still runs is live even when its registration is gone (#1100).
+    fun of(record: CodeModeRecord, alive: CodeModeSessionAlive): Int {
+        val owner = record.ownerAlive(alive)
+        return when {
+            record.sessionId?.let(alive::invoke) == false -> ENDED
+            owner == false -> OWNER_EXITED
+            owner == null && record.cellOwner == null -> UNKNOWN
+            record.subagent -> SUBAGENT
+            else -> LIVE
+        }
+    }
 }
 
 internal enum class CodeModeCellProtection { EXECUTION, SESSION_OWNED }

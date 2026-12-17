@@ -346,11 +346,11 @@ internal class CodexCodeModeRegistry(
     }
 
     /** Global idle order is snapshotted, then each candidate is rechecked and saved under its own key. */
-    fun evictIdleCell(): CodeModeRecord? {
-        val keys = monitor.withLock { retainedCells.capacityCandidates().map(CodeModeRecord::key).distinct() }
+    fun evictIdleCell(pool: String = ""): CodeModeRecord? {
+        val keys = monitor.withLock { retainedCells.capacityCandidates().map { it.second.key }.distinct() }
         keys.forEach { key ->
             val victim = access.withKey(key) {
-                retainedCells.evict(key)?.also {
+                retainedCells.evict(key, pool)?.also {
                     store.save(records, history.entries, dirtyKeys = setOf(key))
                 }
             }

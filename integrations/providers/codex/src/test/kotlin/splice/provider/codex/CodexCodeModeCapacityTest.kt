@@ -38,7 +38,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 class CodexCodeModeCapacityTest : CodeModeBridgeTestSupport() {
     @Test
-    fun `four alive parked cells survive pressure and the incoming exec receives a capacity result`() = runTest {
+    fun `a pool full of live parked cells yields the least recently used one to the incoming exec`() = runTest {
         val clock = MutableClock(1_000)
         val runtime = BoundedRuntime(capacity = 4)
         val manager = CodexCodeModeBridge(
@@ -59,18 +59,15 @@ class CodexCodeModeCapacityTest : CodeModeBridgeTestSupport() {
             assertTrue(runtime.cells.none { it.closed }, "detached side histories do not evict without pressure")
             assertTrue(stateFiles.records().all { it.getValue("phase").jsonPrimitive.content == "ACTIVE" })
             var posts = 0
-            var posted = ""
             val outcome = manager.interceptor(turn(sessionId = "fifth"), null, false)
-                .intercept(BASE_REQUEST, RecordingSink()) { body ->
-                    posted = body
+                .intercept(BASE_REQUEST, RecordingSink()) {
                     RoundResult.Outcome(if (posts++ == 0) outerOutcome("outer-fifth") else completedOutcome())
                 }.turn()
-            val capacityReturnedAsToolOutput = outcome is TurnOutcome.Success && !outcome.hasToolUse
-            assertTrue(capacityReturnedAsToolOutput, "capacity result is returned as model-visible tool output")
-            assertTrue("code-mode worker capacity reached" in posted, posted)
-            assertEquals(List(4) { false }, runtime.cells.map { it.closed })
+            assertTrue(outcome is TurnOutcome.Success && outcome.hasToolUse, "pool-full refusal: $outcome")
+            assertEquals(listOf(false, true, false, false, false), runtime.cells.map { it.closed })
             assertEquals(4, runtime.open)
-            assertEquals(4, runtime.starts)
+            assertEquals(5, runtime.starts)
+            assertTrue(logLines.none { "pool refusal" in it }, logLines.toString())
             val id = sinks[1].tools.single().id
             val late = manager.interceptor(
                 turn(id, "A", sessionId = "session-1").copy(conversationKey = "original-1"),
@@ -80,7 +77,7 @@ class CodexCodeModeCapacityTest : CodeModeBridgeTestSupport() {
                 RoundResult.Outcome(completedOutcome())
             }.turn()
             assertTrue(late is TurnOutcome.Success && !late.hasToolUse)
-            assertEquals(4, runtime.starts, "the pending source resumes without another worker")
+            assertEquals(5, runtime.starts, "the reclaimed source is never restarted")
         } finally {
             manager.onHeadStop()
         }
@@ -409,7 +406,7 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
-    fun `capacity preserves a live cell and a fresh unknown cell while reporting refusal to the model`() = runTest {
+    fun `capacity takes a fresh unknown cell before a live one instead of refusing`() = runTest {
         val clock = MutableClock(1_000)
         val runtime = BoundedRuntime(capacity = 2)
         val manager = CodexCodeModeBridge(
@@ -431,11 +428,10 @@ class CodeModeUnknownCapacityTest : CodeModeBridgeTestSupport() {
             manager.interceptor(turn(sessionId = "unknown"), outer("outer-unknown"), false)
                 .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(outerOutcome("outer-unknown")) }
             val admitted = incoming(manager, RecordingSink())
-            assertTrue(admitted is TurnOutcome.Success && !admitted.hasToolUse)
-            assertFalse(runtime.cells[0].closed)
-            assertFalse(runtime.cells[1].closed)
-            assertEquals(2, runtime.starts)
-            assertTrue(logLines.any { "alive=1" in it && "unknown=1" in it }, logLines.toString())
+            assertTrue(admitted is TurnOutcome.Success && admitted.hasToolUse, "pool-full refusal: $admitted")
+            assertFalse(runtime.cells[0].closed, "the live session's cell outlasts the unknown one")
+            assertTrue(runtime.cells[1].closed)
+            assertEquals(3, runtime.starts)
         } finally {
             manager.onHeadStop()
         }

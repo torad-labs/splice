@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.PerfWorkBudget
 import java.util.concurrent.atomic.AtomicReference
 
@@ -17,7 +17,7 @@ class ExportScrapeOwnershipTest {
         val exports = PerfExports(
             PerfExportConfig(prometheus = true),
             ExportFixtures.identity,
-            PerfAggregateSource { source.get() },
+            PerfTotalsSource { source.get() },
         )
         val held = ArrayList<PerfScrape>()
         try {
@@ -48,7 +48,7 @@ class ExportScrapeOwnershipTest {
         PerfExports(
             PerfExportConfig(prometheus = true),
             ExportFixtures.identity,
-            PerfAggregateSource { ExportFixtures.snapshot() },
+            PerfTotalsSource { ExportFixtures.snapshot() },
         ).use { exports ->
             assertTrue(exports.flush())
             exports.scrape().use { held ->

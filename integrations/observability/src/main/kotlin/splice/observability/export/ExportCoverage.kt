@@ -21,18 +21,17 @@ internal class ExportCoverage : AutoCloseable {
     private val current = AtomicReference<ExportCoverageSample?>()
     private val dropped = AtomicLong()
 
-    fun update(source: PerfCoverage, totals: ExportTotals, now: Long): Boolean {
+    fun update(source: PerfCoverage, asOfMs: Long, metricDropped: Long, now: Long): Boolean {
         val lease = PerfWorkBudget.acquire(
             EXPORT_COVERAGE_LEASE_BYTES,
         ) ?: run { dropped.incrementAndGet(); return false }
         val data = buildJsonObject {
-            put("as_of_ms", totals.asOfMs)
+            put("as_of_ms", asOfMs)
             put("sampled_epoch_ms", now)
-            put("missed_expired_ms", totals.missingMs)
             put("source_issues", ExportSourceCoverage.count(source.issues))
             put("source", ExportSourceCoverage.of(source))
-            put("metric_dropped", totals.dropped)
-            put("temporality", "cumulative_since_export_start")
+            put("metric_dropped", metricDropped)
+            put("temporality", "cumulative_since_process_start")
         }
         current.getAndSet(ExportCoverageSample(data, now, source.requestedUntilMs, lease))?.lease?.close()
         return true

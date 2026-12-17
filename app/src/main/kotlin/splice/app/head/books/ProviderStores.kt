@@ -44,7 +44,7 @@ internal class ProviderStores(
     private val accountPools: HeadAccountPools,
     private val sessionFallbacks: SessionFallbacks,
 ) {
-    private val traceStores = HeadTraceStores(statePaths)
+    var traceStores = HeadTraceStores(statePaths)
 
     /** A route that owns a different trace namespace still spends from exactly the same books. */
     fun withTrace(books: ProviderBooks, key: String, ctx: ProviderBuild): ProviderBooks {

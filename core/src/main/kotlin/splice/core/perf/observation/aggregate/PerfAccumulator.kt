@@ -12,20 +12,25 @@ import splice.core.perf.observation.PerfMetricType
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfProvenance
-import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfSinkStatus
+import splice.core.perf.observation.PerfTotalsSource
 
 /** Locked bounded minute aggregates. Record and snapshot do no I/O and allocate no coroutine work. */
-public class PerfAccumulator(identity: PerfIdentity) : PerfObserver, PerfAggregateSource, AutoCloseable {
+public class PerfAccumulator(identity: PerfIdentity) :
+    PerfObserver,
+    PerfAggregateSource,
+    PerfTotalsSource,
+    AutoCloseable {
     private val identity = PerfProvenance.bounded(identity)
     private val lock = Any()
     private val memory = PerfMemoryAccount()
     private var closed = false
     private val timeline = PerfTimeline()
     private val cells = PerfCells(memory)
+    private val running = PerfRunningTotals(memory)
     private val gauges = PerfGaugeBook(cells, memory)
     private val scopes = PerfScopeBudget(memory)
-    private val lifecycle = PerfLifecycle(cells, gauges, scopes, memory)
+    private val lifecycle = PerfLifecycle(cells, running, gauges, scopes, memory)
     private val gaugePreview = PerfGaugePreview()
     private val checkpointCoverage = object : PerfCheckpointCoverage {
         override fun measure(view: PerfCells, from: Long, until: Long): PerfCoverage {
@@ -72,6 +77,24 @@ public class PerfAccumulator(identity: PerfIdentity) : PerfObserver, PerfAggrega
         }
     }
 
+    /** Counters and histograms since this accumulator started, and every gauge's latest reading. */
+    override fun totals(): PerfAggregateSnapshot = synchronized(lock) {
+        if (closed) return unavailableSnapshot("collector_closed")
+        if (!PerfMemoryBudget.beginSnapshot()) return unavailableSnapshot("snapshot_busy")
+        try {
+            val until = if (accepted == 0L) 0L else timeline.last + 1
+            PerfAggregateSnapshot(
+                identity,
+                timeline.first,
+                until,
+                running.points(timeline.first, until) + gauges.latest(until),
+                PerfCoverage(timeline.first, until, timeline.observed, issues(cells), listOf(status())),
+            )
+        } finally {
+            PerfMemoryBudget.endSnapshot()
+        }
+    }
+
     /** Detaches one fair, bounded dirty-minute page for durable checkpointing. */
     public fun checkpointPage(): PerfAggregateSnapshot? = synchronized(lock) {
         if (closed) return null
@@ -88,6 +111,7 @@ public class PerfAccumulator(identity: PerfIdentity) : PerfObserver, PerfAggrega
         if (!closed) {
             closed = true
             cells.clear()
+            running.clear()
             checkpointPages.clear()
             gauges.clear()
             scopes.clear()
@@ -172,26 +196,15 @@ public class PerfAccumulator(identity: PerfIdentity) : PerfObserver, PerfAggrega
         // First-content values travel in live observations; their distribution is recorded only at request terminal.
         if (PerfMetricRegistry.isBoundaryTiming(metric) && event.kind != PerfEventKind.REQUEST_FINISHED) return true
         if (event.kind == PerfEventKind.REQUEST_ADMITTED && metric == "queue_wait_ms") return true
-        val scope = scopes.bound(metric, valueScope(event))
+        val scope = scopes.bound(metric, lifecycle.valueScope(event))
         return if (PerfMetricRegistry.definition(metric)?.type == PerfMetricType.GAUGE) {
             val recorded = gauges.set(metric, scope, value, at)
             if (at < timeline.last) gaugePreview.markLate(cells, at, timeline.last)
             recorded
         } else {
+            running.add(metric, scope, value)
             cells.add(metric, scope, at, value)
         }
-    }
-
-    private fun valueScope(event: PerfObservation): PerfScope = when (event.kind) {
-        PerfEventKind.REQUEST_FINISHED, PerfEventKind.ATTEMPT_FINISHED, PerfEventKind.TOOL_FINISHED,
-        PerfEventKind.USAGE_RECORDED,
-        ->
-            event.scope.copy(outcome = event.outcome?.let(PerfDimensions::outcome) ?: "unknown")
-        PerfEventKind.REQUEST_ARRIVED, PerfEventKind.REQUEST_ADMITTED, PerfEventKind.ATTEMPT_STARTED,
-        PerfEventKind.PROTOCOL_PROGRESS, PerfEventKind.CONTENT_PROGRESS, PerfEventKind.CLIENT_PROGRESS,
-        PerfEventKind.GAP, PerfEventKind.GATE_STATE, PerfEventKind.TOOL_STARTED, PerfEventKind.TOOL_PHASE,
-        PerfEventKind.RUNTIME, PerfEventKind.SELF_COST, PerfEventKind.CHECKPOINT,
-        -> event.scope.copy(outcome = null)
     }
 
     private fun issues(view: PerfCells): List<PerfIssue> {
@@ -199,6 +212,7 @@ public class PerfAccumulator(identity: PerfIdentity) : PerfObserver, PerfAggrega
             "invalid_observation" to invalid,
             "identity_mismatch" to mismatched,
             "aggregate_overflow" to view.dropped,
+            "series_overflow" to running.dropped,
             "cardinality_overflow" to scopes.exceeded,
             "gauge_overflow" to gauges.dropped,
             "active_handle_overflow" to lifecycle.dropped,

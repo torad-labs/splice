@@ -331,6 +331,9 @@ public class Daemon(
         perfSources = controlPlane.perfRows,
     ).also { it.sessionFallbacks = controlPlane.sessionFallbacks }
 
+    /** Set before [start] to supply the trace volume for both shared and split routes. */
+    internal var traceStores by managedHeadFactory::traceStores
+
     // #525 (Nov 13, 2026): the heads in splice.toml's order whatever order they were assembled in, and safe to read
     // while a later head is still being added, since a head now serves before the last one is assembled.
     private val headOrder = topology.heads.keys.withIndex().associate { (index, key) -> key to index }

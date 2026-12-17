@@ -8,6 +8,7 @@ import splice.core.perf.observation.PerfScope
 /** Separate request/attempt/tool handles; identifiers never become a metric key or dimension. */
 internal class PerfLifecycle(
     private val cells: PerfCells,
+    private val totals: PerfRunningTotals,
     private val gauges: PerfGaugeBook,
     private val scopes: PerfScopeBudget,
     private val memory: PerfMemoryAccount,
@@ -112,7 +113,22 @@ internal class PerfLifecycle(
     }
 
     private fun count(metric: String, scope: PerfScope, at: Long) {
-        cells.add(metric, scopes.bound(metric, scope), at, 1.0)
+        val bounded = scopes.bound(metric, scope)
+        totals.add(metric, bounded, 1.0)
+        cells.add(metric, bounded, at, 1.0)
+    }
+
+    /** The scope a value is counted under: a terminal event's values carry its outcome, others none. */
+    fun valueScope(event: PerfObservation): PerfScope = when (event.kind) {
+        PerfEventKind.REQUEST_FINISHED, PerfEventKind.ATTEMPT_FINISHED, PerfEventKind.TOOL_FINISHED,
+        PerfEventKind.USAGE_RECORDED,
+        ->
+            event.scope.copy(outcome = event.outcome?.let(PerfDimensions::outcome) ?: "unknown")
+        PerfEventKind.REQUEST_ARRIVED, PerfEventKind.REQUEST_ADMITTED, PerfEventKind.ATTEMPT_STARTED,
+        PerfEventKind.PROTOCOL_PROGRESS, PerfEventKind.CONTENT_PROGRESS, PerfEventKind.CLIENT_PROGRESS,
+        PerfEventKind.GAP, PerfEventKind.GATE_STATE, PerfEventKind.TOOL_STARTED, PerfEventKind.TOOL_PHASE,
+        PerfEventKind.RUNTIME, PerfEventKind.SELF_COST, PerfEventKind.CHECKPOINT,
+        -> event.scope.copy(outcome = null)
     }
 
     private fun requestOutcome(outcome: String?): String = when (outcome) {

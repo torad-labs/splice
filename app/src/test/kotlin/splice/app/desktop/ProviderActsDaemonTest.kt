@@ -451,6 +451,7 @@ class ProviderActsDaemonTest {
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
+        daemon.traceStores = gatewayTraceStores(statePaths)
         daemon.accounts = accounts
         daemon.start()
         runCatching { awaitListening(controlPort) }

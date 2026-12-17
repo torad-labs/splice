@@ -51,6 +51,12 @@
 # none, because it looks like work.
 
 [[groups]]
+signature = "()->PerfAggregateSnapshot"
+dated = "2026-12-16"
+names = ["PerfAggregateSource", "PerfTotalsSource"]
+reason = """PerfAggregateSource answers minute windows: each point is one metric, scope and minute, a cumulative replacement of that minute that a reader must not add to the same minute read earlier. PerfTotalsSource answers process-lifetime totals: one point per series since the accumulator started, plus each gauge's latest reading. Until Dec 16, 2026 the exporter took minute windows and rebuilt totals with a ledger of every (series, minute) it had read; that ledger held about 5 MB of the shared work budget, starved history checkpoints and cost 90% of the day's perf data. The exporter now takes PerfTotalsSource. Wiring a minute source in its place would publish one minute as a lifetime counter, and wiring totals into history or the query side would write lifetime sums into every minute. PerfCollection implements both, so only the type keeps a caller from taking the wrong one."""
+
+[[groups]]
 signature = "suspend ()->JsonObject?"
 dated = "2026-12-15"
 names = ["HeadModels", "UsageFields"]

@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-38"
+SPLICE_SHIM_VERSION="shim-39"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -423,7 +423,10 @@ cli_heap_flag() {
 # GCTimeRatio=12 grows the heap rather than collect during the boot burst. Min/MaxHeapFreeRatio 20/40 hold committed
 # within 1.25 to 1.67 times live at each concurrent cycle, GCTimeRatio=4 lets a burst spend up to 20% of its time
 # collecting before the heap grows, and the 60s periodic collection returns an idle heap.
-SPLICE_JVM_OPTS=${SPLICE_JVM_OPTS:-"-XX:+UseG1GC $(heap_ceiling_flags) -Xms512m -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:GCTimeRatio=4 -XX:+UseStringDeduplication -XX:G1PeriodicGCInterval=60000"}
+# shim-39: no -XX:+UseStringDeduplication. It hashed every string that survived a few collections, 11% of the
+# daemon's CPU on Dec 16; a 12-minute A/B with identical answers ran 105 ms of CPU per turn with it and 84 without.
+# Marcos chose that CPU over the peak memory it costs: peak RSS 3.6-3.7 GiB with it, 4.2-6.0 GiB without.
+SPLICE_JVM_OPTS=${SPLICE_JVM_OPTS:-"-XX:+UseG1GC $(heap_ceiling_flags) -Xms512m -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:GCTimeRatio=4 -XX:G1PeriodicGCInterval=60000"}
 # JW-01: the spawned JVM's output lands here, never /dev/null — a boot-dead daemon must leave a tailable stack trace.
 # One rolled generation at 1MB, same cap discipline as daemon.log.
 LOGS_DIR=$STATE_DIR/../logs

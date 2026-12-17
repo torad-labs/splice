@@ -21,6 +21,7 @@ import splice.app.control.api.HeadResolver
 import splice.app.control.api.HeadSignals
 import splice.core.head.Head
 import splice.core.head.HeadHealth
+import splice.core.testing.TestPorts
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
@@ -36,7 +37,6 @@ import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.time.Duration
 
 private const val FIELD = "runtimeNotAnswering"
@@ -109,7 +109,7 @@ class RuntimeNotAnsweringHealthTest {
 
     @Test
     fun `a refused runtime and one that answers, probed for real, read back through the heads route`() {
-        val refused = ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        val refused = TestPorts.reserve()
         val answering = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
             createContext("/") { exchange ->
                 exchange.sendResponseHeaders(200, -1)

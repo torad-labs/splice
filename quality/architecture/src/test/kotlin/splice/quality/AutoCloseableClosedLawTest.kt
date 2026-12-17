@@ -135,6 +135,12 @@ internal object AutoCloseableClosed {
         return closeable
     }
 
+    /** The texts of [sources] that hold [name]. Every pattern below is built on the literal name, so a text without it
+     *  cannot match, and reading only the texts that hold it finds exactly what reading all of them finds. The audit asks
+     *  this once per closeable and once per handle name, and the regexes cost far more than the literal search. */
+    private fun mentioning(sources: Map<String, String>, name: String): List<String> =
+        sources.values.filter { it.contains(name) }
+
     /** Identifiers bound to [typeName]: declared-type properties and parameters, and `val x = T(…)`. */
     fun handleNames(sources: Map<String, String>, typeName: String): Set<String> {
         val esc = Regex.escape(typeName)
@@ -143,7 +149,7 @@ internal object AutoCloseableClosed {
             "\\b(?:val|var)\\s+([A-Za-z_]\\w*)\\s*(?::[^=\\n]*)?=\\s*(?:[A-Za-z_][\\w.]*\\.)?$esc\\s*\\(",
         )
         val names = mutableSetOf<String>()
-        for (src in sources.values) {
+        for (src in mentioning(sources, typeName)) {
             typed.findAll(src).forEach { names += it.groupValues[1] }
             initialised.findAll(src).forEach { names += it.groupValues[1] }
         }
@@ -166,7 +172,7 @@ internal object AutoCloseableClosed {
     fun constructAndUse(sources: Map<String, String>, typeName: String): Boolean {
         val pattern = Regex("\\b(?:[A-Za-z_][\\w.]*\\.)?${Regex.escape(typeName)}\\s*\\(")
         val closer = Regex("^\\s*\\??\\.(use\\b|close\\s*\\()")
-        return sources.values.any { src ->
+        return mentioning(sources, typeName).any { src ->
             pattern.findAll(src).any { m ->
                 val close = argumentsClose(src, m.range.last)
                 closer.containsMatchIn(src.substring(minOf(close + 1, src.length), minOf(close + 40, src.length)))
@@ -177,7 +183,7 @@ internal object AutoCloseableClosed {
     fun closedByName(sources: Map<String, String>, names: Set<String>): Boolean {
         for (name in names) {
             val closing = Regex("\\b${Regex.escape(name)}\\s*(?:\\?\\s*)?(?:\\.use\\b|\\.close\\s*\\(|::close\\b)")
-            if (sources.values.any { closing.containsMatchIn(it) }) return true
+            if (mentioning(sources, name).any { closing.containsMatchIn(it) }) return true
         }
         return false
     }

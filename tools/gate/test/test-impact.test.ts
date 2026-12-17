@@ -201,6 +201,19 @@ describe("the tests a change reaches", () => {
     expect(shape(view)).toEqual({ ":core": "none", ":app": ["splice.app.ShapeViewTest"], ":features-turns": "none" });
   });
 
+  test("a test using a production sealed type cannot change its family or its other users", () => {
+    const base = {
+      ...BASE,
+      [main("core", "splice.core", "Result.kt")]: kt("splice.core", "sealed interface Result"),
+      [unit("core", "splice.core", "OtherTest.kt")]: junit("splice.core", "OtherTest", "println(Result::class)"),
+      [unit("app", "splice.app", "ViewTest.kt")]: junit("splice.app", "ViewTest", "println(splice.core.Result::class)"),
+    };
+    const edit = junit("splice.core", "MoneyTest", "println(Result::class)");
+    expect(shape(testImpact(pushOf({ [MONEY_TEST]: edit }, base)))).toEqual({
+      ":core": ["splice.core.MoneyTest"], ":app": "none", ":features-turns": "none",
+    });
+  });
+
   test("a top-level operator selects the files of its package and the files that import its package whole, which use it unnamed", () => {
     const math = main("core", "splice.core.math", "MoneyMath.kt");
     const base = {
@@ -380,6 +393,53 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     expect(shape(clock)).toEqual({ ":core": ["splice.core.ClockTest"], ":app": ["splice.app.LoaderTest"], ":features-turns": ["splice.turns.TurnClockTest"] });
   });
 
+  test("the mode reader follows registered providers, test providers and their dependencies, not unrelated edits", () => {
+    const pkg = "splice.modes.api";
+    const reader = main("core", pkg, "Reader.kt");
+    const provider = main("app", "splice.app", "Handler.kt");
+    const manifest = "app/mode.toml";
+    const descriptor = "app/src/test/resources/META-INF/services/splice.modes.api.Mode";
+    const load = "ServiceLoader.load(Mode::class.java, loader)";
+    const catalog = (call: string, ...extra: string[]) =>
+      kt(pkg, "import java.util.ServiceLoader", ...extra, "object Reader {", `    fun read(loader: ClassLoader) = ${call}`, "    fun provider(p: ServiceLoader.Provider<Mode>) = p.get()", "}");
+    const base = {
+      ...BASE,
+      [main("core", pkg, "Mode.kt")]: kt(pkg, "interface Mode"),
+      [reader]: catalog(load),
+      [unit("core", pkg, "ReaderTest.kt")]: junit(pkg, "ReaderTest", "Reader.read(javaClass.classLoader)"),
+      [main("app", "splice.app", "Parent.kt")]: kt("splice.app", `import ${pkg}.Mode`, "open class Parent : Mode"),
+      [provider]: kt("splice.app", "class Handler : Parent() { val start = Banner() }"),
+      [manifest]: 'handler = " splice.app.Handler " # plugin trims this',
+    };
+    // Judge a reader outside the registration module: a changed manifest already runs its own module whole.
+    const core = (edits: Record<string, string | null>, extra: Record<string, string> = {}) =>
+      shape(testImpact(pushOf(edits, { ...base, ...extra })))[":core"];
+    const testOnly = { [BANNER_TEST]: junit("splice.app", "BannerTest", "println(42)") };
+    const unrelated = { [TURN]: kt("splice.turns", "class Turn(val flag: Boolean)") };
+    expect(core(unrelated)).toBe("none");
+    expect(core(testOnly)).toBe("none");
+    const readerTest = `${pkg}.ReaderTest`;
+    expect(core({ [provider]: null })).toContain(readerTest);
+    expect(core({ [provider]: kt("splice.app", "class Handler : Parent()") })).toContain(readerTest);
+    expect(core({ [BANNER]: kt("splice.app", "class Banner(val title: String)") })).toContain(readerTest);
+    expect(core({ [manifest]: null })).toContain(readerTest);
+    expect(core({ [descriptor]: "splice.app.TestMode" })).toContain(readerTest);
+    expect(core({ [unit("app", "splice.app", "TestMode.kt")]: kt("splice.app", `class TestMode : ${pkg}.Mode`) })).toContain(readerTest);
+    const unresolved: Record<string, string>[] = [
+      { [reader]: catalog("ServiceLoader.load(type)") },
+      { [reader]: catalog(`other.${load}`) },
+      { [reader]: catalog(load, "val Mode = Any()") },
+      { [reader]: catalog(load, "import other.Type as Mode") },
+      { [reader]: catalog(load, "import other.Mode") },
+      { [reader]: catalog(load, "fun other(name: String) = Class.forName(name)") },
+      { [manifest]: 'handler = "unknown.Missing"' },
+      { [manifest]: "broken" },
+      { [provider]: kt("splice.app", "class Handler {") },
+      { [descriptor]: "splice.app.TestMode" },
+    ];
+    for (const extra of unresolved) expect(core(testOnly, extra)).toContain(readerTest);
+  });
+
   test("a source the build generates from a module's classes is reached by any change to those classes", () => {
     const base = {
       ...BASE,
@@ -392,6 +452,18 @@ describe("what the reference analysis cannot see runs its module whole, and the 
     };
     const impact = testImpact(pushOf({ [CLOCK]: kt("splice.core", "class Clock {", "    fun now(): Long = 6", "}") }, base));
     expect(shape(impact)).toEqual({ ":core": ["splice.core.ClockTest", "splice.core.StampTest"], ":app": "none", ":features-turns": ["splice.turns.TurnClockTest"] });
+  });
+
+  test("only a law task's direct doc inputs are exempt from build reach, not other uses of the same path", () => {
+    const doc = "docs/wiki/modes-and-extensions.md";
+    const law = 'tasks.named<Test>("lawTest") { inputs.files(rootProject.layout.projectDirectory.dir("docs/wiki").asFileTree.matching { include("*.md") }) }';
+    const impact = (script: string) => shape(testImpact(pushOf({ [doc]: "# modes" }, {
+      ...BASE, "core/build.gradle.kts": script, [unit("app", "splice.app", "WikiTest.kt")]: junit("splice.app", "WikiTest", `println("${doc}")`),
+    })));
+    expect(impact(law)).toEqual({ ":core": "none", ":app": ["splice.app.WikiTest"], ":features-turns": "none" });
+    for (const script of [law.replace("lawTest", "test"), law.replace("inputs.files", "other.files"), law.replace("inputs.files", "other.inputs.files"), law + '\nrootProject.file("docs/wiki")']) {
+      expect(impact(script)[":core"]).toBe("all");
+    }
   });
 
   test("a path outside every module selects nothing unless a module's build script names it", () => {
@@ -868,6 +940,13 @@ describe("the scan of one source", () => {
 
   test("loading a class by a computed name, a service loader or a classpath scan is discovery; a literal class name is not", () => {
     const loads = (line: string): boolean => scanSource(kt("splice.core", "fun f(name: String) {", `    ${line}`, "}"), "core/src/main/kotlin/splice/core/L.kt").loadsByName;
+    const charset = (...lines: string[]) => scanSource(kt("splice.core", ...lines, "val encoding = Charset.forName(name)"), "L.kt").loadsByName;
+    expect(charset("import java.nio.charset.Charset")).toBe(false);
+    expect(charset("import java.nio.charset.Charset as Encoding")).toBe(true);
+    expect(charset("import java.nio.charset.Charset", "val Charset = Class")).toBe(true);
+    expect(charset("import other.Charset")).toBe(true);
+    expect(loads("val encoding = java.nio.charset.Charset.forName(name)")).toBe(false);
+    expect(loads("val k = other.java.nio.charset.Charset.forName(name)")).toBe(true);
     expect(loads("val k = Class.forName(name)")).toBe(true);
     expect(loads('val k = Class.forName("splice.core.$name")')).toBe(true);
     expect(loads("val k = javaClass.classLoader.loadClass(name)")).toBe(true);

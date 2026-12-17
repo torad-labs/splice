@@ -903,7 +903,7 @@ async function runHeads(tier: string, onlyHead: string, list: boolean): Promise<
   // ── preflight ──────────────────────────────────────────────────────────────
   if (!(await reachable(`${control}/health`, 3000))) {
     note("daemon down — cold-starting (same recipe as the CLI)");
-    const opts = (process.env.SPLICE_JVM_OPTS || "-Xmx1024m -XX:+UseStringDeduplication").split(/\s+/).filter(Boolean);
+    const opts = (process.env.SPLICE_JVM_OPTS || "-Xmx1024m").split(/\s+/).filter(Boolean);
     Bun.spawn(["java", ...opts, "-jar", join(homedir(), ".local/share/splice/splice.jar"), "daemon"], {
       stdio: ["ignore", "ignore", "ignore"],
     }).unref();

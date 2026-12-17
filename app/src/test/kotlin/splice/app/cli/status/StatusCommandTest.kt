@@ -166,8 +166,10 @@ class StatusCommandTest {
 
         val row = out.lines().single { it.contains("deepseek") }
         assertTrue(row.contains("DeepSeek") && row.trimEnd().endsWith("ready"), row)
+        // The config line prints this test's random temp folder, whose digits can hold "3199" (Dec 17, 2026, CI).
+        val shown = out.lines().filterNot { home.toString() in it }.joinToString("\n")
         for (head in listOf("claude-deep", "3199", "legacy", "retire", "custom head")) {
-            assertFalse(out.contains(head), "'$head' is a head's, not shown:\n$out")
+            assertFalse(shown.contains(head), "'$head' is a head's, not shown:\n$out")
         }
     }
 

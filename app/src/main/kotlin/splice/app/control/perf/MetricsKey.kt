@@ -4,21 +4,23 @@
 //
 // DERIVED, not minted, the TurnKey shape: HMAC-SHA256 of the management key under its own scope. Holding it reveals
 // nothing of the management key, and rotating the management key rotates this with it.
-package splice.core.config
+package splice.app.control.perf
 
 import splice.core.auth.BearerScheme
 import splice.core.auth.ScopedKey
+import splice.core.config.MgmtKey
+import splice.core.config.StatePaths
 import splice.core.util.PathProbe
 import splice.core.util.SecureFile
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import java.security.MessageDigest
 
-public class MetricsKey(private val management: MgmtKey) {
-    public fun get(): String = ScopedKey.derive(management.get(), METRICS_SCOPE)
+internal class MetricsKey(private val management: MgmtKey) {
+    fun get(): String = ScopedKey.derive(management.get(), METRICS_SCOPE)
 
     /** Constant-time bearer check, scheme parsing shared with [MgmtKey.matchesBearer]. */
-    public fun matchesBearer(header: String?): Boolean {
+    fun matchesBearer(header: String?): Boolean {
         val presented = BearerScheme.bearerToken(header)?.toByteArray(UTF_8) ?: return false
         val expected = get().toByteArray(UTF_8)
         return presented.size == expected.size && MessageDigest.isEqual(presented, expected)
@@ -29,8 +31,8 @@ public class MetricsKey(private val management: MgmtKey) {
      * `authorization.credentials_file` reads. Rewritten whenever it does not hold the current key, so after a rotation
      * the operator's copy is the one thing that can be stale, and the scrape says so with 401.
      */
-    public fun credentialsFile(): Path {
-        val path = management.keyFile.resolveSibling(METRICS_KEY_FILE)
+    fun credentialsFile(paths: StatePaths): Path {
+        val path = paths.mgmtKeyFile.resolveSibling(METRICS_KEY_FILE)
         do {
             val mgmt = management.get()
             val wanted = ScopedKey.derive(mgmt, METRICS_SCOPE)

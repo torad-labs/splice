@@ -19,10 +19,10 @@ import kotlinx.serialization.json.put
 import splice.app.control.MgmtRoute
 import splice.app.control.api.ControlAudit
 import splice.app.control.api.RouteFailure
+import splice.app.control.perf.MetricsKey
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.ForeignHostLog
 import splice.core.auth.LoopbackHost
-import splice.core.config.MetricsKey
 import splice.core.config.MgmtKey
 import splice.core.config.TurnKey
 import splice.core.util.Cancellables

@@ -23,11 +23,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.perf.MetricsKey
 import splice.app.control.perf.PerfMount
 import splice.app.observability.PerfTelemetry
 import splice.app.sources.PerfSourceFiles
 import splice.core.config.ConfigService
-import splice.core.config.MetricsKey
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.util.EnvReader

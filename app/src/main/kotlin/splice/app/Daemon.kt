@@ -70,6 +70,7 @@ import splice.codemode.WorkerArtifacts
 import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.SessionProject
 import splice.core.config.ConfigService
+import splice.core.config.MetricsKey
 import splice.core.config.MgmtKey
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.StatePaths
@@ -413,6 +414,8 @@ public class Daemon(
 
     public suspend fun start() {
         performance.start()
+        // The key the operator's Prometheus scrapes /api/perf/metrics with, where it can be copied (exporters.md).
+        if (config.getConfig().telemetryPrometheusEnabled) MetricsKey(mgmtKey).credentialsFile()
         // Before anything binds: the control plane and every head serve on a handed-over socket where there is one.
         controlPlane.adopted = adopted
         controlPlane.handOver = handOver

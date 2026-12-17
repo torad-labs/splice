@@ -517,11 +517,31 @@ Off by default. Turn it on and restart:
 prometheus_enabled = true
 ```
 
-The route is on the control port (loopback only) and needs the management key or the console key as a bearer:
+The route is on the control port (loopback only). Its bearer is the metrics key, which opens this route and no
+other; the management key and the console key also work. With the export on, the daemon writes the metrics key to
+`metrics-key` beside `mgmt-key` (0600) at start:
 
 ```bash
-curl -s -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" http://127.0.0.1:3096/api/perf/metrics
+curl -s -H "Authorization: Bearer $(cat ~/.splice/state/metrics-key)" http://127.0.0.1:3096/api/perf/metrics
 ```
+
+For a Prometheus that runs as its own user, copy the file where that user can read it and point the job at it:
+
+```bash
+sudo install -o root -g prometheus -m 0640 ~/.splice/state/metrics-key /etc/prometheus/splice-metrics.key
+```
+
+```yaml
+- job_name: splice
+  metrics_path: /api/perf/metrics
+  authorization:
+    credentials_file: /etc/prometheus/splice-metrics.key
+  static_configs:
+    - targets: ["127.0.0.1:3096"]
+```
+
+The key is derived from the management key, so rotating that key changes it: copy the new file, or the scrape
+answers 401.
 
 It answers `text/plain; version=0.0.4` with `# TYPE` lines and samples. It answers 404 while disabled, and 503 with
 `# splice Prometheus scrape unavailable: <state>` while the sample is not ready (`unsampled`, `busy`, `oversize`,

@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.PerfWorkPhase
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -30,7 +30,7 @@ class ExportCheckpointAdmissionTest {
                 signals = setOf("metrics"),
             ),
             ExportFixtures.identity,
-            PerfAggregateSource { ExportFixtures.snapshot() },
+            PerfTotalsSource { ExportFixtures.snapshot() },
         )
         try {
             assertFalse(exports.closeAndFlushWithin(250))
@@ -64,7 +64,7 @@ class ExportCheckpointAdmissionTest {
                 signals = setOf("metrics"),
             ),
             ExportFixtures.identity,
-            PerfAggregateSource {
+            PerfTotalsSource {
                 val selected = sourceSnapshot.get()
                 if (firstSample.compareAndSet(false, true)) {
                     sampleStarted.countDown()

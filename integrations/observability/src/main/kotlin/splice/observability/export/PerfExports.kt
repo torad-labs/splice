@@ -7,10 +7,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
 import java.util.concurrent.atomic.AtomicBoolean
@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong
 public class PerfExports(
     config: PerfExportConfig,
     identity: PerfIdentity,
-    source: PerfAggregateSource,
+    source: PerfTotalsSource,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) : PerfObserver, AutoCloseable {
     private val config = config.copy(headers = config.headers.toMap(), signals = config.signals.toSet())

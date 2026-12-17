@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.export.PerfExportConfig
-import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfCoverage
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.PerfWorkBudget
 import java.util.concurrent.atomic.AtomicReference
 
@@ -23,7 +23,7 @@ class ExportStatusOwnershipTest {
         val exports = PerfExports(
             PerfExportConfig(prometheus = true),
             ExportFixtures.identity,
-            PerfAggregateSource { snapshot.get() },
+            PerfTotalsSource { snapshot.get() },
         )
         val held = ArrayList<JsonObject>()
         try {
@@ -53,7 +53,7 @@ class ExportStatusOwnershipTest {
         PerfExports(
             PerfExportConfig(),
             ExportFixtures.identity,
-            PerfAggregateSource { ExportFixtures.snapshot() },
+            PerfTotalsSource { ExportFixtures.snapshot() },
         ).use { exports ->
             ExportStatusRead(exports).use { held ->
                 val pressure = requireNotNull(PerfWorkBudget.acquire(WORK_BYTES - PerfWorkBudget.retainedBytes()))

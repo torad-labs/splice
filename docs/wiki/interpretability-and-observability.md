@@ -526,16 +526,17 @@ curl -s -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" http://127.0.
 It answers `text/plain; version=0.0.4` with `# TYPE` lines and samples. It answers 404 while disabled, and 503 with
 `# splice Prometheus scrape unavailable: <state>` while the sample is not ready (`unsampled`, `busy`, `oversize`,
 `stale`, `closed`, `source_failed`). The text is rendered every 5 s by the export worker, never by a scrape, is stale
-after 15 s, and is capped at 256 KiB (an oversize render is refused whole). Only series that have observations appear;
-gauges always do.
+after 15 s, and is capped at 256 KiB: when everything does not fit, gauges and counters come first, then the
+histograms with the most observations, and a series that does not fit is left out whole. Only series that have
+observations appear; gauges always do.
 
 Names are `splice_<id>`; counters add `_total`; an id ending in `_ms` becomes `_seconds` and its values are seconds.
 Histograms have the usual `_bucket{le=…}`, `_sum` and `_count`, with buckets from 0 to 600 s. Labels: `head`,
 `work` (`client`, `compact`, `tool`, `compare`, `local`, `runtime`, `instrumentation`, `upstream`), and where known
 `model`, `transport` (`sse`, `ws`, `websocket`, `http`, `local`, `mcp`), `outcome` (`good`, `bad`, `cancelled`,
 `refused`, `unknown`), `streaming`, `local` and `compact`. No request, session, project, account or trace id is ever
-a label. A family is capped at 256 series and the whole scrape at 512; series dropped by the caps count in
-`splice_export_dropped_total`.
+a label. A family is capped at 256 series at the source and a run keeps at most 1,536 series; values beyond that
+count in `splice_export_dropped_total`, and series a render left out for size in `splice_export_omitted_series`.
 
 | Family | Type | Meaning |
 | --- | --- | --- |
@@ -555,7 +556,8 @@ a label. A family is capped at 256 series and the whole scrape at 512; series dr
 | `splice_usage_cache_write_tokens_total`, `splice_usage_cache_write_1h_tokens_total`, `splice_usage_absorbed_rounds_total`, `splice_usage_cut_rounds_total`, `splice_usage_no_request_total`, `splice_usage_observed_{input,output,cache_read,cache_write,cache_write_1h}_total` | counter | Usage accounting detail |
 | `splice_tool_calls_per_turn_total`, `splice_tool_timeouts_total`, `splice_tool_cancelled_total` | counter | Tool outcomes |
 | `splice_self_record_ns_total`, `splice_self_dropped_total`, `splice_self_failures_total`, `splice_self_bytes_written_total` | counter | Instrumentation cost and loss |
-| `splice_export_dropped_total`, `splice_export_missing_seconds_total` | counter | Series dropped by the caps; time no sample covered |
+| `splice_export_dropped_total` | counter | Values dropped because the run reached its series cap |
+| `splice_export_omitted_series` | gauge | Series the latest render left out to stay under 256 KiB |
 | `splice_requests_live`, `splice_attempts_live`, `splice_tools_live` | gauge | In flight now |
 | `splice_gate_permits`, `splice_gate_queued`, `splice_gate_limit`, `splice_gate_oldest_wait_seconds`, `splice_gate_refused`, `splice_gate_queued_cancelled`, `splice_gate_saturated` | gauge | Admission gate state |
 | `splice_tool_buffered_bytes`, `splice_tool_admission_depth`, `splice_tool_admission_capacity`, `splice_tool_occupied_cells`, `splice_tool_native_span`, `splice_self_queue_depth` | gauge | Tool pool and instrumentation queue |

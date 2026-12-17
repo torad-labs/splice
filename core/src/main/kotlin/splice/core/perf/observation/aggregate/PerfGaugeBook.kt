@@ -1,5 +1,6 @@
 package splice.core.perf.observation.aggregate
 
+import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfScope
 
 /** Event transitions integrate exactly; unchanged samples do not become counter deltas. */
@@ -36,6 +37,14 @@ internal class PerfGaugeBook(private val cells: PerfCells, private val memory: P
             val from = maxOf(minute, reading.at)
             if (end > from) target.integrate(key, from, end, reading.value)
         }
+    }
+
+    /** Each gauge's latest reading, timed from when it was read until [until]. */
+    fun latest(until: Long): List<PerfAggregatePoint> = readings.map { (key, reading) ->
+        PerfAggregatePoint(
+            key.metric, key.scope, reading.at, maxOf(reading.at, until), 1, reading.value,
+            reading.value, reading.value, last = reading.value,
+        )
     }
 
     fun hasReadings(): Boolean = readings.isNotEmpty()

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { gradleModules } from '../src/commands/hook.ts';
 import { ciSelection } from '../src/lib/ci-selection.ts';
+import { partitionGraph, verifyReceipts, type Receipt, type TaskNode } from '../src/ci/plan.ts';
 import { layout } from '../src/lib/repo.ts';
 const root=layout().repoRoot;
 test('a production dependency change selects App in CI',()=>{
@@ -39,4 +40,17 @@ test('reply-view.js selects Chromium and its JVM resource consumers, not the unr
  expect(mixed.gradle).toContain(':app:check');
  expect(mixed.gradle).toContain(':consoleTests');
  expect(mixed.gradle.some(task=>task.startsWith('--tests'))).toBe(false);
+});
+
+test('an export-engine change still runs the unfiltered App suite, and a downstream-only failure blocks the gate',()=>{
+ const scope=ciSelection(root,['integrations/observability/src/main/kotlin/splice/observability/export/ExportEngine.kt']);
+ expect(scope.gradle).toContain(':app:check');
+ expect(scope.gradle).toContain(':integrations-observability:check');
+ expect(scope.gradle.some(task=>task.startsWith('--tests'))).toBe(false);
+ const t=(path:string,deps:string[]=[],kind='task',actions=true):TaskNode=>({path,deps,kind,actions});
+ const plan=partitionGraph([t(':integrations-observability:test',[],'test'),t(':app:test',[],'test'),t(':app:check',[':app:test'],'task',false),t(':integrations-observability:check',[':integrations-observability:test'],'task',false)],[],4);
+ expect(plan.sharded).toContain(':app:test');
+ const receipts:Receipt[]=plan.workers.map(w=>({worker:w.id,candidate:'sha',plan:'digest',ok:w.id!=='jvm-2',tasks:w.tasks,direct:w.direct}));
+ expect(plan.workers.find(w=>w.id==='jvm-2')?.tasks).toContain(':app:test');
+ expect(()=>verifyReceipts(plan,receipts,'sha','digest')).toThrow('Failed or stale worker jvm-2');
 });

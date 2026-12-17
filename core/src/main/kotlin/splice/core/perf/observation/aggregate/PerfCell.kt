@@ -51,6 +51,10 @@ internal class PerfCell(private val histogram: Boolean) {
         count, sum, minimum, maximum, buckets.toList(), last, weighted, covered,
     )
 
+    fun total(key: PerfSeriesKey, from: Long, until: Long): PerfAggregatePoint = PerfAggregatePoint(
+        key.metric, key.scope, from, until, count, sum, minimum, maximum, buckets.toList(), last, weighted, covered,
+    )
+
     private fun extrema(value: Double) {
         minimum = minimum?.let { minOf(it, value) } ?: value
         maximum = maximum?.let { maxOf(it, value) } ?: value

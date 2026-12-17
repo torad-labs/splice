@@ -8,6 +8,10 @@ internal object PerfObservationLimits {
     // why: Bound sparse minute/histogram state across all metric families before byte admission.
     const val MAX_CELLS = 2048
 
+    // why: Bound process-lifetime series totals. Seven daemon runs from Dec 14 to 16, 2026 reached 485 to 752 distinct
+    // series each; about twice the most keeps a long run whole in at most 2.25 MiB of observation memory.
+    const val MAX_TOTAL_SERIES = 1536
+
     // why: Cap live request, attempt and tool bookkeeping independently of the shared byte budget.
     const val MAX_HANDLES = 1024
 

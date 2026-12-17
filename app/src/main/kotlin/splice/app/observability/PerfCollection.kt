@@ -9,6 +9,7 @@ import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfObserver
+import splice.core.perf.observation.PerfTotalsSource
 import splice.core.perf.observation.aggregate.PerfAccumulator
 import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
@@ -28,7 +29,7 @@ internal class PerfCollection(
     private val enabled: Boolean,
     clock: WallClock,
     elapsed: ElapsedClock = ElapsedClock(MonoClock::nowMs),
-) : PerfAggregateSource, AutoCloseable {
+) : PerfAggregateSource, PerfTotalsSource, AutoCloseable {
     private val accumulator = PerfAccumulator(identity)
     private val aggregate = PerfAggregateStore(paths.perfAggregatesDir, identity, clock)
     private val evidenceFiles = RequestEvidenceFiles(paths.perfEvidenceDir, rows.kept, clock, elapsed = elapsed)
@@ -50,17 +51,19 @@ internal class PerfCollection(
         ),
     )
 
-    override fun snapshot(): PerfAggregateSnapshot = accumulator.snapshot().let { snapshot ->
-        if (enabled) {
-            snapshot
-        } else {
-            snapshot.copy(
-                coverage = snapshot.coverage.copy(
-                    observedMs = 0,
-                    issues = snapshot.coverage.issues + PerfIssue("collection_disabled", "collection"),
-                ),
-            )
-        }
+    override fun snapshot(): PerfAggregateSnapshot = collected(accumulator.snapshot())
+
+    override fun totals(): PerfAggregateSnapshot = collected(accumulator.totals())
+
+    private fun collected(snapshot: PerfAggregateSnapshot): PerfAggregateSnapshot = if (enabled) {
+        snapshot
+    } else {
+        snapshot.copy(
+            coverage = snapshot.coverage.copy(
+                observedMs = 0,
+                issues = snapshot.coverage.issues + PerfIssue("collection_disabled", "collection"),
+            ),
+        )
     }
 
     fun sources(configuration: PerfConfigHistory): PerfLiveSources =

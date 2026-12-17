@@ -20,14 +20,17 @@ internal class PrometheusScrapes(enabled: Boolean, private val clock: WallClock)
     private val current = AtomicReference(PrometheusState(if (enabled) "unsampled" else "disabled"))
     private val dropped = AtomicLong()
     private val oversized = AtomicLong()
+    private val omitted = AtomicLong()
     private val responseBusy = AtomicLong()
 
-    fun publish(points: List<PerfAggregatePoint>, totals: ExportTotals): Boolean {
+    fun publish(points: List<PerfAggregatePoint>, dropped: Long, sourceUntilMs: Long): Boolean {
         val lease = PerfWorkBudget.acquire(RENDER_BYTES) ?: return fail("busy")
         var retained = false
         return try {
-            val text = PrometheusText.render(points, totals.dropped, totals.missingMs) ?: return fail("oversize")
-            val sample = PrometheusSample(text, clock(), totals.asOfMs)
+            val render = PrometheusText.render(points, dropped) ?: return fail("oversize")
+            omitted.set(render.omitted.toLong())
+            val text = render.text
+            val sample = PrometheusSample(text, clock(), sourceUntilMs)
             lease.retain(sample, text.length * CHARACTER_BYTES + OVERHEAD_BYTES)
             retained = true
             current.getAndSet(PrometheusState("ready", sample, sample.at)).sample?.let(PerfWorkBudget::release)
@@ -91,6 +94,7 @@ internal class PrometheusScrapes(enabled: Boolean, private val clock: WallClock)
             }
             put("render_dropped", dropped.get())
             put("render_oversize", oversized.get())
+            put("omitted_series", omitted.get())
             put("response_busy", responseBusy.get())
         }
     }

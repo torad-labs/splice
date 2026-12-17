@@ -23,7 +23,6 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
@@ -33,6 +32,7 @@ import splice.provider.antigravity.AgyOpen
 import splice.provider.antigravity.AgyOpener
 import splice.provider.antigravity.AgyScratch
 import splice.provider.antigravity.AgySession
+import splice.provider.antigravity.AgyStartFailure
 import java.io.IOException
 import java.nio.file.Path
 
@@ -169,7 +169,8 @@ internal class DoorAgySession(
         AcpConnection(agyCommand, folder, folder.resolve("agy.err").toFile(), scope, io).also { connection = it }
     } catch (e: IOException) {
         dead = true
-        log("[antigravity] door chat could not start agy: ${SafeFailureText.render(e)}\n")
+        val reason = AgyStartFailure.reason(folder, e)
+        log("[antigravity] door chat could not start agy: $reason\n")
         null
     }
 

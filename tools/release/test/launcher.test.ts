@@ -267,6 +267,56 @@ describe("the launch shim", () => {
     }
   });
 
+  test.skipIf(process.platform !== "linux")("handover uses the new manager PATH without changing the install", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "release-shim-handover-"));
+    workspaces.push(dir);
+    const bin = join(dir, "jdk", "bin");
+    const fresh = join(dir, "after login");
+    for (const path of [bin, fresh]) mkdirSync(path, { recursive: true });
+    const executable = (path: string, body: string) => {
+      writeFileSync(path, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
+    };
+    writeFileSync(join(dir, "splice.jar"), "jar");
+    const splice = join(bin, "splice");
+    symlinkSync(shipped, splice);
+    executable(join(fresh, "agy"), 'printf "%s\\n" "found:$1"');
+    executable(join(bin, "systemctl"), [
+      '[ "$*" = "--user show-environment" ] || exit 2',
+      `echo "PATH=\\$'${fresh}:/usr/bin:/bin'"`,
+      "echo DBUS_SESSION_BUS_ADDRESS=session",
+      "echo SPLICE_STATE_DIR=wrong",
+      "echo HOME=wrong",
+      "echo UNRELATED=wrong",
+    ].join("\n"));
+    executable(join(bin, "java"), [
+      '[ "$LISTEN_PID" = "$$" ] && [ "$LISTEN_FDS" = 1 ] || exit 3',
+      'if [ -z "$SPLICE_SUCCEEDS" ]; then',
+      '  mkfifo "$HOME/hold" || exit 4',
+      '  kill -HUP "$PPID"',
+      '  read -r done < "$HOME/hold"',
+      '  exit 0',
+      "fi",
+      '[ "$HOME" = "$SPLICE_STATE_DIR" ] && [ -z "$UNRELATED" ] || exit 5',
+      '[ "$DBUS_SESSION_BUS_ADDRESS" = session ] || exit 6',
+      '[ "$(command -v java)" = "$JAVA_HOME/bin/java" ] || exit 7',
+      'echo stop > "$HOME/hold"',
+      "exec agy acp",
+    ].join("\n"));
+    const proc = Bun.spawn(["sh", "-c", 'export LISTEN_PID=$$; exec "$1" daemon', "sh", splice], {
+      cwd: dir,
+      env: {
+        HOME: dir, PATH: `${bin}:/usr/bin:/bin`, SPLICE_SHARE_DIR: dir, SPLICE_STATE_DIR: dir,
+        JAVA_HOME: join(dir, "jdk"), LISTEN_FDS: "1", INVOCATION_ID: "fixture",
+      },
+      stdout: "pipe", stderr: "pipe",
+    });
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+    ]);
+    expect(code, stderr).toBe(0);
+    expect(stdout.trim()).toBe("found:acp");
+  });
+
   test("the shipped shim resolves a symlinked splice.jar for CLI verbs while keeping the live symlink for daemon supervision", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-shim-jarlink-"));
     workspaces.push(dir);

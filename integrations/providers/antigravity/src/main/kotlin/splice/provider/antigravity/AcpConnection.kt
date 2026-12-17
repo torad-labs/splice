@@ -150,6 +150,8 @@ internal class AcpConnection(
 
     /** Ends the agent and every process it started (ProcessTree). */
     override fun close() {
+        // destroyForcibly also closes stdout. A reader still blocked there may get IOException instead of EOF.
+        ended = true
         ProcessTree(process).kill()
     }
 
@@ -182,6 +184,8 @@ internal class AcpConnection(
                     JsonScalars.objectOrNull(Json, line)?.let(::take) ?: noted(line)
                 }
             }
+        } catch (failure: IOException) {
+            if (!ended) throw failure
         } finally {
             ended = true
             pending.values.forEach { it.complete(AcpAnswer.Ended) }

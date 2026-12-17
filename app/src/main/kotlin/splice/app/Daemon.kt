@@ -490,6 +490,7 @@ public class Daemon(
         val changes = controlPlane.providerAssembly.upstreamPools.modelChanges
         val openingRevision = changes.value
         val openingMods = controlPlane.ownMcp.modNames(ModeCaller.DESKTOP.wire)
+        antigravity.restore(controlPlane.probeScope, providers)
         desktop.background = controlPlane.probeScope
         desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters, controlPlane.poolCatalogRosters)
         controlPlane.desktop = desktop

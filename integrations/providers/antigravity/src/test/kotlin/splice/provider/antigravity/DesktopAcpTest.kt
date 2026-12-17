@@ -117,6 +117,22 @@ internal class DesktopAcpTest {
     }
 
     @Test
+    fun `closing Desktop after success exits cleanly with agy still serving`() {
+        val script = lines(
+            opened,
+            "read l",
+            update(CHUNK.replace("TEXT", "Finished")),
+            answer(3, "end_turn"),
+            "while read -r line; do :; done",
+        )
+        val seen = rig(script) {
+            send(USER)
+            next { it.str("type") == "result" }
+        }
+        assertEquals("success", seen.last().str("subtype"))
+    }
+
+    @Test
     fun `a tool call shows as a Claude tool card followed by its result`() {
         val prompt = lines(
             "read l",

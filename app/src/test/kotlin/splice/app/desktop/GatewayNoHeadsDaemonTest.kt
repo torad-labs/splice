@@ -352,6 +352,7 @@ class GatewayNoHeadsDaemonTest {
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
         )
+        daemon.traceStores = gatewayTraceStores(statePaths)
         daemon.start()
         runCatching { awaitListening(controlPort) }
             .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }

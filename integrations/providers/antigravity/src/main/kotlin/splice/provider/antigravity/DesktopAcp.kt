@@ -44,7 +44,7 @@ public class DesktopAcp(
     private val io: CoroutineDispatcher,
     private val log: LogSink,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
-    private val agy: List<String> = AgyProgram(env).command(),
+    private val agy: List<String> = agyCommand,
 ) {
     /** Runs the session, Desktop's lines read from [input] and the session's written to [output], until Desktop
      *  closes [input] or switches to a non-Antigravity model; the exit code. */

@@ -121,7 +121,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
 
     @Test
     fun `SetupAgyCheck verifies all four items and offers agy acp --login plus daemon restart`() = inHome {
-        val agy = home.resolve(".local/bin/agy").also {
+        val agy = home.resolve("bin/agy").also {
             Files.createDirectories(it.parent)
             Files.writeString(it, "#!/bin/sh\n")
             it.toFile().setExecutable(true)
@@ -147,7 +147,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 },
             ),
         )
-        val report = check.check()
+        val report = check.check(agy)
         assertEquals(agy, report.agyBinary)
         assertFalse(report.seatdReady)
         assertFalse(report.managedPolicyReady)

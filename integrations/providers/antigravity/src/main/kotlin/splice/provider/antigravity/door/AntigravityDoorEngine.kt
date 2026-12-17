@@ -11,8 +11,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.provider.antigravity.AgyLaunchCommand
-import splice.provider.antigravity.AgyProgram
+import splice.provider.antigravity.agyCommand
 import java.util.concurrent.ConcurrentHashMap
 
 /** Streaming output sink for one HTTP turn driven by [AntigravityDoorEngine]. */
@@ -41,7 +40,7 @@ public class AntigravityDoorEngine(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val log: LogSink,
-    private val program: AgyLaunchCommand = AgyProgram(),
+    private val agy: List<String> = agyCommand,
     private val maxSessions: Int = DEFAULT_MAX_SESSIONS,
     private val idleTtlMs: Long = DEFAULT_IDLE_TTL_MS,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
@@ -90,7 +89,7 @@ public class AntigravityDoorEngine(
                     val oldestKey = sessions.entries.minByOrNull { it.value.lastUsedMs }?.key ?: break
                     sessions.remove(oldestKey)?.let { toClose += it }
                 }
-                val created = DoorAgySession(program.command(), scope, io, log, ask.tools, clock)
+                val created = DoorAgySession(agy, scope, io, log, ask.tools, clock)
                 sessions[ask.conversationKey] = created
                 created
             }

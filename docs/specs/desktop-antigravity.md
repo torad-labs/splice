@@ -74,17 +74,19 @@ splice already builds Desktop's picker this way. `PublishedCatalog.publish` take
 
 Antigravity is added as one more source:
 
-- **Which agy:** discovery, Chat and Code use the first executable on the service's PATH, then
-  `~/.local/bin/agy` when the service didn't inherit the login shell's PATH.
+- **Which agy:** Splice runs `agy acp` by name. On a socket-activated handover the launcher reads the
+  user manager's current PATH and desktop session variables without replacing the unit's install settings.
 - **Where the models come from:** splice asks agy what it offers, using ACP `initialize` and `session/new` (no prompt),
   then closes the session.
 - **What goes in:** the `model` option's values become the catalog's entries, with prefix `claude-antigravity--`, and
   each model's level suffixes in `models.availableModels` become its `efforts` (see "What agy offers"). agy's Claude
   models are left out. Desktop reads a Claude id as Claude's own model and runs it on Claude Code, so such a row would
   stand in for the real Claude row and never run on agy.
-- **When:** at daemon start, in the background, since agy asks Google (`AntigravityJoin`). A failed try, including
-  a missing executable, is retried after half a minute and after two more minutes. A signed-out agy isn't retried: a later sign-in shows after a splice
-  restart. Once the models arrive, Desktop's list is published again.
+- **When:** before opening the door, restore the last good ACP roster for this installation if Antigravity
+  is enabled and no configured provider owns its key. Check agy in the background at startup, after 30 seconds
+  and then two minutes after a failed read. A missing executable or an authentication request can be temporary
+  during login. Keep the roster, retry every 15 minutes and publish changes without a restart. A saved list
+  isn't proof of a current login; turns still go through agy.
 - **It's a provider only Desktop runs.** `AntigravityJoin` hands it to the door as `DesktopLineup.desktopOnly`, apart
   from the door's providers. Its models are in Desktop's lists (`inferenceModels`, discovery, `splice desktop --json`)
   and in nothing else: not the terminal's picker, another machine's, the team door's or a starting model. `DoorRouting`

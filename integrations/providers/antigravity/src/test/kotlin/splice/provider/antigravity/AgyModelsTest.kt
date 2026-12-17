@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import java.nio.file.Files
 import java.nio.file.Path
@@ -68,19 +67,6 @@ internal class AgyModelsTest {
         }
         val reason = (read as AgyRead.Absent).reason
         assertTrue("not found" in reason && tmp.toString() !in reason, reason)
-    }
-
-    @Test
-    fun `a runnable PATH install wins and an unusable one does not mask the user install`() {
-        val bin = Files.createDirectories(tmp.resolve("tools"))
-        val local = Files.createDirectories(tmp.resolve(".local/bin")).resolve("agy")
-        val program = AgyProgram(EnvReader { if (it == "PATH") bin.toString() else null }, tmp)
-        val preferred = Files.createFile(bin.resolve("agy"))
-        Files.createFile(local)
-        assertTrue(local.toFile().setExecutable(true))
-        assertEquals(local, program.find())
-        assertTrue(preferred.toFile().setExecutable(true))
-        assertEquals(preferred, program.find())
     }
 
     @Test

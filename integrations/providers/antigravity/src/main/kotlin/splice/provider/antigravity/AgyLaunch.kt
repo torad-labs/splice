@@ -42,7 +42,7 @@ internal class AgyLaunch(
             )
         } catch (notStarted: IOException) {
             if (!forwardOptions) return StartedAgy(null, scratch, "the configured ACP harness could not be started")
-            val why = AgyStartFailure.reason(argv, cwd, notStarted)
+            val why = AgyStartFailure.reason(cwd, notStarted)
             StartedAgy(null, scratch, "agy could not be started ($why); install it from Google and sign in with `agy`")
         }
     }

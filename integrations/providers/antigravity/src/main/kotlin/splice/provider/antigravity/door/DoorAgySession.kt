@@ -169,7 +169,7 @@ internal class DoorAgySession(
         AcpConnection(agyCommand, folder, folder.resolve("agy.err").toFile(), scope, io).also { connection = it }
     } catch (e: IOException) {
         dead = true
-        val reason = AgyStartFailure.reason(agyCommand, folder, e)
+        val reason = AgyStartFailure.reason(folder, e)
         log("[antigravity] door chat could not start agy: $reason\n")
         null
     }

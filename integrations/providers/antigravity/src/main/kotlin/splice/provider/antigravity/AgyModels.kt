@@ -19,7 +19,7 @@ import java.nio.file.Path
 /** What asking agy came to. */
 public sealed class AgyRead {
     /** The models it offers, as a catalog. */
-    public data class Offered(val catalog: ModelCatalog) : AgyRead()
+    public data class Offered(val catalog: ModelCatalog, val roster: AgyRoster) : AgyRead()
 
     /** It is signed in to no account. */
     public data object SignedOut : AgyRead()
@@ -31,16 +31,14 @@ public sealed class AgyRead {
     public data class Failed(val reason: String) : AgyRead()
 }
 
-/** Asks the `agy` started by [program], reading its output on [io] in [scope]; what agy left unsaid goes to [log]. */
+/** Asks the `agy` started as [command], reading its output on [io] in [scope]; what agy left unsaid goes to [log]. */
 public class AgyModels(
     private val log: LogSink,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
-    private val command: List<String>? = null,
-    private val program: AgyLaunchCommand = AgyProgram(),
+    private val command: List<String> = agyCommand,
 ) {
     private val reader = AgyRosterReader()
-    private val catalogs = AntigravityCatalog()
     private val requests = AcpRequests()
 
     /** What agy offers now. */
@@ -59,11 +57,10 @@ public class AgyModels(
     /** What agy started in [scratch] offers; a failure quotes the last thing agy wrote to its standard error. */
     private suspend fun readIn(scratch: Path): AgyRead {
         val errors = scratch.resolve("agy.err").toFile()
-        val argv = command ?: program.command()
         val agy = try {
-            AcpConnection(argv, scratch, errors, scope, io)
+            AcpConnection(command, scratch, errors, scope, io)
         } catch (notStarted: IOException) {
-            val reason = AgyStartFailure.reason(argv, scratch, notStarted)
+            val reason = AgyStartFailure.reason(scratch, notStarted)
             return AgyRead.Absent("agy could not be started ($reason)")
         }
         val read = agy.use { ask(it, scratch.toString()) }
@@ -84,7 +81,7 @@ public class AgyModels(
             answer(agy, "session/close", requests.sessionOf(session), AGY_SHORT_MS)
         }
         val roster = reader.of(answered.result, window)
-        return catalogs.of(roster)?.let { AgyRead.Offered(it) }
+        return roster.catalog()?.let { AgyRead.Offered(it, roster) }
             ?: AgyRead.Failed("agy offers no listable model (${roster.models.size} listed; Claude ids are left out)")
     }
 
@@ -109,6 +106,9 @@ public class AgyModels(
     private fun refusal(answer: AcpAnswer): AgyRead =
         answer.spoken("agy:")?.let { AgyRead.Failed(it) } ?: AgyRead.SignedOut
 }
+
+/** Resolve the bare command in the environment of the process running it. */
+public val agyCommand: List<String> = listOf("agy", "acp")
 
 /** ACP's error code for "authentication required". */
 internal const val AUTH_REQUIRED: Int = -32000

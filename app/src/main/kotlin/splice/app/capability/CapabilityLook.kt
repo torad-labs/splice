@@ -20,7 +20,6 @@ import splice.lifecycle.seatd.SeatdAsk
 import splice.lifecycle.seatd.SeatdAsking
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
-import splice.provider.antigravity.AgyProgram
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -64,7 +63,7 @@ internal class CapabilityLook(
                 hooks.inspect(hooks.hooksFile(home, env))
             }.onFailure { HandledFailures.record("capability.look.codex_hooks", it) }.getOrNull()
         }
-        return HarnessFacts(AgyProgram(env).find(), codex, GeminiShim(env).current(), synced, codexHooks)
+        return HarnessFacts(onPath(AGY_BIN), codex, GeminiShim(env).current(), synced, codexHooks)
     }
 
     private fun hub(topology: Topology?): HubFacts {
@@ -96,6 +95,7 @@ internal class CapabilityLook(
 }
 
 private const val PATH_ENV = "PATH"
+private const val AGY_BIN = "agy"
 private const val CODEX_BIN = "codex"
 private const val SYSTEMCTL_BIN = "systemctl"
 private const val SYSTEMD_RUN_BIN = "systemd-run"

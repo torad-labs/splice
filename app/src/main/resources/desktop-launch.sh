@@ -69,7 +69,6 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
   fi
 fi
 if [ -n "$active_pipe" ]; then
-  agy_path
   if [ "$apply_windows" = 1 ]; then
     exec "$perl_bin" "$code_launch" "$windows" "$active_pipe" --program desktop --harness-map "$harness_map" --extra-settings "$hooks" -- "$@"
   fi

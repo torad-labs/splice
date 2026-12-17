@@ -39,9 +39,7 @@ import splice.core.config.UserHome
 import splice.core.install.seatdPipeRepository
 import splice.core.speed.SessionSpeeds
 import splice.core.topology.Topology
-import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.provider.antigravity.AgyProgram
 import splice.upstream.Waiter
 import java.nio.file.Files
 import java.nio.file.Path
@@ -157,7 +155,7 @@ class DesktopDoorAntigravityTest {
                     }.bodyAsText()
 
                     assertTrue("claude-antigravity--gem-4-neon" in listing())
-                    val script = UserHome.dir().resolve(".local/bin/agy")
+                    val script = tempDir.resolve("test-agent")
                     val parked = Files.move(script, tempDir.resolve("old-agy"))
                     harness.refresh()
                     assertTrue("claude-antigravity--gem-4-neon" in listing())
@@ -166,6 +164,43 @@ class DesktopDoorAntigravityTest {
                     harness.refresh()
                     val refreshed = listing()
                     assertTrue("claude-antigravity--gem-4-flash" in refreshed, refreshed)
+                }
+            }
+        }
+
+    @Test
+    fun `a cold start keeps the roster through auth required and rejoins after unlock`() =
+        UserHome.within(tempDir.resolve("home-cold")) {
+            testApplication {
+                buildHarness().close()
+                val script = tempDir.resolve("test-agent")
+                val signedIn = Files.readString(script)
+                Files.writeString(
+                    script,
+                    "#!/bin/sh\nread -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1," +
+                        "\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}'\n",
+                )
+                val log = StringBuilder()
+                val config = ConfigService(StatePaths(baseOverride = tempDir.resolve("state")))
+                val door = ServingProviders { emptyList() }
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val join = AntigravityJoin(
+                    config,
+                    LogSink { log.append(it) },
+                    waiter = Waiter { wait ->
+                        if (wait > 0) Files.writeString(script, signedIn.replace("gemini-4-neon", "gemini-4-flash"))
+                    },
+                    command = listOf(script.toString(), "acp"),
+                )
+                try {
+                    join.restore(scope, door)
+                    assertEquals("gemini-4-neon", join().single().catalog.models.single().id)
+                    assertTrue(join.join(scope, door), log.toString())
+                    assertTrue("auth_required" in log && "keeping last known models" in log, log.toString())
+                    assertEquals("gemini-4-flash", join().single().catalog.models.single().id)
+                } finally {
+                    join.close()
+                    scope.cancel()
                 }
             }
         }
@@ -186,8 +221,7 @@ class DesktopDoorAntigravityTest {
     }
 
     private suspend fun buildHarness(delayedInstall: Boolean = false): Harness {
-        val bin = Files.createDirectories(UserHome.dir().resolve(".local/bin"))
-        val script = bin.resolve("agy")
+        val script = tempDir.resolve("test-agent")
         if (!delayedInstall) writeFakeAgy(script)
         val log = LogSink {}
         val statePaths = StatePaths(baseOverride = tempDir.resolve("state"))
@@ -196,15 +230,14 @@ class DesktopDoorAntigravityTest {
             r.update { it.copy(on = true) }
         }
         val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val service = EnvReader { if (it == "PATH") tempDir.resolve("service-bin").toString() else null }
         val provider = AntigravityJoin(
             ConfigService(statePaths),
             log,
             waiter = Waiter { delay -> if (delay > 0 && delayedInstall) writeFakeAgy(script) },
-            program = AgyProgram(service),
+            command = listOf(script.toString(), "acp"),
         )
         val serving = ServingProviders { emptyList() }
-        assertTrue(provider.join(engineScope, serving), "Gemini did not join from the user install")
+        assertTrue(provider.join(engineScope, serving), "Gemini did not join after startup")
         val published = PublishedCatalog(CatalogFile(statePaths.modelCatalogFile, log), Dispatchers.IO)
         val providers = DesktopProviders(
             serving = serving,

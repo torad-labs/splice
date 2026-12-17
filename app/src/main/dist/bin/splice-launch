@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-37"
+SPLICE_SHIM_VERSION="shim-38"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -460,6 +460,30 @@ sd_signal_all() {
     if sd_ours "$sd_pid"; then kill -TERM "$sd_pid" 2>/dev/null; fi
   done
 }
+# The supervisor may predate login. Refresh only executable search and desktop-session
+# variables, not the unit's install selectors, socket ownership or credentials. Never
+# evaluate or log the manager's shell output. A missing manager keeps the unit defaults.
+sd_refresh_session() {
+  [ -n "${INVOCATION_ID-}" ] || return 0
+  sd_environment=$(timeout 5 systemctl --user show-environment 2>/dev/null) || {
+    warn "splice: cannot refresh user-manager environment; keeping the service environment"
+    return 0
+  }
+  while IFS= read -r sd_line; do
+    case "$sd_line" in
+      PATH=*|DBUS_SESSION_BUS_ADDRESS=*|DISPLAY=*|WAYLAND_DISPLAY=*|XAUTHORITY=*) ;;
+      *) continue ;;
+    esac
+    sd_value=${sd_line#*=}
+    case "$sd_value" in
+      \$\'*\') sd_value=${sd_value#??}; sd_value=$(printf '%b' "${sd_value%?}") ;;
+    esac
+    [ -z "$sd_value" ] || export "${sd_line%%=*}=$sd_value"
+  done <<EOF
+$sd_environment
+EOF
+  unset sd_environment sd_line sd_value
+}
 # Runs from the HUP trap too, where the positional parameters are whatever the interrupted code had: the daemon's
 # java arguments are kept as quoted words and rebuilt here.
 sd_start() {
@@ -467,8 +491,11 @@ sd_start() {
   # LISTEN_PID has to name the process that becomes java: the inner shell sets it to its own pid, and exec keeps
   # that pid. SPLICE_SUCCEEDS tells a daemon started beside another which one it takes over from, and
   # SPLICE_GENERATIONS which launcher supervises it: a daemon from a later build hands over only under its own.
-  SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$sd_newest \
-    sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@" &
+  (
+    if [ -n "$sd_newest" ]; then sd_refresh_session; fi
+    export SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$sd_newest
+    exec sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@"
+  ) &
   sd_newest=$!
   sd_all="$sd_all $sd_newest"
 }

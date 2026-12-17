@@ -181,6 +181,7 @@ internal class NativeCell(
         if (closed.compareAndSet(false, true)) {
             callbacks.close()
             delegates.close()
+            lease.retiring = true
             scope.launch {
                 HandledFailures.recordResult(
                     Cancellables.runCatchingBestEffort {

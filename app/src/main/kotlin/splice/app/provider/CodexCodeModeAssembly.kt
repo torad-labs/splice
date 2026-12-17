@@ -55,7 +55,7 @@ internal class CodexCodeModeAssembly(
     private val sessionIdle: CodeModeSessionIdle =
         (sessionAlive as? CodeModeSessionLiveness)?.idle ?: CodeModeSessionIdle { false },
 ) {
-    internal val controls: HeadCodeModeControls = HeadCodeModeControls()
+    internal val controls: HeadCodeModeControls = HeadCodeModeControls(sessionAlive as? CodeModeSessionLiveness)
     internal var performance: splice.app.observability.PerfTelemetry? = null
     internal val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs()
 

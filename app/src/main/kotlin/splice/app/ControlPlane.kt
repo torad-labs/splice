@@ -355,6 +355,7 @@ internal class ControlPlane(
         srv.ports.turns.codeMode = providerAssembly.codeModeControls
         srv.ports.turns.foreground = foregroundTools
         srv.ports.modLaunches = modLaunches
+        providerAssembly.codeModeControls.liveness?.served = splice.app.mods.sessions.HeadlessSessionRows(srv.ports)
         srv.ports.compaction = compactionInstructions
         srv.ports.claudeLogins = claudeLogin.owner
         srv.ports.serverMode = serverMode

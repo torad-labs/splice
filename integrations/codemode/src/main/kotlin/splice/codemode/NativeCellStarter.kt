@@ -19,7 +19,6 @@ import splice.core.util.JsonScalars
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeOptions
-import splice.upstream.failure.CodeModeCapacityException
 import splice.upstream.failure.CodeModeStartException
 import splice.upstream.failure.CodeModeToolException
 import java.io.IOException
@@ -38,11 +37,12 @@ internal class NativeCellStarter(
         definitions: List<CodeModeManual.NestedTool>,
         options: NativeCodeModeOptions,
     ): NativeCodeModeCell {
-        val prepared = beforeDispatch(sessionKey)
-        val lease = prepared.lease
+        // A refused script must not leave an unowned native session behind.
+        val lease = admission.reserve()
         var transferred = false
         var started: NativePendingStart? = null
         try {
+            val prepared = beforeDispatch(sessionKey)
             val host = prepared.host
             val sessionId = prepared.sessionId
             // A failure from this point can follow execution. It must never authorize a source retry.
@@ -96,11 +96,8 @@ internal class NativeCellStarter(
 
     private suspend fun beforeDispatch(sessionKey: String): NativePreparedSession = try {
         val owner = sessions.session(sessionKey)
-        val binding = owner.request()
-        NativePreparedSession(owner, binding, admission.reserve())
+        NativePreparedSession(owner, owner.request())
     } catch (error: CodeModeToolException) {
-        throw error
-    } catch (error: CodeModeCapacityException) {
         throw error
     } catch (error: IOException) {
         throw CodeModeStartException(error)

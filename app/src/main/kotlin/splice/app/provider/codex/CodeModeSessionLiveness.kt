@@ -10,9 +10,11 @@ import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.provider.codex.state.lease.CodeModeOwnerExit
 import splice.provider.codex.state.lease.CodeModeSessionAlive
 import splice.provider.codex.state.lease.CodeModeSessionIdle
 import splice.sessions.registry.RouteOfPid
+import splice.sessions.registry.ServedLaunchRows
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
@@ -34,7 +36,18 @@ internal class CodeModeSessionLiveness(
     private val log: LogSink = LogSink { },
 ) : CodeModeSessionAlive {
     /** One poll's reading, published together so a turn never pairs one poll's liveness with another's idleness. */
-    private data class Sample(val alive: Map<String, Boolean>, val idle: Set<String>)
+    private data class Sample(
+        val alive: Map<String, Boolean>,
+        val idle: Set<String>,
+        val owners: Map<String, List<ProcessHandle>>,
+        val running: Set<ProcessHandle>,
+    )
+
+    // A normal exit can unlink the registration before the next scan. Keep identity-bearing handles,
+    // not just pids, while the processes live. No process or file probes run under a registry lock.
+    private val tracked = mutableSetOf<ProcessHandle>()
+
+    @Volatile var served: ServedLaunchRows? = null
 
     // The first sample is taken here, on the constructing thread. The registry's start trim reads this
     // port in its own init, right after the daemon builds the probe, and an unknown conversation is
@@ -44,7 +57,7 @@ internal class CodeModeSessionLiveness(
 
     /** Live sessions every registration of which says Claude Code sits at its prompt. Busy, waiting (a permission
      *  prompt) and shell sessions are not idle, and neither is a session the registry does not list. */
-    val idle: CodeModeSessionIdle = CodeModeSessionIdle { sessionId -> sessionId in latest.idle }
+    val idle: CodeModeSessionIdle = CodeModeSessionIdle { sessionId -> latest?.idle?.contains(sessionId) == true }
 
     init {
         scope.launch {
@@ -54,18 +67,29 @@ internal class CodeModeSessionLiveness(
         }
     }
 
-    override fun invoke(sessionId: String): Boolean? = latest.alive[sessionId]
+    override fun invoke(sessionId: String): Boolean? = latest?.alive?.get(sessionId)
 
-    private fun sample(): Sample {
+    override fun owner(sessionId: String): CodeModeOwnerExit? {
+        val owners = latest?.owners?.get(sessionId) ?: return null
+        return CodeModeOwnerExit {
+            val now = latest
+            now != null && sessionId !in now.alive && owners.none(now.running::contains)
+        }
+    }
+
+    private fun sample(): Sample? {
         val listing = Cancellables.runCatchingBestEffort { source.list() }.getOrElse { failure ->
             log("[code-mode] session liveness unavailable (${SafeFailureText.render(failure)}); remains unknown")
-            return Sample(emptyMap(), emptySet())
+            return null
         }
         if (listing.error != null) {
             log("[code-mode] session registry unavailable; liveness remains unknown")
-            return Sample(emptyMap(), emptySet())
+            return null
         }
-        val bySession = listing.sessions.filter { it.sessionId != null && (it.process.pid ?: 0) > 0 }
+        // Only join positively live, birth-checked launches. A missing launch or unknown birth is
+        // not death evidence; the process witnessed at callback delivery must itself exit.
+        val launched = served?.rows().orEmpty().filter { it.availability == SessionAvailability.LIVE }
+        val bySession = (listing.sessions + launched).filter { it.sessionId != null && (it.process.pid ?: 0) > 0 }
             .groupBy { checkNotNull(it.sessionId) }
         val alive = bySession.mapValues { (_, sessions) ->
             sessions.any { it.availability != SessionAvailability.GONE }
@@ -74,7 +98,21 @@ internal class CodeModeSessionLiveness(
             val live = sessions.filter { it.availability == SessionAvailability.LIVE }
             live.isNotEmpty() && live.all { it.status.state == IDLE_STATE }
         }.keys
-        return Sample(alive, idle)
+        return Sample(alive, idle, witnesses(bySession), tracked.toSet())
+    }
+
+    private fun witnesses(
+        bySession: Map<String, List<splice.sessions.registry.SessionRecord>>,
+    ): Map<String, List<ProcessHandle>> {
+        val owners = bySession.mapNotNull { (id, sessions) ->
+            val clients = sessions.filter { it.availability != SessionAvailability.GONE }
+            val handles = clients.mapNotNull { ProcessHandle.of(checkNotNull(it.process.pid)).orElse(null) }
+            // If even one owner could not be witnessed we cannot later prove all owners exited.
+            if (handles.isEmpty() || handles.size != clients.size) null else id to handles
+        }.toMap()
+        tracked.removeIf { !it.isAlive }
+        owners.values.forEach(tracked::addAll)
+        return owners
     }
 }
 

@@ -5,7 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /** The actual bridge assembled for each head, read by explicit conversation controls at request time. */
-internal class HeadCodeModeControls {
+internal class HeadCodeModeControls(internal val liveness: CodeModeSessionLiveness? = null) {
     private val bridges = ConcurrentHashMap<String, CodexCodeModeBridge>()
 
     internal fun register(head: String, bridge: CodexCodeModeBridge?) {

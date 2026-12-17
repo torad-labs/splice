@@ -33,6 +33,7 @@ internal class CodeModeCellRetention(
         cells[record.id]?.takeIf { record.phase == CodeModePhase.ACTIVE }?.also {
             record.cellBorrowers++
             record.cellIdleSince = null
+            record.cellOwner = null
             alive(record)
         }
     }
@@ -43,6 +44,7 @@ internal class CodeModeCellRetention(
         if (record.phase != CodeModePhase.ACTIVE) return@withKey
         cells[record.id]?.let {
             record.cellIdleSince = config.cellLease.clock()
+            record.cellOwner = record.sessionId?.let(config.cellLease.sessionAlive::owner)
             alive(record)
         }
     }
@@ -82,7 +84,10 @@ internal class CodeModeCellRetention(
             CodeModeCellProtection.EXECUTION -> foreground
             CodeModeCellProtection.SESSION_OWNED ->
                 foreground ||
-                    CodeModeNativeCellLifetime.retained(record, cells[record.id], config.cellLease.sessionAlive)
+                    CodeModeNativeCellLifetime.retained(
+                        cells[record.id],
+                        record.ownerAlive(config.cellLease.sessionAlive),
+                    )
         }
     }
 
@@ -100,7 +105,7 @@ internal class CodeModeCellRetention(
 
     fun logRefusal() = access.monitor.withLock {
         val retained = records.filter { it.phase == CodeModePhase.ACTIVE && it.id in cells }
-        val liveness = retained.map(::alive)
+        val liveness = retained.map { it.ownerAlive(config.cellLease.sessionAlive) }
         val oldest = retained.mapNotNull { it.cellIdleSince }.minOrNull()
         val age = oldest?.let { (config.cellLease.clock() - it).coerceAtLeast(0) } ?: 0
         config.log(
@@ -118,9 +123,9 @@ internal class CodeModeCellRetention(
 
     private fun rank(record: CodeModeRecord, bound: Long, pressure: Boolean = false): Int? {
         if (record.phase != CodeModePhase.ACTIVE || running(record)) return null
-        val liveness = alive(record)
-        val alive = config.cellLease.sessionAlive
-        if (CodeModeNativeCellLifetime.shielded(record, cells[record.id], alive, liveness, pressure)) return null
+        val owner = record.ownerAlive(config.cellLease.sessionAlive)
+        if (CodeModeNativeCellLifetime.shielded(record, cells[record.id], owner, pressure)) return null
+        val liveness = alive(record, owner)
         return when {
             liveness == false -> if (record.id in cells || record.sourceEnd != null) 0 else null
             record.id !in cells -> null
@@ -141,11 +146,12 @@ internal class CodeModeCellRetention(
     // why: a live session idle at its prompt is not running the calls its parked cell waits on (an interrupted turn
     // leaves the cell parked), so its cell takes the unknown lease from the last moment the session was seen at work;
     // only cells read it, and a busy or waiting session keeps its cell however long it is quiet.
-    private fun alive(record: CodeModeRecord): Boolean? = record.sessionId
-        ?.let { id ->
-            config.cellLease.sessionAlive(id)?.takeUnless { live -> live && config.cellLease.sessionIdle(id) }
-        }
-        .also { if (it == true) record.cellLastAliveAt = config.cellLease.clock() }
+    private fun alive(
+        record: CodeModeRecord,
+        owner: Boolean? = record.ownerAlive(config.cellLease.sessionAlive),
+    ): Boolean? =
+        owner?.takeUnless { it && record.sessionId?.let(config.cellLease.sessionIdle::invoke) == true }
+            .also { if (it == true) record.cellLastAliveAt = config.cellLease.clock() }
 
     private val reasons = listOf(
         "code-mode cell closed after its session ended",
@@ -189,27 +195,16 @@ internal class CodeModeCellRetention(
 
 /** Native continuation ownership is independent of execution-history age and unknown-session idle leases. */
 internal object CodeModeNativeCellLifetime {
-    fun retained(
-        record: CodeModeRecord,
-        cell: CodeModeCell?,
-        alive: splice.provider.codex.state.lease.CodeModeSessionAlive,
-    ): Boolean {
+    fun retained(cell: CodeModeCell?, alive: Boolean?): Boolean {
         val native = cell is splice.provider.codex.stream.CodeModeNativeObservation ||
             (cell as? splice.provider.codex.stream.CodeModeStreamingCell)?.nativeObservation != null
-        val positiveDeath = record.sessionId?.let(alive::invoke) == false
-        return native && !positiveDeath
+        return native && alive != false
     }
 
-    // why: a native cell holds its session's values, so it outlives the idle bound while its session may still come
-    // back. Under pressure an unknown session's cell idle past the bound yields to the turn being refused: on Dec 16,
-    // 52 such cells, the oldest idle 2 h, held the whole 32 GiB budget and every new script failed to start.
-    fun shielded(
-        record: CodeModeRecord,
-        cell: CodeModeCell?,
-        alive: splice.provider.codex.state.lease.CodeModeSessionAlive,
-        liveness: Boolean?,
-        pressure: Boolean,
-    ): Boolean = retained(record, cell, alive) && (!pressure || liveness != null)
+    // Pressure may interrupt an old, unwitnessed callback. An idle prompt is still live, and a
+    // vanished registration cannot erase a process we witnessed at handoff.
+    fun shielded(record: CodeModeRecord, cell: CodeModeCell?, owner: Boolean?, pressure: Boolean): Boolean =
+        retained(cell, owner) && (!pressure || owner != null || record.cellOwner != null)
 }
 
 internal enum class CodeModeCellProtection { EXECUTION, SESSION_OWNED }

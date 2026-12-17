@@ -8,6 +8,8 @@ import splice.provider.codex.state.CodeModeAccepted
 import splice.provider.codex.state.CodeModeRecordSnapshots
 import splice.provider.codex.state.CodeModeReplayAnchors
 import splice.provider.codex.state.CodeModeSourceEnds
+import splice.provider.codex.state.lease.CodeModeOwnerExit
+import splice.provider.codex.state.lease.CodeModeSessionAlive
 import splice.provider.codex.stream.CodeModeSourceLease
 import splice.provider.codex.stream.CodeModeSourceState
 import splice.provider.codex.stream.batch.CodeModeNativeBatch
@@ -50,6 +52,7 @@ internal data class CodeModeRecord(
     var cellIdleSince: Long? = null
     var cellBorrowers: Int = 0
     var cellLastAliveAt: Long? = null
+    var cellOwner: CodeModeOwnerExit? = null
 
     /** First runtime advance for the wall-time line; owned by this record and never persisted. */
     @Volatile var cellStartedAt: Long? = null
@@ -92,6 +95,9 @@ internal data class CodeModeRecord(
         CodeModeSourceEnds.defer(sourceEnd)
         sourceEnd = null
     }
+
+    fun ownerAlive(alive: CodeModeSessionAlive): Boolean? =
+        sessionId?.let(alive::invoke) ?: false.takeIf { cellOwner?.confirmed() == true }
 
     fun visiblePending(): List<CodeModePending> = progress.pending.filter { pending ->
         pending.exposed && !accepted.holds(pending.clientId)

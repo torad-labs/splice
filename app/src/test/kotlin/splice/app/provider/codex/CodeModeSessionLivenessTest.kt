@@ -3,6 +3,7 @@ package splice.app.provider.codex
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.sessions.registry.ServedLaunchRows
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -138,6 +140,76 @@ class CodeModeSessionLivenessTest {
         assertNull(probe("missing"))
         assertNull(probe("zero"))
         assertNull(probe("negative"))
+    }
+
+    @Test
+    fun `registration removal is unknown until every witnessed client exits`() = runTest {
+        val first = ProcessBuilder("cat").start()
+        val second = ProcessBuilder("cat").start()
+        try {
+            val source = ListingSource(
+                SessionListing(
+                    listOf(
+                        record("s", SessionAvailability.LIVE).withPid(first.pid()),
+                        record("s", SessionAvailability.STALE).withPid(second.pid()),
+                    ),
+                ),
+            )
+            val ticks = Channel<Unit>(Channel.UNLIMITED)
+            val probe = CodeModeSessionLiveness(
+                backgroundScope,
+                source,
+                Ticker { ticks.receive(); true },
+                StandardTestDispatcher(testScheduler),
+            )
+            val owner = checkNotNull(probe.owner("s"))
+            source.listing = SessionListing(emptyList())
+            first.outputStream.close()
+            first.waitFor()
+            ticks.send(Unit)
+            runCurrent()
+            assertNull(probe("s"))
+            assertNull(probe.owner("s"))
+            assertFalse(owner.confirmed())
+            second.outputStream.close()
+            second.waitFor()
+            ticks.send(Unit)
+            runCurrent()
+            assertTrue(owner.confirmed())
+            assertNull(probe("s"), "the proof belongs to a previous handoff, not every use of the id")
+            source.listing = SessionListing(listOf(record("s", SessionAvailability.LIVE)))
+            ticks.send(Unit)
+            runCurrent()
+            assertFalse(owner.confirmed())
+        } finally {
+            first.destroyForcibly()
+            second.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun `a served headless client needs its own exit proof not a gone launch row`() = runTest {
+        val ticks = Channel<Unit>(Channel.UNLIMITED)
+        val probe = CodeModeSessionLiveness(
+            backgroundScope,
+            ListingSource(SessionListing(emptyList())),
+            Ticker { ticks.receive(); true },
+            StandardTestDispatcher(testScheduler),
+        )
+        val current = ProcessHandle.current().pid()
+        var state = SessionAvailability.LIVE
+        probe.served = object : ServedLaunchRows {
+            override fun rows() = listOf(record("headless", state).withPid(current))
+        }
+        ticks.send(Unit)
+        runCurrent()
+        val owner = checkNotNull(probe.owner("headless"))
+        assertEquals(true, probe("headless"))
+        state = SessionAvailability.GONE
+        ticks.send(Unit)
+        runCurrent()
+        assertNull(probe("headless"))
+        assertFalse(owner.confirmed())
     }
 
     private fun record(id: String, availability: SessionAvailability): SessionRecord = SessionRecord(

@@ -57,14 +57,12 @@ internal class CodeModeCellRetention(
     }
 
     /** A full pool never refuses a new script while a cell is only parked. Every cell that is not executing or
-     *  borrowed may yield, in tiers, least recently used first within each: an ended session's (0), one whose owner
-     *  process was witnessed and has exited (1), an unknown session's (2), a live session's subagent's (3), and last a
-     *  live session's own (4). On Dec 16, 56 parked cells held the whole budget, none executing, and every new script
+     *  borrowed may yield, in [CodeModePressureTier] order, least recently used first within each tier. On Dec 16, 56 parked cells held the whole budget, none executing, and every new script
      *  failed to start for 13 minutes; finished subagents' cells under live parents are the ones that pile up. */
-    fun capacityCandidates(key: String? = null): List<Pair<Int, CodeModeRecord>> =
+    fun capacityCandidates(key: String? = null): List<Pair<CodeModePressureTier, CodeModeRecord>> =
         (if (key == null) records else CodeModeRecordKeys.of(records, key))
             .filter { it.phase == CodeModePhase.ACTIVE && it.id in cells && !running(it) }
-            .map { CodeModePressureTier.of(it, config.cellLease.sessionAlive) to it }
+            .map { CodeModePressure.tier(it, config.cellLease.sessionAlive) to it }
             .sortedWith(compareBy({ it.first }, { it.second.cellIdleSince ?: Long.MIN_VALUE }))
 
     /** [pool] is the refusal that made room necessary; the reclaimed program's record carries it, so its client reads
@@ -72,7 +70,7 @@ internal class CodeModeCellRetention(
     fun evict(key: String, pool: String = ""): CodeModeRecord? {
         val (tier, victim) = capacityCandidates(key).firstOrNull() ?: return null
         val full = pool.takeIf(String::isNotBlank)?.let { " ($it)" }.orEmpty()
-        park(victim, "${pressureReasons[tier]} to admit a newer script$full", reclaim = true)
+        park(victim, "${tier.reason} to admit a newer script$full", reclaim = true)
         return victim
     }
 
@@ -159,16 +157,6 @@ internal class CodeModeCellRetention(
         "code-mode cell closed after unknown session exceeded its idle lifetime",
     )
 
-    private val pressureReasons = listOf(
-        reasons[0],
-        "code-mode cell closed under pool pressure after its owner process exited",
-        "code-mode cell of an unknown session closed under pool pressure as the least recently used parked cell",
-        "code-mode cell of a live session's subagent closed under pool pressure as the least recently used parked " +
-            "cell; values the session stored are kept",
-        "code-mode cell of a live session closed under pool pressure: every other cell was executing or live and " +
-            "this was the least recently used; its paused program is gone, values the session stored are kept",
-    )
-
     fun closeEmpty(key: String) {
         if (CodeModeRecordKeys.of(records, key).isEmpty()) closeSession(key)
     }
@@ -208,23 +196,33 @@ internal object CodeModeNativeCellLifetime {
     }
 }
 
-/** The order a full pool takes parked cells back in, lowest first. */
-internal object CodeModePressureTier {
-    private const val ENDED = 0
-    private const val OWNER_EXITED = 1
-    private const val UNKNOWN = 2
-    private const val SUBAGENT = 3
-    private const val LIVE = 4
+/** The order a full pool takes parked cells back in, first to last, and what the reclaimed program's client reads. */
+internal enum class CodeModePressureTier(val reason: String) {
+    ENDED("code-mode cell closed after its session ended"),
+    OWNER_EXITED("code-mode cell closed under pool pressure after its owner process exited"),
+    UNKNOWN_OWNER(
+        "code-mode cell of an unknown session closed under pool pressure as the least recently used parked cell",
+    ),
+    SUBAGENT(
+        "code-mode cell of a live session's subagent closed under pool pressure as the least recently used parked " +
+            "cell; values the session stored are kept",
+    ),
+    LIVE(
+        "code-mode cell of a live session closed under pool pressure: every other cell was executing or live and " +
+            "this was the least recently used; its paused program is gone, values the session stored are kept",
+    ),
+}
 
+internal object CodeModePressure {
     // A witnessed owner whose process still runs is live even when its registration is gone (#1100).
-    fun of(record: CodeModeRecord, alive: CodeModeSessionAlive): Int {
+    fun tier(record: CodeModeRecord, alive: CodeModeSessionAlive): CodeModePressureTier {
         val owner = record.ownerAlive(alive)
         return when {
-            record.sessionId?.let(alive::invoke) == false -> ENDED
-            owner == false -> OWNER_EXITED
-            owner == null && record.cellOwner == null -> UNKNOWN
-            record.subagent -> SUBAGENT
-            else -> LIVE
+            record.sessionId?.let(alive::invoke) == false -> CodeModePressureTier.ENDED
+            owner == false -> CodeModePressureTier.OWNER_EXITED
+            owner == null && record.cellOwner == null -> CodeModePressureTier.UNKNOWN_OWNER
+            record.subagent -> CodeModePressureTier.SUBAGENT
+            else -> CodeModePressureTier.LIVE
         }
     }
 }

@@ -40,10 +40,21 @@ Pre-push runs commit-reading direct legs locally. It names any other direct chec
 The pre-push hook judges the pushed sha in a build tree checked out clean from it (`bun tools/gate hook`). One push
 runs at a time; another seat's push waits for the one ahead of it.
 
+For a single feature branch pushed to `torad-labs/splice` on GitHub, the hook can leave **dependent-only unit
+tests** to required pull-request CI. Both the push and the branch's net diff against `origin/main` must contain
+only `.kt` files in module `src/main/kotlin` or `src/test/kotlin` trees. The hook still runs the selected tests of
+touched modules, compiles downstream tests and their fixtures, and keeps the selected module checks, lint,
+detekt, law suites and packaged tests. A local failure still blocks the push.
+
+`PRE-PUSH: SENT, DEPENDENT TESTS NOT RUN` names each deferred task and the exact SHA, as does the timing
+record. **SENT is not PASS.** A push alone does not guarantee a PR CI run. Check the required CI verdict on
+the pull request before merging. Main, prod, release branches, tags, unknown destinations, multiple updates,
+ambiguous or non-forward history, fixture or build edits, and whole-suite fallbacks retain the original plan.
+
 | Leg | Unit | Peak | Why |
 |---|---|---|---|
 | Direct legs | Chosen by what changed: gateRules, noPython, prTitle and attribution always; ktlint for changed Kotlin; the gate's own tests, the TypeScript typecheck and the dependency audit for a change under `tools/` | 1.1 GB for the hook and the legs it runs in its own process, with 81 s of CPU across nine legs; at most 245 MB for each Bun check it hands to a process of its own | The typecheck (13 to 33 s, by load) and the gate's tests (17 to 21 s) are the long legs and hold most of it; gateRules takes about 10 s. |
-| Gradle tier | The modules the change reaches, and in `:app` only the test classes it reaches (`tools/gate/src/lib/test-impact.ts`), plus the law suites | 7,025 MB on a push that ran 309 `:app` test classes and the law suites (578 s); 8,973 MB for one pre-push daemon across the pushes it served on Nov 19 | Gradle runs the modules in parallel, so these JVMs overlap: the Gradle daemon (1.5 GB heap cap, about 1.4 GB resident while building), the Kotlin compile daemon (1.5 GB cap, about 1.9 GB resident), the `:app` tests in four JVMs of up to 2 GB each, and the architecture laws' JVM of up to 4 GB. |
+| Gradle tier | The modules the change reaches, with unit tests selected as above (`tools/gate/src/lib/test-impact.ts`), plus the law suites | 7,025 MB on a push that ran 309 `:app` test classes and the law suites (578 s); 8,973 MB for one pre-push daemon across the pushes it served on Nov 19 | Gradle runs the modules in parallel, so these JVMs overlap: the Gradle daemon (1.5 GB heap cap, about 1.4 GB resident while building), the Kotlin compile daemon (1.5 GB cap, about 1.9 GB resident), the `:app` tests in four JVMs of up to 2 GB each, and the architecture laws' JVM of up to 4 GB. |
 
 Across 276 pushes, the Gradle tier took 514 s at the median and 1,290 s at the 90th percentile. `:app:test` ran on
 204 of them, for 403 s on average: it is most of the tier whenever it runs, which is why the test-impact selector

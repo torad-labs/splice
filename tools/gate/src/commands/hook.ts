@@ -27,7 +27,9 @@
 // gradle runs the changed modules and the modules that depend on them, in parallel, through the slot. The log says why
 // each module and each check was selected or skipped. The full suite runs only when a changed path is one scope.json
 // marks `full`. Inside the selected modules, each unit suite is narrowed to the test classes the diff reaches
-// (test-impact.ts). :app:codeModePackagedTest, which reruns the code-mode suites against the fat jar, runs only when the
+// (test-impact.ts). On a single feature push to the canonical repository, dependent-only narrowed unit suites may be
+// left to required PR CI (deferredUnits); the hook still compiles them and reports SENT rather than PASS.
+// :app:codeModePackagedTest, which reruns the code-mode suites against the fat jar, runs only when the
 // push can change what the worker loads (packaged-worker.ts), and a jar leg runs only when its own inputs match.
 // Pushes of one branch queue in the push lane (push-lane.ts): only the newest queued push is judged, an older one whose commit it
 // carried is told so and sends nothing, and when the newest fails the next older one is judged.
@@ -77,7 +79,7 @@ import { narrowBunTest } from "../lib/test-select.ts";
 import { withBuildDeps } from "../lib/project-deps.ts";
 import { commitLegs, decisionLine, type Leg, legsWithoutInputs, prePushScope, shadowJarDecision } from "../lib/prepush-scope.ts";
 import { type CatalogImpact, type CatalogText, catalogImpactOf } from "../lib/catalog-scope.ts";
-import { catalogRule, repoScope } from "../lib/scope.ts";
+import { catalogRule, fullRule, repoScope } from "../lib/scope.ts";
 import { cancelledBySignal, RUN_ALREADY_OPEN_EXIT } from "./run.ts";
 import { title } from "./title.ts";
 
@@ -635,9 +637,11 @@ export async function preCommit(lay: Layout, lint?: StagedLint): Promise<number>
 
 /** The pre-push judgement of the pushed tip against the worktree. [stdin] is git's ref list:
  *  `<local ref> <local sha> <remote ref> <remote sha>`. */
-export async function prePush(lay: Layout, stdin: string, deps: HookDeps = {}, remoteName: string = "origin"): Promise<number> {
+export async function prePush(lay: Layout, stdin: string, deps: HookDeps = {}, remoteName: string = "origin", destination?: string): Promise<number> {
   const started = performance.now();
-  const refs = pushedRefs(stdin);
+  const refs = pushedRefs(stdin, destination);
+  // When pushing to a URL directly, Git supplies it twice. Never carry that destination into messages or lane records.
+  if (remoteName === destination) remoteName = "<remote>";
   if (refs.length === 0) {
     console.error("pre-push: only deletions; nothing to judge");
     return 0;
@@ -798,9 +802,18 @@ async function judgeIn(
   // The unit suites the push runs: the classes the diff reaches in each module the scope checks, or the full suite when a
   // scope.json `full` path changed. A push that starts no gradle has no test run to narrow.
   const checkedModules = scope.gradle.flatMap((task) => (task.endsWith(":check") ? task.slice(0, -":check".length) : []));
-  const impact = scope.gradle.length === 0 || hasConsoleJvm(scope.gradle) ? undefined : testSelection(root, lay.repoRoot, refs, modules, graph, changed, checkedModules);
+  const selected = scope.gradle.length === 0 || hasConsoleJvm(scope.gradle) ? undefined : testSelection(root, lay.repoRoot, refs, modules, graph, changed, checkedModules);
+  const deferred = deferredUnits(lay.repoRoot, refs[0], modules, changed, selected);
+  const impact = selected && deferred.length ? confineTo(selected, checkedModules.filter((m) => !deferred.includes(m))) : selected;
   const tests = impact === undefined ? { tasks: [], options: [] } : testArgs(impact, checkedModules, modules.map((module) => module.path));
-  const summary = `${scope.summary}${impact === undefined ? "" : `; ${impactClause(impact)}`}`;
+  for (const module of deferred) {
+    tests.tasks.push(`${module}:testClasses`);
+    tests.options.push(`--exclude-task=${module}:test`);
+  }
+  const left = deferred.length
+    ? `deferred to required PR CI for ${head}: ${deferred.map((m) => `${m}:test`).join(", ")}; a push alone does not guarantee a CI run`
+    : "";
+  const summary = `${scope.summary}${impact === undefined ? "" : `; ${impactClause(impact)}`}${left ? `; ${left}` : ""}`;
   const scopeClause = `; scope: ${summary}${skipPackaged ? `; ${PACKAGED_TEST} skipped: ${PACKAGED_SKIPPED}` : ""}`;
   const packagedWhy = packaged?.runs === true ? packaged.why : undefined;
   console.error("── scope ──");
@@ -826,6 +839,7 @@ async function judgeIn(
     console.error(`── ${mode} ──`);
     for (const line of detail) console.error(line);
   }
+  if (left) console.error(`── not run here: ${left} ──`);
   if (packaged !== undefined) console.error(`── ${PACKAGED_TEST} ${packaged.runs ? `runs: ${packaged.why}` : `skipped: ${PACKAGED_SKIPPED}`} ──`);
 
   // ktlint is not run per module on every push (the plugin's lint step is never cached, so each of up to 31 modules in scope re-linted
@@ -987,9 +1001,10 @@ async function judgeIn(
     return 0;
   }
   if (red.length === 0) {
-    record("pass");
-    const rerun = judged?.reran ? "; passed on the rerun after a collision" : "";
-    console.log(`PRE-PUSH: PASS — judged ${judgedWhat}${rerun}${scopeClause}`);
+    record(left ? "sent:tests-deferred" : "pass");
+    const rerun = judged?.reran ? `; ${left ? "local checks " : ""}passed on the rerun after a collision` : "";
+    const verdict = left ? "SENT, DEPENDENT TESTS NOT RUN" : "PASS";
+    console.log(`PRE-PUSH: ${verdict} — judged ${judgedWhat}${rerun}${scopeClause}`);
     console.error(`pre-push: ✓ ${directLegs.length} direct leg(s)${judged ? " and gradle" : ", no gradle"} — ${elapsed}`);
     return 0;
   }
@@ -1052,16 +1067,71 @@ export interface PushedRef {
   /** The ref on the remote this one moves, which an explicit-sha refspec has to name. */
   readonly remoteRef: string;
   readonly remote: string;
+  /** Git supplied exactly one update and the canonical push destination. No URL is retained. */
+  readonly singleCanonical: boolean;
 }
 
-/** The refs a push moves, from git's stdin. A deletion has no tip and is not here. */
-function pushedRefs(stdin: string): PushedRef[] {
-  return stdin
-    .split("\n")
+const CANONICAL = /^(?:git@github\.com:|ssh:\/\/git@github\.com(?::22)?\/|https:\/\/github\.com(?::443)?\/)torad-labs\/splice(?:\.git)?\/?$/;
+
+/** Count all updates before dropping deletions or malformed rows: neither can make a batch a single push. */
+function pushedRefs(stdin: string, destination?: string): PushedRef[] {
+  const rows = stdin.split("\n").filter((line) => line.trim() !== "");
+  const singleCanonical = rows.length === 1 && destination !== undefined && CANONICAL.test(destination);
+  return rows
     .map((line) => line.trim().split(/\s+/))
     .filter((fields) => fields.length === 4)
-    .map((fields) => ({ local: fields[0] ?? "", tip: fields[1] ?? "", remoteRef: fields[2] ?? "", remote: fields[3] ?? "" }))
+    .map((fields) => ({ local: fields[0] ?? "", tip: fields[1] ?? "", remoteRef: fields[2] ?? "", remote: fields[3] ?? "", singleCanonical }))
     .filter((ref) => !ZERO_SHA.test(ref.tip));
+}
+
+const SHA = /^[0-9a-f]{40}$/;
+const RESERVED_BRANCH = /^(?:main|master|prod(?:uction)?|releases?|gh-readonly-queue|v?\d+)(?:[\/._-]|$)/i;
+
+/** The hook may leave only a narrowed dependent suite to PR CI. CI checks the net change against main, not
+ *  just the last push: a revert can disappear from that diff, or an earlier commit can touch the dependent. */
+function deferredUnits(
+  root: string,
+  ref: PushedRef | undefined,
+  modules: readonly GradleModule[],
+  changed: readonly string[],
+  impact: TestImpact | undefined,
+): string[] {
+  if (!ref?.singleCanonical || impact?.mode !== "selected" || !changed.length) return [];
+  const branch = ref.remoteRef.replace(/^refs\/heads\//, "");
+  if (!branch || branch === ref.remoteRef || RESERVED_BRANCH.test(branch) || git(root, ["check-ref-format", ref.remoteRef]).status !== 0) return [];
+  if (!SHA.test(ref.tip) || !SHA.test(ref.remote) || ref.remote === ref.tip) return [];
+  const explicit = /^[0-9a-f]{7,40}$/.test(ref.local) && ref.tip.startsWith(ref.local);
+  if (!explicit && ref.local !== "HEAD" && (!ref.local.startsWith("refs/heads/") || RESERVED_BRANCH.test(ref.local.slice("refs/heads/".length)))) return [];
+
+  const bases = git(root, ["merge-base", "--all", "refs/remotes/origin/main", ref.tip]);
+  const main = bases.stdout.toString().trim();
+  if (bases.status !== 0 || !SHA.test(main)) return [];
+  const base = judgedBase(root, ref).sha;
+  if (ZERO_SHA.test(ref.remote)) {
+    if (base !== main) return [];
+  } else if (base !== ref.remote || git(root, ["merge-base", "--is-ancestor", ref.remote, ref.tip]).status !== 0) return [];
+
+  let net = changed;
+  if (main !== base) {
+    const diff = git(root, ["diff", "--name-only", "--no-renames", "-z", main, ref.tip]);
+    if (diff.status !== 0) return [];
+    net = diff.stdout.toString().split("\0").filter(Boolean);
+    if (!changed.every((path) => net.includes(path))) return [];
+  }
+  const touched = new Set<string>();
+  const rules = repoScope();
+  for (const path of net) {
+    const owner = moduleOf(modules, path);
+    const module = modules.find((m) => m.path === owner);
+    if (!module || fullRule(path, rules) || !/^src\/(main|test)\/kotlin\/.+\.kt$/.test(path.slice(module.dir.length + 1))) return [];
+    touched.add(module.path);
+  }
+  const deferred: string[] = [];
+  for (const [module, plan] of impact.modules) {
+    if (plan.kind === "all") return [];
+    if (plan.kind === "classes" && !plan.keeper && !touched.has(module)) deferred.push(module);
+  }
+  return deferred;
 }
 
 /** The push that cannot carry an unjudged commit: the sha spelled out, so git has no ref left to re-read. One command
@@ -1403,9 +1473,9 @@ export async function hook(argv: readonly string[]): Promise<number> {
   // settings.gradle.kts and refused as covered by no check. install writes the shims, so it stays with the script.
   const lay = verb === "install" ? layout() : layout(process.cwd());
   try {
-    // git passes the hook its own arguments (pre-push gets the remote's name and URL); neither is read.
+    // Git passes both the remote name and the actual push destination. A name alone proves nothing.
     if (verb === "pre-commit") return await commitGate(lay);
-    if (verb === "pre-push") return await prePush(lay, await Bun.stdin.text(), { timings: appendPushTiming, ktlint: ktlintOver }, rest[0] ?? "origin");
+    if (verb === "pre-push") return await prePush(lay, await Bun.stdin.text(), { timings: appendPushTiming, ktlint: ktlintOver }, rest[0] ?? "origin", rest[1]);
     if (verb === "install" && rest.length === 0) {
       const hooksDir = resolve(lay.repoRoot, gitText(lay.repoRoot, ["rev-parse", "--git-path", "hooks"]));
       for (const path of installShims(hooksDir, process.execPath, fallbackGate(lay.repoRoot))) {

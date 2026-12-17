@@ -1,6 +1,7 @@
 // NEW: whole-source and streamed admission use the same durable no-rerun record identity.
 package splice.provider.codex.stream
 
+import splice.core.client.AgentConversationKey
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
@@ -59,6 +60,7 @@ internal class CodeModeRecordFactory(private val config: CodeModeBridgeConfig, p
         return record(context, outer, boundary, native, continuity).also {
             it.replayAnchors = boundary.replayAnchors?.copy(client = client)
             it.sessionId = context.turn.sessionId
+            it.subagent = AgentConversationKey.subagent(context.turn.conversationKey)
             it.conversationId = CodeModeTurnIdentity().conversationId(context.turn)
             it.nativeBaseId = native.parent?.id
             it.nativeParent = native.parent

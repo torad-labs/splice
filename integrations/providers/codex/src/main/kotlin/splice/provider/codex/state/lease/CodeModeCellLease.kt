@@ -26,7 +26,7 @@ public fun interface CodeModeSessionIdle {
 
 /** How a parked cell is kept alive: session-liveness evidence and the monotonic clock its lease runs on. */
 public data class CodeModeCellLease(
-    /** Under pressure only an unwitnessed unknown owner takes the native idle lease. */
+    /** Ranks parked cells for a full pool: ended, witnessed-exited, unknown, a live session's subagent, then live. */
     val sessionAlive: CodeModeSessionAlive = CodeModeSessionAlive { null },
     /** Only non-native parked cells use the unknown lease for a live client idle at its prompt. */
     val sessionIdle: CodeModeSessionIdle = CodeModeSessionIdle { false },

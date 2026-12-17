@@ -260,7 +260,7 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
     )
 
     @Test
-    fun `pressure preserves live and witnessed clients and late receipts never repeat effects`() = runTest {
+    fun `pressure takes unknown and exited owners first and late receipts never repeat effects`() = runTest {
         val clock = MutableClock(0)
         var exited = false
         var registered = true
@@ -289,15 +289,8 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
             registered = false
             clock.now += 2.hours.inWholeMilliseconds
             val missing = park("missing")
-            var posted = ""
-            val replies = ArrayDeque(listOf(outerOutcome("no-room"), completedOutcome()))
-            val outcome = bridge.interceptor(turn(sessionId = "other"), disableParallel = false)
-                .intercept(BASE_REQUEST, RecordingSink()) { body ->
-                    posted = body
-                    RoundResult.Outcome(replies.removeFirst())
-                }.turn()
-            assertTrue(outcome is TurnOutcome.Success && !outcome.hasToolUse)
-            assertTrue("capacity reached" in posted && "this script did not start" in posted, posted)
+            // Full: the fresh unknown owner yields before the live prompt and the witnessed client.
+            val other = park("other")
             clock.now += 1.hours.inWholeMilliseconds
             val replacement = park("replacement")
             exited = true
@@ -306,6 +299,7 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
             val receipts = mapOf(
                 "idle" to idle,
                 "missing" to missing,
+                "other" to other,
                 "withdrew" to withdrew,
                 "replacement" to replacement,
                 "incoming" to incoming,
@@ -326,8 +320,8 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
             }.turn()
         assertTrue(result is TurnOutcome.Success && sink.tools.isEmpty(), result.toString())
         val reason = when (session) {
-            "missing" -> "pool-pressure bound"
-            "withdrew" -> "session ended"
+            "missing", "other" -> "unknown session closed under pool pressure"
+            "withdrew" -> "owner process exited"
             else -> return assertTrue("continued" in posted, posted)
         }
         assertTrue(reason in posted, posted)

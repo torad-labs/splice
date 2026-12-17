@@ -54,6 +54,10 @@ internal data class CodeModeRecord(
     var cellLastAliveAt: Long? = null
     var cellOwner: CodeModeOwnerExit? = null
 
+    /** A subagent's script, not its session's main thread. Its cell is the first live one a full pool takes back: a
+     *  subagent that returned its answer never resumes its parked program. Never persisted. */
+    var subagent: Boolean = false
+
     /** First runtime advance for the wall-time line; owned by this record and never persisted. */
     @Volatile var cellStartedAt: Long? = null
 

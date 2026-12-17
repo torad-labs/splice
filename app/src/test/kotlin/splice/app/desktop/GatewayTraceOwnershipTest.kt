@@ -25,10 +25,13 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.app.Daemon
 import splice.app.TopologyTraceHeads
+import splice.app.head.HeadTraceStores
 import splice.core.auth.RefreshAttempt
 import splice.core.config.FileHeldKey
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
+import splice.core.storage.DayBodyBudget
+import splice.core.storage.DayVolumeSpace
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -41,6 +44,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.LocalDate
 import java.time.ZoneOffset
+
+/** Exercise real trace writes and caps without depending on free space on the test runner. */
+internal fun gatewayTraceStores(paths: StatePaths): HeadTraceStores =
+    HeadTraceStores(paths, DayBodyBudget(space = DayVolumeSpace { Long.MAX_VALUE }))
 
 internal abstract class GatewayTraceSupport {
     @TempDir
@@ -127,7 +134,7 @@ internal abstract class GatewayTraceSupport {
             paths,
             topologyPath = config,
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
-        )
+        ).also { it.traceStores = gatewayTraceStores(paths) }
     }
 
     protected suspend fun turn(gateway: Boolean) {

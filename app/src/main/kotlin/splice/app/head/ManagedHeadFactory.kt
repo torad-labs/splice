@@ -74,6 +74,7 @@ internal class ManagedHeadFactory(
         accountPools,
         SessionFallbacks { session -> sessionFallbacks.of(session) },
     )
+    internal var traceStores by providerStores::traceStores
     private val keptFiles = HeadKeptFiles(statePaths, log)
 
     /** Pool evidence owns only the daemon lifetime, and is settled after every head has drained. */

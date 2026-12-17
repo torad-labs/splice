@@ -24,7 +24,7 @@ private const val REGISTRATION_BYTES = 65_536
 private const val TRUST_BYTES = 16_777_216
 
 // why: Desktop writes a small installation receipt, never the executable or its archive.
-private const val RECEIPT_BYTES = 65_536
+private const val DESKTOP_RECEIPT_BYTES = 65_536
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 
 /** Folder trust is an explicit grant for the canonical working directory in the operator's own config.
@@ -94,7 +94,7 @@ internal class ProjectRegistration(private val home: Path) {
 
     private fun receipt(executable: Path, running: Path): Boolean {
         val file = executable.resolveSibling(".payload")
-        val payload = read(file, RECEIPT_BYTES) ?: return false
+        val payload = read(file, DESKTOP_RECEIPT_BYTES) ?: return false
         if (!privatePermissions.containsAll(Files.getPosixFilePermissions(file, NOFOLLOW_LINKS))) return false
         return DesktopPayloadDigest.matches(running, payload)
     }

@@ -15,9 +15,7 @@ import splice.core.util.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
 
-public const val TEMPLE_MCP_NAME: String = "temple"
-public const val TEMPLE_MCP_PROVENANCE_KEY: String = MCP_SERVICE_PROVENANCE_KEY
-public const val TEMPLE_MCP_REGISTERED_SERVICE: String = MCP_REGISTERED_SERVICE
+private const val TEMPLE_MCP_NAME: String = "temple"
 
 /** Legacy installation conventions are not defaults for other services. */
 public object McpServiceCompatibility {

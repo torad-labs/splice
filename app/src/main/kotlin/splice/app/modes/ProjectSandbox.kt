@@ -96,10 +96,9 @@ internal class ProjectSandbox(paths: StatePaths) {
                     "-Xmx96m",
                     "-XX:+UseSerialGC",
                     "-XX:ActiveProcessorCount=2",
-                    "-cp",
+                    "-jar",
                     "/splice.jar",
-                    "splice.app.modes.ProjectJar",
-                    "/source/$PROJECT_JAR",
+                    PROJECT_WORKER_COMMAND,
                 ),
             )
         } else {
@@ -165,6 +164,8 @@ internal class ProjectSandbox(paths: StatePaths) {
 
 // Bound simultaneous work and wall time, including constructors and registration.
 private const val WORKERS = 4
+
+// why: cap a stuck worker even when it consumes no CPU.
 private const val WORKER_SECONDS = 10L
 private const val READ_ONLY = "--ro-bind"
 private const val ENVIRONMENT = "--setenv"

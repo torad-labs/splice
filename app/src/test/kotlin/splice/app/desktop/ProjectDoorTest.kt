@@ -244,7 +244,9 @@ private class ProjectFixture(private val home: Path, tmp: Path) {
         val binary = when (registration) {
             Registration.UNINSTALLED -> "/bin/bash"
             Registration.DESKTOP -> desktopBinary.toString()
-            else -> executable.toString()
+            Registration.VALID, Registration.WRONG_BIRTH,
+            Registration.WRONG_DIRECTORY, Registration.MISSING,
+            -> executable.toString()
         }
         val client = ProcessBuilder(binary, "-ec", script).directory(cwd.toFile()).start()
         try {

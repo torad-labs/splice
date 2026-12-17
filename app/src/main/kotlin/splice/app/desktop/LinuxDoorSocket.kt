@@ -6,6 +6,8 @@ import java.nio.file.Path
 
 // why: Linux proc_net_tcp lists the state fourth and the socket inode tenth (zero based below).
 private const val TCP_STATE = 3
+
+// why: the inode identifies the kernel socket across the registration and the connection.
 private const val TCP_INODE = 9
 
 /** Client half of one Ktor connection, from transport endpoints only, not Host or forwarding headers.
@@ -43,11 +45,11 @@ internal data class LinuxDoorSocket(
     }
 
     private fun endpoint(address: String, port: Int): String =
-        address + ":" + port.toString(HEX_RADIX).uppercase().padStart(PORT_WIDTH, '0')
+        address + ":" + port.toString(TCP_PORT_RADIX).uppercase().padStart(PORT_WIDTH, '0')
 }
 
 // why: the kernel writes each TCP port as exactly four hexadecimal digits.
-private const val HEX_RADIX = 16
+private const val TCP_PORT_RADIX = 16
 
 // why: four hexadecimal digits cover the entire unsigned 16-bit port range.
 private const val PORT_WIDTH = 4

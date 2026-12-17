@@ -12,7 +12,11 @@ import java.nio.file.StandardOpenOption.READ
 
 // Bound a project's snapshot, including dependency trees, before any worker sees it.
 private const val SOURCE_LIMIT = 8 * 1024 * 1024
-private const val FILE_LIMIT = 512
+
+// why: bound the number of filesystem entries visited even for empty files.
+private const val PROJECT_ENTRY_LIMIT = 512
+
+// why: keep secure directory descriptors and recursion bounded on deeply nested sources.
 private const val DEPTH_LIMIT = 16
 internal const val PROJECT_JAR = "mode.jar"
 
@@ -25,7 +29,7 @@ internal class ProjectSource(val files: Map<Path, ByteArray>, val jar: Boolean) 
 
 internal class ProjectSources {
     private var remaining = SOURCE_LIMIT
-    private var count = FILE_LIMIT
+    private var count = PROJECT_ENTRY_LIMIT
 
     fun read(folder: Path, identity: String): Map<Path, ProjectSource?> {
         val root = folder.parent.parent

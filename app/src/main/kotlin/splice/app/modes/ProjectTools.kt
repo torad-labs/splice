@@ -95,11 +95,11 @@ internal class ProjectTools(private val paths: StatePaths, private val log: LogS
                 val owner = checkNotNull(server ?: JsonScalars.str(tool, "server"))
                 val name = checkNotNull(JsonScalars.str(tool, "name"))
                 require(ModNames.isToolName(owner) && ModNames.isToolName(name))
-                val offered = ModNames.offered("project_$owner", name)
-                require(offered.length <= TOOL_NAME_MAX_LENGTH)
                 val ui = (tool["_meta"] as? JsonObject)?.get("ui") as? JsonObject
                 val visibility = ui?.get("visibility")
                 if (visibility != null && JsonPrimitive("model") !in (visibility as? JsonArray).orEmpty()) continue
+                val offered = ModNames.offered("project_$owner", name)
+                require(offered.length <= TOOL_NAME_MAX_LENGTH)
                 val schema = tool["inputSchema"] as JsonObject
                 require(JsonScalars.str(schema, "type") == "object")
                 val description = checkNotNull(JsonScalars.str(tool, "description"))
@@ -147,4 +147,6 @@ internal class ProjectTools(private val paths: StatePaths, private val log: LogS
 
 // why: keep bounded last-good snapshots; an offered package is retained independently until its turn ends.
 private const val CACHED_PROJECTS = 4
+
+// why: leave worker capacity for calls while loading new declarations.
 private const val MAX_SCANS = 2

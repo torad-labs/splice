@@ -6,7 +6,8 @@ import java.nio.file.Path
 
 /** ProcessBuilder wraps a native IOException. Classify the errno, never log its argv, paths or message. */
 internal object AgyStartFailure {
-    private val errno = Regex("""^error=(\d+),""")
+    // JDKs report either "error=2, ..." or "Exec failed, error: 2 (...)". Only the number is safe.
+    private val errno = Regex("""^(?:Exec failed, )?error(?:=|: )(\d+)(?:,| )""")
 
     fun reason(cwd: Path, failure: IOException): String {
         val code = (failure.cause as? IOException)?.message?.let { errno.find(it)?.groupValues?.get(1) }

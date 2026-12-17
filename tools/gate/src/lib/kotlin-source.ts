@@ -41,6 +41,8 @@ export interface SourceScan {
   readonly classes: readonly TestClassDecl[];
   /** It loads classes the analysis cannot name: a class name computed at run time, a service loader, a classpath scan. */
   readonly loadsByName: boolean;
+  /** If discovery consists solely of ServiceLoader.load(T::class.java), the simple name T. Binding it needs the tree. */
+  readonly loadedService: string | undefined;
 }
 
 interface Tok {
@@ -537,6 +539,70 @@ function roughDeclarations(text: string): string[] {
   return names;
 }
 
+/** Exact code tokens, never a fragment of a comment, backticked identifier or string. */
+function spells(toks: readonly Tok[], at: number, ...parts: string[]): boolean {
+  return parts.every((part, i) => {
+    const t = toks[at + i];
+    return t !== undefined && t.k !== "str" && !t.q && t.t === part;
+  });
+}
+
+/** Only direct files and directories in lawTest's inputs belong to the law alone. A second mention outside
+ *  those arguments, an unreadable script or interpolation keeps the ordinary build-input fallback. */
+export function outsideLawInputs(text: string): readonly string[] {
+  const { toks, strings, ok } = lex(text, false);
+  if (!ok || toks.some((t) => t.k === "str" && t.q)) return strings;
+  const other: string[] = [];
+  let inLaw = false;
+  let inputEnd = -1;
+  for (const [i, t] of toks.entries()) {
+    if (t.d === 0 && spells(toks, i, "{")) {
+      const task = toks[i - 2];
+      inLaw = task?.k === "str" && task.t === "lawTest" && spells(toks, i - 9, "tasks", ".", "named", "<", "Test", ">", "(") && spells(toks, i - 1, ")");
+    }
+    if (t.d === 0 && spells(toks, i, "}")) inLaw = false;
+    if (inLaw && t.d === 1 && t.p === 0 && toks[i - 1]?.t !== "." && spells(toks, i, "inputs", ".") &&
+        (spells(toks, i + 2, "file", "(") || spells(toks, i + 2, "files", "("))) inputEnd = closeOf(toks, i + 3);
+    if (t.k !== "str") continue;
+    if (i < inputEnd && t.d === 1 && t.p === 2 && spells(toks, i + 1, ")") &&
+        (spells(toks, i - 4, "rootProject", ".", "file", "(") ||
+         spells(toks, i - 8, "rootProject", ".", "layout", ".", "projectDirectory", ".", "dir", "("))) continue;
+    other.push(t.t);
+  }
+  return other;
+}
+
+/** An unaliased JDK Charset, not an unknown receiver that happens to expose forName. */
+function charsetLookup(toks: readonly Tok[], at: number): boolean {
+  if (spells(toks, at - 8, "java", ".", "nio", ".", "charset", ".", "Charset", ".")) return toks[at - 9]?.t !== ".";
+  if (!spells(toks, at - 2, "Charset", ".") || toks[at - 3]?.t === ".") return false;
+  let imported = false;
+  for (const [i, t] of toks.entries()) {
+    if (t.k !== "id" || t.t !== "Charset") continue;
+    if (spells(toks, i - 7, "import", "java", ".", "nio", ".", "charset", ".") && toks[i + 1]?.t !== "as") imported = true;
+    else if (!spells(toks, i, "Charset", ".", "forName", "(")) return false;
+  }
+  return imported;
+}
+
+/** The only discovery a literal service type can constrain. Any alias, mixed lookup or unknown use stays broad. */
+function literalService(toks: readonly Tok[]): string | undefined {
+  let service: string | undefined;
+  for (const [i, t] of toks.entries()) {
+    if (t.k !== "id" || t.t !== "ServiceLoader") continue;
+    if (spells(toks, i - 5, "import", "java", ".", "util", ".") && toks[i + 1]?.t !== "as") continue;
+    if (toks[i - 1]?.t === ".") return undefined;
+    if (spells(toks, i, "ServiceLoader", ".", "Provider", "<")) continue;
+    const type = toks[i + 4];
+    if (!spells(toks, i, "ServiceLoader", ".", "load", "(") || type?.k !== "id" || type.q ||
+        !spells(toks, i + 5, "::", "class", ".", "java") || ![",", ")"].includes(toks[i + 9]?.t ?? "")) return undefined;
+    if (service !== undefined && service !== type.t) return undefined;
+    service = type.t;
+  }
+  if (service && toks.some((t, i) => t.t === service && ["val", "var", "class", "object", "typealias"].includes(toks[i - 1]?.t ?? ""))) return undefined;
+  return service;
+}
+
 /** The facts of [text], the source at [path]. A `.java` path is read as Java. */
 export function scanSource(text: string, path: string): SourceScan {
   const java = path.endsWith(".java");
@@ -551,6 +617,7 @@ export function scanSource(text: string, path: string): SourceScan {
   let packageName = "";
   let operators = false;
   let loadsByName = false;
+  let unknownLoader = false;
 
   // kotlinx's runTest returns TestResult, which is Unit on the JVM. Imports come before classes, so they are read by now.
   const unitCalls = (): ReadonlySet<string> =>
@@ -726,12 +793,18 @@ export function scanSource(text: string, path: string): SourceScan {
     if (!t || t.k !== "id") continue;
     code.add(t.t);
     if (t.q) for (const m of t.t.matchAll(IDENTIFIER)) code.add(m[0]);
-    if (DISCOVERY.has(t.t)) loadsByName = true;
+    if (DISCOVERY.has(t.t)) {
+      loadsByName = true;
+      if (t.t !== "ServiceLoader") unknownLoader = true;
+    }
     if ((t.t === "forName" || t.t === "loadClass") && toks[i + 1]?.t === "(") {
       const arg = toks[i + 2];
       const after = toks[i + 3];
       const literal = arg?.k === "str" && !arg.q && (after?.t === ")" || after?.t === ",");
-      if (!literal) loadsByName = true;
+      if (!literal && !(t.t === "forName" && charsetLookup(toks, i))) {
+        loadsByName = true;
+        unknownLoader = true;
+      }
     }
     if (t.t === "sealed" && !t.q && t.d !== TEMPLATE) {
       let j = i + 1;
@@ -772,5 +845,6 @@ export function scanSource(text: string, path: string): SourceScan {
     strings,
     classes,
     loadsByName,
+    loadedService: ok && !unknownLoader && imports.has("java.util.ServiceLoader") ? literalService(toks) : undefined,
   };
 }

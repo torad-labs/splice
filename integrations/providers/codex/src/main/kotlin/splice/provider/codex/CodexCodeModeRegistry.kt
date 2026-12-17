@@ -345,16 +345,23 @@ internal class CodexCodeModeRegistry(
         }
     }
 
-    /** Global idle order is snapshotted, then each candidate is rechecked and saved under its own key. */
+    /** The pool's next victim is chosen across every key, then chosen again once its key is held: a cell that resumed
+     *  and parked again, or an owner that registered, while the key was awaited sends the choice to the new winner's
+     *  key, so a live cell goes only when it is still the last choice. Churn that outlasts every recheck refuses. */
     fun evictIdleCell(pool: String = ""): CodeModeRecord? {
-        val keys = monitor.withLock { retainedCells.capacityCandidates().map { it.second.key }.distinct() }
-        keys.forEach { key ->
-            val victim = access.withKey(key) {
-                retainedCells.evict(key, pool)?.also {
-                    store.save(records, history.entries, dirtyKeys = setOf(key))
+        var key = monitor.withLock { retainedCells.capacityCandidates().firstOrNull()?.second?.key } ?: return null
+        repeat(EVICTION_RECHECKS) {
+            val (victim, moved) = access.withKey<Pair<CodeModeRecord?, String?>>(key) {
+                val winner = retainedCells.capacityCandidates().firstOrNull()
+                when {
+                    winner == null -> null to null
+                    winner.second.key != key -> null to winner.second.key
+                    else -> retainedCells.evict(winner, pool).also {
+                        store.save(records, history.entries, dirtyKeys = setOf(key))
+                    } to null
                 }
             }
-            if (victim != null) return victim
+            key = moved ?: return victim
         }
         return null
     }
@@ -368,3 +375,6 @@ internal class CodexCodeModeRegistry(
         clientOutputDigests: Map<String, String> = emptyMap(),
     ) = changes.acceptResults(record, digest, supplied, media, clientOutputDigests)
 }
+
+// One recheck per key a busy pool can move its choice to before this admission refuses; real churn settles in one or two.
+private const val EVICTION_RECHECKS = 8

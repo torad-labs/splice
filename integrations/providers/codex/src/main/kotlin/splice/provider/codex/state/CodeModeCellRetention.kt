@@ -56,9 +56,11 @@ internal class CodeModeCellRetention(
         return idle.isNotEmpty()
     }
 
-    /** A full pool never refuses a new script while a cell is only parked. Every cell that is not executing or
-     *  borrowed may yield, in [CodeModePressureTier] order, least recently used first within each tier. On Dec 16, 56 parked cells held the whole budget, none executing, and every new script
-     *  failed to start for 13 minutes; finished subagents' cells under live parents are the ones that pile up. */
+    /** A full pool never refuses a new script while a parked callback holds a cell. Every parked callback that is
+     *  not executing or borrowed may yield, in [CodeModePressureTier] order, least recently used first within each
+     *  tier; yielded engines are not records here and stay. On Dec 16, 56 parked cells held the whole budget, none
+     *  executing, and every new script failed to start for 13 minutes; finished subagents' cells under live parents
+     *  are the ones that pile up. */
     fun capacityCandidates(key: String? = null): List<Pair<CodeModePressureTier, CodeModeRecord>> =
         (if (key == null) records else CodeModeRecordKeys.of(records, key))
             .filter { it.phase == CodeModePhase.ACTIVE && it.id in cells && !running(it) }
@@ -67,8 +69,8 @@ internal class CodeModeCellRetention(
 
     /** [pool] is the refusal that made room necessary; the reclaimed program's record carries it, so its client reads
      *  why its paused program is gone and how full the pool was. */
-    fun evict(key: String, pool: String = ""): CodeModeRecord? {
-        val (tier, victim) = capacityCandidates(key).firstOrNull() ?: return null
+    fun evict(candidate: Pair<CodeModePressureTier, CodeModeRecord>, pool: String = ""): CodeModeRecord {
+        val (tier, victim) = candidate
         val full = pool.takeIf(String::isNotBlank)?.let { " ($it)" }.orEmpty()
         park(victim, "${tier.reason} to admit a newer script$full", reclaim = true)
         return victim
@@ -208,17 +210,18 @@ internal enum class CodeModePressureTier(val reason: String) {
             "cell; values the session stored are kept",
     ),
     LIVE(
-        "code-mode cell of a live session closed under pool pressure: every other cell was executing or live and " +
-            "this was the least recently used; its paused program is gone, values the session stored are kept",
+        "code-mode cell of a live session closed under pool pressure: no other parked callback was left, and this " +
+            "was the least recently used live one; its paused program is gone, values the session stored are kept",
     ),
 }
 
 internal object CodeModePressure {
     // A witnessed owner whose process still runs is live even when its registration is gone (#1100).
     fun tier(record: CodeModeRecord, alive: CodeModeSessionAlive): CodeModePressureTier {
-        val owner = record.ownerAlive(alive)
+        val registered = record.sessionId?.let(alive::invoke)
+        val owner = registered ?: record.ownerAlive(CodeModeSessionAlive { null })
         return when {
-            record.sessionId?.let(alive::invoke) == false -> CodeModePressureTier.ENDED
+            registered == false -> CodeModePressureTier.ENDED
             owner == false -> CodeModePressureTier.OWNER_EXITED
             owner == null && record.cellOwner == null -> CodeModePressureTier.UNKNOWN_OWNER
             record.subagent -> CodeModePressureTier.SUBAGENT

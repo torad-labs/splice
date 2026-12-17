@@ -93,6 +93,21 @@ class CodeModeCellLeaseTest {
         fixture.registry.onHeadStop()
     }
 
+    /** Admission picks the pool's oldest parked cell, then waits for that cell's key. An owner that registers in
+     *  that wait is live by the time the key is held, so the choice moves to the unknown cell still left. */
+    @Test
+    fun `an owner that registers while admission waits for its key keeps its cell`() {
+        val fixture = LeaseFixture(dir)
+        val registering = fixture.park("registering", 1_000)
+        val unknown = fixture.park("unknown", 2_000)
+        fixture.afterLook = { if (it == "registering") fixture.alive[it] = true }
+        val victim = fixture.registry.evictIdleCell()
+        assertSame(unknown, victim)
+        assertEquals(CodeModePhase.ACTIVE, registering.phase, "a live owner's cell went while an unknown one was left")
+        assertTrue("unknown session closed under pool pressure" in victim?.error.orEmpty(), victim?.error)
+        fixture.registry.onHeadStop()
+    }
+
     @Test
     fun `both eligible conversations are ordered by idle time not insertion`() {
         val fixture = LeaseFixture(dir)
@@ -177,7 +192,7 @@ class CodeModeCellLeaseTest {
             CodeModeSessionEnd {},
         )
         fixture.advance(31.minutes.inWholeMilliseconds)
-        assertSame(older, access.withKey("same") { policy.evict("same") })
+        assertSame(older, access.withKey("same") { policy.evict(policy.capacityCandidates("same").first()) })
         assertEquals(CodeModePhase.ACTIVE, newer.phase)
         fixture.registry.onHeadStop()
     }
@@ -307,13 +322,16 @@ private class LeaseFixture(dir: Path) {
     val wall = LeaseClock(0)
     var elapsed = 0L
     val alive = mutableMapOf<String, Boolean?>()
+
+    /** Runs after each liveness answer, so a test can change an owner between two looks at it. */
+    var afterLook: (String) -> Unit = {}
     private var serial = 0
     val config = CodeModeBridgeConfig(
         { error("a lease fixture runs no runtime") },
         CodeModeStateLocation(dir.resolve("state"), dir.resolve("legacy")),
         clock = wall,
         cellLease = CodeModeCellLease(
-            sessionAlive = CodeModeSessionAlive { alive[it] },
+            sessionAlive = CodeModeSessionAlive { session -> alive[session].also { afterLook(session) } },
             clock = ElapsedClock { elapsed },
         ),
     )

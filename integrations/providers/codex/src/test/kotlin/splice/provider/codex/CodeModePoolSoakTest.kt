@@ -1,14 +1,21 @@
 package splice.provider.codex
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import splice.core.client.AgentConversationKey
+import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
+import splice.core.turn.Usage
 import splice.core.util.ElapsedClock
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.provider.codex.state.lease.CodeModeCellLease
 import splice.provider.codex.state.lease.CodeModeSessionAlive
@@ -29,7 +36,8 @@ import kotlin.time.Duration.Companion.minutes
  * Dec 16, 04:58-05:11 CT: 56 parked native cells, none executing, held the whole 32 GiB budget and every new GPT
  * script failed with "code-mode runtime failed to start". Simulated hours of a day like that one: seats that live all
  * day and run scripts, subagents under them that park a script and vanish, sessions that end, and headless clients
- * that never register. No new script is refused while a parked cell exists, and no live seat loses its values.
+ * that never register. No new script is refused while a parked callback holds a cell, a returning seat reads either
+ * its script's own result or why its paused program was reclaimed, and no live seat loses its values.
  */
 class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
     private val clock = MutableClock(START_MS)
@@ -40,8 +48,11 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
     private val seatKeys = mutableMapOf<String, String>()
     private val endedKeys = mutableSetOf<String>()
     private var calls = 0
+    private var soakMinute = 0
     private val pendingSeatResults = mutableMapOf<String, Pair<String, String>>()
     private val endsAt = mutableMapOf<String, Int>()
+    private var finished = 0
+    private var toldReclaimed = 0
 
     @Test
     fun `two hours of seats, vanishing subagents and ended sessions never refuse a script while a cell is parked`() =
@@ -58,11 +69,11 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         val manager = pool()
         try {
             liveness += listOf("seat" to true, "other" to true)
-            start(manager, "seat", "seat/main", 0)
+            start(manager, "seat", "seat/main")
             clock.now += 1.minutes.inWholeMilliseconds
-            start(manager, "seat", "seat/agent", 1, agent = "agent-1")
+            start(manager, "seat", "seat/agent", agent = "agent-1")
             clock.now += 1.minutes.inWholeMilliseconds
-            start(manager, "other", "other/main", 2)
+            start(manager, "other", "other/main")
             assertEquals(emptyList<String>(), refusals)
             assertEquals(listOf(false, true, false), runtime.cells.map { it.closed })
         } finally {
@@ -71,7 +82,8 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
     }
 
     /** #1100 protected live owners so a seat parked at its prompt would not silently lose its state. When every
-     *  other cell is live and one must go, the seat is told what happened and keeps the values it stored. */
+     *  other cell is live and one must go, the old callback's late result says what happened, and the seat's next
+     *  script still loads what the reclaimed one stored. */
     @Test
     fun `a live seat whose paused program was reclaimed is told why, and keeps its values`() = runTest {
         runtime = ValueKeepingRuntime(capacity = 1)
@@ -79,26 +91,19 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         try {
             liveness += listOf("seat" to true, "other" to true)
             atPrompt += "seat"
-            val callback = start(manager, "seat", "seat/main", 0)
-            val seatKey = runtime.lastSessionKey
+            val callback = start(manager, "seat", "seat/main", source = STORE_SOURCE)
             clock.now += 1.minutes.inWholeMilliseconds
-            start(manager, "other", "other/main", 1)
+            start(manager, "other", "other/main")
             assertEquals(emptyList<String>(), refusals)
-            var posted = ""
-            val outcome = manager.interceptor(
-                turn(callback, "A", sessionId = "seat").copy(conversationKey = "seat/main"),
-                null,
-                false,
-            ).intercept(requestWithResult(callback, "A"), RecordingSink()) { body ->
-                posted = body
-                RoundResult.Outcome(completedOutcome())
-            }.turn()
-            assertTrue(outcome is TurnOutcome.Success && !outcome.hasToolUse, outcome.toString())
-            assertTrue("live session closed under pool pressure" in posted, posted)
-            assertTrue("1/1 live cells" in posted, "the seat reads how full the pool was: $posted")
-            assertTrue("values the session stored are kept" in posted && "source was not rerun" in posted, posted)
-            assertTrue(seatKey in runtime.values, "the seat's stored values are still there")
-            assertEquals(2, runtime.starts, "the reclaimed program is never rerun")
+            val late = resolve(manager, "seat", "seat/main", callback)
+            assertTrue("live session closed under pool pressure" in late, late)
+            assertTrue("1/1 live cells" in late, "the seat reads how full the pool was: $late")
+            assertTrue("values the session stored are kept" in late && "source was not rerun" in late, late)
+            assertTrue(FINISHED !in late, "a reclaimed program never reports its own result: $late")
+            clock.now += 1.minutes.inWholeMilliseconds
+            val loaded = runScript(manager, "seat", "seat/main", "load", LOAD_SOURCE)
+            assertTrue("loaded 7" in loaded, "the seat's next script lost what it stored: $loaded")
+            assertEquals(3, runtime.starts, "the reclaimed program is never rerun")
         } finally {
             manager.onHeadStop()
         }
@@ -109,6 +114,7 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         try {
             for (minute in 0 until minutes) {
                 clock.now = START_MS + minute.minutes.inWholeMilliseconds
+                soakMinute = minute
                 endsAt.filterValues { it == minute }.keys.forEach { liveness[it] = false }
                 for (seat in 0 until SEATS) seatMinute(manager, "seat-$seat", seat, minute)
                 transientMinute(manager, minute)
@@ -117,6 +123,7 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
             manager.onHeadStop()
         }
         assertEquals(emptyList<String>(), refusals, "scripts refused while parked cells held the pool")
+        assertTrue(finished > 0, "no returning seat read its own script's result ($toldReclaimed told of a reclaim)")
         assertTrue(logLines.none { "pool refusal" in it }, logLines.filter { "pool refusal" in it }.toString())
         assertTrue(runtime.starts > POOL_CELLS * 4, "the soak ran past the pool many times: ${runtime.starts}")
         val lostSeatValues = seatKeys.values.toSet().filter { it !in runtime.values }
@@ -148,7 +155,7 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         when ((minute + seat) % SEAT_SCRIPT_EVERY) {
             0 -> {
                 val conversation = "$session/main-$minute"
-                pendingSeatResults[session] = conversation to start(manager, session, conversation, minute)
+                pendingSeatResults[session] = conversation to start(manager, session, conversation)
                 seatKeys[conversation] = runtime.lastSessionKey
             }
             2 -> pendingSeatResults.remove(session)?.let { (conversation, callback) ->
@@ -156,7 +163,7 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
             }
         }
         if ((minute + seat * 3) % SUBAGENT_EVERY == 0) {
-            start(manager, session, "$session/agent-$minute", minute, agent = "agent-$minute")
+            start(manager, session, "$session/agent-$minute", agent = "agent-$minute")
         }
     }
 
@@ -165,11 +172,11 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         if (minute % ENDED_SESSION_EVERY == 0) {
             val session = "ended-$minute"
             liveness[session] = true
-            start(manager, session, session, minute)
+            start(manager, session, session)
             endsAt[session] = minute + 4
             endedKeys += runtime.lastSessionKey
         }
-        if (minute % HEADLESS_EVERY == 0) start(manager, "headless-$minute", "headless-$minute", minute)
+        if (minute % HEADLESS_EVERY == 0) start(manager, "headless-$minute", "headless-$minute")
     }
 
     /** Starts a script in [conversation]; it parks waiting for one Read result. Returns that call's id. */
@@ -177,8 +184,8 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         manager: CodexCodeModeBridge,
         session: String,
         conversation: String,
-        minute: Int,
         agent: String? = null,
+        source: String = "source",
     ): String {
         val outer = "outer-${calls++}"
         val sink = RecordingSink()
@@ -186,27 +193,69 @@ class CodeModePoolSoakTest : CodeModeBridgeTestSupport() {
         val turn = turn(sessionId = session).copy(conversationKey = AgentConversationKey.of(conversation, agent))
         val outcome = manager.interceptor(turn, null, false)
             .intercept(BASE_REQUEST, sink) {
-                RoundResult.Outcome(if (posts++ == 0) outerOutcome(outer) else completedOutcome())
+                RoundResult.Outcome(if (posts++ == 0) exec(outer, source) else completedOutcome())
             }.turn()
         val started = outcome is TurnOutcome.Success && outcome.hasToolUse
         if (!started) {
-            refusals += "minute $minute, $conversation: $outcome (${runtime.open} cells open)"
+            refusals += "minute $soakMinute, $conversation: $outcome (${runtime.open} cells open)"
             return ""
         }
         return sink.tools.single().id
     }
 
-    private suspend fun resolve(manager: CodexCodeModeBridge, session: String, conversation: String, callback: String) {
-        if (callback.isEmpty()) return
+    /** Returns the request the seat's script result reached the model in. */
+    private suspend fun resolve(
+        manager: CodexCodeModeBridge,
+        session: String,
+        conversation: String,
+        callback: String,
+    ): String {
+        if (callback.isEmpty()) return ""
+        var posted = ""
         val outcome = manager.interceptor(
             turn(callback, "A", sessionId = session).copy(conversationKey = conversation),
             null,
             false,
-        ).intercept(requestWithResult(callback, "A"), RecordingSink()) {
+        ).intercept(requestWithResult(callback, "A"), RecordingSink()) { body ->
+            posted = body
             RoundResult.Outcome(completedOutcome())
         }.turn()
-        assertTrue(outcome is TurnOutcome.Success, "a seat's result was not taken: $outcome")
+        assertTrue(outcome is TurnOutcome.Success && !outcome.hasToolUse, "a seat's result was not taken: $outcome")
+        when {
+            FINISHED in posted -> finished++
+            "closed under pool pressure" in posted && "source was not rerun" in posted -> toldReclaimed++
+            else -> error("a returning seat read neither its result nor why it was reclaimed: $posted")
+        }
+        return posted
     }
+
+    /** Runs [source] to completion in [conversation] and returns what the model read as its output. */
+    private suspend fun runScript(
+        manager: CodexCodeModeBridge,
+        session: String,
+        conversation: String,
+        id: String,
+        source: String,
+    ): String {
+        val replies = ArrayDeque(listOf(exec(id, source), completedOutcome()))
+        var output = ""
+        val posts = mutableListOf<String>()
+        val outcome = manager.interceptor(turn(sessionId = session).copy(conversationKey = conversation), null, false)
+            .intercept(NEXT_REQUEST, RecordingSink()) { body ->
+                posts += body
+                Json.parseToJsonElement(body).jsonObject["input"]?.jsonArray.orEmpty()
+                    .filterIsInstance<JsonObject>()
+                    .firstOrNull { item ->
+                        JsonScalars.str(item, "call_id") == id && "output" in JsonScalars.str(item, "type").orEmpty()
+                    }
+                    ?.let { output = it.toString() }
+                RoundResult.Outcome(replies.removeFirst())
+            }.turn()
+        return output.ifEmpty { "no output for $id; outcome $outcome; posts $posts" }
+    }
+
+    private fun exec(id: String, source: String) =
+        TurnOutcome.Success(false, false, Usage(), handoffs = RoundHandoffs(customCalls = listOf(outer(id, source))))
 }
 
 private val START_MS = 10.hours.inWholeMilliseconds
@@ -218,11 +267,19 @@ private const val SEAT_SCRIPT_EVERY = 12
 private const val SUBAGENT_EVERY = 20
 private const val ENDED_SESSION_EVERY = 7
 private const val HEADLESS_EVERY = 11
+private const val FINISHED = "script finished"
 
-/** A native host whose sessions keep values until closed; at most [capacity] cells are open at once. */
+// The seat's next user message: a new turn, not a replay of the one its reclaimed script began in.
+private const val NEXT_REQUEST =
+    """{"input":[{"role":"developer","content":"s"},{"role":"user","content":"next"}]}"""
+private const val STORE_SOURCE = "store('v', 7); await tools.Read({})"
+private const val LOAD_SOURCE = "text(load('v'))"
+
+/** A native host whose sessions keep values until closed; at most [capacity] cells are open at once. It runs the two
+ *  value scripts above; every other script asks for one Read and then finishes. */
 private class ValueKeepingRuntime(private val capacity: Int) : NativeCodeModeLifecycle {
     val cells = mutableListOf<ValueCell>()
-    val values = mutableMapOf<String, String>()
+    val values = mutableMapOf<String, MutableMap<String, String>>()
     val closedSessions = mutableListOf<String>()
     var starts = 0
     var lastSessionKey = ""
@@ -243,8 +300,10 @@ private class ValueKeepingRuntime(private val capacity: Int) : NativeCodeModeLif
         }
         starts++
         lastSessionKey = sessionKey
-        if (sessionKey !in values) values[sessionKey] = "stored by $sessionKey"
-        return ValueCell("cell-$starts").also(cells::add)
+        val stored = values.getOrPut(sessionKey) { mutableMapOf() }
+        if (source == STORE_SOURCE) stored["v"] = "7"
+        val loaded = if (source == LOAD_SOURCE) "loaded ${stored["v"] ?: "nothing"}" else null
+        return ValueCell("cell-$starts", loaded).also(cells::add)
     }
 
     override fun closeSession(sessionKey: String) {
@@ -255,7 +314,7 @@ private class ValueKeepingRuntime(private val capacity: Int) : NativeCodeModeLif
     override fun close() = Unit
 }
 
-private class ValueCell(override val cellId: String) : NativeCodeModeCell {
+private class ValueCell(override val cellId: String, private val loaded: String?) : NativeCodeModeCell {
     var closed = false
     private var steps = 0
 
@@ -265,11 +324,10 @@ private class ValueCell(override val cellId: String) : NativeCodeModeCell {
 
     override suspend fun observe(yieldTimeMs: Long): CodeModeStep {
         check(!closed)
-        return if (steps++ == 0) {
-            CodeModeStep.Calls(listOf(CodeModeCall("read-0", "Read", buildJsonObject {})))
-        } else {
-            closed = true
-            CodeModeStep.Completed("done")
+        return when {
+            loaded != null -> CodeModeStep.Completed(loaded).also { closed = true }
+            steps++ == 0 -> CodeModeStep.Calls(listOf(CodeModeCall("read-0", "Read", buildJsonObject {})))
+            else -> CodeModeStep.Completed(FINISHED).also { closed = true }
         }
     }
 

@@ -22,6 +22,7 @@ import splice.app.auth.claude.ClaudeAccountMigration
 import splice.app.control.FailedHeads
 import splice.app.control.HandOver
 import splice.app.control.ManagedHead
+import splice.app.control.perf.MetricsKey
 import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
 import splice.app.daemon.HeadCatalogs
@@ -413,6 +414,8 @@ public class Daemon(
 
     public suspend fun start() {
         performance.start()
+        // The key the operator's Prometheus scrapes /api/perf/metrics with, where it can be copied (exporters.md).
+        if (config.getConfig().telemetryPrometheusEnabled) MetricsKey(mgmtKey).credentialsFile(statePaths)
         // Before anything binds: the control plane and every head serve on a handed-over socket where there is one.
         controlPlane.adopted = adopted
         controlPlane.handOver = handOver

@@ -2376,7 +2376,7 @@ The drain status reply:
 
 ### Metrics at a glance
 
-Neither the control port nor any head listener registers a `/metrics` route. The local Prometheus scrape is `GET /api/perf/metrics` on the control port (operator auth; 404 while the exporter is disabled, 503 while it is unavailable). The remote server's admin scrape is `GET /server/metrics` on the server-mode listener. Head listeners serve no metrics. See [Prometheus metrics](interpretability-and-observability.md#prometheus-metrics). Console assets, browser navigation and upstream or client URLs are not API routes. Temporary sign-in callback listeners, such as the one in [OAuthLoginFlow.kt](../../integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginFlow.kt), are not persistent daemon routes.
+Neither the control port nor any head listener registers a `/metrics` route. The local Prometheus scrape is `GET /api/perf/metrics` on the control port (the metrics key or operator auth; 404 while the exporter is disabled, 503 while it is unavailable). The remote server's admin scrape is `GET /server/metrics` on the server-mode listener. Head listeners serve no metrics. See [Prometheus metrics](interpretability-and-observability.md#prometheus-metrics). Console assets, browser navigation and upstream or client URLs are not API routes. Temporary sign-in callback listeners, such as the one in [OAuthLoginFlow.kt](../../integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginFlow.kt), are not persistent daemon routes.
 
 ## Related pages
 

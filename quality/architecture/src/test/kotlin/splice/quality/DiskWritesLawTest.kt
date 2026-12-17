@@ -438,6 +438,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "core/src/main/kotlin/splice/core/config/FileHeldKey.kt" to mapOf("writeAtomic0600(" to 1),
     // The digests of the keys a rotation retired, owner-only, in the retired-keys disk page row.
     "core/src/main/kotlin/splice/core/config/RetiredKeys.kt" to mapOf("writeAtomic0600(" to 1),
+    // The metrics key a Prometheus job reads, in the metrics-key disk page row.
+    "app/src/main/kotlin/splice/app/control/perf/MetricsKey.kt" to mapOf("writeAtomic0600(" to 1),
     "core/src/main/kotlin/splice/core/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
     "core/src/main/kotlin/splice/core/model/ClientWindows.kt" to mapOf("Files.move(" to 1, "Files.writeString(" to 1),
     // Nov 21, 2026: a Claude Desktop session on agy keeps a `claude`'s transcript and running record, in the

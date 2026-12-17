@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.perf.MetricsKey
 import splice.app.control.perf.PerfMount
 import splice.app.observability.PerfTelemetry
 import splice.app.sources.PerfSourceFiles
@@ -89,6 +90,13 @@ class PerfAssemblyRoutesTest {
                 assertFileIoRuntime(client, bearer, telemetry)
                 val scrape = client.get("/api/perf/metrics") { bearerAuth(bearer) }
                 assertEquals(HttpStatusCode.NotFound, scrape.status)
+                // The metrics key reaches the scrape (404 here: Prometheus export is off) and no other route.
+                val metricsKey = MetricsKey(key).get()
+                assertEquals(HttpStatusCode.NotFound, client.get("/api/perf/metrics") { bearerAuth(metricsKey) }.status)
+                listOf("/api/perf/export/status", "/api/perf/objectives", "/api/perf/series").forEach { route ->
+                    val refused = client.get(route) { bearerAuth(metricsKey) }
+                    assertEquals(HttpStatusCode.Unauthorized, refused.status, route)
+                }
                 val malformed = client.post("/api/perf/profiles") {
                     bearerAuth(bearer)
                     setBody("{\"durationSeconds\":99999}")

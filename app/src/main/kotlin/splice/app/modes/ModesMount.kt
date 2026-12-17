@@ -6,7 +6,10 @@ package splice.app.modes
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.request.receiveText
+import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.RoutingNode
 import io.ktor.server.routing.get
@@ -42,13 +45,44 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
         val modes = ports.modes ?: return
         val claims = (route as? RoutingNode)?.let { ModeClaims(it).findings(modes.catalog.modes) }.orEmpty()
         if (claims.isNotEmpty()) throw TopologyRefusal(claims)
-        modes.catalog.modes.forEach { mode ->
+        // Keep Ktor's selectors (including parameterized visual feeds and pages) for permanent routes.
+        val folder = modes.folder
+        modes.catalog.modes.filterNot { folder?.discovered(it) == true }.forEach { mode ->
             mode.handler.routes.forEach { declared ->
                 val served = ModeRouteCall(mode.name, declared, modes.store(mode.name))
                 route.route(declared.path, HttpMethod.parse(declared.method.uppercase())) {
                     handle { guard.guarded(call) { served.answer(call) } }
                 }
             }
+        }
+        if (folder != null) dynamic(route, modes, folder)
+    }
+
+    private fun dynamic(route: Route, modes: DaemonModes, folder: FolderModes) {
+        // A last-resort match, not a Ktor mutation on each reload. Select one immutable generation per call.
+        route.route("/api/{modePath...}") {
+            handle {
+                val path = call.request.path()
+                val method = call.request.httpMethod.value
+                val served = folder.catalog.modes.filter(folder::discovered).firstNotNullOfOrNull { mode ->
+                    mode.handler.routes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
+                        ?.let { ModeRouteCall(mode.name, it, modes.store(mode.name)) }
+                }
+                if (served == null) {
+                    call.respond(HttpStatusCode.NotFound)
+                } else {
+                    guard.guarded(call) { served.answer(call) }
+                }
+            }
+        }
+    }
+
+    private fun matches(pattern: String, path: String): Boolean {
+        if ('{' !in pattern) return pattern == path
+        val expected = pattern.split('/')
+        val actual = path.split('/')
+        return expected.size == actual.size && expected.zip(actual).all { (part, value) ->
+            part == value || (part.startsWith('{') && part.endsWith('}') && value.isNotEmpty())
         }
     }
 

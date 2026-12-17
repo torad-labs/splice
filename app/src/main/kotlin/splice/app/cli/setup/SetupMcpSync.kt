@@ -9,7 +9,7 @@ import splice.app.mcp.DiscoveredMcpServer
 import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
@@ -43,7 +43,7 @@ internal class SetupMcpSync(
         val home = UserHome.dir(env)
         val paths = TopologyStatePaths(env, home).current()
         val discovery = McpHarnessDiscovery(home, env, seams.osName)
-        val activeNames = McpGlobalRead(home, LogSink {}, TempleMcpEntry(home, env, paths), McpUserRegistry(paths))
+        val activeNames = McpGlobalRead(home, LogSink {}, McpServiceRegistry(home, env, paths), McpUserRegistry(paths))
             .invoke().keys
         val discovered = dedupe(discovery.discover()).filter { it.name !in activeNames }
         val detected = discovery.detectedHarnesses()

@@ -30,6 +30,7 @@ internal class ModReceiver(
     private val drops: ModDrops,
 ) {
     val loaded = CompletableDeferred<ModLoad>()
+    private var starting: ModLoad.Ready? = null
 
     @Volatile var lastStderr: String? = null
         private set
@@ -51,13 +52,19 @@ internal class ModReceiver(
         when (JsonScalars.str(line, "type")) {
             "ready" -> ready(line)
             "load-failed" -> loaded.complete(ModLoad.Failed(field(line, "why")))
-            "handled" -> pipe.handled()
+            "handled" -> handled()
             "aborted" -> Unit // The stopping pipe still owns this delivery until close.
             "call" -> call(line)
             "log" -> log.write(JsonScalars.str(line, "message").orEmpty())
             "error", "timeout" -> error(line)
             else -> receiveControl(line)
         }
+    }
+
+    private fun handled() {
+        val boot = starting
+        if (boot == null) pipe.handled() else loaded.complete(boot)
+        starting = null
     }
 
     private fun receiveControl(line: JsonObject) = when (JsonScalars.str(line, "type")) {
@@ -89,7 +96,8 @@ internal class ModReceiver(
             tools = line["tools"] as? JsonArray ?: JsonArray(emptyList()),
             observing = (line["observing"] as? JsonArray)?.let { strings(line, "observing").toSet() },
         )
-        if (loaded.complete(ready)) {
+        if (pipe.validateStart) starting = ready
+        if (pipe.validateStart || loaded.complete(ready)) {
             log.write(ready.notice)
             (ready.refused + ready.declared).forEach(log::write)
         }
@@ -112,6 +120,7 @@ internal class ModReceiver(
 
     private fun error(line: JsonObject) {
         val error = "${field(line, "event")}: ${field(line, "message")}"
+        if (pipe.validateStart && field(line, "event") == "mod.start") loaded.complete(ModLoad.Failed(error))
         lastError = error
         log.write(error)
     }

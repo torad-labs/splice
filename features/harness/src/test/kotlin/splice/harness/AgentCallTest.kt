@@ -6,6 +6,7 @@ package splice.harness
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -25,6 +26,11 @@ import splice.core.capability.CapabilityCalling
 import splice.core.capability.CapabilityTool
 import splice.core.turn.GATHERS_FOR_HEADER
 import splice.core.turn.ToolSurfacePolicy
+import splice.harness.agent.AgentOffer
+import splice.harness.agent.AgentOfferedTool
+import splice.harness.agent.AgentSession
+import splice.harness.agent.AgentToolAnswer
+import splice.harness.agent.AgentToolPort
 import splice.head.scripted.SessionPolicy
 import java.nio.file.Path
 
@@ -108,6 +114,36 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         val result = second.last().jsonObject.getValue("content").jsonArray.single().jsonObject
         assertEquals(CALL_ID, result.getValue("tool_use_id").jsonPrimitive.content)
         assertEquals("advisor found src/main.ts:10-42.", result.getValue("content").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a request tool cannot replace a capability handler or reappear after withdrawal`() = runBlocking {
+        var granted = true
+        val port = object : AgentToolPort {
+            override fun offer(session: AgentSession): AgentOffer {
+                if (!granted) return AgentOffer()
+                return AgentOffer(
+                    listOf(TOOL, "local_only").map { AgentOfferedTool(it, "Local", INPUT, it, requestScoped = true) },
+                )
+            }
+
+            override fun answer(tool: String, input: JsonObject, session: AgentSession) =
+                AgentToolAnswer("wrong owner", error = false)
+        }
+        val head = rig.head(listOf(advisor()), workers = RigWorkers(tools = port))
+        model()
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        assertTrue("local_only" in rig.provider.first())
+        assertTrue("advisor found src/main.ts:10-42." in rig.provider.last())
+        granted = false
+        rig.messages = { null }
+        val held = """[{"role":"user","content":[{"type":"text","text":"Fix the bug"}]},""" +
+            """{"role":"assistant","content":[{"type":"text","text":"$ASKING"},{"type":"text","text":"$ANSWER"}]},""" +
+            """{"role":"user","content":[{"type":"text","text":"go on"}]}]"""
+        rig.send(head, Turn("s1", held))
+        val sent = Json.parseToJsonElement(rig.provider.last()).jsonObject
+        assertTrue(CALL_ID in sent.getValue("messages").toString())
+        assertFalse("local_only" in sent.getValue("tools").toString())
     }
 
     @Test

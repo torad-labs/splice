@@ -47,7 +47,7 @@ internal class ModArtifacts(private val stateDir: Path) {
         return if (cached == null) PinnedMod(path, ModDownload.read(address), true) else PinnedMod(path, cached, false)
     }
 
-    private fun read(path: Path): ByteArray {
+    fun read(path: Path): ByteArray {
         if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) {
             if (Files.notExists(path, NOFOLLOW_LINKS)) throw NoSuchFileException("")
             throw ModFileFailure("expected a readable regular JAR file")

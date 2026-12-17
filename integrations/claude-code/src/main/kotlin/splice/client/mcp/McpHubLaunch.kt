@@ -100,42 +100,30 @@ public class McpHubLaunch(
     private val procRoot: Path get() = front.procRoot
 
     public fun args(launch: HubLaunchFor): HubLaunchArgs {
-        val hub = hubArgs(launch)
+        val folder = launch.folder ?: return HubLaunchArgs(
+            (
+                launch.overlayHead?.let { overlay?.args(it) }
+                    ?: overlay?.managedArgs(launch.configDir.fileName.toString())
+                ).orEmpty(),
+        )
+        val installations = planner.services.read()
+        val managed = installations.map { it.server.name }.toSet() + McpServiceCompatibility.names
+        val plan = planner.plan(launch.configDir, folder, installations)
+        val id = launch.launch?.takeIf(::isPid)
+        val hub = if (id == null) HubLaunchArgs(emptyList()) else planned(launch, id, plan, managed)
         if (hub.args.isNotEmpty()) return hub
-        val fallback = fallback(launch)
-        // the overlay still sends the hosted user-scope servers to splice, so the line says only what is true of them
+        val fallback = overlay?.selectedArgs(launch, plan, managed).orEmpty()
         val warning = hub.warning?.let { if (fallback.isEmpty()) it else HUB_UNREACHED_OVERLAY }
         return HubLaunchArgs(fallback, warning)
     }
 
-    private fun fallback(launch: HubLaunchFor): List<String> {
-        val head = launch.overlayHead
-        if (launch.folder == null) {
-            return (
-                head?.let { overlay?.args(it) }
-                    ?: overlay?.managedArgs(launch.configDir.fileName.toString())
-                ).orEmpty()
-        }
-        val selected = planner.plan(launch.configDir, launch.folder).servers
-            .firstOrNull { it.name == TEMPLE_MCP_NAME }?.let { server ->
-                McpServerInput(server.name, server.entry, server.provenance)
-            }
-        return if (head == null) {
-            overlay?.managedArgs(launch.configDir.fileName.toString(), selected).orEmpty()
-        } else {
-            overlay?.args(head, selected).orEmpty()
-        }
-    }
-
-    private fun hubArgs(launch: HubLaunchFor): HubLaunchArgs {
-        val id = launch.launch?.takeIf(::isPid)
-        val folder = launch.folder
-        return if (id == null || folder == null) HubLaunchArgs(emptyList()) else planned(launch, id, folder)
-    }
-
     /** The hub file and plugin flags for a launch whose id and folder are known. */
-    private fun planned(launch: HubLaunchFor, id: String, folder: Path): HubLaunchArgs {
-        val plan = planner.plan(launch.configDir, folder)
+    private fun planned(
+        launch: HubLaunchFor,
+        id: String,
+        plan: McpLaunchPlan,
+        managed: Set<String>,
+    ): HubLaunchArgs {
         val classes = sharing.plan(
             plan.servers.map { server ->
                 McpServerInput(server.name, server.entry, server.provenance)
@@ -145,7 +133,7 @@ public class McpHubLaunch(
         val plugins = if (flagHolds(launch.claude)) pluginsHeld(plan, runs) else emptyMap()
         val ownPlugin = plan.servers.filter { it.pluginRoot != null && it.pluginRoot !in plugins }.map { it.name }
         val held = runs - ownPlugin.toSet()
-        val ownEntries = ownPassthrough(plan, classes)
+        val ownEntries = ownPassthrough(plan, classes, managed)
         val frontRan = front.hub.live() && Files.exists(dir.resolve(HUB_FRONT_STATE))
         val nothingToPass = held.isEmpty() && ownEntries.isEmpty()
         if (nothingToPass || !frontRan) return HubLaunchArgs(emptyList())
@@ -155,11 +143,11 @@ public class McpHubLaunch(
         return HubLaunchArgs(listOf("--mcp-config", file.toString()) + flags)
     }
 
-    private fun ownPassthrough(plan: McpLaunchPlan, classes: McpPlan): JsonObject {
+    private fun ownPassthrough(plan: McpLaunchPlan, classes: McpPlan, managed: Set<String>): JsonObject {
         val entries = LinkedHashMap<String, JsonObject>()
         plan.servers.forEach { server ->
             val fromRegistry = server.source.fileName?.toString() == splice.core.mcp.MCP_REGISTRY_FILE_NAME
-            val isManaged = server.name == TEMPLE_MCP_NAME || fromRegistry
+            val isManaged = server.name in managed || fromRegistry
             if (isManaged && classes.classOf(server.name) == McpShareClass.OWN) {
                 entries[server.name] = server.entry
             }

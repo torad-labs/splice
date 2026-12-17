@@ -22,6 +22,7 @@ internal class ModPipe(
     mod: InstalledMod,
     catalog: ModSurfaceCatalog,
 ) {
+    val validateStart = mod.generation != null
     private val queue = ModQueue(drops, transferLoss)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val replies = Channel<Pair<Long, JsonObject>>(REPLY_CAPACITY)
@@ -93,6 +94,8 @@ internal class ModPipe(
         output.use { stream ->
             if (reason != null) return
             ModLine.write(stream, buildJsonObject { put("type", "start") })
+            // Host acknowledges lifecycle envelopes after startup, without dispatching the hook twice.
+            if (validateStart) ModLine.write(stream, ModEvent("mod.start", null, JsonObject(emptyMap())).message())
             while (reason == null) {
                 log.reportDrops()
                 if (!writeAvailable(stream, calls) && wake.receiveCatching().isClosed) return

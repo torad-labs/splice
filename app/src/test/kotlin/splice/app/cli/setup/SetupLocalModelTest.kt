@@ -314,6 +314,16 @@ class SetupLocalModelTest {
     }
 
     @Test
+    fun `removing the local model leaves a shared rig installation alone`() {
+        val existing = FakeRig(up = RigRun(0, """{"start":"left-running"}""", ""))
+        runBlocking { step(rig = existing).install(true) }
+        assertTrue("remove claude-bonsai" in log(), log())
+        assertTrue("systemctl --user disable --now rig-bonsai-2-27b.service" in log(), log())
+        assertTrue("keep ~/.local/share/rig" in log(), log())
+        assertFalse("rm -rf ~/.local/share/rig" in log(), log())
+    }
+
+    @Test
     fun `linger false prints the note with rig's own command`() {
         runBlocking { step(rig = FakeRig(up = RigRun(0, """{"start":"started","linger":false}""", ""))).install(true) }
         assertTrue(out.any { "stops when you log out" in it && "sudo loginctl enable-linger \$USER" in it }, log())

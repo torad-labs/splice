@@ -13,7 +13,9 @@ import splice.app.mods.ModRuntimeStatus
 import splice.app.mods.handover.ModAcceptedBatches
 import splice.app.mods.handover.ModHandover
 import splice.app.mods.handover.ModHandoverBatch
+import splice.app.mods.install.InstalledMod
 import splice.app.mods.install.InstalledMods
+import splice.app.mods.install.ModFolderSource
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.util.LogSink
@@ -42,6 +44,7 @@ internal class ModRunner(
     private val setup = ModProcessSetup(paths, log, calls, installed.bun, catalog, io)
     private val scope = LifecycleScope(io)
     private val roster = ConcurrentHashMap<String, ModSupervisor>()
+    private val folders = ModFolderWatch(ModFolderSource(paths), this, installed, roster, catalog, log)
     private val acceptedBatches = ModAcceptedBatches()
     private var handover: ModHandover? = null
     private var startup: Job? = null
@@ -51,6 +54,7 @@ internal class ModRunner(
     val revision: Long get() = catalog.revision
     val rosterChanges get() = catalog.rosterChanges
 
+    @Synchronized
     fun surfaces(): List<ModSurface> = roster.values.mapNotNull { it.surface }.sortedBy(ModSurface::name)
 
     fun hostRows(): JsonArray = calls.hostRows()
@@ -102,7 +106,10 @@ internal class ModRunner(
     suspend fun stop(reason: String = "daemon stop") {
         val stopping = fence(reason)
         try {
-            withTimeoutOrNull(MOD_TEARDOWN_MS) { stopping.map(ModSupervisor::job).joinAll() }
+            withTimeoutOrNull(MOD_TEARDOWN_MS) {
+                folders.job?.join()
+                stopping.map(ModSupervisor::job).joinAll()
+            }
         } finally {
             try {
                 // A cancelled wait is also a deadline. Take the pipe results before finalizing the relay.
@@ -120,28 +127,32 @@ internal class ModRunner(
         if (phase != Phase.RUNNING) return
         val prior = roster[name]
         val mod = installed.find(name)
-        prior?.stop(
-            when {
-                mod == null -> "removed"
-                !mod.enabled -> "disabled"
-                else -> "restarted"
-            },
-        )
+        folders.managed(name)
+        when {
+            prior?.mod?.generation != null -> prior.retire("restarted")
+            mod == null -> prior?.stop("removed")
+            !mod.enabled -> prior?.stop("disabled")
+            else -> prior?.stop("restarted")
+        }
         catalog.invalidate()
         if (mod?.enabled != true) return
-        val output = prior?.output ?: ModOutput(paths, name, log, clock)
-        val next = ModSupervisor(
-            scope,
-            prior?.job ?: startup,
-            mod,
-            setup,
-            events,
-            output,
-            waiter,
-        )
+        val next = supervisor(mod, prior)
         roster[name] = next
         next.arm()
         next.job.start()
+    }
+
+    internal fun supervisor(mod: InstalledMod, prior: ModSupervisor?): ModSupervisor {
+        val replacing = mod.generation != null && prior?.mod?.generation != null
+        return ModSupervisor(
+            scope,
+            if (replacing) startup else prior?.job ?: startup,
+            ModBoot(mod, if (replacing) prior.guardian else null),
+            setup,
+            events,
+            prior?.output ?: ModOutput(paths, mod.name, log, clock),
+            waiter,
+        )
     }
 
     override suspend fun settled(name: String) {
@@ -163,11 +174,14 @@ internal class ModRunner(
         installed.unreadable?.let { log("[mods] $it\n") }
         phase = Phase.RUNNING
         installed.all().filter { it.enabled }.forEach { changed(it.name) }
+        if (installed.unreadable == null) folders.start(scope)
     }
 
     @Synchronized
     private fun fence(reason: String, forwarding: ModHandover? = null): List<ModSupervisor> {
         phase = Phase.STOPPED
-        return roster.values.toList().onEach { it.stop(reason, forwarding) }
+        val others = folders.fence()
+        others.forEach { it.stop(reason) }
+        return roster.values.toList().onEach { it.stop(reason, forwarding) } + others
     }
 }

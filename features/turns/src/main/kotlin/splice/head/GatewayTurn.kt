@@ -10,6 +10,7 @@ import io.ktor.util.AttributeKey
 import kotlinx.serialization.json.JsonObject
 import splice.core.model.ClientWindow
 import splice.head.hold.ClientWallHeader
+import splice.head.port.ProjectWitness
 import splice.head.turn.ClientPace
 import splice.head.wire.NATIVE_CLIENT_PING_MS
 
@@ -62,6 +63,7 @@ public data class GatewayRead(
     val asked: String? = null,
     val window: ClientWindow? = null,
     val request: JsonObject? = null,
+    val project: ProjectWitness? = null,
 )
 
 /** What the authenticated listener in front of the gateway says of a turn: the server its person prefers, the id it named

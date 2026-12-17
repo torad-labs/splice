@@ -179,6 +179,7 @@ internal class ControlPlane(
     internal val perfRows = stores.perfRows
     internal val foregroundTools = stores.foregroundTools
     internal val modLaunches = stores.modLaunches
+    internal val installedMods = stores.mods
     internal val modRunner = stores.modRunner
 
     /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */

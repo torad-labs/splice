@@ -59,6 +59,7 @@ import splice.app.modes.ModeBoot
 import splice.app.modes.ModeHooks
 import splice.app.modes.ModeServerRoutes
 import splice.app.modes.ModeTools
+import splice.app.modes.ProjectTools
 import splice.app.probe.LocalWindowRefresh
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.ProviderBuild
@@ -86,7 +87,6 @@ import splice.core.version.ClientVersionTracker
 import splice.head.compaction.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modes.api.ModeCaller
-import splice.modes.api.ModeKind
 import splice.oauth.codex.CodexRefresh
 import splice.share.RemoteTrees
 import splice.topology.TopologyLoader
@@ -137,13 +137,16 @@ public class Daemon(
             field = boot
             controlPlane.modes = boot?.let {
                 DaemonModes(
-                    it.catalog,
+                    it.fixed,
                     topology.modes,
                     topology.providers.keys.toList(),
                     statePaths.stateDir,
                     controlPlane.personMcpNames,
                     it.externalNames,
-                )
+                ).also { live ->
+                    live.folder = boot.folder
+                    live.projects = ProjectTools(statePaths, log)
+                }
             }
         }
 
@@ -305,13 +308,10 @@ public class Daemon(
                 // A gateway route is keyed `providers.<p>` where a head of an older splice.toml took the name p; its
                 // modes are p's, switched under `[modes.<name>] heads.<p>`.
                 HeadAgentTools { key ->
-                    controlPlane.modes?.takeIf { m ->
-                        m.catalog.modes.any { it.manifest.kind == ModeKind.DOOR && it.tools.isNotEmpty() }
-                    }?.let { ModeTools(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
+                    controlPlane.modes?.let { ModeTools(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
                 },
                 hooks = HeadModeHooks { key ->
-                    controlPlane.modes?.takeIf { m -> m.catalog.modes.any { it.hooks.isNotEmpty() } }
-                        ?.let { ModeHooks(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
+                    controlPlane.modes?.let { ModeHooks(it, key.removePrefix(PROVIDER_LAYER_PREFIX)) }
                 },
             )
         }
@@ -500,6 +500,11 @@ public class Daemon(
         desktop.background = controlPlane.probeScope
         desktop.open(providers, antigravity, controlPort, controlPlane.modelRosters, controlPlane.poolCatalogRosters)
         controlPlane.desktop = desktop
+        modes?.folder?.let { folder ->
+            controlPlane.probeScope.launch(ProcessDispatchers().io()) {
+                folder.watch(log, controlPlane.installedMods, DesktopRosterRefresh { desktop.publishAgain() })
+            }
+        }
         controlPlane.probeScope.launch(ProcessDispatchers().io()) {
             controlPlane.ownMcp.publishChanges(DesktopRosterRefresh { desktop.publishAgain() }, initial = openingMods)
         }

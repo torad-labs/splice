@@ -36,9 +36,9 @@ class McpHarnessSyncTest {
         val discovery = McpHarnessDiscovery(home, EnvReader { null }, osName = "Linux")
         val found = discovery.discover().associateBy { "${it.source.wire}:${it.name}" }
 
-        assertTrue("claude-code:eli-brain" in found)
+        assertTrue("claude-code:dev-notes" in found)
         assertTrue("claude-code:ast-grep" in found)
-        assertTrue("agy:torad-fleet" in found)
+        assertTrue("agy:team-fleet" in found)
         assertTrue("agy:local-app" in found, "non-splice loopback port must not be skipped")
         assertFalse("agy:off-server" in found)
         assertFalse("agy:loopback-hosted" in found)
@@ -339,12 +339,12 @@ class McpHarnessSyncTest {
         Files.createDirectories(home.resolve(".codex"))
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp",""" +
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp",""" +
                 """"headers":{"Authorization":"Bearer B"}},"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )
         Files.writeString(
             home.resolve(".gemini").resolve("config").resolve("mcp_config.json"),
-            """{"mcpServers":{"torad-fleet":{"command":"node","args":["/opt/fleet.mjs"],"disabled":false},""" +
+            """{"mcpServers":{"team-fleet":{"command":"node","args":["/opt/fleet.mjs"],"disabled":false},""" +
                 """"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"off-server":{"serverUrl":"https://off.example/mcp","disabled":true},""" +
                 """"ipv6-hosted":{"serverUrl":"http://[::1]:3096/mcp/ast-grep"},""" +
@@ -376,7 +376,7 @@ class McpHarnessSyncTest {
         Files.createDirectories(home.resolve(".codex"))
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp",""" +
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp",""" +
                 """"headers":{"Authorization":"Bearer BRAIN"}},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )
@@ -401,8 +401,8 @@ class McpHarnessSyncTest {
             Files.readString(home.resolve(".gemini").resolve("config").resolve("mcp_config.json")),
         ).jsonObject.getValue("mcpServers").jsonObject
         assertTrue("ide-only" in agyDoc, "existing agy server preserved")
-        val eliUrl = agyDoc.getValue("eli-brain").jsonObject.getValue("serverUrl").jsonPrimitive.content
-        assertEquals("http://127.0.0.1:3096/mcp/compact/eli-brain", eliUrl)
+        val notesUrl = agyDoc.getValue("dev-notes").jsonObject.getValue("serverUrl").jsonPrimitive.content
+        assertEquals("http://127.0.0.1:3096/mcp/compact/dev-notes", notesUrl)
         val astGrep = agyDoc.getValue("ast-grep").jsonObject
         assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", astGrep.getValue("serverUrl").jsonPrimitive.content)
         val astAuth = astGrep.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content
@@ -415,7 +415,7 @@ class McpHarnessSyncTest {
         assertTrue("""model = "o3"""" in codexText, codexText)
         assertTrue("[mcp_servers.codex-only]" in codexText, codexText)
         assertTrue("""url = "http://127.0.0.1:3096/mcp/ast-grep"""" in codexText, codexText)
-        assertTrue("""url = "https://mcp.torad.ai/mcp"""" in codexText, codexText)
+        assertTrue("""url = "https://mcp.example.invalid/mcp"""" in codexText, codexText)
 
         val snapshot = McpUserRegistry(paths).read()
         assertEquals(setOf(McpHarness.CLAUDE, McpHarness.AGY, McpHarness.CODEX), snapshot.harnesses)

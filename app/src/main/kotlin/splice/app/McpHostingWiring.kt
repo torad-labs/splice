@@ -52,7 +52,7 @@ internal data class McpHostingSettings(
 internal class McpGlobalRead(
     private val home: Path,
     private val log: LogSink = LogSink(System.err::print),
-    private val temple: splice.client.mcp.TempleMcpEntry = splice.client.mcp.TempleMcpEntry(home),
+    private val services: splice.client.mcp.McpServiceRegistry = splice.client.mcp.McpServiceRegistry(home),
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
 ) : GlobalMcpServers {
     private val json = Json { ignoreUnknownKeys = true }
@@ -65,7 +65,7 @@ internal class McpGlobalRead(
     override fun inputs(): List<McpServerInput> {
         val imported = registry.entries().map { (name, entry) -> McpServerInput(name, entry) }
         val declared = declared().map { (name, entry) -> McpServerInput(name, entry) }
-        return (imported + declared + temple.inputs()).associateBy(McpServerInput::name).values.toList()
+        return (imported + declared + services.inputs()).associateBy(McpServerInput::name).values.toList()
     }
 
     private fun declared(): JsonObject {
@@ -133,7 +133,7 @@ internal class McpInventoryWiring(
             McpSourceKind.PLUGIN_INLINE to PluginInlineReader(home),
         ),
         canonicalGlobalFile = home.resolve(".claude.json"),
-        canonicalPlan = McpGlobalPlan { sharing.plan(global()) },
+        canonicalPlan = McpGlobalPlan { sharing.plan(global.inputs()) },
         materializedHomes = heads.filter { it.policy.sharesMcp() }.map { it.trees.own }.toSet(),
     )
 }

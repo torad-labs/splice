@@ -50,6 +50,65 @@ import java.util.jar.JarOutputStream
 
 class ExternalModesTest {
     @Test
+    fun `a configured pin in the drop folder cannot be hot replaced or reloaded under a different name`(
+        @TempDir root: Path,
+    ) {
+        val fixture = ModFixture(root)
+        val folder = Files.createDirectories(root.resolve(".splice/mods"))
+        val privateMode = PosixFilePermissions.fromString("rwx------")
+        listOf(folder, folder.parent).forEach { Files.setPosixFilePermissions(it, privateMode) }
+        val pinned = modJar(message = "pinned")
+        val jar = Files.write(folder.resolve("demo.jar"), pinned)
+        Files.setPosixFilePermissions(jar, PosixFilePermissions.fromString("rw-------"))
+        fixture.config(modRow("archive", "path", jar.toString(), pin(pinned)))
+        val boot = DaemonProcess().prepare(fixture.env).boot.modes
+        Files.write(jar, modJar(name = "renamed"))
+        checkNotNull(boot.folder).refresh()
+        assertFalse("renamed" in boot.catalog.listed)
+        assertEquals("pinned", boot.catalog.mode("demo")?.handler?.resource("ui://demo"))
+        fixture.assertRefuses("SHA-256 does not match")
+    }
+
+    @Test
+    fun `an upgrade switches team routes after validation and retains an offered tool`(@TempDir root: Path) {
+        val fixture = ModFixture(root)
+        val folder = Files.createDirectories(root.resolve(".splice/mods"))
+        val privateMode = PosixFilePermissions.fromString("rwx------")
+        listOf(folder, folder.parent).forEach { Files.setPosixFilePermissions(it, privateMode) }
+        val archive = folder.resolve("demo.jar")
+        fun publish(bytes: ByteArray) {
+            val staging = Files.write(root.resolve("staged"), bytes)
+            Files.setPosixFilePermissions(staging, PosixFilePermissions.fromString("rw-------"))
+            Files.move(staging, archive, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        publish(modJar(message = "one"))
+        fixture.config("[modes.demo]\non = true\nserver_routes = true")
+        val start = DaemonProcess().prepare(fixture.env)
+        val boot = start.boot.modes
+        val modes = DaemonModes(boot.catalog, start.loaded.topology.modes, listOf("acme"), fixture.state)
+        val watched = checkNotNull(boot.folder)
+        modes.folder = watched
+        val caller = ModCaller("ada@team.example", "core", false)
+        val request = ModRequest("GET", listOf("demo"), caller, emptyMap(), emptyMap(), ByteArray(0))
+        val team = ModeServerRoutes(modes)
+        fun read() = assertInstanceOf(ModAnswer.Answered::class.java, team.answer("demo", request)).response?.text()
+        val tools = ModeTools(modes, "acme")
+        val session = AgentSession("s", null, "acme", "model", "door")
+        val offer = tools.offer(session).tools.single { it.name == "mcp__ext_demo__echo" }
+        assertEquals("one", read())
+        publish(modJar(message = "bad", extras = mapOf("pinned-claim.txt" to "GET /api/modes".toByteArray())))
+        watched.refresh()
+        assertEquals("one", read())
+        publish(modJar(message = "two"))
+        watched.refresh()
+        assertEquals("two", read())
+        assertEquals("one", offer.source?.answer(offer.name, JsonObject(emptyMap()), session)?.text)
+        Files.delete(archive)
+        watched.refresh()
+        assertEquals(ModAnswer.NoSuchMod, team.answer("demo", request))
+    }
+
+    @Test
     fun `a pinned jar can serve alongside the shipped catalog with custom Desktop windows`(@TempDir root: Path) {
         val fixture = ModFixture(root)
         val bytes = modJar()
@@ -471,7 +530,7 @@ class PinnedDemoMode : Mode {
         }.orEmpty()
 
     override fun answer(call: ModeCall): ModeAnswer =
-        ModeAnswer.Text((call.input["value"] as? JsonPrimitive)?.content.orEmpty())
+        ModeAnswer.Text((call.input["value"] as? JsonPrimitive)?.content ?: resource("ui://demo").orEmpty())
 
     override fun resource(uri: String): String? =
         javaClass.getResourceAsStream("/pinned-demo.txt")?.use { it.readBytes().decodeToString() }

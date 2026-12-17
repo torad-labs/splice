@@ -76,7 +76,9 @@ internal class AgentCalls(
         val offering = agents.filter { (capability, tool) ->
             rules.offers(capability, head, request) && name(tool) !in clients
         }
-        val ports = ported.tools.filter { it.name !in clients }
+        // The schema and handler must have the same owner. Configured capabilities reserve their names.
+        val reserved = agents.mapNotNullTo(clients.toMutableSet()) { name(it.second) }
+        val ports = ported.tools.filterNot { it.name in reserved }.distinctBy { it.name }
         val carried = (offering.map { it.second } + ports.map { it.tool } + kept.flatMap { it.call.tools })
             .filter { tool -> turn.toolPolicy?.isToolAllowed(name(tool).orEmpty()) != false }
             .distinctBy(::name)
@@ -85,8 +87,10 @@ internal class AgentCalls(
         val answering = agents.mapNotNull { (capability, tool) ->
             name(tool)?.takeIf { it in names }?.let { it to AgentTool.OfCapability(capability) }
         }.toMap() + ports.filter { it.name in names }.associateBy { it.name }
+        val scoped = ports.filter { it.offered.requestScoped }.mapTo(mutableSetOf()) { it.name }
+        val retained = carried.filterNot { name(it) in scoped }
         val rounds = answering.takeIf { it.isNotEmpty() }?.let {
-            AgentRounds(session, it, carried, on, answers, keep, AgentAsk(body, turn))
+            AgentRounds(session, it, retained, on, answers, keep, AgentAsk(body, turn))
         }
         return AgentEnd.Go(body.takeUnless { it === sent }, rounds)
     }

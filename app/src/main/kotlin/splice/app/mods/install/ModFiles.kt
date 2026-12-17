@@ -62,7 +62,7 @@ internal abstract class ModTree(private val root: Path, protected val budget: Mo
     final override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
         if (dir != root) {
             budget.directory()
-            directory(root.relativize(dir))
+            directory(root.relativize(dir), attrs)
         }
         return FileVisitResult.CONTINUE
     }
@@ -71,21 +71,21 @@ internal abstract class ModTree(private val root: Path, protected val budget: Mo
         val relative = root.relativize(path)
         if (!attrs.isRegularFile) throw ModRefusal("$relative is not a regular file; links are not copied")
         budget.file(attrs.size())
-        file(relative, path)
+        file(relative, path, attrs)
         return FileVisitResult.CONTINUE
     }
 
-    protected open fun directory(relative: Path) = Unit
+    protected open fun directory(relative: Path, attrs: BasicFileAttributes) = Unit
 
-    protected abstract fun file(relative: Path, path: Path)
+    protected abstract fun file(relative: Path, path: Path, attrs: BasicFileAttributes)
 }
 
 internal class ModCopy(source: Path, private val target: Path) : ModTree(source, ModBudget()) {
-    override fun directory(relative: Path) {
+    override fun directory(relative: Path, attrs: BasicFileAttributes) {
         Files.createDirectory(target.resolve(relative))
     }
 
-    override fun file(relative: Path, path: Path) {
+    override fun file(relative: Path, path: Path, attrs: BasicFileAttributes) {
         Files.newInputStream(path, NOFOLLOW_LINKS).use { input ->
             ModFiles.write(input, target.resolve(relative), budget)
         }

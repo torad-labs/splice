@@ -31,48 +31,63 @@ public class HostedMcpOverlay(
     private val sharing: McpSharing,
     private val dir: Path,
     private val log: LogSink,
-    private val temple: TempleMcpEntry = TempleMcpEntry(home),
+    temple: TempleMcpEntry? = null,
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
+    private val services: McpServiceRegistry = temple?.services ?: McpServiceRegistry(home),
 ) {
-    /** The launch's `--mcp-config <file>`, or nothing when [file] is null. */
-    public fun args(headKey: String, templeEntry: McpServerInput? = selectedTemple()): List<String> =
-        file(headKey, templeEntry)?.let { listOf("--mcp-config", it.toString()) }.orEmpty()
+    /** The launch's `--mcp-config <file>`, or nothing when there is nothing to pass. */
+    public fun args(headKey: String): List<String> = arguments(file(headKey))
 
-    /** The file for a launch of [headKey], or null when nothing is hosted or that file cannot be read: the launch then
-     *  runs over the existing servers as before. Rewritten per launch, so it follows the file and the bearer. */
-    public fun file(headKey: String, templeEntry: McpServerInput? = selectedTemple()): Path? {
-        val local = servers().orEmpty()
-        val imported = registry.entries()
-        val combined = JsonObject(imported + local - TEMPLE_MCP_NAME + templeEntries(templeEntry))
-        val registryOnly = imported.keys - local.keys
-        return write(combined, headKey, templeEntry, registryOnly)
+    public fun file(headKey: String): Path? = overlay(headKey, services.inputs())
+
+    /** An isolated head receives services, not the rest of the person's user-scope servers. */
+    public fun managedArgs(headKey: String): List<String> {
+        val inputs = services.inputs()
+        val missing = McpServiceCompatibility.names - inputs.map { it.name }.toSet()
+        val legacy = missing.mapNotNull { name ->
+            val entry = servers()?.get(name) as? JsonObject ?: registry.entries()[name] as? JsonObject
+            entry?.let { McpServerInput(name, it) }
+        }
+        return arguments(write(headKey, inputs + legacy, emptySet()))
     }
 
-    /** A head that isolates the person's other MCP servers still receives the registered Temple service. */
-    public fun managedArgs(headKey: String, templeEntry: McpServerInput? = selectedTemple()): List<String> =
-        write(templeEntries(templeEntry), headKey, templeEntry, emptySet())
-            ?.let { listOf("--mcp-config", it.toString()) }.orEmpty()
+    /** Keep the original single-entry API at the boundary. An explicit null means the service was disabled. */
+    public fun args(headKey: String, templeEntry: McpServerInput?): List<String> = arguments(file(headKey, templeEntry))
 
-    private fun selectedTemple(): McpServerInput? = temple.server()?.let { server ->
-        McpServerInput(server.name, server.entry, server.provenance)
-    } ?: (servers()?.get(TEMPLE_MCP_NAME) as? JsonObject)?.let { McpServerInput(TEMPLE_MCP_NAME, it) }
-        ?: (registry.entries()[TEMPLE_MCP_NAME] as? JsonObject)?.let { McpServerInput(TEMPLE_MCP_NAME, it) }
+    public fun file(headKey: String, templeEntry: McpServerInput?): Path? =
+        overlay(headKey, listOfNotNull(templeEntry), McpServiceCompatibility.names)
 
-    private fun templeEntries(entry: McpServerInput?): JsonObject =
-        JsonObject(entry?.let { mapOf(TEMPLE_MCP_NAME to it.entry) }.orEmpty())
+    public fun managedArgs(headKey: String, templeEntry: McpServerInput?): List<String> =
+        arguments(write(headKey, listOfNotNull(templeEntry), emptySet()))
 
-    private fun write(
-        servers: JsonObject,
-        headKey: String,
-        templeEntry: McpServerInput?,
-        registryOnly: Set<String>,
-    ): Path? {
-        val inputs = servers.map { (name, entry) ->
-            templeEntry?.takeIf { it.name == name } ?: McpServerInput(name, entry)
+    /** Use the folder's actual winners, never reinsert a disabled service or promote an override's provenance. */
+    internal fun selectedArgs(launch: HubLaunchFor, plan: McpLaunchPlan, managed: Set<String>): List<String> {
+        val selected = plan.servers.filter { it.name in managed }.map {
+            McpServerInput(it.name, it.entry, it.provenance)
         }
+        val head = launch.overlayHead
+        val file = if (head == null) {
+            write(launch.configDir.fileName.toString(), selected, emptySet())
+        } else {
+            overlay(head, selected, managed)
+        }
+        return arguments(file)
+    }
+
+    private fun arguments(file: Path?): List<String> = file?.let { listOf("--mcp-config", it.toString()) }.orEmpty()
+
+    private fun overlay(headKey: String, selected: List<McpServerInput>, masked: Set<String> = emptySet()): Path? {
+        val local = servers().orEmpty()
+        val imported = registry.entries()
+        val base = (imported + local - masked).map { (name, entry) -> McpServerInput(name, entry) }
+        val combined = (base + selected).associateBy { it.name }
+        val pass = (imported.keys - local.keys) + McpServiceCompatibility.names + selected.map { it.name }
+        return write(headKey, combined.values.toList(), combined.keys - pass)
+    }
+
+    private fun write(headKey: String, inputs: List<McpServerInput>, hostedOnly: Set<String>): Path? {
         val plan = sharing.plan(inputs, headKey.ifBlank { null })
-        val names = plan.hosted.keys + registryOnly.filter { it in servers } +
-            listOf(TEMPLE_MCP_NAME).filter { it in servers }
+        val names = plan.hosted.keys + (plan.rewritten.keys - hostedOnly)
         if (names.isEmpty()) return null
         val body = buildJsonObject {
             putJsonObject(Keys.MCP_SERVERS) {

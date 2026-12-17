@@ -46,20 +46,20 @@ class AgyMcpAutoSyncAndPruneTest {
         )
 
         val first = mapOf(
-            "eli-brain" to httpEntry("https://mcp.torad.ai/mcp", "Authorization" to "Bearer TOKEN"),
+            "dev-notes" to httpEntry("https://mcp.example.invalid/mcp", "Authorization" to "Bearer TOKEN"),
             "ast-grep" to httpEntry("http://127.0.0.1:3096/mcp/ast-grep", "X-Splice-Head" to "agy"),
         )
         assertTrue(writer.sync(configFile, first))
-        assertEquals(setOf("ast-grep", "eli-brain"), AgyMcpManagedState(paths).read())
+        assertEquals(setOf("ast-grep", "dev-notes"), AgyMcpManagedState(paths).read())
         assertEquals("keep", readRoot(configFile).getValue("otherKey").jsonPrimitive.content)
-        assertEquals(setOf("ast-grep", "eli-brain", "user-only"), readServers(configFile).keys)
+        assertEquals(setOf("ast-grep", "dev-notes", "user-only"), readServers(configFile).keys)
         if ("posix" in configFile.fileSystem.supportedFileAttributeViews()) {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(configFile)))
         }
 
-        assertTrue(writer.sync(configFile, first.filterKeys { it == "eli-brain" }))
-        assertEquals(setOf("eli-brain", "user-only"), readServers(configFile).keys)
-        assertEquals(setOf("eli-brain"), AgyMcpManagedState(paths).read())
+        assertTrue(writer.sync(configFile, first.filterKeys { it == "dev-notes" }))
+        assertEquals(setOf("dev-notes", "user-only"), readServers(configFile).keys)
+        assertEquals(setOf("dev-notes"), AgyMcpManagedState(paths).read())
 
         assertTrue(writer.sync(configFile, emptyMap()))
         assertEquals(setOf("user-only"), readServers(configFile).keys)
@@ -153,7 +153,7 @@ class AgyMcpAutoSyncAndPruneTest {
         val logs = mutableListOf<String>()
         val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries { _, _ -> false }, log = { logs += it })
 
-        assertTrue(writer.sync(configFile, mapOf("eli-brain" to httpEntry("https://mcp.torad.ai/mcp"))))
+        assertTrue(writer.sync(configFile, mapOf("dev-notes" to httpEntry("https://mcp.example.invalid/mcp"))))
         val servers = readServers(configFile)
         assertFalse("dead-script" in servers)
         assertFalse("dead-binary" in servers)
@@ -165,7 +165,7 @@ class AgyMcpAutoSyncAndPruneTest {
         assertTrue("pkg-runner" in servers, "package runner preserved")
         assertTrue("user-loopback" in servers, "non-temple loopback server preserved")
         assertTrue("user-remote" in servers, "remote user server preserved")
-        assertTrue("eli-brain" in servers, "synced server present")
+        assertTrue("dev-notes" in servers, "synced server present")
         assertTrue(logs.any { "pruned stale entries" in it && "dead-script" in it && "temple" in it })
     }
 
@@ -235,7 +235,7 @@ class AgyMcpAutoSyncAndPruneTest {
         val claudeJson = home.resolve(".claude.json")
         Files.writeString(
             claudeJson,
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"}}}""",
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}}}""",
         )
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         Files.createDirectories(agyFile.parent)
@@ -252,7 +252,7 @@ class AgyMcpAutoSyncAndPruneTest {
 
         Files.writeString(
             claudeJson,
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"},""" +
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"},""" +
                 """"second":{"type":"http","url":"https://second.example/mcp"}}}""",
         )
         Files.setLastModifiedTime(claudeJson, FileTime.from(Instant.now().plusSeconds(5)))
@@ -269,16 +269,16 @@ class AgyMcpAutoSyncAndPruneTest {
             val waits = mutableListOf<Long>()
             val ticks = mutableListOf<CompletableDeferred<Boolean>>()
             val autoSync = fixture.watcher(logs, waits, ticks, testSeams())
-            val both = """"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"},""" +
+            val both = """"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"},""" +
                 """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"}"""
-            val onlyBrain = """"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"}"""
+            val onlyNotes = """"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}"""
 
             coroutineScope {
                 autoSync.watch(this)
                 while (ticks.isEmpty()) yield()
 
                 val afterStart = readServers(fixture.agyFile)
-                assertEquals(setOf("eli-brain", "exa", "splice-peers", "user-only"), afterStart.keys)
+                assertEquals(setOf("dev-notes", "exa", "splice-peers", "user-only"), afterStart.keys)
                 val exa = afterStart.getValue("exa").jsonObject
                 assertEquals("http://127.0.0.1:3096/mcp/compact/exa", exa.getValue("serverUrl").jsonPrimitive.content)
                 val exaAuth = exa.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content
@@ -291,14 +291,14 @@ class AgyMcpAutoSyncAndPruneTest {
                 assertEquals(1, waits.size)
                 assertEquals(mtimeBefore, Files.getLastModifiedTime(fixture.agyFile))
 
-                fixture.writeClaude(3, onlyBrain, 20)
+                fixture.writeClaude(3, onlyNotes, 20)
                 driveTick(ticks)
-                assertEquals(setOf("eli-brain", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
+                assertEquals(setOf("dev-notes", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
 
                 Files.writeString(fixture.claudeJson, "{broken-half-written-json")
                 Files.setLastModifiedTime(fixture.claudeJson, FileTime.from(Instant.now().plusSeconds(30)))
                 driveTick(ticks)
-                assertEquals(setOf("eli-brain", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
+                assertEquals(setOf("dev-notes", "splice-peers", "user-only"), readServers(fixture.agyFile).keys)
                 assertTrue(logs.any { "startup" in it || "change skipped" in it })
 
                 fixture.writeClaude(4, "", 40)
@@ -350,7 +350,7 @@ class AgyMcpAutoSyncAndPruneTest {
         return WatcherFixture(home, state, paths, claudeJson, agyFile).also {
             it.writeClaude(
                 1,
-                """"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"},""" +
+                """"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"},""" +
                     """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"}""",
                 0,
             )

@@ -12,7 +12,7 @@ import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpPlan
 import splice.client.mcp.McpPlanScope
 import splice.client.mcp.McpServerInput
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpUserRegistry
@@ -53,7 +53,7 @@ internal class McpLaunchFolders(
     statePaths: StatePaths = StatePaths(),
     private val planner: McpLaunchPlanner = McpLaunchPlanner(
         UserHome.dir(),
-        temple = TempleMcpEntry(UserHome.dir(), paths = statePaths),
+        services = McpServiceRegistry(UserHome.dir(), statePaths.envReader, statePaths),
         registry = McpUserRegistry(statePaths),
     ),
     private val environment: ProcessEnvironment = ProcessEnvironment(),

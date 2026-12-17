@@ -15,6 +15,7 @@ import splice.core.capability.CapabilityField
 import splice.core.capability.CapabilityWorker
 import splice.core.turn.DESKTOP_DOOR
 import splice.harness.agent.AgentSession
+import splice.harness.agent.ProjectIdentity
 import splice.head.port.HarnessRequest
 import splice.head.port.HarnessTurn
 import java.util.concurrent.TimeUnit
@@ -53,7 +54,10 @@ internal data class CallFor(
             DESKTOP_DOOR -> CALLER_DESKTOP
             else -> CALLER_DOOR
         }
-        return AgentSession(id, turn.folder(id)?.toString(), head, request.model, caller)
+        val folder = turn.folder(id)
+        val witness = request.project
+        val project = if (witness != null && folder != null) ProjectIdentity { witness.root(id, folder) } else null
+        return AgentSession(id, folder?.toString(), head, request.model, caller, project)
     }
 }
 

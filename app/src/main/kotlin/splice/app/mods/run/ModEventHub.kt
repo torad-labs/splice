@@ -87,7 +87,8 @@ internal class ModEventHub {
 
     @Synchronized
     fun bind(listener: ModListener, events: Set<String>) {
-        byEvent = byEvent.mapValues { (_, listeners) -> listeners - listener }
+        byEvent[TAGGED_REQUEST]?.filter { it.mod == listener.mod && it != listener }?.forEach(tags::unbind)
+        byEvent = byEvent.mapValues { (_, listeners) -> listeners.filterNot { it.mod == listener.mod } }
             .filterValues(List<ModListener>::isNotEmpty).toMutableMap().apply {
                 for (event in events) put(event, get(event).orEmpty() + listener)
             }

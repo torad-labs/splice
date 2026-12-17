@@ -9,23 +9,33 @@ import splice.harness.agent.AgentOfferedTool
 import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
+import splice.modes.api.FoundMode
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeKind
 
 /** Head [head]'s door modes, read from [modes] on every request, so a switch reaches the next one. */
-internal class ModeTools(private val modes: DaemonModes, private val head: String) : AgentToolPort {
+internal class ModeTools(
+    private val modes: DaemonModes,
+    private val head: String,
+    private val generation: List<FoundMode>? = null,
+) : AgentToolPort {
     override fun offer(session: AgentSession): AgentOffer {
         val caller = ModeSessions.caller(session.caller) ?: return AgentOffer()
         val on = modes.offered(head, caller)
+        val source = ModeTools(modes, head, on)
         val tools = on.flatMap { mode ->
-            mode.tools.map { AgentOfferedTool(it.offeredAs, it.description, it.schema, "${mode.name}: ${it.name}") }
+            mode.tools.map {
+                AgentOfferedTool(it.offeredAs, it.description, it.schema, "${mode.name}: ${it.name}", source)
+            }
         }
-        return AgentOffer(tools, on.mapNotNull { it.prompt })
+        val local = modes.projects?.offer(session, head).orEmpty()
+        val names = tools.mapTo(mutableSetOf()) { it.name }
+        return AgentOffer(tools + local.filterNot { it.name in names }, on.mapNotNull { it.prompt })
     }
 
     override fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
-        val mode = modes.catalog.modes.firstOrNull { found ->
+        val mode = (generation ?: modes.catalog.modes).firstOrNull { found ->
             found.manifest.kind == ModeKind.DOOR && found.tools.any { it.offeredAs == tool }
         } ?: return AgentToolAnswer("splice has no mode tool $tool", error = true)
         val name = mode.tools.first { it.offeredAs == tool }.name

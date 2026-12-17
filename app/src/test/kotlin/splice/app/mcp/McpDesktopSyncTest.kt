@@ -54,7 +54,7 @@ class McpDesktopSyncTest {
         val own = Files.createDirectories(home.resolve(".config/Claude-3p"))
         val beside = Files.createDirectories(home.resolve(".config/claude-splice/Claude-3p"))
         val bridge = state.resolve("desktop-mcp").toAbsolutePath().toString()
-        val legacyBridges = listOf("temple", "eli-brain", "exa", "ast-grep", "live-coordinator")
+        val legacyBridges = listOf("temple", "dev-notes", "exa", "ast-grep", "live-coordinator")
         listOf(own, beside).forEach { profile ->
             seedDesktopConfig(profile, bridge, legacyBridges)
         }
@@ -73,7 +73,7 @@ class McpDesktopSyncTest {
         val agyServers = Json.parseToJsonElement(
             Files.readString(home.resolve(".gemini/config/mcp_config.json")),
         ).jsonObject.getValue("mcpServers").jsonObject
-        listOf("hosted", "scoped", "remote", "temple", "eli-brain", "exa", "ast-grep", "live-coordinator").forEach {
+        listOf("hosted", "scoped", "remote", "temple", "dev-notes", "exa", "ast-grep", "live-coordinator").forEach {
             assertTrue(it in agyServers, "agy must still receive Splice MCP server '$it'")
         }
 
@@ -102,7 +102,7 @@ class McpDesktopSyncTest {
             seedClaudeJson()
             val profile = Files.createDirectories(home.resolve(".config/claude-splice/Claude-3p"))
             val legacyBridge = tmp.resolve("earlier-state/desktop-mcp").toAbsolutePath().toString()
-            seedDesktopConfig(profile, legacyBridge, listOf("temple", "eli-brain", "exa", "ast-grep"))
+            seedDesktopConfig(profile, legacyBridge, listOf("temple", "dev-notes", "exa", "ast-grep"))
 
             val report = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(setOf(McpHarness.CLAUDE))
             val claude = report.outcomes.single()
@@ -205,7 +205,7 @@ class McpDesktopSyncTest {
                 "remote": {"type": "http", "url": "https://example.invalid/mcp",
                            "headers": {"Authorization": "Bearer ${'$'}{REMOTE_TOKEN}"}},
                 "temple": {"type": "http", "url": "https://temple.example.invalid/mcp"},
-                "eli-brain": {"type": "http", "url": "https://brain.example.invalid/mcp"},
+                "dev-notes": {"type": "http", "url": "https://notes.example.invalid/mcp"},
                 "exa": {"type": "http", "url": "https://exa.example.invalid/mcp"},
                 "ast-grep": {"command": "uvx", "args": ["ast-grep-mcp"]},
                 "live-coordinator": {"command": "uvx", "args": ["live-coordinator-mcp"]},

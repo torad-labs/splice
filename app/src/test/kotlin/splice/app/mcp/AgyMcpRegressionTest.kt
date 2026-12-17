@@ -76,7 +76,7 @@ class AgyMcpRegressionTest {
         val claudeJson = home.resolve(".claude.json")
         Files.writeString(
             claudeJson,
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"}}}""",
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}}}""",
         )
         McpUserRegistry(paths).rememberHarnesses(setOf(McpHarness.AGY))
         val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }
@@ -89,7 +89,7 @@ class AgyMcpRegressionTest {
         assertTrue(report.allOk)
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         val servers = Json.parseToJsonElement(Files.readString(agyFile)).jsonObject.getValue("mcpServers").jsonObject
-        assertEquals(setOf("eli-brain", "splice-peers"), servers.keys)
+        assertEquals(setOf("dev-notes", "splice-peers"), servers.keys)
     }
 
     @Test
@@ -100,7 +100,7 @@ class AgyMcpRegressionTest {
             val paths = StatePaths(baseOverride = state, homeDir = home)
             Files.writeString(
                 home.resolve(".claude.json"),
-                """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"}}}""",
+                """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}}}""",
             )
             val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
             Files.createDirectories(agyFile.parent)
@@ -135,7 +135,7 @@ class AgyMcpRegressionTest {
             assertTrue(autoSync.checkForChanges())
             val servers = Json.parseToJsonElement(Files.readString(agyFile)).jsonObject
                 .getValue("mcpServers").jsonObject
-            assertEquals(setOf("eli-brain", "splice-peers"), servers.keys)
+            assertEquals(setOf("dev-notes", "splice-peers"), servers.keys)
 
             // Subsequent tick is a silent no-op once settled.
             assertFalse(autoSync.checkForChanges())
@@ -163,7 +163,7 @@ class AgyMcpRegressionTest {
         val paths = StatePaths(baseOverride = state, homeDir = home)
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"eli-brain":{"type":"http","url":"https://mcp.torad.ai/mcp"}}}""",
+            """{"mcpServers":{"dev-notes":{"type":"http","url":"https://mcp.example.invalid/mcp"}}}""",
         )
         McpUserRegistry(paths).rememberHarnesses(setOf(McpHarness.AGY))
         val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }

@@ -11,6 +11,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.time.Clock
@@ -74,7 +75,7 @@ internal class ModHashes(private val clock: Clock = Clock.systemUTC()) {
     }
 }
 
-private class HashTree(root: Path) : ModTree(root, ModBudget()) {
+internal class HashTree(root: Path) : ModTree(root, ModBudget()) {
     private val found = sortedMapOf<String, String>()
     private val digest = MessageDigest.getInstance("SHA-256")
     private val sink = DigestOutputStream(OutputStream.nullOutputStream(), digest)
@@ -84,7 +85,7 @@ private class HashTree(root: Path) : ModTree(root, ModBudget()) {
         return found
     }
 
-    override fun file(relative: Path, path: Path) {
+    override fun file(relative: Path, path: Path, attrs: BasicFileAttributes) {
         Files.newInputStream(path, NOFOLLOW_LINKS).use { budget.transfer(it, sink) }
         found[relative.toString()] = HexFormat.of().formatHex(digest.digest())
     }

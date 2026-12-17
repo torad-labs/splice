@@ -51,7 +51,7 @@ public data class BootSettings(val retired: RetiredSettings? = null, val modes: 
 
 /** Resolves the catalog after reading mod declarations, even when other settings prevent a topology decode. */
 public fun interface ModeFindings {
-    public fun of(mods: ModsConfig, configDir: Path, topology: Topology?): FoundModes
+    public fun of(mods: ModsConfig, configDir: Path, topology: Topology?, discover: Boolean): FoundModes
 }
 
 /** Reads splice.toml text the way boot does and collects EVERY finding instead of throwing the first.
@@ -89,7 +89,8 @@ public object ConfigFindings {
         val messages = topology?.headsSpeaking(Dialect.ANTHROPIC_PASSTHROUGH)
         val declared = CapabilityDeclarations(topology?.heads?.keys, messages = messages)
             .read(parts.capabilities.tables)
-        val found = beside.modes?.of(mods.config, configDir ?: stateBase, topology)
+        // A malformed pin may have been omitted from the decoded rows. Never execute its source as a loose JAR.
+        val found = beside.modes?.of(mods.config, configDir ?: stateBase, topology, mods.findings.isEmpty())
         // `[modes.<name>] heads.<key>` names a provider (0.7.0), or a head an upgraded file still holds: a switch the
         // console wrote for a head before 0.7.0 keeps working, and never stops the daemon booting after an upgrade.
         val known = topology?.let { it.providers.keys + it.heads.keys }

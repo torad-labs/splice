@@ -6,9 +6,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.TEMPLE_MCP_PROVENANCE_KEY
-import splice.client.mcp.TEMPLE_MCP_REGISTERED_SERVICE
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.MCP_REGISTERED_SERVICE
+import splice.client.mcp.MCP_SERVICE_PROVENANCE_KEY
+import splice.client.mcp.McpServiceCompatibility
+import splice.client.mcp.McpServiceRegistry
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.SecureFile
@@ -24,12 +25,12 @@ private const val SERVER_KEY = "server"
 internal class McpServiceRegistration(private val env: EnvReader) {
     private val process = McpProcessStrings()
 
-    fun persist(source: TempleMcpEntry, wanted: McpServiceRequestParser.Request) {
-        val previous = source.registration()
+    fun persist(source: McpServiceRegistry, wanted: McpServiceRequestParser.Request) {
+        val previous = source.registration(wanted.name)
         val body = body(previous, wanted)
-        if (!valid(body)) throw java.io.IOException("Temple MCP registration has invalid process strings")
+        if (!valid(body)) throw java.io.IOException("MCP registration has invalid process strings")
         if (previous == body) return
-        val file = source.registrationFile
+        val file = source.file(wanted.name)
         Files.createDirectories(file.parent)
         if (Files.exists(file)) backup(file)
         SecureFile.writeAtomic0600(file, body.toString())
@@ -41,17 +42,17 @@ internal class McpServiceRegistration(private val env: EnvReader) {
     ): JsonObject {
         val previousServer = previous[SERVER_KEY] as? JsonObject
         return buildJsonObject {
-            previous.filterKeys { it !in setOf(SERVER_KEY, "codex_home", TEMPLE_MCP_PROVENANCE_KEY) }
+            previous.filterKeys { it !in setOf(SERVER_KEY, "codex_home", MCP_SERVICE_PROVENANCE_KEY) }
                 .forEach { (key, value) -> put(key, value) }
             put(SERVER_KEY, server(previousServer, wanted))
-            put(TEMPLE_MCP_PROVENANCE_KEY, TEMPLE_MCP_REGISTERED_SERVICE)
+            put(MCP_SERVICE_PROVENANCE_KEY, MCP_REGISTERED_SERVICE)
             nativeHome(previous, wanted)?.let { put("codex_home", it) }
         }
     }
 
     private fun nativeHome(previous: JsonObject, wanted: McpServiceRequestParser.Request): String? =
         wanted.codexHome?.toString() ?: JsonScalars.str(previous, "codex_home")
-            ?: env("TEMPLE_CODEX_HOME") ?: env("CODEX_HOME")
+            ?: McpServiceCompatibility.codexHome(wanted.name, env)
 
     /** An endpoint keeps nothing of a launch it replaces, and a launch keeps nothing of an endpoint. */
     private fun server(previous: JsonObject?, wanted: McpServiceRequestParser.Request): JsonObject = when (wanted) {
@@ -59,7 +60,8 @@ internal class McpServiceRegistration(private val env: EnvReader) {
             put("type", "http")
             put("url", wanted.url)
         }
-        is McpServiceRequestParser.Request.Process -> launched(previous, wanted)
+        is McpServiceRequestParser.Request.Process ->
+            launched(previous.takeIf { wanted.name in McpServiceCompatibility.names }, wanted)
     }
 
     private fun launched(
@@ -80,7 +82,6 @@ internal class McpServiceRegistration(private val env: EnvReader) {
     ): JsonObject = buildJsonObject {
         (previous?.get("env") as? JsonObject)?.forEach { (key, value) -> put(key, value) }
         wanted.env.forEach { (key, value) -> put(key, value) }
-        put("TEMPLE_URL", wanted.url)
     }
 
     private fun valid(body: JsonObject): Boolean = (body[SERVER_KEY] as? JsonObject)?.let { server ->

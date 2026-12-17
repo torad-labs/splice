@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.TEMPLE_MCP_NAME
 import splice.core.config.StatePaths
 import splice.core.util.JsonScalars
 import java.io.IOException
@@ -41,12 +40,6 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
         CODEX_FIELD_HTTP_HEADERS,
     )
     private val authEnvFields = setOf(CODEX_FIELD_BEARER_ENV, CODEX_FIELD_ENV_HTTP_HEADERS)
-
-    suspend fun install(
-        session: NativeCodexMcpRpcSession,
-        configFile: Path,
-        entry: JsonObject,
-    ): Boolean = installAll(session, configFile, mapOf(TEMPLE_MCP_NAME to entry))
 
     suspend fun installAll(
         session: NativeCodexMcpRpcSession,

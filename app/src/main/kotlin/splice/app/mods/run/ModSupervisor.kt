@@ -27,19 +27,33 @@ import java.nio.file.Path
 internal class ModSupervisor(
     scope: CoroutineScope,
     prior: Job?,
-    private val mod: InstalledMod,
+    private var boot: ModBoot,
     private val setup: ModProcessSetup,
     private val hub: ModEventHub,
     val output: ModOutput,
     private val waiter: Waiter,
 ) : ModProcessObserver {
+    val mod: InstalledMod = boot.mod
+
+    @Volatile private var published = false
+    private var retiring = false
+    private var prepared: ModLoad.Ready? = null
+    val canPublish: Boolean get() = prepared != null && !shutdown.isCompleted
+    val guardian: ModIdentity? get() = process?.guardian
     private val shutdown = CompletableDeferred<String>()
     private val crashes = ModCrashes(output.clock)
     private var intake = newPipe()
     val settled = CompletableDeferred<Unit>()
     val job = scope.launch(start = CoroutineStart.LAZY) {
         try {
-            prior?.join()
+            if (prior != null && mod.generation != null) {
+                select<Unit> {
+                    prior.onJoin { }
+                    shutdown.onAwait { }
+                }
+            } else {
+                prior?.join()
+            }
             if (!shutdown.isCompleted) runMod()
         } finally {
             settled.complete(Unit)
@@ -79,8 +93,25 @@ internal class ModSupervisor(
         )
     }
 
+    @Synchronized
     fun arm() {
-        hub.bind(ModListener(mod.name, intake), ModHandoverEvents.names)
+        published = true
+        val loaded = prepared
+        if (loaded == null) {
+            hub.bind(ModListener(mod.name, intake), ModHandoverEvents.names)
+        } else {
+            val observers = (loaded.observing ?: loaded.events).intersect(ModHandoverEvents.names + TAGGED_REQUEST)
+            intake.loaded(observers)
+            hub.bind(ModListener(mod.name, intake), observers)
+            intake.requests.ready(loaded)
+        }
+    }
+
+    @Synchronized
+    fun retire(reason: String) {
+        retiring = true
+        hub.unbind(ModListener(mod.name, intake))
+        intake.requests.drain().invokeOnCompletion { stop(reason) }
     }
 
     @Synchronized
@@ -99,26 +130,25 @@ internal class ModSupervisor(
         if (process == null) intake.close()
     }
 
-    @Synchronized
-    fun handoverLoss(): Long = intake.handoverLoss()
+    @get:Synchronized
+    val handoverLoss: Long get() = intake.handoverLoss()
 
     @Synchronized
     override fun ready(process: ModProcess, loaded: ModLoad.Ready) {
-        if (shutdown.isCompleted) return
+        if (shutdown.isCompleted || retiring) return
         current = ModRuntime(
             ModRuntimeState.RUNNING,
             pid = process.pid,
             loaded = ModLoadFacts(loaded.notice, loaded.events, loaded.refused, loaded.declared, loaded.version),
         )
-        val observers = (loaded.observing ?: loaded.events).intersect(ModHandoverEvents.names + TAGGED_REQUEST)
-        process.pipe.loaded(observers)
-        hub.bind(ModListener(mod.name, process.pipe), observers)
-        process.pipe.requests.ready(loaded)
+        prepared = loaded
+        if (published) arm()
         settled.complete(Unit)
     }
 
     @Synchronized
     override fun disconnected(process: ModProcess) {
+        prepared = null
         process.pipe.requests.close()
         hub.unbind(ModListener(mod.name, process.pipe))
     }
@@ -137,9 +167,10 @@ internal class ModSupervisor(
 
     private suspend fun attempt(): Boolean {
         val runtime = runtime() ?: return false
-        setup.records.awaitGone(mod.name)
+        setup.records.awaitGone(mod.name, boot.replacing)
         bunPath = runtime.executable
-        val child = setup.launch(mod, runtime, output, intake, shutdown) ?: return false
+        val child = setup.launch(boot, runtime, output, intake, shutdown) ?: return false
+        boot = ModBoot(mod, null)
         if (current.state == ModRuntimeState.RESTARTING) crashes.restarted()
         process = child
         val exit = child.run(shutdown, this)
@@ -155,7 +186,7 @@ internal class ModSupervisor(
 
     @Synchronized
     private fun rearm() {
-        if (shutdown.isCompleted) return
+        if (shutdown.isCompleted || retiring) return
         intake = newPipe()
         arm()
     }
@@ -174,6 +205,7 @@ internal class ModSupervisor(
     }
 
     private suspend fun restart(why: String): Boolean {
+        if (!published) return fail("exited during replacement ($why)")
         val delayMs = crashes.record() ?: return fail("exited 4 times in 10 minutes (last: $why)")
         val message = "exited unexpectedly ($why); restarting in ${delayMs / 1000} s. Events sent to it may be lost."
         current = current.copy(state = ModRuntimeState.RESTARTING, why = message, pid = null)
@@ -198,7 +230,7 @@ internal class ModSupervisor(
             hub.unbind(ModListener(mod.name, intake))
             intake.close()
             current = current.copy(state = ModRuntimeState.FAILED, why = message, pid = group)
-            setup.catalog.invalidate()
+            if (published) setup.catalog.invalidate()
         }
         output.log.write(message)
         return false

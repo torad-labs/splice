@@ -130,11 +130,12 @@ internal class SetupLocalModel(
         // The second condition: once it runs, say how to stop it and remove what rig set up. Said here, as
         // soon as it serves, so a later step that fails still leaves the person these lines.
         out.line("  to stop it: systemctl --user disable --now $RIG_UNIT")
+        out.line("  to disconnect splice: remove $LOCAL_COMMAND on the console's Models page")
         out.line(
-            "  to remove what rig set up: systemctl --user disable --now $RIG_UNIT; " +
-                "rm ~/.config/systemd/user/$RIG_UNIT; rm -rf ~/.local/share/rig; " +
-                "systemctl --user daemon-reload; then Remove $LOCAL_COMMAND on the console's Models page",
+            "  if nothing else uses this model, stop it as above, then remove its unit: " +
+                "rm ~/.config/systemd/user/$RIG_UNIT; systemctl --user daemon-reload",
         )
+        out.line("  keep ~/.local/share/rig: other models may share it. Use rig's instructions to reclaim disk space.")
         // Only an explicit false: null means logind was unreadable and rig already said so on stderr.
         if (reports.lingerOff(run.stdout)) {
             out.line("  note: $RIG_HEAD stops when you log out; keep it running: sudo loginctl enable-linger \$USER")

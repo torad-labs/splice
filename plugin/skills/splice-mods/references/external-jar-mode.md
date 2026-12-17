@@ -1,4 +1,6 @@
-# External JAR Modes Reference (`[[mods.jar]]`)
+# External JAR Modes Reference
+
+For discovery, hot replacement and project restrictions see [Build a Splice extension](../SKILL.md). The API and routes below describe global modes.
 
 Authoritative reference for packaging, compiling, wiring, and verifying external Splice Modes without touching the Splice source repository.
 
@@ -216,7 +218,7 @@ worker = { kind = "mcp", server = "policy", tool = "check_input" }
 - **HTTP worker (`kind = "http"`):** POSTs `{ moment, session, body }` (with `Authorization: Bearer` when `auth_env` is set). Responds HTTP 200 JSONL with `{"type":"result","text":"{\"answer\":\"pass\"}"}` (inner JSON uses `answer`: `pass` | `context` | `model` | `refuse` | `rewrite` | `replace` | `continue` with `text` / `model` / `reason` / `body`).
 - **MCP worker (`kind = "mcp"`):** calls `server`/`tool` on the MCP hub with `{ moment, session, body }`; tool result text holds the same inner JSON answer.
 
-## 7. `splice.toml` Pinning, Security & Switching
+## 7. Optional pinned installs: `splice.toml` security and switching
 
 ```toml
 [mods]
@@ -251,7 +253,7 @@ server_admin_only = false  # restrict server_routes to team-server admins
 - If you already have an MCP server with the same name as a mode's `server` (imported, in `~/.claude.json`, or in Desktop's `claude_desktop_config.json`), your server wins everywhere. `GET /api/modes` reports `"server_taken": true` and `splice status` prints `not served: your MCP server '<server>' has the name`. Rename yours to enable the mode.
 - **Claude Desktop:** Desktop reads `claude_desktop_config.json` only at startup. Quit Claude Desktop completely and reopen it after adding, removing, or toggling an `mcp` mode.
 
-## 8. Verification Checklist
+## 8. Verification checklist for pinned installs
 
 ```bash
 splice check-config        # verifies pins, JAR structure, manifests, hooks, and collisions

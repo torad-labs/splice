@@ -6,7 +6,7 @@ package splice.app.head
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpLaunchPlanner
-import splice.client.mcp.TempleMcpEntry
+import splice.client.mcp.McpServiceRegistry
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.harness.WorkerMcpServers
@@ -16,7 +16,7 @@ import java.nio.file.Path
 internal class HeadMcpServers(private val configDirs: Map<String, Path>, statePaths: StatePaths) : WorkerMcpServers {
     private val planner = McpLaunchPlanner(
         UserHome.dir(),
-        temple = TempleMcpEntry(UserHome.dir(), paths = statePaths),
+        services = McpServiceRegistry(UserHome.dir(), statePaths.envReader, statePaths),
         registry = splice.core.mcp.McpUserRegistry(statePaths),
     )
 

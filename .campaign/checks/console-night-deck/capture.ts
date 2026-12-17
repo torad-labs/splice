@@ -3,8 +3,8 @@
 // the console folder when none is, on the stub daemon with the made-up acme world (lib/deck.ts), in night and day, at
 // 1440 and 3840 px (and at 375 px too when --phone is given), and writes one PNG of each into a folder of its own under
 // build/night-deck-captures/ in this checkout, with what each page threw and whether it spilled past the right edge in
-// report.txt beside them. Run anywhere but a Mac, it sends itself to one through rig and brings the folder back. It never
-// runs Chromium here.
+// report.txt beside them. Outside macOS, CAPTURE_RUNNER names the executable that runs the same
+// command on a browser host and returns the --out folder. CAPTURE_HERE=1 selects an already prepared host.
 //
 //   bun .campaign/checks/console-night-deck/capture.ts [page ...] [--full] [--locked] [--phone] [--then STEP ...]
 //
@@ -28,7 +28,6 @@ import { join } from "node:path";
 import { browser, CONSOLE, daemon, frame, NARROW, open, PHONE, ROOT, WIDE, world } from "./lib/deck.ts";
 
 const HERE_SCRIPT = ".campaign/checks/console-night-deck/capture.ts";
-const NOT_STARTED = 75;
 
 const args = process.argv.slice(2);
 let out = "";
@@ -85,29 +84,14 @@ if (out && (!OUT.test(out) || out.split("/").includes(".."))) refuse(`--out ${JS
 if (process.platform !== "darwin" && process.env.CAPTURE_HERE !== "1") {
   // This machine keeps browser runs off itself: the same command runs on a Mac, and the pictures come back.
   const run = out || join("build", "night-deck-captures", new Date().toISOString().replace(/[:.]/g, "-"));
-  // A Mac busy with other runs answers 75 and nothing starts: ask again every 30 s, for 20 minutes unless
-  // CAPTURE_WAIT_S says otherwise.
-  const until = Date.now() + Number(process.env.CAPTURE_WAIT_S ?? 1200) * 1000;
-  // A Mac whose Chromium is a full build rather than Playwright's headless shell names it in
-  // SCREEN_REVIEW_BROWSER; rig passes no environment on its own, so the name rides along explicitly.
-  const named = process.env.SCREEN_REVIEW_BROWSER ? ["--env", "SCREEN_REVIEW_BROWSER"] : [];
-  const send = () =>
-    spawnSync(
-      "rig",
-      ["remote", "run", "--needs", "system=Darwin/arm64", "--fetch", run, ...named, "--", "bun", HERE_SCRIPT, "--out", run, ...passed],
-      { cwd: ROOT, stdio: "inherit" },
-    );
-  let r = send();
-  while (r.status === NOT_STARTED && Date.now() < until) {
-    console.error("capture: no Mac has room yet; asking again in 30 s");
-    Bun.sleepSync(30_000);
-    r = send();
+  const runner = process.env.CAPTURE_RUNNER;
+  if (!runner) {
+    console.error("capture: set CAPTURE_RUNNER or run on a browser host with CAPTURE_HERE=1.");
+    process.exit(64);
   }
-  if (r.status !== 0) {
-    const why = r.status === NOT_STARTED ? "no Mac had room for it (rig answered 75 throughout)" : `the run on the Mac ended with ${r.status ?? r.signal}`;
-    console.error(`capture: ${why}. Nothing was captured here, and nothing runs here in its place.`);
-    process.exit(r.status ?? 1);
-  }
+  const r = spawnSync(runner, ["bun", HERE_SCRIPT, "--out", run, ...passed], { cwd: ROOT, stdio: "inherit" });
+  if (r.error) throw r.error;
+  if (r.status !== 0) process.exit(r.status ?? 1);
   const dir = join(ROOT, run);
   console.log(`\nThe pictures, here (open each one and look at it):`);
   for (const f of readdirSync(dir).sort()) console.log(join(dir, f));

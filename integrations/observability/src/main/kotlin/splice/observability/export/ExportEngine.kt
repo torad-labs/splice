@@ -50,7 +50,19 @@ internal class ExportEngine(
 
     private fun drainBatch(): Boolean = queueDrainer.drain()
 
-    fun sample(): Boolean = exportWork { !metricSamplingEnabled || sampleEnabled() }
+    /**
+     * Waits for a checkpoint to finish instead of skipping. A skipped sample costs nothing, so the next one lands in
+     * the same spot of the five-second checkpoint cycle and is skipped again: on Dec 17, 2026 the live scrape went
+     * stale for good 25 minutes after start. A sample that runs takes time, which moves the next one past the window.
+     */
+    fun sample(): Boolean {
+        val phase = PerfWorkPhase.awaitExportWork(SAMPLE_PHASE_WAIT_MS)
+        if (phase == null) {
+            metricsStatus.dropped.incrementAndGet()
+            return false
+        }
+        return phase.use { if (closed.get()) false else !metricSamplingEnabled || sampleEnabled() }
+    }
 
     private fun exportWork(work: ExportPhaseWork): Boolean =
         PerfWorkPhase.tryExportWork()?.use { if (closed.get()) false else work.run() } ?: true
@@ -111,6 +123,10 @@ internal class ExportEngine(
 private fun interface ExportPhaseWork {
     fun run(): Boolean
 }
+
+// Wait at most four seconds for a checkpoint to release the phase, under the five-second sampling interval, so a
+// long checkpoint costs one sample and never queues the next behind it.
+private const val SAMPLE_PHASE_WAIT_MS = 4_000L
 
 // Reserve 2 MiB for snapshot-to-SDK conversion; contention skips the sample instead of borrowing unbounded memory.
 private const val CONVERSION_BYTES = 2L * 1_024 * 1_024

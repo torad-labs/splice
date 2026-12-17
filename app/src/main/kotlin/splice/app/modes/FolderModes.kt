@@ -78,8 +78,12 @@ internal class FolderModes(
     private fun entries(): List<Path> {
         if (Files.notExists(directory, NOFOLLOW_LINKS)) return emptyList()
         require(policy.available())
+        // Pins have already been resolved. Compare in the same namespace even when HOME has
+        // an aliased ancestor (for example /var -> /private/var on macOS).
+        val canonical = directory.toRealPath()
         return Files.newDirectoryStream(directory, "*.jar").use { files ->
-            files.filterNot { it.fileName.toString().startsWith(".") || it in pinned }.sorted()
+            files.filterNot { it.fileName.toString().startsWith(".") || canonical.resolve(it.fileName) in pinned }
+                .sorted()
         }
     }
 

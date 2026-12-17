@@ -69,7 +69,14 @@ internal class ModFolderSource(paths: StatePaths) {
     private fun copy(source: Path, target: Path, entries: Map<Path, ModEntry>) {
         val budget = ModBudget()
         Files.newDirectoryStream(home).use { parent ->
-            if (parent !is SecureDirectoryStream<Path>) throw ModRefusal("cannot securely read mod folders")
+            if (parent !is SecureDirectoryStream<Path>) {
+                // macOS has no directory-handle traversal. Only for the operator-owned global
+                // tree, use the installer's no-link copy, compare every byte independently and
+                // recheck the original ownership and file identities before publication.
+                ModCopy(source, target).walk()
+                require(HashTree(source).read() == HashTree(target).read())
+                return
+            }
             for ((path, entry) in entries) {
                 val destination = target.resolve(path)
                 if (entry.directory) {

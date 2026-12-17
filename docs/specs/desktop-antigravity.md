@@ -84,7 +84,7 @@ Antigravity is added as one more source:
   stand in for the real Claude row and never run on agy.
 - **When:** before opening the door, restore the last good ACP roster for this installation if Antigravity
   is enabled and no configured provider owns its key. Check agy in the background at startup, after 30 seconds
-  and then two minutes after a failed read. A missing executable or an authentication request can be temporary
+  and then two more minutes if the previous read failed. A missing executable or an authentication request can be temporary
   during login. Keep the roster, retry every 15 minutes and publish changes without a restart. A saved list
   isn't proof of a current login; turns still go through agy.
 - **It's a provider only Desktop runs.** `AntigravityJoin` hands it to the door as `DesktopLineup.desktopOnly`, apart

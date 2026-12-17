@@ -270,9 +270,9 @@ describe("the launch shim", () => {
   test.skipIf(process.platform !== "linux")("handover uses the new manager PATH without changing the install", async () => {
     const dir = mkdtempSync(join(tmpdir(), "release-shim-handover-"));
     workspaces.push(dir);
-    const bin = join(dir, "boot");
+    const bin = join(dir, "jdk", "bin");
     const fresh = join(dir, "after login");
-    for (const path of [bin, fresh]) mkdirSync(path);
+    for (const path of [bin, fresh]) mkdirSync(path, { recursive: true });
     const executable = (path: string, body: string) => {
       writeFileSync(path, "#!/bin/sh\n" + body + "\n", { mode: 0o755 });
     };
@@ -298,6 +298,7 @@ describe("the launch shim", () => {
       "fi",
       '[ "$HOME" = "$SPLICE_STATE_DIR" ] && [ -z "$UNRELATED" ] || exit 5',
       '[ "$DBUS_SESSION_BUS_ADDRESS" = session ] || exit 6',
+      '[ "$(command -v java)" = "$JAVA_HOME/bin/java" ] || exit 7',
       'echo stop > "$HOME/hold"',
       "exec agy acp",
     ].join("\n"));
@@ -305,7 +306,7 @@ describe("the launch shim", () => {
       cwd: dir,
       env: {
         HOME: dir, PATH: `${bin}:/usr/bin:/bin`, SPLICE_SHARE_DIR: dir, SPLICE_STATE_DIR: dir,
-        SPLICE_JAVA: join(bin, "java"), LISTEN_FDS: "1", INVOCATION_ID: "fixture",
+        JAVA_HOME: join(dir, "jdk"), LISTEN_FDS: "1", INVOCATION_ID: "fixture",
       },
       stdout: "pipe", stderr: "pipe",
     });

@@ -478,7 +478,12 @@ sd_refresh_session() {
     case "$sd_value" in
       \$\'*\') sd_value=${sd_value#??}; sd_value=$(printf '%b' "${sd_value%?}") ;;
     esac
-    [ -z "$sd_value" ] || export "${sd_line%%=*}=$sd_value"
+    [ -n "$sd_value" ] || continue
+    # splice.service prepends the install JDK. Keep that unit override for the daemon's children too.
+    case "$sd_line" in
+      PATH=*) case "$PATH" in "${JAVA_HOME-}/bin:"*) sd_value="$JAVA_HOME/bin:$sd_value" ;; esac ;;
+    esac
+    export "${sd_line%%=*}=$sd_value"
   done <<EOF
 $sd_environment
 EOF
@@ -494,12 +499,15 @@ sd_start() {
   (
     if [ -n "$sd_newest" ]; then sd_refresh_session; fi
     export SPLICE_GENERATIONS=$SPLICE_SHIM_VERSION SPLICE_SUCCEEDS=$sd_newest
-    exec sh -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$JAVA" "$@"
+    exec "$sd_shell" -c 'LISTEN_PID=$$; export LISTEN_PID; exec "$@"' sh "$sd_java" "$@"
   ) &
   sd_newest=$!
   sd_all="$sd_all $sd_newest"
 }
 supervise_daemon() {
+  # Resolve the launcher tools before a successor gets a different session PATH.
+  sd_java=$(command -v "$JAVA") || fail "splice: cannot locate the selected Java runtime"
+  sd_shell=$(command -v sh) || fail "splice: cannot locate sh"
   sd_newest=""
   sd_all=""
   sd_argv=$(quote_words "$@")

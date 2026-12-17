@@ -52,12 +52,21 @@ internal class AgyModelsTest {
     }
 
     @Test
-    fun `an agent that dies says so, with the last thing it wrote`() {
+    fun `discovery reports early exit without repeating the agent's output`() {
         val read = read("echo 'Update available'; echo 'cannot reach Google' >&2; exit 3")
         val reason = (read as AgyRead.Failed).reason
-        assertTrue("agy ended before it answered" in reason, reason)
-        assertTrue("agy said: cannot reach Google" in reason, reason)
-        assertTrue("agy wrote, unreadable: Update available" in reason, reason)
+        assertEquals("agy ended before it answered", reason)
+    }
+
+    @Test
+    fun `discovery reports the refusal code without the agent's error text`() {
+        val read = read(
+            """
+            read l; echo '{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"private diagnostic"}}'
+            read l
+            """,
+        )
+        assertEquals("agy refused discovery (ACP code -32603)", (read as AgyRead.Failed).reason)
     }
 
     @Test

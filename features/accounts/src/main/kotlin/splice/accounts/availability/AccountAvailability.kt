@@ -142,6 +142,7 @@ public class AccountAvailability(private val times: LocalTimeText = LocalTimeTex
             AvailabilityStatus.AVAILABLE,
             AvailabilityStatus.UNKNOWN,
             AvailabilityStatus.UNAUTHENTICATED,
+            AvailabilityStatus.NOT_READY,
             -> accountResets.minOrNull()
         }
     }

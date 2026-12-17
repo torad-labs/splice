@@ -16,6 +16,7 @@ internal class AvailabilityReasonText(private val times: LocalTimeText = LocalTi
     ): String = when (status) {
         AvailabilityStatus.UNKNOWN -> "gateway account standing unknown"
         AvailabilityStatus.UNAUTHENTICATED -> unauthenticatedReason(counts, accounts)
+        AvailabilityStatus.NOT_READY -> "runtime not ready"
         AvailabilityStatus.EXHAUSTED -> exhaustedReason(counts, accounts, earliestReset)
         AvailabilityStatus.PARTIAL -> partialReason(counts, accounts, heldModels)
         AvailabilityStatus.AVAILABLE -> availableReason(counts, accounts)

@@ -21,6 +21,10 @@ public enum class OwnerStep {
 
     /** Have the account's organization allow its subscription to be used from a coding client. */
     ALLOW_SUBSCRIPTION_ACCESS,
+
+    /** Change the account's plan: the plan it holds grants no access to the provider's service (Kimi Code on a plan
+     *  without it, an xAI team whose rate limit is 0). No sign-in and no wait changes it. */
+    CHANGE_PLAN,
 }
 
 /**

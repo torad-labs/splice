@@ -29,6 +29,9 @@ public object AccountSwitchReason {
     /** The provider refused the account until its organization allows subscription access, which no sign-in changes. */
     internal const val SUBSCRIPTION_ACCESS_OFF = "previous login's organization does not allow subscription access"
 
+    /** The provider refused the account until its owner changes its plan, which no sign-in or wait changes. */
+    internal const val PLAN_HAS_NO_ACCESS = "previous login's plan has no access"
+
     private val reasons = setOf(
         CALLER_LOGIN,
         PINNED,
@@ -45,6 +48,7 @@ public object AccountSwitchReason {
         TOKEN_EXPIRED,
         TERMS_NOT_ACCEPTED,
         SUBSCRIPTION_ACCESS_OFF,
+        PLAN_HAS_NO_ACCESS,
         planLimit("5-hour"),
         planLimit("7-day"),
         "7d window exhausted",
@@ -57,6 +61,7 @@ public object AccountSwitchReason {
     internal fun ownerStep(step: OwnerStep): String = when (step) {
         OwnerStep.ACCEPT_TERMS -> TERMS_NOT_ACCEPTED
         OwnerStep.ALLOW_SUBSCRIPTION_ACCESS -> SUBSCRIPTION_ACCESS_OFF
+        OwnerStep.CHANGE_PLAN -> PLAN_HAS_NO_ACCESS
     }
 
     /** Why a login moved from [previous] to [chosen]. What stopped the previous login is named before any order, a

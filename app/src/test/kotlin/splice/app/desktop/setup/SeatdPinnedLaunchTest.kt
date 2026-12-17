@@ -393,7 +393,9 @@ object SeatdAttemptsFixture {
 object SeatdSuccessiveFixture {
     @JvmStatic
     fun main(args: Array<String>) {
-        val installer = SeatdInstaller()
+        // No other companion is running in this rehearsal. The host may have hidden seatd processes.
+        val proc = Files.createDirectory(Path.of(args.first()).resolveSibling("proc"))
+        val installer = SeatdRehearsal(EnvReader(System::getenv)).pinnedInstaller(proc)
         val go = System.`in`.bufferedReader()
         for (pin in args) {
             System.setProperty("splice.seatdPinFile", pin)

@@ -31,7 +31,7 @@ class SeatdRecutTest(@TempDir scratch: Path) {
             }
         },
     )
-    private val platform = SeatdPlatform()
+    private val platform = SeatdPlatform(procRoot = Files.createDirectory(home.resolve("proc")))
     private val target = share.resolve("seatd/3.0.0/seatd")
     private val retry = "splice desktop on"
     private val readOnly = PosixFilePermissions.fromString("r-x------")
@@ -128,6 +128,26 @@ class SeatdRecutTest(@TempDir scratch: Path) {
         assertEquals("third", launch(bin.resolve("seatd")))
         assertEquals(emptyList<Path>(), staging(root))
         assertEquals(listOf("second"), saved(root).map { launch(it.resolve("seatd")) })
+    }
+
+    @Test
+    fun `a companion whose executable is hidden keeps even the older rollback runnable`() = inHome {
+        assumeTrue(platform.linux)
+        val root = share.resolve("seatd")
+        val process = Files.createDirectory(platform.procRoot.resolve("123"))
+        Files.writeString(process.resolve("comm"), "seatd\n")
+        // A non-link makes readSymbolicLink fail without simulating an exited (missing) process.
+        Files.createFile(process.resolve("exe"))
+
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("first")))
+        assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("second")))
+        val third = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("third")))
+        assertEquals("third", launch(target))
+        val backups = saved(root).associateBy { launch(it.resolve("seatd")) }
+        assertEquals(setOf("first", "second"), backups.keys)
+        val notice = requireNotNull(third.cleanupNotice)
+        assertTrue(notice.contains("${backups.getValue("first")} (could not verify whether it is in use)"), notice)
+        assertFalse(notice.contains(backups.getValue("second").toString()), notice)
     }
 
     private class Build(val pin: SeatdPin, private val bytes: ByteArray) {

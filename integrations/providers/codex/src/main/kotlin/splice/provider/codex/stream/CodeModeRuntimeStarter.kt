@@ -75,8 +75,9 @@ internal class CodeModeRuntimeStarter(
             try {
                 return open(record, context, stream)
             } catch (error: CodeModeCapacityException) {
-                // Nothing was dispatched. Any parked cell yields before the script is refused; only a pool whose
-                // every cell is executing refuses.
+                // Nothing was dispatched. A parked callback yields before the script is refused. A pool holding only
+                // executing or borrowed cells and yielded engines refuses, and so does one whose choice of victim
+                // keeps moving to another key past the registry's bounded rechecks.
                 if (registry.evictIdleCell(error.message.orEmpty()) == null) {
                     registry.retainedCells.logRefusal()
                     throw error

@@ -56,7 +56,7 @@ internal class CodeModeCellRetention(
         return idle.isNotEmpty()
     }
 
-    /** A full pool never refuses a new script while a parked callback holds a cell. Every parked callback that is
+    /** A full pool reclaims a parked callback before it refuses a new script. Every parked callback that is
      *  not executing or borrowed may yield, in [CodeModePressureTier] order, least recently used first within each
      *  tier; yielded engines are not records here and stay. On Dec 16, 56 parked cells held the whole budget, none
      *  executing, and every new script failed to start for 13 minutes; finished subagents' cells under live parents
@@ -210,8 +210,9 @@ internal enum class CodeModePressureTier(val reason: String) {
             "cell; values the session stored are kept",
     ),
     LIVE(
-        "code-mode cell of a live session closed under pool pressure: no other parked callback was left, and this " +
-            "was the least recently used live one; its paused program is gone, values the session stored are kept",
+        "code-mode cell of a live session closed under pool pressure: no lower-priority parked callback was " +
+            "available; this was the least recently used live one; its paused program is gone, values the session " +
+            "stored are kept",
     ),
 }
 

@@ -21,6 +21,10 @@ for (const [name, input, result, expected] of [
   test(`visual reply: ${name}`, async () => {
     const page = await browser.newPage();
     try {
+      // Give the host its own origin, as in an MCP Apps client. The sandboxed frame remains opaque.
+      const host = "https://client.invalid/";
+      await page.route(host, route => route.fulfill({ contentType: "text/html", body: "<!doctype html><body>" }));
+      await page.goto(host);
       await page.evaluate(({ view, input, result }) => new Promise<void>((done) => {
         const frame = document.createElement("iframe");
         frame.setAttribute("sandbox", "allow-scripts");

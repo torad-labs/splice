@@ -1,24 +1,26 @@
 ---
 name: splice-peer
 description: >-
-  Coordinate, message, inspect, launch, stop, and resume multi-agent peer sessions
-  through Splice (`splice-peers` MCP tools, `splice launch claude`, `splice peer`,
-  and `splice session`). Make sure to use this skill whenever listing peers or
-  Claude Desktop pipe seats, sending agent-to-agent messages over Splice UDS
-  sockets (`send_peer_message`, `splice peer send`), checking delivery receipts
-  (`peer_status`), reading a peer's screen or scrollback (`read_peer_session`,
-  `splice session screen`), launching detached worker sessions
-  (`splice launch claude --detach`), stopping or resuming peer seats, pruning
-  stale peers (`splice peer prune`), enforcing anti-spoofing rules, or
-  troubleshooting peer auth and delivery. Always consult this skill before
-  messaging another agent session so agent traffic stays on Splice UDS sockets
-  instead of human `seatd` channels.
+  Message, inspect, stop, and resume agent sessions that Claude Code Desktop's
+  own session tools cannot reach (terminal seats, Codex, and agy outside
+  Desktop) through Splice peers: the `splice-peers` MCP tools, `splice peer`,
+  and `splice session`. Inside Claude Code Desktop, start a session with
+  Desktop's `start_session` and the model you want (any model the Desktop
+  picker defines, non-Anthropic ones included) and message one with
+  `SendMessage` or `send_message`; never `splice launch claude`. When Desktop
+  cannot start a session, start a `seatd` seat. Use this skill for listing
+  peers, sending agent-to-agent messages over Splice UDS sockets
+  (`send_peer_message`, `splice peer send`), delivery receipts (`peer_status`),
+  reading a peer's screen (`read_peer_session`, `splice session screen`),
+  stopping or resuming seats, pruning stale peers, anti-spoofing, and peer auth
+  or delivery troubleshooting. Agent traffic never goes through human `seatd`
+  messaging.
 ---
 <!-- splice-managed: splice-plugin -->
 
 # Peer Coordination & Session Control on Splice
 
-Splice keeps three concerns strictly separated: **agent-to-agent messaging** (authenticated Splice Unix domain sockets), **session lifecycle & inspection** (`splice launch` / `splice session` / `splice-peers` MCP backed by `seatd` seats), and **human/app/voice input** (`seatd` seated messaging).
+Three concerns stay separate: **starting a session** (Claude Code Desktop's `start_session`, else a `seatd` seat), **agent-to-agent messaging** (Desktop's own tools between Desktop sessions, Splice's authenticated Unix domain sockets for everything else), and **human/app/voice input** (`seatd` seated messaging).
 
 For general gateway operations, config, or daemon troubleshooting, use the `splice` skill.
 
@@ -26,43 +28,35 @@ For general gateway operations, config, or daemon troubleshooting, use the `spli
 
 ## 1. Strict Channel Order
 
-Follow this channel hierarchy in order so messages always carry truthful provenance:
+Follow this order so every session starts where its owner can see it and every message carries truthful provenance:
 
-1. **Claude Desktop (CCD) native session tools first:** When running inside Claude Desktop with native CCD session tools available (`list_sessions`, `send_message`, etc.) and targeting another Claude Desktop session, use those native tools directly.
-2. **Agent-to-agent messaging -> Splice Peer over Splice UDS sockets:**
+1. **Inside Claude Code Desktop, Desktop's own tools come first.** A session Desktop starts shows in the user's sidebar, where they can open, steer and stop it.
+   - **Start a worker or reviewer:** `start_session` with the model given directly. It takes any model the Desktop picker defines, non-Anthropic ones included, so no later model switch is needed.
+   - **Message a session:** `SendMessage` (or the session tools' `send_message`) to its `local_…` id.
+2. **When Desktop cannot start one** (refused, or you are not in Desktop): start a `seatd` seat (`seatd start <seat>`; the `seatd` skill has its options). Not `splice launch claude`: it is the side-by-side terminal launcher for people, not how agents start workers.
+3. **Agent-to-agent messaging with what Desktop cannot reach** (terminal seats, Codex, agy outside Desktop) -> Splice peers over Splice UDS sockets:
    - **MCP (`splice-peers`):** `list_peers`, `send_peer_message`, `peer_status`
    - **CLI:** `splice peer list`, `splice peer send`, `splice peer inbox`, `splice peer status`
    - Messages travel over Splice's Unix domain sockets (`$XDG_RUNTIME_DIR/cc-socks/<pid>.sock`) with authenticated `<cross-session-message>` envelopes and delivery receipts.
    - **Why not `seatd`?** `seatd send-message` / `seatd inbox send` injects input as the human operator ("me"), breaking agent provenance and auditability. Never use `seatd` messaging for agent-to-agent traffic.
-3. **Session launch, inspection, stop, and resume -> Splice session controls (`seatd`-backed):**
-   - **CLI:** `splice launch claude`, `splice session list|read|screen|stop|resume`
+4. **Inspect, stop, and resume seats** -> Splice session controls (`seatd`-backed):
+   - **CLI:** `splice session list|read|screen|stop|resume`
    - **MCP (`splice-peers`):** `read_peer_session`, `stop_peer_session`, `resume_peer_session`
    - Drop down to raw `seatd` CLI (`seatd doctor`) only when diagnosing `seatd` daemon health.
-4. **Human / app / GPT Live input ONLY -> `seatd` seated messaging:**
+5. **Human / app / GPT Live input ONLY -> `seatd` seated messaging:**
    - Reserve `seatd send-message` and `seatd inbox send` strictly for input originating from a human user, a desktop/mobile app, or a live voice assistant (e.g., GPT Live) so it arrives in the target session as the user.
 
 ---
 
-## 2. Pre-Launch Availability Check & Launching Detached Workers
+## 2. Check Availability Before Starting a Worker
 
-Before launching a worker seat, check live provider and model availability so you do not spawn a worker onto a held, signed-out, or quota-exhausted model:
+Before starting a worker on a model, check live provider and model availability so it does not start on a held, signed-out, quota-exhausted or not-ready model:
 
 ```bash
 splice accounts --available
 ```
 
-Then launch a named detached worker seat with automatic peer registration and an initial brief:
-
-```bash
-splice launch claude \
-  --name worker-api \
-  --cwd /path/to/repo \
-  --model claude-opus-4-6 \
-  --detach \
-  --brief "Implement and test the pagination fix, then report back."
-```
-
-Give every worker a short, readable `--name` (`worker-api`, `verifier-auth`, etc.) so both you and the user can recognize it immediately in `list_peers` and `splice session list`.
+Then start it as section 1 says, with a short, readable name (`worker-api`, `verifier-auth`) so you and the user recognize it in the sidebar, `list_peers` and `splice session list`.
 
 ---
 
@@ -72,7 +66,7 @@ Every live peer carries both a human-readable label (including its `seatd` seat 
 
 | Identifier | Example | Source |
 | --- | --- | --- |
-| Readable seat / display name | `worker-api`, `repo-claude-pipe` | `seatd` seat name or `--name` / `--display-name` / `--seat` |
+| Readable seat / display name | `worker-api`, `repo-claude-pipe` | `seatd` seat name, `--display-name` or `--seat` |
 | Stable peer ID | `cc-12345`, `codex-<thread>` | Auto-subscribed harness PID or registered peer name |
 | Session ID | `local_<uuid>` or `<uuid>` | Desktop `hostSession` or harness session UUID |
 

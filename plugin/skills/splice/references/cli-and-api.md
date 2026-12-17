@@ -31,7 +31,7 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 | `splice login [--no-browser \| <head> [--label <name> [--discard]] \| <server> [--key-stdin]]` | Bare opens Console Accounts; head starts provider sign-in or adds a labeled pool login. |
 | `splice key set <ENV_NAME> [--value V \| --stdin]` / `list` / `unset <ENV_NAME>` | Manage `~/.config/splice/keys.toml` (0600, re-read on every request). |
 | `splice rotate-key` | Rotate the local management key (run `splice sessions relaunch` afterward if any older sessions are stranded). |
-| `splice launch claude [--profile <name>] [args...]` | Side-by-side Claude Code on the Splice gateway (`claude-splice`), leaving plain `claude` untouched. Supports `--name`, `--cwd`, `--model`, `--detach`, `--brief` for worker seats (see `splice-peer`). |
+| `splice launch claude [--profile <name>] [args...]` | Side-by-side Claude Code on the Splice gateway (`claude-splice`), leaving plain `claude` untouched. For people at a terminal; agents start workers with Desktop `start_session`, else a `seatd` seat (see `splice-peer`). |
 | `splice launch claude-desktop [args...]` | Side-by-side Claude Desktop in an isolated profile (`~/.config/claude-splice` or `~/Library/Application Support/claude-splice`). |
 | `splice claude [--json]` / `door [--model <selector>]` / `head` / `check [--json]` | Inspect or switch plain `claude` between gateway door and head lane. |
 | `splice claude retire <cmd\|key>...\|--all` / `restore ...` | Back up and retire legacy custom head launchers, or restore them. |

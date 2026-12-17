@@ -60,11 +60,11 @@ internal class ClaudeOAuthRefresh(
     /** Rotates [refreshToken] and classifies the answer (audit, Nov 9, 2026: every failure was one null, so a busy
      *  endpoint read like a dead login): a pair is granted; a 401, a 403 or an `invalid_grant` 400 is a dead refresh
      *  token; a 429, a 5xx or a request that never reached the endpoint is no verdict, asked again later; anything
-     *  else is a refusal that says nothing about the token. Neither token is ever logged. */
+     *  else is a refusal that says nothing about the token. Neither token is ever logged, and no verdict is logged here:
+     *  the login's renewal logs each outcome once, under the account's label. */
     suspend fun rotate(refreshToken: String): RefreshAttempt<ClaudeRefreshedTokens> {
         val answered = Cancellables.runCatchingBestEffort { post(refreshToken) }
         return answered.getOrElse { failure ->
-            log("[claude-account] token refresh could not be made (${failure::class.simpleName})\n")
             RefreshAttempt.Unavailable("token refresh could not be made (${failure::class.simpleName})")
         }
     }
@@ -76,7 +76,6 @@ internal class ClaudeOAuthRefresh(
             setBody(body(refreshToken).toString())
         }
         if (response.status == HttpStatusCode.OK) return@use tokens(response.bodyAsText())
-        log("[claude-account] token refresh refused with ${response.status.value}\n")
         refused(response.status.value, response.bodyAsText())
     }
 
@@ -114,7 +113,6 @@ internal class ClaudeOAuthRefresh(
             HandledFailures.record("auth.claude_oauth_refresh.parse_tokens", failure, log)
             "token refresh answered with an unreadable credential"
         }
-        log("[claude-account] $why\n")
         return RefreshAttempt.Denied(why)
     }
 

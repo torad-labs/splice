@@ -15,8 +15,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
+import splice.core.auth.REFUSAL_FIELD
 import splice.core.auth.RefreshAttempt
 import splice.core.util.WallClock
+import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
@@ -103,6 +105,65 @@ class ClaudeFolderAuthTest {
         )
 
         assertEquals(before, Files.readString(credentialsFile), "untouched")
+    }
+
+    @Test
+    fun `a dead refresh token is logged under the account's label, once per check`() = runTest {
+        val account = Files.createDirectory(folder.resolve("account-2"))
+        Files.writeString(
+            account.resolve(".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"expired","refreshToken":"spent","expiresAt":${NOW_MS - MINUTE_MS}}}""",
+        )
+        val lines = mutableListOf<String>()
+        val provider = ClaudeFolderAuth(
+            account,
+            clock = WallClock { NOW_MS },
+            refresh = ClaudeTokenRefresh { RefreshAttempt.InvalidGrant("token refresh refused with 400") },
+            log = { lines += it.trimEnd() },
+        )
+
+        assertNull(provider.refresh())
+
+        assertEquals(listOf("[claude-account account-2] refresh rejected by token endpoint: invalid_grant"), lines)
+    }
+
+    @Test
+    fun `an expired login whose renewal was refused reads as needing sign-in until it is signed in again`() = runTest {
+        val account = Files.createDirectories(folder.resolve("anthropic").resolve("account-2"))
+        val file = account.resolve(".credentials.json")
+        fun sign(access: String, expiresAt: Long) = Files.writeString(
+            file,
+            """{"claudeAiOauth":{"accessToken":"$access","refreshToken":"r-$access","expiresAt":$expiresAt}}""",
+        )
+        sign("expired", NOW_MS - MINUTE_MS)
+        val provider = ClaudeFolderAuth(
+            account,
+            clock = WallClock { NOW_MS },
+            refresh = ClaudeTokenRefresh { RefreshAttempt.InvalidGrant() },
+        )
+        assertEquals(CredentialPresence.PRESENT, provider.credentialEvidence().presence, "not yet asked")
+
+        assertNull(provider.refresh())
+
+        assertEquals(CredentialPresence.MISSING, provider.credentialEvidence().presence)
+        assertEquals(
+            "its sign-in expired and Anthropic refused to renew it (invalid_grant); sign in again with: " +
+                "splice login anthropic --label account-2",
+            provider.describe().fields[REFUSAL_FIELD],
+        )
+        sign("fresh", NOW_MS + 60 * MINUTE_MS)
+        assertEquals(CredentialPresence.PRESENT, provider.credentialEvidence().presence, "a new sign-in lifts it")
+        assertNull(provider.describe().fields[REFUSAL_FIELD])
+    }
+
+    @Test
+    fun `a refused renewal of a token still alive leaves the login available until it expires`() = runTest {
+        write("alive", "spent", expiresAt = NOW_MS + MINUTE_MS)
+        val provider = auth { RefreshAttempt.InvalidGrant() }
+
+        assertNull(provider.refresh())
+
+        assertEquals(CredentialPresence.PRESENT, provider.credentialEvidence().presence)
     }
 
     @Test

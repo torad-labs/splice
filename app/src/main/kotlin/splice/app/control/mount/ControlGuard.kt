@@ -171,7 +171,8 @@ internal class ControlGuard(
     /** Installing executable code requires the management key itself, never a scoped or browser key. */
     private fun admits(header: String?, door: Door): Boolean = mgmtKey.matchesBearer(header) || when (door) {
         Door.MANAGEMENT_KEY, Door.PEER -> false
-        else -> console.matchesBearer(header) || scopedMatches(door, header)
+        Door.MANAGEMENT, Door.MCP, Door.SESSION, Door.METRICS ->
+            console.matchesBearer(header) || scopedMatches(door, header)
     }
 
     /** Whether the bearer is the one narrow key this door opens to besides the management and console keys. */

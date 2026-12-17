@@ -122,7 +122,7 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
             when (activity.usage(root.relativize(dir))) {
                 SeatdUse.UNUSED -> discard(dir, left)
                 SeatdUse.IN_USE -> Unit
-                SeatdUse.UNKNOWN -> left.unchecked = true
+                SeatdUse.UNKNOWN -> left.stuck.add("$dir (could not verify whether it is in use)")
             }
         }
     }
@@ -132,7 +132,7 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
             ReleaseDirectories.discard(dir)
         } catch (failure: IOException) {
             HandledFailures.record("seatd_versions.discard", failure)
-            left.stuck.add(dir)
+            left.stuck.add(dir.toString())
         }
     }
 
@@ -141,9 +141,9 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
 
     private data class VersionFolder(val dir: Path, val order: ReleaseOrder)
 
-    /** What pruning could not finish: copies whose removal failed, and whether any use or listing was unknown. */
+    /** Named copies we could not safely remove, plus any failure to list the copies. */
     private class Unpruned {
-        val stuck = mutableListOf<Path>()
+        val stuck = mutableListOf<String>()
         var unchecked = false
     }
 }

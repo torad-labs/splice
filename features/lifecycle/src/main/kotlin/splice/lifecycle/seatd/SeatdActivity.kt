@@ -15,7 +15,7 @@ internal enum class SeatdUse { IN_USE, UNUSED, UNKNOWN }
 /** Look for a running executable, not an open launcher script or the current pin. */
 internal class SeatdActivity(private val platform: SeatdPlatform, private val root: Path) {
     private val linuxExecutables: List<LinuxExecutable> by lazy {
-        Files.list(Path.of("/proc")).use { entries ->
+        Files.list(platform.procRoot).use { entries ->
             entries.iterator().asSequence()
                 .filter { it.fileName.toString().toLongOrNull() != null }
                 .mapNotNull(::executable)

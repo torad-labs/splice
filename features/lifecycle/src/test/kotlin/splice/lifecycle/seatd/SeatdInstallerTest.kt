@@ -363,7 +363,14 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
             assertEquals("ready", reply.readLine())
             publish(archive)
 
-            assertInstanceOf(SeatdInstaller.Result.Installed::class.java, install())
+            // Inspect the real running executable, not unrelated companions sharing this Linux host.
+            val proc = Files.createDirectory(home.resolve("proc"))
+            if (platform.linux) {
+                val pid = session.pid().toString()
+                Files.createSymbolicLink(proc.resolve(pid), platform.procRoot.resolve(pid))
+            }
+            val result = installer.install(pin, SeatdPlatform(procRoot = proc), retry, releaseAsset())
+            assertInstanceOf(SeatdInstaller.Result.Installed::class.java, result)
             assertTrue(Files.exists(rollback))
             assertFalse(Files.exists(stale.parent))
             assertTrue(Files.exists(newer))

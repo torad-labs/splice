@@ -71,6 +71,7 @@ internal object SeatdPins {
 internal class SeatdPlatform(
     val os: String = System.getProperty("os.name").orEmpty(),
     val arch: String = System.getProperty("os.arch").orEmpty(),
+    val procRoot: Path = Path.of("/proc"),
 ) {
     val linux: Boolean get() = os.startsWith("Linux", ignoreCase = true)
     private val mac: Boolean get() = os.startsWith("Mac", ignoreCase = true)

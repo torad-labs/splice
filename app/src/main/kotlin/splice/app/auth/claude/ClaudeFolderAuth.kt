@@ -24,6 +24,7 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.LoginAnswer
+import splice.core.auth.REFUSAL_FIELD
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
 import splice.core.auth.RefreshableAuthProvider
@@ -74,7 +75,9 @@ internal class ClaudeFolderAuth(
     private val windows = RenewalWindows(CLAUDE_REFRESH_WINDOW_MS, CLAUDE_REFRESH_WINDOW_MS)
     private val renewal: TokenRenewal = TokenRenewal(
         folder.resolve(CREDENTIALS_JSON),
-        CLAUDE_ACCOUNT_AUTH_KIND,
+        // The folder is the account's label, so every line about this login says which one. On Dec 17, 2026 three
+        // dead logins each logged the same unnamed invalid_grant every five minutes.
+        "$CLAUDE_ACCOUNT_AUTH_KIND ${folder.fileName ?: folder}",
         clock,
         log,
         null,
@@ -89,10 +92,14 @@ internal class ClaudeFolderAuth(
 
     override fun credentialIdentity(): CredentialFileIdentity? = credentialEvidence().identity
 
-    override fun credentialEvidence(): CredentialEvidence = if (document.read() != null) {
-        CredentialFileEvidenceReader.read(folder.resolve(CREDENTIALS_JSON))
-    } else {
-        CredentialEvidence(null, CredentialPresence.MISSING)
+    /** Missing, too, once the token on file has expired and its refresh token was refused for this very file: nothing
+     *  here can send, so the pool takes no turn to it and the account reads as needing sign-in. A new sign-in rewrites
+     *  the file and lifts it. Until Dec 17, 2026 three such logins read available for days. */
+    override fun credentialEvidence(): CredentialEvidence {
+        val held = document.read() ?: return CredentialEvidence(null, CredentialPresence.MISSING)
+        val evidence = CredentialFileEvidenceReader.read(folder.resolve(CREDENTIALS_JSON))
+        val dead = held.expiresAtMs <= clock() && renewal.latch.isLatched(evidence.identity)
+        return if (dead) CredentialEvidence(null, CredentialPresence.MISSING) else evidence
     }
 
     override suspend fun answer(): LoginAnswer =
@@ -116,6 +123,7 @@ internal class ClaudeFolderAuth(
         val given = ClaudeLoginFactsReader().displayName(folder.resolve(".splice-account.json"))
         given?.let { fields["display_name"] = it }
         held?.let { credential ->
+            refusal()?.let { fields[REFUSAL_FIELD] = it }
             val key = document.keyOf(credential.accessToken)
             val account = key?.let { profiles?.read(it) }
             if (account == null && key != null) identities?.request(key, credential.accessToken)
@@ -125,6 +133,14 @@ internal class ClaudeFolderAuth(
             }
         }
         return AuthDescription(present = held != null, kind = CLAUDE_ACCOUNT_AUTH_KIND, fields = fields)
+    }
+
+    /** Why a held login cannot send, in words its owner can act on, or null while it can. */
+    private fun refusal(): String? = if (credentialEvidence().presence == CredentialPresence.MISSING) {
+        "its sign-in expired and Anthropic refused to renew it (invalid_grant); sign in again with: " +
+            "splice login ${folder.parent?.fileName} --label ${folder.fileName}"
+    } else {
+        null
     }
 
     /** The vendor half of one rotation, under the credential lock. The folder is read again first: when it already

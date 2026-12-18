@@ -28,6 +28,7 @@ import splice.head.HeadHealthCounts
 import splice.head.admission.LocalRefusal
 import splice.head.admission.LocalResponses
 import splice.head.compaction.CompactionReplay
+import splice.head.hold.HeadOwnLogin
 import splice.head.transport.CredentialHolds
 import splice.head.transport.SseRoundConsume
 import splice.head.transport.SseRoundDriver
@@ -143,7 +144,13 @@ internal class TurnDriver(
     // `internal`, not `private`: a test that builds a TurnStreamer to exercise the detached
     // stop order needs the contract the entry now takes, and it cannot reach the four
     // collaborators this is assembled from (V4-99 item 5).
-    internal val sealedDrive = SealedDrive(failures, oneDrive, ending, cancellationSeal)
+    internal val sealedDrive = SealedDrive(
+        failures,
+        oneDrive,
+        ending,
+        cancellationSeal,
+        HeadOwnLogin(provider.auth, deps.traffic.upstream.ownLogin),
+    )
     private val streamer = TurnStreamer(provider, deps, driveFactory, sealedDrive, compactionReplay)
 
     /** The detachment seams both transport shapes share; built once, handed down whole. */

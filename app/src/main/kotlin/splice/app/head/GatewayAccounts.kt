@@ -2,6 +2,7 @@
 package splice.app.head
 
 import splice.accounts.pool.GatewayRoster
+import splice.accounts.pool.HeadAccountCredential
 import splice.accounts.pool.HeadAccountHolds
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountQuota
@@ -28,17 +29,21 @@ internal object GatewayAccounts {
             val descriptions = pool.members.filter { held.held(it.label) }.associate { it.label to it.auth.describe() }
             return GatewayRoster(provider, view.copy(accounts = accounts), descriptions, singleLogin = false)
         }
-        val key = route.wired.auth.observedCredentialKey()
-        val cooldown = stores.upstreamCooldowns?.observed(key)
-        val view = single(route.books.quota.primary.snapshot(), cooldown, nowSeconds)
-        val descriptions = mapOf(PRIMARY_LABEL to route.wired.auth.describe())
+        val auth = route.wired.auth
+        val cooldown = stores.upstreamCooldowns?.observed(auth.observedCredentialKey())
+        val block = stores.upstreamCooldowns?.ownLogin?.block(auth.observedAccountRef())
+        val credential = HeadAccountCredential(ownerBlock = block)
+        val view = single(route.books.quota.primary.snapshot(), cooldown, credential, nowSeconds)
+        val descriptions = mapOf(PRIMARY_LABEL to auth.describe())
         return GatewayRoster(provider, view, descriptions, singleLogin = true)
     }
 
-    /** A signed-in route with no pool uses its own current credential, not every key seen since daemon start. */
+    /** A signed-in route with no pool uses its own current credential, not every key seen since daemon start, and
+     *  [credential] names the block its provider put on that login until its owner acts (OwnLoginBlock). */
     private fun single(
         reading: QuotaSnapshot?,
         cooldown: RateLimitCooldown?,
+        credential: HeadAccountCredential,
         nowSeconds: Long,
     ): HeadAccountPoolView {
         val short = cooldown?.remainingMs()?.takeIf { cooldown.rateLimitReply != null } ?: 0L
@@ -50,7 +55,7 @@ internal object GatewayAccounts {
             observedAtEpochSeconds = reading?.observedAtEpochSeconds,
             holds = HeadAccountHolds(cooldown?.planHold?.live(), cooldown?.planHold?.models().orEmpty()),
         )
-        val login = HeadAccountView(PRIMARY_LABEL, true, false, reset == null, reading?.plan, quota)
+        val login = HeadAccountView(PRIMARY_LABEL, true, false, reset == null, reading?.plan, quota, credential)
         return HeadAccountPoolView(
             null,
             listOf(login),

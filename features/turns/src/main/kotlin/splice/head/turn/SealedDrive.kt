@@ -15,6 +15,7 @@
 package splice.head.turn
 
 import splice.core.failure.FailureCause
+import splice.head.hold.HeadOwnLogin
 import splice.upstream.transport.UpstreamAuthMissing
 import splice.upstream.transport.UpstreamEnding
 import splice.upstream.transport.UpstreamFailed
@@ -25,6 +26,7 @@ internal class SealedDrive(
     private val oneDrive: TurnOneDrive,
     private val ending: TurnEnding,
     private val cancellationSeal: CancellationSeal,
+    private val ownLogin: HeadOwnLogin,
 ) {
 
     internal suspend fun driveSealingCancellation(
@@ -47,7 +49,7 @@ internal class SealedDrive(
             val collectRestart = !seal && cancellationSeal.isRestart(e)
             if (!collectRestart || drive.channel.clientGone.get()) throw e
         } finally {
-            if (drive.emitter.endedCleanly) drive.account?.markTurnSucceeded()
+            if (drive.emitter.endedCleanly) served(drive)
             drive.account?.releaseCredentialProbe()
             // Heard while the turn still holds its slot: a turn the head no longer counts as running has moved its
             // conversation already, when it left a request running upstream.
@@ -55,9 +57,20 @@ internal class SealedDrive(
         }
     }
 
+    /** A served turn ends what its login's provider said before: on its account, or on the head's own login. */
+    private fun served(drive: TurnDrive) {
+        val account = drive.account
+        if (account != null) account.markTurnSucceeded() else ownLogin.served()
+    }
+
     private fun recordCredentialFailure(drive: TurnDrive, failure: UpstreamEnding) {
-        val account = drive.account ?: return
         val cause = (failure as? UpstreamFailed)?.cause
+        val account = drive.account
+        if (account == null) {
+            // A head with no pool sends every turn on its own login: the block its provider put on it is that login's.
+            (cause as? FailureCause.Provider.Forbidden)?.block?.let(ownLogin::refused)
+            return
+        }
         when {
             failure is UpstreamAuthMissing -> account.markCredentialMissing()
             // The provider refused this account's own login. A 401 naming a credential the account did not send was

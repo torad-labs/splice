@@ -1,5 +1,5 @@
 // Streamable HTTP upstream session manager used by `McpCompactHost` to proxy configured/registered HTTP MCP servers
-// (such as HTTP-mode `temple` or remote `exa`) without exposing upstream credentials to the client.
+// without exposing upstream credentials to the client.
 package splice.control.mcp.compact
 
 import kotlinx.coroutines.NonCancellable

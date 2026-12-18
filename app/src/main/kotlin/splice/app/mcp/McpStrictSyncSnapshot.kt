@@ -34,7 +34,7 @@ internal class McpStrictSyncSnapshot(
     fun read(): McpSyncSnapshot {
         val regSnapshot = registry.readStrict()
         val claudeServers = readClaudeJsonStrict(home.resolve(".claude.json"))
-        val serviceInputs = McpServiceRegistry(home, env, paths).strictInputs(claudeServers)
+        val serviceInputs = McpServiceRegistry(home, env, paths).strictInputs()
         val imported = regSnapshot.entryMap().map { (name, entry) -> McpServerInput(name, entry) }
         val declared = claudeServers.map { (name, entry) -> McpServerInput(name, entry) }
         val combined = (imported + declared + serviceInputs).associateBy(McpServerInput::name).values.toList()

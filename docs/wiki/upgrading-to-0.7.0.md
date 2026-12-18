@@ -374,8 +374,8 @@ splice mcp sync --to agy,codex             # or --to claude, --to all; --import 
 `splice mcp` works but is deliberately left out of `splice --help`. The sources it reads are `~/.claude.json`, Claude Desktop's `claude_desktop_config.json`, agy's `~/.gemini/config/mcp_config.json` and Codex's `config.toml`. The console's Settings → **MCP servers** has the same import and sync controls.
 
 - **Sync** writes agy's and Codex's files in their own shapes, keeps your unrelated entries, and backs up each file first under `~/.splice/state/`. `--to claude` fills every Claude Desktop third-party profile that already exists.
-- **Auto-sync.** Once a harness has been synced, the daemon keeps it in sync, re-syncing when `~/.claude.json`, the registry or the Temple registration changes. A harness you never connected is never touched.
-- **Pruning applies to agy only.** A server splice managed that is gone is removed; one splice never managed is removed only when it is demonstrably dead (an absolute command path that is gone, or a `temple` entry on a loopback port with nothing listening). Codex sync only adds and updates.
+- **Auto-sync.** Once a harness has been synced, the daemon keeps it in sync, re-syncing when `~/.claude.json`, the registry or an installed MCP service registration changes. A harness you never connected is never touched.
+- **Pruning applies to agy only.** A server splice managed that is gone is removed; one splice never managed is removed only when it is demonstrably dead (an absolute command path or script that is gone). Codex sync only adds and updates.
 - **URL key normalization is for Exa only.** An `https://mcp.exa.ai/...` URL carrying `?exaApiKey=` is rewritten so the key travels as an `x-api-key` header. Every other URL passes through unchanged.
 
 **Who is affected.** Only people who opt in.

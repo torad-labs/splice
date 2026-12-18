@@ -43,9 +43,9 @@ class McpCompactHostTest {
         assertTrue(trimmedDesc.length <= 320 && trimmedDesc.endsWith("…"))
 
         val largeTools = buildJsonArray {
-            repeat(40) { i -> add(toolSpec("temple_tool_$i", "Detailed description for tool $i")) }
+            repeat(40) { i -> add(toolSpec("catalog_tool_$i", "Detailed description for tool $i")) }
         }
-        val large = projector.project("temple", largeTools)
+        val large = projector.project("catalog", largeTools)
         assertTrue(large.folded)
         assertEquals(2, large.tools.size)
         assertEquals(
@@ -114,7 +114,7 @@ class McpCompactHostTest {
         runBlocking {
             val seenCalls = mutableListOf<String>()
             val globalEntries = buildJsonObject {
-                putJsonObject("temple") {
+                putJsonObject("catalog") {
                     put("type", "http")
                     put("url", "http://127.0.0.1:7740/mcp")
                     putJsonObject("headers") { put("X-Custom", "yes") }
@@ -130,11 +130,11 @@ class McpCompactHostTest {
                 LogSink {},
                 fakeUpstreamTransport(seenCalls),
             )
-            val init = compact.post("temple", null, MCP_HOST_INIT)
+            val init = compact.post("catalog", null, MCP_HOST_INIT)
             assertEquals(HttpStatus.OK, init.status)
             val sid = checkNotNull(init.sessionId)
 
-            val listed = compact.post("temple", sid, MCP_HOST_LIST)
+            val listed = compact.post("catalog", sid, MCP_HOST_LIST)
             val listedTools = json.parseToJsonElement(listed.body.orEmpty())
                 .jsonObject.getValue("result").jsonObject.getValue("tools").jsonArray
             val toolNames = listedTools.map { JsonScalars.str(it.jsonObject, "name") }
@@ -142,7 +142,7 @@ class McpCompactHostTest {
 
             val callReq = """{"jsonrpc":"2.0","id":9,"method":"tools/call",""" +
                 """"params":{"name":"call_tool","arguments":{"tool":"screen_3","arguments":{}}}}"""
-            val callBody = compact.post("temple", sid, callReq).body.orEmpty()
+            val callBody = compact.post("catalog", sid, callReq).body.orEmpty()
             assertTrue("upstream:screen_3" in callBody, callBody)
             assertTrue(seenCalls.any { "sid=up-sess-1" in it }, "seenCalls=$seenCalls")
             assertEquals(HttpStatus.NOT_FOUND, compact.post("loop", null, MCP_HOST_INIT).status)
@@ -158,11 +158,11 @@ class McpCompactHostTest {
                     "application/json",
                     "up-sess-1",
                     """{"jsonrpc":"2.0","id":${parsed?.get("id")},"result":{"protocolVersion":"2025-11-25",""" +
-                        """"capabilities":{"tools":{}},"serverInfo":{"name":"temple","version":"1"}}}""",
+                        """"capabilities":{"tools":{}},"serverInfo":{"name":"catalog","version":"1"}}}""",
                 )
                 "tools/list" -> {
                     val toolsJson = buildJsonArray {
-                        repeat(20) { i -> add(toolSpec("screen_$i", "Temple screen action $i")) }
+                        repeat(20) { i -> add(toolSpec("screen_$i", "Catalog screen action $i")) }
                     }
                     val payload = """{"jsonrpc":"2.0","id":${parsed?.get("id")},"result":{"tools":$toolsJson}}"""
                     CompactHttpReply(

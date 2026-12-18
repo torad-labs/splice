@@ -1,6 +1,6 @@
 // Always-on budgeted MCP projection endpoint (`/mcp/compact/{name}`). Reuses Splice's shared `McpHost` for hosted
 // stdio servers and in-process modes (zero extra child processes) and proxies configured/registered HTTP MCP servers
-// (like HTTP-mode `temple` and `exa`) through `McpCompactHttpUpstream`, projecting `tools/list` via
+// through `McpCompactHttpUpstream`, projecting `tools/list` via
 // `McpCompactProjector` and dispatching `call_tool` / `describe_tool` transparently.
 package splice.control.mcp.compact
 

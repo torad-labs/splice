@@ -1,7 +1,6 @@
 package splice.app.cli.mcp
 
 import splice.app.cli.AdminSupport
-import splice.client.mcp.McpServiceCompatibility
 import splice.client.mcp.McpServiceRegistry
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -15,7 +14,7 @@ internal const val MCP_SERVICE_USAGE =
     "status [--json] | import [--from SOURCE|all] [--server NAME]... | " +
         "sync [--to HARNESS|all] [--import] | $MCP_STDIO_USAGE | " +
         "install NAME (--script FILE [--command COMMAND] | --launch-file FILE | --endpoint URL) " +
-        "[--codex-home DIR] (temple process installs also require --url URL)"
+        "[--codex-home DIR]"
 
 // why: the refresh call is bounded after the registration has already been persisted.
 private const val SERVICE_REFRESH_MS = 90_000
@@ -44,7 +43,7 @@ internal class McpServiceCommand(
             err.line(parsed.error ?: "usage: splice mcp $MCP_SERVICE_USAGE")
             return 2
         }
-        val label = "${McpServiceCompatibility.displayName(wanted.name)} MCP"
+        val label = "${wanted.name} MCP"
         return try {
             val home = AdminSupport.home()
             val source = McpServiceRegistry(home, env, TopologyStatePaths(env, home).current())

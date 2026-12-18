@@ -33,7 +33,7 @@ internal class McpHarnessSync(
     private val seams: McpHarnessSyncSeams = McpHarnessSyncSeams(),
 ) {
     private val discovery = McpHarnessDiscovery(home, env, seams.osName)
-    private val staleEntries = seams.agyPortProbe?.let(::AgyMcpStaleEntries) ?: AgyMcpStaleEntries()
+    private val staleEntries = AgyMcpStaleEntries()
     private val agyWriter = AgyMcpConfigWriter(paths, staleEntries, log)
     private val codexFallback = CodexMcpTomlWriter(paths)
     private val registry = McpUserRegistry(paths)

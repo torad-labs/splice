@@ -32,27 +32,27 @@ class AgyMcpRegressionTest {
 
     @Test
     fun `combined POSIX shell inline and stdin flags are preserved while missing direct scripts are pruned`() {
-        val probe = AgyMcpStaleEntries { _, _ -> false }
+        val probe = AgyMcpStaleEntries()
         val existing = tmp.resolve("start.sh")
         Files.writeString(existing, "#!/bin/sh\n")
         val missing = tmp.resolve("missing.sh")
 
-        assertFalse(probe.isDead("lc", stdioEntry("bash", "-lc", "$existing --port 3000")))
-        assertFalse(probe.isDead("ec", stdioEntry("sh", "-ec", "$existing serve")))
-        assertFalse(probe.isDead("xc", stdioEntry("zsh", "-xc", "exec $missing")))
-        assertFalse(probe.isDead("cmd", stdioEntry("bash", "--command", "$missing --flag")))
-        assertFalse(probe.isDead("opt-c", stdioEntry("bash", "-o", "errexit", "-c", "$missing")))
-        assertFalse(probe.isDead("stdin", stdioEntry("sh", "-s")))
-        assertFalse(probe.isDead("stdin-login", stdioEntry("bash", "-ls", "$missing")))
+        assertFalse(probe.isDead(stdioEntry("bash", "-lc", "$existing --port 3000")))
+        assertFalse(probe.isDead(stdioEntry("sh", "-ec", "$existing serve")))
+        assertFalse(probe.isDead(stdioEntry("zsh", "-xc", "exec $missing")))
+        assertFalse(probe.isDead(stdioEntry("bash", "--command", "$missing --flag")))
+        assertFalse(probe.isDead(stdioEntry("bash", "-o", "errexit", "-c", "$missing")))
+        assertFalse(probe.isDead(stdioEntry("sh", "-s")))
+        assertFalse(probe.isDead(stdioEntry("bash", "-ls", "$missing")))
 
-        assertTrue(probe.isDead("direct-missing", stdioEntry("bash", "$missing")))
-        assertTrue(probe.isDead("after-dashdash", stdioEntry("bash", "--", "$missing")))
-        assertFalse(probe.isDead("direct-existing", stdioEntry("bash", "$existing")))
+        assertTrue(probe.isDead(stdioEntry("bash", "$missing")))
+        assertTrue(probe.isDead(stdioEntry("bash", "--", "$missing")))
+        assertFalse(probe.isDead(stdioEntry("bash", "$existing")))
     }
 
     @Test
     fun `unreadable parent directory with EACCES is never pruned by stale detector`() {
-        val probe = AgyMcpStaleEntries { _, _ -> false }
+        val probe = AgyMcpStaleEntries()
         if ("posix" !in tmp.fileSystem.supportedFileAttributeViews()) return
         val lockedDir = Files.createDirectories(tmp.resolve("locked-parent"))
         val hiddenScript = Files.writeString(lockedDir.resolve("server.mjs"), "console.log('ok')\n")
@@ -61,8 +61,8 @@ class AgyMcpRegressionTest {
         try {
             // Skip assertion only if process runs as root where chmod 000 still permits traversal.
             if (Files.notExists(hiddenScript)) return
-            assertFalse(probe.isDead("inaccessible-script", stdioEntry("node", hiddenScript.toString())))
-            assertFalse(probe.isDead("inaccessible-bin", stdioEntry(hiddenScript.toString())))
+            assertFalse(probe.isDead(stdioEntry("node", hiddenScript.toString())))
+            assertFalse(probe.isDead(stdioEntry(hiddenScript.toString())))
         } finally {
             Files.setPosixFilePermissions(lockedDir, originalPerms)
         }
@@ -196,6 +196,5 @@ class AgyMcpRegressionTest {
         frontLive = McpFrontCheck { _, _ -> false },
         codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
         bearerOverride = { "TEST-BEARER" },
-        agyPortProbe = LoopbackPortProbe { _, _ -> false },
     )
 }

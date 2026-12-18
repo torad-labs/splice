@@ -107,7 +107,7 @@ public class McpHubLaunch(
                 ).orEmpty(),
         )
         val installations = planner.services.read()
-        val managed = installations.map { it.server.name }.toSet() + McpServiceCompatibility.names
+        val managed = installations.map { it.server.name }.toSet()
         val plan = planner.plan(launch.configDir, folder, installations)
         val id = launch.launch?.takeIf(::isPid)
         val hub = if (id == null) HubLaunchArgs(emptyList()) else planned(launch, id, plan, managed)

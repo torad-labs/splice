@@ -1,8 +1,8 @@
 // NEW: Oct 27, 2026 (docs/peers.md, "A Codex thread as a peer"): the WebSocket a codex peer's helper speaks to its Codex
 // home's app-server. The app-server's control socket is a Unix socket that speaks WebSocket (RFC 6455), one JSON-RPC
-// message per text frame, as the Bun bridge in splice/mcp/codex-socket-proxy.js speaks it for the MCP config; the helper
-// is a JVM, so it speaks it itself. The client masks every frame it sends and the server masks none, a ping is
-// answered with a pong, a close with a close, and a message past 8 MiB ends the connection.
+// message per text frame; the helper is a JVM, so it speaks it itself. The client masks every frame it sends and
+// the server masks none, a ping is answered with a pong, a close with a close, and a message past 8 MiB ends the
+// connection.
 package splice.app.peer.codex
 
 import java.io.ByteArrayOutputStream
@@ -16,10 +16,10 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
-// why: the bridge's own cap on one message (codex-socket-proxy.js MAX_BYTES); a thread read with turns stays under it.
+// why: the cap on one Codex message; a thread read with turns stays under it.
 private const val MAX_MESSAGE_BYTES = 8_388_608
 
-// why: the bridge's cap on the upgrade answer's headers; an answer longer than this is not the app-server's.
+// why: the cap on the upgrade answer's headers; an answer longer than this is not the app-server's.
 private const val MAX_HANDSHAKE_BYTES = 16_384
 
 // why: RFC 6455 4.1, the client's key is 16 random bytes, base64.

@@ -11,28 +11,16 @@
 //            `-e`, `-c`, `-lc`, `-ec`, `--command`, `-s`) that is positively confirmed absent.
 //      Relative paths (e.g. `ide.js`), bare package names (e.g. `uvx ast-grep-server`), inline
 //      shell commands, inaccessible paths, and existing scripts are never pruned.
-//   3. HTTP entries are dead ONLY for the legacy service name pointing at a loopback
-//      endpoint (`127.0.0.1` / `localhost` / `::1`) where nothing is listening on that port.
-//      User-authored remote or loopback HTTP servers under any other name are never pruned.
+//   3. HTTP entries are never pruned: a service that is down is not a deleted service.
 package splice.app.mcp
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import splice.client.mcp.McpServiceCompatibility
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.PathProbe
-import java.io.IOException
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
-import java.net.URISyntaxException
 import java.nio.file.Files
-
-// why: loopback TCP connect succeeds or returns ECONNREFUSED in <1ms; 200ms bounds any slow reject without stalling sync.
-private const val AGY_PORT_PROBE_TIMEOUT_MS = 200
 
 private val POSIX_SHELL_RUNNERS = setOf("sh", "bash", "zsh")
 
@@ -65,36 +53,12 @@ private val VALUE_TAKING_FLAGS = setOf(
     "-C",
 )
 
-private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1", "[::1]")
-
-/** Checks whether a loopback TCP endpoint is currently accepting connections. */
-internal fun interface LoopbackPortProbe {
-    fun reachable(host: String, port: Int): Boolean
-}
-
 /** Identifies demonstrably dead entries in agy's `mcp_config.json` without touching valid user servers. */
-internal class AgyMcpStaleEntries(
-    private val portProbe: LoopbackPortProbe = LoopbackPortProbe { host, port ->
-        try {
-            Socket().use { it.connect(InetSocketAddress(host, port), AGY_PORT_PROBE_TIMEOUT_MS) }
-            true
-        } catch (failure: IOException) {
-            HandledFailures.record("agy_mcp_stale_entries.probe_port", failure)
-            false
-        }
-    },
-) {
-    fun isDead(name: String, entry: JsonObject): Boolean {
+internal class AgyMcpStaleEntries {
+    fun isDead(entry: JsonObject): Boolean {
         if (isDisabled(entry)) return false
         val command = JsonScalars.str(entry, "command")?.takeIf { it.isNotBlank() }
-        val url = JsonScalars.str(entry, "serverUrl")
-            ?: JsonScalars.str(entry, "url")
-            ?: JsonScalars.str(entry, "httpUrl")
-        return when {
-            command != null -> isBrokenStdio(command, entry)
-            url != null && name in McpServiceCompatibility.names -> isUnreachableLoopback(url)
-            else -> false
-        }
+        return command != null && isBrokenStdio(command, entry)
     }
 
     private fun isBrokenStdio(command: String, entry: JsonObject): Boolean {
@@ -155,21 +119,6 @@ internal class AgyMcpStaleEntries(
         if (candidate.isBlank() || '$' in candidate) return false
         val path = PathProbe.spelled(candidate) ?: return false
         return path.isAbsolute && Files.notExists(path)
-    }
-
-    private fun isUnreachableLoopback(rawUrl: String): Boolean = try {
-        val uri = URI(rawUrl)
-        val host = uri.host?.lowercase()
-        val port = uri.port
-        if (host in LOOPBACK_HOSTS && port > 0) {
-            val connectHost = host.orEmpty().removePrefix("[").removeSuffix("]")
-            !portProbe.reachable(connectHost, port)
-        } else {
-            false
-        }
-    } catch (failure: URISyntaxException) {
-        HandledFailures.record("agy_mcp_stale_entries.parse_url", failure)
-        false
     }
 
     private fun isDisabled(entry: JsonObject): Boolean =

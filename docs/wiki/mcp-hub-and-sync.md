@@ -334,10 +334,6 @@ Each name has its own owner-only file, `<state>/mcp-services/NAME.json`. Reinsta
 
 Without a running daemon the registration is saved for the next boot. If live refresh fails, the registration is still saved; retry the install. See the [command reference](cli-reference.md#mcp-commands) for name rules and exit codes.
 
-### install temple
-
-Existing registrations need no migration. The legacy `temple` process forms still require `--url URL` to set `TEMPLE_URL`. The endpoint form takes `--endpoint URL` instead. Other services supply any process environment in their launch file.
-
 ## Automatic sync and safe pruning
 
 Once a harness is connected, the daemon keeps it in sync by itself:
@@ -354,9 +350,8 @@ Once a harness is connected, the daemon keeps it in sync by itself:
 | --- | --- |
 | One splice managed before (listed in `agy-mcp-managed.json`, or a splice loopback entry) | It is no longer in the source set |
 | A stdio entry splice never managed | Its `command` is an absolute path confirmed absent, or a known script runner (`node`, `bun`, `deno`, `python`, `python3`, `sh`, `bash`, `zsh`, `ruby`, `perl`, `php`, `tsx`, `ts-node`) whose first script argument is an absolute path confirmed absent |
-| An HTTP entry named `temple` | It points at a loopback port with nothing listening |
 
-Disabled entries, relative paths, bare package commands, inline shells, inaccessible paths and every other remote or loopback HTTP server are never pruned.
+Disabled entries, relative paths, bare package commands, inline shells, inaccessible paths and every remote or loopback HTTP server are never pruned: a service that is down is not a deleted service.
 
 Codex sync only adds and updates entries; it does not remove servers that left the source set.
 

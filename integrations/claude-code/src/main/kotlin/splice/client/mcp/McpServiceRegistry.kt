@@ -37,7 +37,6 @@ public class McpServiceRegistry(
 ) {
     private val directory = paths.stateDir.resolve("mcp-services")
     private val json = SourceJson()
-    private val compatibility = LegacyMcpServices(home, env)
 
     public fun file(name: String): Path {
         require(McpServiceNames.valid(name)) { "Invalid MCP service name" }
@@ -56,23 +55,16 @@ public class McpServiceRegistry(
     }.sorted()
 
     private fun regular(path: Path, strict: Boolean): Boolean {
-        // Legacy installations could already be linked. New names must be records in the service directory.
-        val legacy = path.fileName.toString().removeSuffix(SERVICE_SUFFIX) in McpServiceCompatibility.names
-        if (!strict) return if (legacy) Files.isRegularFile(path) else Files.isRegularFile(path, NOFOLLOW_LINKS)
-        val attribute = "basic:isRegularFile"
-        return if (legacy) {
-            Files.getAttribute(path, attribute) == true
-        } else {
-            Files.getAttribute(path, attribute, NOFOLLOW_LINKS) == true
-        }
+        if (!strict) return Files.isRegularFile(path, NOFOLLOW_LINKS)
+        return Files.getAttribute(path, "basic:isRegularFile", NOFOLLOW_LINKS) == true
     }
 
-    public fun read(): List<RegisteredMcpService> = snapshot(files(), strict = false, declared = null)
+    public fun read(): List<RegisteredMcpService> = snapshot(files(), strict = false)
 
     public fun inputs(): List<McpServerInput> = read().map { it.input() }
 
     /** A sync may prune a missing service, so an unreadable directory or record is not an empty source. */
-    public fun strictInputs(declared: JsonObject): List<McpServerInput> {
+    public fun strictInputs(): List<McpServerInput> {
         val paths = try {
             if (Files.notExists(directory, NOFOLLOW_LINKS)) {
                 emptyList()
@@ -82,7 +74,7 @@ public class McpServiceRegistry(
         } catch (failure: UncheckedIOException) {
             throw IOException("Could not enumerate MCP services", failure)
         }
-        return snapshot(paths, strict = true, declared = declared).map { it.input() }
+        return snapshot(paths, strict = true).map { it.input() }
     }
 
     private fun record(path: Path, strict: Boolean): JsonObject {
@@ -91,39 +83,38 @@ public class McpServiceRegistry(
             ?: throw IOException("Malformed MCP service record: ${path.fileName}")
     }
 
-    private fun snapshot(paths: List<Path>, strict: Boolean, declared: JsonObject?): List<RegisteredMcpService> {
-        val records = paths.associate { path ->
-            path.fileName.toString().removeSuffix(SERVICE_SUFFIX) to record(path, strict)
-        }
-        val names = records.keys + McpServiceCompatibility.names
-        return names.mapNotNull { name ->
-            val record = records[name] ?: JsonObject(emptyMap())
+    private fun snapshot(paths: List<Path>, strict: Boolean): List<RegisteredMcpService> =
+        paths.mapNotNull { path ->
+            val name = path.fileName.toString().removeSuffix(SERVICE_SUFFIX)
+            val record = record(path, strict)
             val saved = installed(name, record)
             val invalid = saved == null && registered(record)
             if (strict && invalid) throw IOException("Invalid MCP service record: $name")
-            val server = saved ?: compatibility.fallback(name, declared)
-            server?.let {
-                val home = JsonScalars.str(record, "codex_home") ?: McpServiceCompatibility.codexHome(name, env)
+            saved?.let {
+                val home = JsonScalars.str(record, "codex_home") ?: env("CODEX_HOME")
                 RegisteredMcpService(it, home)
             }
         }
-    }
 
     private fun registered(record: JsonObject): Boolean =
         JsonScalars.str(record, MCP_SERVICE_PROVENANCE_KEY) == MCP_REGISTERED_SERVICE
 
     private fun installed(name: String, record: JsonObject): McpPlannedServer? {
-        val registered = registered(record)
-        if (!registered && name !in McpServiceCompatibility.names) return null
+        if (!registered(record)) return null
         val entry = record["server"] as? JsonObject ?: return null
-        val provenance = if (registered) McpServerProvenance.REGISTERED_SERVICE else McpServerProvenance.CLIENT
         val valid = when (JsonScalars.str(entry, "type")) {
             null, "stdio" -> !JsonScalars.str(entry, "command").isNullOrBlank()
             "http" -> !JsonScalars.str(entry, "url").isNullOrBlank()
             else -> false
         }
         return if (valid) {
-            McpPlannedServer(name, McpPlanScope.USER, file(name), entry, provenance = provenance)
+            McpPlannedServer(
+                name,
+                McpPlanScope.USER,
+                file(name),
+                entry,
+                provenance = McpServerProvenance.REGISTERED_SERVICE,
+            )
         } else {
             null
         }

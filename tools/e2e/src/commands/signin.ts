@@ -19,6 +19,7 @@ import {
   type Report,
   type Step,
 } from "../lib/signin-registry.ts";
+import { daemonEnv } from "../daemon-env.ts";
 import { PROFILES, startStandIn, type ProviderProfile, type StandInServer } from "../lib/signin-standin.ts";
 
 export const usage =
@@ -159,8 +160,7 @@ async function bootDaemon(jar: string, profile: ProviderProfile, standIn: StandI
     chmodSync(p, 0o755);
   }
 
-  const env: Record<string, string> = {
-    ...(process.env as Record<string, string>),
+  const env = daemonEnv({
     HOME: home,
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_STATE_HOME: join(home, ".local/state"),
@@ -171,7 +171,7 @@ async function bootDaemon(jar: string, profile: ProviderProfile, standIn: StandI
     BROWSER: browserScript,
     PATH: `${binDir}:${process.env.PATH ?? ""}`,
     ...standIn.envOverrides(),
-  };
+  });
 
   let logs = "";
   const proc = spawn("java", ["-jar", jar, "daemon"], {

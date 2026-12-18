@@ -45,6 +45,7 @@ import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.retry.CredentialCooldowns
 import splice.upstream.retry.MAX_ATTEMPTS_OUTSIDE_HOLDS
+import splice.upstream.retry.OwnLoginBlock
 import splice.upstream.retry.ProviderHoldStore
 import splice.upstream.retry.RateLimitCooldown
 import splice.upstream.retry.RetryLedger
@@ -89,6 +90,9 @@ public class UpstreamClient(
     private val sharedCooldowns = cooldowns ?: UpstreamCooldowns(clock, pacing.wall, holdStore)
     private val cooldown: RateLimitCooldown get() = sharedCooldowns.cooldown
     private val credentialCooldowns: CredentialCooldowns get() = sharedCooldowns.credentials
+
+    /** The block its provider put on the head's own login, for a head that holds no pool (UpstreamCooldowns.ownLogin). */
+    public val ownLogin: OwnLoginBlock get() = sharedCooldowns.ownLogin
 
     /** True when another route shares this client's live cooldowns, so restarting one head must not clear them. */
     public val sharedAcrossRoutes: Boolean get() = sharedCooldowns.sharedAcrossRoutes

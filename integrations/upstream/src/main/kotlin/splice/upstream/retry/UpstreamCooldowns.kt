@@ -16,6 +16,9 @@ public class UpstreamCooldowns(
     internal val cooldown: RateLimitCooldown = RateLimitCooldown(clock, wall)
     internal val credentials: CredentialCooldowns = CredentialCooldowns(clock, store, wall)
 
+    /** The block its provider put on the one login these cooldowns serve, kept in [store]'s login-hold file. */
+    public val ownLogin: OwnLoginBlock = OwnLoginBlock(store?.loginHold(), wall)
+
     /** Read without creating a hold or borrowing a superseded credential's refusal. */
     public fun observed(key: String?): RateLimitCooldown? = if (key == null) cooldown else credentials.observed(key)
 

@@ -68,7 +68,8 @@ internal class SealedDrive(
         val account = drive.account
         if (account == null) {
             // A head with no pool sends every turn on its own login: the block its provider put on it is that login's.
-            (cause as? FailureCause.Provider.Forbidden)?.block?.let(ownLogin::refused)
+            if (cause is FailureCause.Provider.Forbidden) cause.block?.let(ownLogin::refused)
+            if (cause is FailureCause.Provider.AuthRejected) ownLogin.rejected()
             return
         }
         when {

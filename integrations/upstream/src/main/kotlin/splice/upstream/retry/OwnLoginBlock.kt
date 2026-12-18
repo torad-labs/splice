@@ -16,6 +16,11 @@ public class OwnLoginBlock(private val kept: LoginHoldStore?, private val wall: 
     @Volatile
     private var held: SavedLoginHold? = kept?.load()?.takeIf { it.block != null }
 
+    /** The credential its provider refused (a 401 that no renewal cured), by its key; a new credential, a key set
+     *  again or a renewed token, is not refused. Kept in memory: a restart reads the credential again and asks. */
+    @Volatile
+    private var refusedKey: String? = null
+
     /** Serializes a change with the write that keeps it, so the file never ends on an older change than memory. */
     private val ioLock = Any()
 
@@ -34,8 +39,17 @@ public class OwnLoginBlock(private val kept: LoginHoldStore?, private val wall: 
         }
     }
 
+    /** The provider refused the credential whose key is [credentialKey]: it read the login as no longer valid. */
+    public fun rejected(credentialKey: String?) {
+        refusedKey = credentialKey ?: UNKEYED
+    }
+
+    /** Whether the credential whose key is [credentialKey] now is the one its provider refused. */
+    public fun refused(credentialKey: String?): Boolean = refusedKey?.let { it == (credentialKey ?: UNKEYED) } == true
+
     /** A turn was served on the login: whatever its provider said before no longer holds it. */
     public fun served() {
+        refusedKey = null
         if (held == null) return
         synchronized(ioLock) {
             if (held != null) {
@@ -45,3 +59,6 @@ public class OwnLoginBlock(private val kept: LoginHoldStore?, private val wall: 
         }
     }
 }
+
+/** The key a refusal is kept under for a credential that reports none, so the same unkeyed credential still matches. */
+private const val UNKEYED = ""

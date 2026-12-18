@@ -15,6 +15,11 @@ internal class HeadOwnLogin(private val auth: AuthProvider, private val blocks: 
         if (auth.owner == LoginOwner.SPLICE) blocks.refused(block, auth.observedAccountRef())
     }
 
+    /** The provider refused the login's credential (a 401 no renewal cured). Only splice's own login is kept. */
+    fun rejected() {
+        if (auth.owner == LoginOwner.SPLICE) blocks.rejected(auth.observedCredentialKey())
+    }
+
     /** A turn on the login was served: its provider takes it again, and the block ends. */
     fun served() {
         blocks.served()

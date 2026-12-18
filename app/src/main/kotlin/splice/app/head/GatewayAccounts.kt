@@ -31,8 +31,12 @@ internal object GatewayAccounts {
         }
         val auth = route.wired.auth
         val cooldown = stores.upstreamCooldowns?.observed(auth.observedCredentialKey())
-        val block = stores.upstreamCooldowns?.ownLogin?.block(auth.observedAccountRef())
-        val credential = HeadAccountCredential(ownerBlock = block)
+        val own = stores.upstreamCooldowns?.ownLogin
+        val refused = own?.refused(auth.observedCredentialKey()) == true
+        val credential = HeadAccountCredential(
+            ownerBlock = own?.block(auth.observedAccountRef()),
+            exclusionReason = CREDENTIAL_REFUSED.takeIf { refused },
+        )
         val view = single(route.books.quota.primary.snapshot(), cooldown, credential, nowSeconds)
         val descriptions = mapOf(PRIMARY_LABEL to auth.describe())
         return GatewayRoster(provider, view, descriptions, singleLogin = true)
@@ -67,3 +71,6 @@ internal object GatewayAccounts {
     private fun window(value: QuotaWindow?): HeadAccountWindow =
         HeadAccountWindow(value?.usedPercent, value?.resetsAt, value?.windowSeconds)
 }
+
+/** Why a head's own login reads unauthenticated after its provider refused the credential and no renewal cured it. */
+private const val CREDENTIAL_REFUSED = "its provider refused the credential; sign in again or set a new key"

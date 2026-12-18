@@ -250,16 +250,16 @@ internal class CatalogBuildTest {
 
     @Test
     fun `custom model file names become readable while a configured name is preserved`() {
-        val id = "/models/Inkling-2-Small-e4853745-Q3_K_M-imatrix.gguf"
+        val id = "/models/Inkwell-2-Small-e4853745-Q3_K_M-imatrix.gguf"
         val raw = ModelEntry(id = id, label = id.substringAfterLast('/'), contextWindow = 256_000)
-        val named = raw.copy(label = "Inkling 2 Small (local)")
+        val named = raw.copy(label = "Inkwell 2 Small (local)")
 
         assertEquals(
-            "Inkling 2 Small",
+            "Inkwell 2 Small",
             build.of(listOf(CatalogSource("local", catalogOf(raw)))).models.single().label,
         )
         assertEquals(
-            "Inkling 2 Small (local)",
+            "Inkwell 2 Small (local)",
             build.of(listOf(CatalogSource("local", catalogOf(named)))).models.single().label,
         )
     }

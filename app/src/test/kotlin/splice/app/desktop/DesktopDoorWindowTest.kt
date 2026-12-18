@@ -151,7 +151,7 @@ class DesktopDoorWindowTest {
     ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { chatAnswer("answered") })
-            val model = "local-tpu-model"
+            val model = "local-accel-model"
             val runtime = headless.chat(HeadShape(model = model), windows = HeadlessWindows(294_912)).runtime
             val app = Ask(model, listOf("x-splice-desktop" to "app"), model = "$prefix$model", window = 294_912)
             // With no `[desktop]` table in splice.toml, counts stay 1:1 (never scaled down by a hardcoded 200k).

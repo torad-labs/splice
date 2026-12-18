@@ -2,9 +2,9 @@
 // every Fable login ran out one evening and every turn waited until Sunday. A session that names a fallback model on
 // its command runs on it while no login can serve the model it asks for, and goes back on the first turn one can.
 //
-// ALWAYS TO A MODEL WITH ROOM (Nov 17, 2026): a session that names none no longer waits. Asked that afternoon whether
-// splice should move a session by itself when its model is spent on every login and another has room, Marcos chose
-// always, to whichever model has room. Until then a Fable session waited three days while every login had Opus to give:
+// ALWAYS TO A MODEL WITH ROOM (Nov 17, 2026): a session that names none no longer waits. Whether splice should move a
+// session by itself when its model is spent on every login and another has room was decided that afternoon: always,
+// to whichever model has room. Until then a Fable session waited three days while every login had Opus to give:
 // one sat 55 minutes behind Fable's week after its person had already picked another model, since the turn in flight
 // still asked for Fable. The session's own fallback is tried first, then the head's declared models in their order,
 // then the models the sessions' own turns ask for, then every model asked in the last hour.

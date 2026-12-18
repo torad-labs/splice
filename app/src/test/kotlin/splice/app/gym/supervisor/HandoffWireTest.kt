@@ -18,7 +18,10 @@ import splice.core.util.JsonScalars
 
 private const val RUN = "aaaaaaaa-0000-4000-a000-000000000001"
 private const val EPISODE = "bbbbbbbb-0000-4000-8000-000000000002"
-private const val SCHEMA = "qgre.gym.splice-handoff.v1"
+private const val SCHEMA = "splice.gym.handoff.v1"
+
+// why: the compatibility alias a gym written before the rename still sends.
+private const val EARLIER_SCHEMA = "qgre.gym.splice-handoff.v1"
 
 // why: the largest v1 datagram, measured in bytes.
 private const val MAX_BYTES = 16_384
@@ -66,6 +69,15 @@ class HandoffWireTest {
             assertEquals(HandoffInbound.Ready(RUN, EPISODE, ordinal), HandoffWire.decode(bytes))
         }
         assertEquals(HandoffInbound.Finished(RUN, EPISODE), HandoffWire.decode(finished.encodeToByteArray()))
+    }
+
+    @Test
+    fun `a gym that sends the earlier schema id is read and answered in it`() {
+        val earlier = ready.replace(SCHEMA, EARLIER_SCHEMA).encodeToByteArray()
+        assertEquals(HandoffInbound.Ready(RUN, EPISODE, 0uL, EARLIER_SCHEMA), HandoffWire.decode(earlier))
+        val bytes = requireNotNull(HandoffWire.encode(HandoffOutbound.Cancel(episode), EARLIER_SCHEMA))
+        val text = bytes.decodeToString(throwOnInvalidSequence = true)
+        assertEquals(JsonPrimitive(EARLIER_SCHEMA), JsonScalars.strictObjectOrNull(Json, text)?.get("schema"))
     }
 
     @Test

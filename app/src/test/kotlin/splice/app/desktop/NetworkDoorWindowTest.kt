@@ -26,38 +26,38 @@ internal class NetworkDoorWindowTest {
 
     @Test
     fun `reads the starting model context window from the published catalog over a stale fallback`() {
-        val provider = provider("realinfer", listOf(ModelEntry("Inkling-2-Small", contextWindow = 409_600)))
+        val provider = provider("realinfer", listOf(ModelEntry("Inkwell-2-Small", contextWindow = 409_600)))
         val catalog = ProviderCatalog(
-            listOf(CatalogModel("realinfer", "Inkling-2-Small", "Inkling 2 Small", contextWindow = 442_368)),
+            listOf(CatalogModel("realinfer", "Inkwell-2-Small", "Inkwell 2 Small", contextWindow = 442_368)),
         )
         val lineup = DesktopLineup(
             providers = listOf(provider),
             models = listOf(
-                DoorModel("claude-realinfer--Inkling-2-Small", "Inkling 2 Small", "realinfer", "Inkling-2-Small"),
+                DoorModel("claude-realinfer--Inkwell-2-Small", "Inkwell 2 Small", "realinfer", "Inkwell-2-Small"),
             ),
             leftOut = emptyList(),
             aliases = SelectorAliases(listOf("realinfer")),
             catalog = catalog,
         )
 
-        val resolved = windows.of(lineup, "claude-realinfer--Inkling-2-Small")
+        val resolved = windows.of(lineup, "claude-realinfer--Inkwell-2-Small")
         assertEquals(442_368L, resolved)
     }
 
     @Test
     fun `falls back to the provider serving window when the catalog has not published yet`() {
-        val provider = provider("realinfer", listOf(ModelEntry("Inkling-2-Small", contextWindow = 442_368)))
+        val provider = provider("realinfer", listOf(ModelEntry("Inkwell-2-Small", contextWindow = 442_368)))
         val lineup = DesktopLineup(
             providers = listOf(provider),
             models = listOf(
-                DoorModel("claude-realinfer--Inkling-2-Small", "Inkling 2 Small", "realinfer", "Inkling-2-Small"),
+                DoorModel("claude-realinfer--Inkwell-2-Small", "Inkwell 2 Small", "realinfer", "Inkwell-2-Small"),
             ),
             leftOut = emptyList(),
             aliases = SelectorAliases(listOf("realinfer")),
             catalog = ProviderCatalog(),
         )
 
-        val resolved = windows.of(lineup, "claude-realinfer--Inkling-2-Small")
+        val resolved = windows.of(lineup, "claude-realinfer--Inkwell-2-Small")
         assertEquals(442_368L, resolved)
     }
 

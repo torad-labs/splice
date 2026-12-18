@@ -141,7 +141,7 @@ static void check_launch(char **argv, char **envp) {
     puts("isolated");
 }
 
-#define SCHEMA "qgre.gym.splice-handoff.v1"
+#define SCHEMA "splice.gym.handoff.v1"
 
 static void announce(const char *run, const char *episode, int ordinal) {
     char packet[512];

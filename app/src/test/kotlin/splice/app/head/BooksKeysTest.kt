@@ -67,9 +67,9 @@ class BooksKeysTest {
 
     @Test
     fun `with no heads at all every provider has a key`() {
-        val topology = Topology(providers = mapOf("inkling" to provider(), "acme" to provider()))
+        val topology = Topology(providers = mapOf("inkwell" to provider(), "acme" to provider()))
 
-        assertEquals(setOf("inkling", "acme"), BooksKeys(topology).all())
+        assertEquals(setOf("inkwell", "acme"), BooksKeys(topology).all())
     }
 
     @Test
@@ -77,16 +77,16 @@ class BooksKeysTest {
         @TempDir tmp: Path,
     ) {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
-        val topology = Topology(providers = mapOf("inkling" to provider()))
-        val reasoning = paths.headsDir.resolve("inkling/reasoning/splice-0123.jsonl")
+        val topology = Topology(providers = mapOf("inkwell" to provider()))
+        val reasoning = paths.headsDir.resolve("inkwell/reasoning/splice-0123.jsonl")
         Files.createDirectories(reasoning.parent)
         Files.writeString(reasoning, "{}\n")
         val kept = HeadKeptFiles(paths, LogSink { })
 
         kept.ofRemovedHeads(topology.heads.keys + BooksKeys(topology).all())
-        assertTrue(Files.exists(reasoning), "the daemon named inkling's key, so its state stays")
+        assertTrue(Files.exists(reasoning), "the daemon named inkwell's key, so its state stays")
 
         kept.ofRemovedHeads(topology.heads.keys)
-        assertFalse(Files.exists(reasoning), "told only of heads, the sweep takes inkling's state for a removed head's")
+        assertFalse(Files.exists(reasoning), "told only of heads, the sweep takes inkwell's state for a removed head's")
     }
 }

@@ -276,7 +276,7 @@ test("session rows default collapsed, toggle expanded in place without navigatin
 
 test("active project and team columns can collapse and expand in place, persisting across reload, and unnamed sessions display their title summary", async () => {
   const savedExtra = [
-    row("p-1", "temple-new-voice", {
+    row("p-1", "atlas-new-voice", {
       status: "working",
       cwd: "/work/reef/voice",
       project: { id: "/work/reef", name: "reef", label: "reef" },
@@ -309,7 +309,7 @@ test("active project and team columns can collapse and expand in place, persisti
     await expect(reef).toBeVisible({ timeout: 10_000 });
 
     // Named session keeps its given name; unnamed session displays its transcript title/summary
-    await expect(reef.locator(".srow .srow-nm")).toHaveText(["temple-new-voice", "Refactor audio capture pipeline"]);
+    await expect(reef.locator(".srow .srow-nm")).toHaveText(["atlas-new-voice", "Refactor audio capture pipeline"]);
 
     // Active project column shows Collapse button and folds its session rows on click
     const foldBtn = reef.locator(".team-fold");

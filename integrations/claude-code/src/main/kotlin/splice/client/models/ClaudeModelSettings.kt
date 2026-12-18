@@ -12,7 +12,7 @@ import splice.client.desktop.GATEWAY_TOKEN
 import splice.client.desktop.GatewayMode
 
 /** What a head's own settings.json carries of the person's settings, and what its .claude.json keeps. head-catalog
- *  (Marcos, Nov 19, 2026: one list, the Splice gateway's): no model list and no model choice, of splice's or carried
+ *  (Nov 19, 2026: one list, the Splice gateway's): no model list and no model choice, of splice's or carried
  *  from the person's file. Not `availableModels`, `enforceAvailableModels`, `modelPicker`, `modelOverrides` or `model`,
  *  no variable in `env` that lays a list or sends a session past the gateway, and no `additionalModelOptionsCache`. An
  *  older launch's are taken out at the next one, since settings.json is written whole and the cache key is dropped. The

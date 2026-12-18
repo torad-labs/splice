@@ -103,7 +103,7 @@ class McpModeDoorLaunchTest {
             launch(LaunchRecipeArgs.callerArgs(argv.drop(1), state, wrapped = true))
 
         /** The result of [body] posted to the visual mode's address with the management key alone, naming no caller
-         *  and no session, as the Eli app reads a page (splice-mcp-apps.ts). */
+         *  and no session, as an MCP app reads a page (splice-mcp-apps.ts). */
         suspend fun bare(body: String): JsonObject {
             val response = client.post("http://127.0.0.1:$controlPort/mcp/visual") {
                 header("Authorization", "Bearer $mgmt")

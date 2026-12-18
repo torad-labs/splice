@@ -80,7 +80,7 @@ internal object ScrapeFixtures {
     // The live daemon's mix on Dec 16, 2026: seven heads' models, four outcomes, two streaming modes.
     private val models = listOf(
         "gpt-6.3-astra", "gpt-6.2-sol", "claude-opus-5-5", "claude-fable-5-2", "gpt-6.1-terra", "claude-sonnet-5-5",
-        "gpt-6.2-astra", "claude-haiku-5-5", "gpt-6-luna", "Inkling-2-Small", "grok-4.7", "deepseek-flash",
+        "gpt-6.2-astra", "claude-haiku-5-5", "gpt-6-luna", "Inkwell-2-Small", "grok-4.7", "deepseek-flash",
     )
     private val outcomes = listOf("good", "bad", "cancelled", "unknown")
     private val scopes = models.flatMap { model ->

@@ -1,4 +1,4 @@
-// Rules that guard the RULES (#924 Phase 0.5, eli C2; checks/config-guard.sh until PR 5). Once
+// Rules that guard the RULES (#924 Phase 0.5, review C2; checks/config-guard.sh until PR 5). Once
 // inline @Suppress is walled, the generator's next drift move is to weaken the CONFIG instead of
 // the code: add a detekt baseline, raise maxIssues, drop warningsAsErrors, downgrade a wall's
 // severity, or widen the Dependabot ignore glob to swallow kotlinx. The config surface is a checked

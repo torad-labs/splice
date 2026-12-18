@@ -538,9 +538,9 @@ class PeerHelperInboxRouteTest {
         val oldCliSocket = "/tmp/cc-socks/old-cli-${self.pid + 100}.sock"
         val senderSocket = "/tmp/cc-socks/sender-$parentPid.sock"
         var records = listOf(
-            sessionRecord(sharedSessionId, "llama-lead", self.pid + 100, oldCliSocket),
-            sessionRecord(sharedSessionId, "llama-lead", self.pid, desktopSocket, procStart = self.procStart),
-            sessionRecord("s-sender", "tpu-carbon", parentPid, senderSocket, procStart = senderOwner.procStart),
+            sessionRecord(sharedSessionId, "api-worker", self.pid + 100, oldCliSocket),
+            sessionRecord(sharedSessionId, "api-worker", self.pid, desktopSocket, procStart = self.procStart),
+            sessionRecord("s-sender", "blue-carbon", parentPid, senderSocket, procStart = senderOwner.procStart),
         )
         val store = PeerStore(dir.resolve("settings"))
         val outbox = RecordingOutbox()

@@ -26,24 +26,24 @@ class DoctorHeadlessProviderTest {
             LoopbackDaemon(JdkAccountPoolRead()),
         )
 
-    private val inkling = ProviderConfig(
+    private val inkwell = ProviderConfig(
         dialect = Dialect.OPENAI_CHAT,
         baseUrl = "http://127.0.0.1:8099/v1",
-        auth = AuthConfig("api-key", env = "INKLING_KEY"),
+        auth = AuthConfig("api-key", env = "INKWELL_KEY"),
         models = listOf(ModelEntry("m", contextWindow = 100_000)),
     )
 
     @Test
     fun `a provider with no head and no key is a missing credential, named, as a head would be`() {
-        val topology = Topology(daemon = DaemonConfig(controlPort = 4123), providers = mapOf("inkling" to inkling))
+        val topology = Topology(daemon = DaemonConfig(controlPort = 4123), providers = mapOf("inkwell" to inkwell))
         val checks = authChecks(topology)
-        assertTrue(checks.any { it.status == CheckStatus.FAIL && it.name == "inkling" }, checks.toString())
+        assertTrue(checks.any { it.status == CheckStatus.FAIL && it.name == "inkwell" }, checks.toString())
     }
 
     @Test
     fun `a provider with no head and its key set is not a finding`() {
-        val topology = Topology(daemon = DaemonConfig(controlPort = 4123), providers = mapOf("inkling" to inkling))
-        val checks = authChecks(topology, mapOf("INKLING_KEY" to "k"))
+        val topology = Topology(daemon = DaemonConfig(controlPort = 4123), providers = mapOf("inkwell" to inkwell))
+        val checks = authChecks(topology, mapOf("INKWELL_KEY" to "k"))
         assertTrue(checks.none { it.status == CheckStatus.FAIL }, checks.toString())
     }
 

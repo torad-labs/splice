@@ -14,7 +14,7 @@
 // absence. (Raised in review of this file, 2026-09-22.)
 //
 // ONE ASK PER REQUEST A ROUND (Dec 15, 2026). The daemon asks every head and every gateway provider at once, and a
-// head and the provider it serves under another key send one endpoint the same request: torad-server asked six
+// head and the provider it serves under another key send one endpoint the same request: one daemon asked six
 // vendors twice per refresh, and the two answers of one endpoint in one refresh could disagree (one timed out, the
 // other got a 503). An AskRound sends each request once and hands its answer to every ask of the round that sends it.
 // Only the answer is shared, never what an ask makes of it, so a key's dialect, remedy, filters and kept list are its

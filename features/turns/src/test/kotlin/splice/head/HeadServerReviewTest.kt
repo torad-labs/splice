@@ -273,7 +273,7 @@ class HeadServerReviewTest {
             setBody("""{"model":"claude-codex--gpt-5.6-sol","messages":[{"role":"user","content":"estimate"}]}""")
         }
 
-    // Decided change, Oct 28 (Eli: restart drains moved Haiku and Sonnet sessions onto Opus fallbacks): a stopping head
+    // Decided change, Oct 28 (restart drains moved Haiku and Sonnet sessions onto Opus fallbacks): a stopping head
     // answered a promoted waiter 529, and Claude Code moves a session with a fallback model after three of those. It now
     // meets a closed connection, which Claude Code retries on the same model; it is still bounced, never run.
     @Test

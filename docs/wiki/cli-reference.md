@@ -388,7 +388,7 @@ provider test or a way to start the server. The child receives the ordinary infe
 choose an executable and loopback listener you trust.
 
 ```sh
-splice gym supervise --gym /opt/gym/qgre-gym \
+splice gym supervise --gym /opt/gym/my-gym \
   --server-origin http://127.0.0.1:3100 --command chat \
   --inference-key-file private/inference.key --output private/requests.jsonl \
   --run-id "$run" --episode-id "$episode:0" \

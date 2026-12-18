@@ -53,19 +53,16 @@ internal class ConsoleAccountsImpl(
     override fun restartRead(id: String) = sessions.restartRead(id)
 
     override suspend fun removeAccount(headKey: String, label: String, restart: HeadRestart): AccountMutation {
-        loginsFixed(headKey, label, restart)?.let { return it }
         // The first account signs in with no label, so no label is the place a sign-in still open for it holds. Under
         // its reserved name the removal looked for a sign-in nobody starts, and the open one could file it again.
         sessions.withdraw(headKey, label.takeUnless { it == PRIMARY_LABEL })
         return removeFiled(headKey, label).also { rediscover(label, it, restart) }
     }
 
-    /** A ChatGPT, Grok, Kimi or Muse head builds its pool once, when it starts, so it went on holding a login whose
-     *  file was just removed or renamed: the roster listed it as signed out, with a Sign in that would file it again
-     *  under the label just removed, until the daemon next restarted (Nov 11, 2026: adding and removing accounts had
-     *  left stale rosters before). The head starts again and finds its pool as it is on disk, the way it
-     *  does when a sign-in lands ([LoginSessions]). A head's first login is read where it is, so it needs none, and
-     *  a Claude head never answers Ok here: it follows its folders by itself. A head that does not come back is its
+    /** A removed or renamed login must leave the running provider at once, not on the next daemon start: the running
+     *  route re-reads its logins as they are on disk, the way a head starts again and finds its pool, or a provider
+     *  follows its files (`ProviderAccountMembership`). A first login is read where it is, so it needs none, and a
+     *  Claude head never answers Ok here: it follows its folders by itself. A route that does not come back is its
      *  own start's to report: the file is gone either way. */
     private suspend fun rediscover(label: String, answered: AccountMutation, restart: HeadRestart) {
         if (answered != AccountMutation.Ok || label == PRIMARY_LABEL) return
@@ -90,32 +87,13 @@ internal class ConsoleAccountsImpl(
         label: String,
         newLabel: String,
         restart: HeadRestart,
-    ): AccountMutation = loginsFixed(headKey, label, restart)
-        ?: onOAuthHead(headKey) { target ->
-            if (label == PRIMARY_LABEL) {
-                first.rename(target.kind, target.primaryFile, newLabel)
-            } else {
-                files.relabel(target.kind, target.primaryFile, label, newLabel)
-            }
-        }.also { rediscover(label, it, restart) }
-
-    /** control-acts-by-provider: a ChatGPT, Grok, Kimi or Muse provider the gateway serves with no head reads its
-     *  logins once, when splice starts, and nothing reads them again while it runs. Removing or renaming one there
-     *  would answer done while splice went on sending turns on the old login, so it is refused, with nothing
-     *  touched, until a running provider can follow its logins. */
-    private fun loginsFixed(headKey: String, label: String, restart: HeadRestart): AccountMutation? {
-        val fixed = !restart.followsLogins &&
-            loginTarget(headKey)?.provider?.auth?.kind?.let(AuthKindRegistry::isOAuth) == true
-        return if (!fixed) {
-            null
+    ): AccountMutation = onOAuthHead(headKey) { target ->
+        if (label == PRIMARY_LABEL) {
+            first.rename(target.kind, target.primaryFile, newLabel)
         } else {
-            AccountMutation.Refused(
-                "splice reads this provider's logins only when it starts, and would go on using '$label' until " +
-                    "then, so it cannot be removed or renamed while splice runs. This is not supported yet for a " +
-                    "provider with no head.",
-            )
+            files.relabel(target.kind, target.primaryFile, label, newLabel)
         }
-    }
+    }.also { rediscover(label, it, restart) }
 
     /** A configured head with another auth kind keeps its own refusal; it is not an unknown head. */
     private inline fun onOAuthHead(headKey: String, block: (OAuthTarget) -> Unit): AccountMutation {

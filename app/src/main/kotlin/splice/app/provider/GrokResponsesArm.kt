@@ -29,6 +29,7 @@ internal class GrokResponsesArm(
         val providerCfg = ctx.providerCfg
         val cfg = ctx.cfg
         val accounts = grokAccounts.accounts(ctx)
+        val accountSource = ProviderAccounts(accounts, WiredAccountsRead { grokAccounts.accounts(ctx) })
         val auth = WiredAccounts.providerAccount(accounts).auth
         return Wired(
             GrokProvider(
@@ -38,6 +39,7 @@ internal class GrokResponsesArm(
             ),
             auth,
             accounts,
+            accountSource = accountSource,
         )
     }
 }

@@ -2,11 +2,13 @@
 package splice.app.provider.muse
 
 import kotlinx.coroutines.CoroutineScope
+import splice.app.provider.ProviderAccounts
 import splice.app.provider.ProviderBuild
 import splice.app.provider.QuirksOverlay
 import splice.app.provider.ReasoningWiring
 import splice.app.provider.Wired
 import splice.app.provider.WiredAccounts
+import splice.app.provider.WiredAccountsRead
 import splice.core.GATEWAY_VERSION
 import splice.core.config.StatePaths
 import splice.core.util.LogSink
@@ -58,7 +60,12 @@ internal class MuseResponsesArm(
         val quirks = museQuirks(ctx)
         val toolNames = ToolNameShortener(ctx.providerCfg.quirks.toolNameCap ?: MUSE_TOOL_NAME_CAP, log)
         val headers = SSE_HEADERS + MUSE_BASE_HEADERS + ctx.providerCfg.staticHeaders
-        val accounts = museOAuth.museOauthAccounts(ctx, CredentialHeaders { headers })
+        val credentialHeaders = CredentialHeaders { headers }
+        val accounts = museOAuth.museOauthAccounts(ctx, credentialHeaders)
+        val accountSource = ProviderAccounts(
+            accounts,
+            WiredAccountsRead { museOAuth.museOauthAccounts(ctx, credentialHeaders) },
+        )
         val default = WiredAccounts.providerAccount(accounts)
         val stateDir = statePaths.headsDir.resolve(ctx.key)
         val provider = MuseResponsesProvider(
@@ -82,7 +89,7 @@ internal class MuseResponsesArm(
                 routes = MuseGatewayRoutes(stateDir, log, headerWait),
             ),
         )
-        return Wired(provider, default.auth, accounts)
+        return Wired(provider, default.auth, accounts, accountSource = accountSource)
     }
 
     private fun museQuirks(ctx: ProviderBuild): ResponsesQuirks = quirksOverlay.responsesQuirks(

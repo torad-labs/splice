@@ -63,11 +63,17 @@ internal class ProviderHoldFiles(
      *  (Nov 12, 2026: a removed login's file still said one model was used up until the next morning). */
     fun forget(key: String, label: String) {
         HandledFailures.recordResult(
-            Cancellables.runCatchingCleanup { Files.deleteIfExists(added(key, label)) },
+            Cancellables.runCatchingCleanup {
+                Files.deleteIfExists(added(key, label))
+                Files.deleteIfExists(loginHold(key, label))
+            },
             "provider_hold.forget",
             log,
         )
     }
 
     private fun added(key: String, label: String): Path = statePaths.stateDir.resolve("$key-$label-provider-hold.json")
+
+    private fun loginHold(key: String, label: String): Path =
+        statePaths.stateDir.resolve("$key-$label-provider-hold-login.json")
 }

@@ -12,6 +12,7 @@ import splice.accounts.AccountHeadResolver
 import splice.accounts.HeadAccountAnswerSource
 import splice.accounts.HeadQuotaSource
 import splice.accounts.pool.HeadAccountAskSource
+import splice.accounts.pool.HeadAccountLoginSource
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginRestart
 import splice.app.auth.PRIMARY_LABEL
@@ -77,28 +78,34 @@ private class HeadLoginRestart(
 }
 
 /** What a login's change does to a provider the gateway serves (control-acts-by-provider). Its runtime carries every
- *  session's turns to the provider, so nothing here closes or restarts it: a re-sign-in lets go of that one login's
- *  hold, and every running turn, every other login's hold and every session's account stay as they are. A login it
- *  does not hold takes the daemon's restart, as a head's does. Its logins are read once, when splice starts, so a
- *  login may not be removed or renamed while it runs ([followsLogins]). */
+ *  session's turns to the provider, so nothing here closes or restarts it: the provider's live pool re-reads its
+ *  logins, a re-sign-in also lets go of that one login's hold, and every running turn, every other login's hold and
+ *  every session's account stay as they are. A login the pool does not hold still takes the daemon's restart. */
 private class ProviderLoginRestart(
     private val head: ManagedHead,
     daemon: AddDaemonRestart?,
 ) : HeadRestart {
     private val heads = HeadLoginRestart(head, daemon)
 
-    override val followsLogins: Boolean get() = false
-
-    /** Reached only by a Claude login whose membership did not publish: the runtime has no restart of its own to
-     *  read it, so that login is live after the daemon next starts, as the sign-in's row says. */
-    override suspend fun restart() = Unit
+    /** Re-reads the provider's logins from disk into its live pool: a removal or rename is followed at once. */
+    override suspend fun restart() {
+        rereadLogins()
+    }
 
     override suspend fun signedInAgain(label: String?): Boolean {
+        rereadLogins()
         (head.authSurface.accountPool as? HeadAccountAskSource)?.askAgain(label ?: PRIMARY_LABEL)
         return false
     }
 
-    override fun holds(label: String): Boolean = heads.holds(label)
+    override fun holds(label: String): Boolean {
+        rereadLogins()
+        return heads.holds(label)
+    }
+
+    private fun rereadLogins() {
+        (head.authSurface.accountPool as? HeadAccountLoginSource)?.rereadLogins()
+    }
 
     override fun daemonRestart(): LoginRestart = heads.daemonRestart()
 

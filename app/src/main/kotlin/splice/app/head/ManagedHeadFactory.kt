@@ -17,6 +17,7 @@ import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.head.books.AssembledRoute
 import splice.app.head.books.BooksQuota
+import splice.app.head.books.ProviderAccountMembership
 import splice.app.head.books.ProviderBooks
 import splice.app.head.books.ProviderStores
 import splice.app.head.books.QuotaPollSeams
@@ -148,6 +149,18 @@ internal class ManagedHeadFactory(
         val seed = SharedPool(key, pool, primaryQuota, accountQuotas, emptyList(), polling, cooldowns)
         val stores = providerStores.headStoresOf(ctx, seed)
         val pollers = polling.start(wired, stores, accountQuotas, providerAssembly, providerHolds)
+        val accountSource = wired.accountSource
+        if (pool != null && accountSource != null) {
+            ProviderAccountMembership(
+                ctx,
+                accountSource,
+                pool,
+                accountQuotas,
+                providerStores,
+                providerHolds,
+                log,
+            ).bind(polling)
+        }
         if (wired.auth is ClientAuthProvider) {
             primaryQuota.credentialListener = CredentialQuotaFiles(statePaths.quotaFile(key), log)
         }
@@ -161,6 +174,7 @@ internal class ManagedHeadFactory(
         if (sweptTraces.add(traceKey)) keptFiles.traceAtStart(traceKey, ctx.cfg.trace, traceWritten)
         val wired = providerAssembly.buildProvider(ctx)
         val shared = booksOf(ctx, wired)
+        (shared.stores.accounts.pool?.membershipRefresh as? ProviderAccountMembership)?.watch(wired.accountSource)
         sharedPools.bindRoute(shared)
         val owned = books.computeIfAbsent(traceKey) {
             providerStores.withTrace(shared, traceKey, ctx)

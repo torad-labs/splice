@@ -30,6 +30,9 @@ public object AccountLabelPolicy {
 /** Reconciles externally replaced credentials without resetting existing session choices or leased turns. */
 public fun interface AccountMembershipRefresh {
     public fun refresh()
+
+    /** Re-reads the source now, past any unchanged check [refresh] keeps. */
+    public fun reread(): Unit = refresh()
 }
 
 /** Hears the pins change on their own, so the pins saved between daemon runs change with them: [labels] are the logins

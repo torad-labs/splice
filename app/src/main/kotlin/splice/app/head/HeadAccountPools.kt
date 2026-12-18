@@ -8,6 +8,7 @@ import splice.accounts.pool.HeadAccountAskSource
 import splice.accounts.pool.HeadAccountAuthSource
 import splice.accounts.pool.HeadAccountCredential
 import splice.accounts.pool.HeadAccountHolds
+import splice.accounts.pool.HeadAccountLoginSource
 import splice.accounts.pool.HeadAccountPinSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
@@ -187,6 +188,13 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
         },
     )
 
+    /** Re-reads [pool]'s logins without widening [PoolSource] past its function ceiling. */
+    private class LoginReread(private val pool: AccountPool) : HeadAccountLoginSource {
+        override fun rereadLogins() {
+            pool.membershipRefresh?.reread()
+        }
+    }
+
     /** An INNER class (not a top-level one — the wall bans those in main sources) so it can reach
      *  the outer [controlView] without widening it past `private`. */
     private inner class PoolSource(
@@ -198,6 +206,7 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
     ) : HeadAccountPoolSource,
         HeadAccountPinSource,
         HeadAccountAskSource,
+        HeadAccountLoginSource by LoginReread(pool),
         HeadAccountOrderSource,
         HeadAccountSessionSource,
         HeadAccountResetSource {

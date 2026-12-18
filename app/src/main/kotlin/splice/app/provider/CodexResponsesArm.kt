@@ -41,6 +41,7 @@ internal class CodexResponsesArm(
         val providerCfg = ctx.providerCfg
         val cfg = ctx.cfg
         val accounts = codexAccounts(ctx)
+        val accountSource = ProviderAccounts(accounts, WiredAccountsRead { codexAccounts(ctx) })
         val auth = WiredAccounts.providerAccount(accounts).auth
         return Wired(
             CodexProvider(
@@ -57,6 +58,7 @@ internal class CodexResponsesArm(
             ),
             auth,
             accounts,
+            accountSource = accountSource,
         )
     }
 

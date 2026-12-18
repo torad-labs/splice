@@ -253,11 +253,7 @@ public class AccountsRoute(
         extras.write(into, row, providers)
         val first = first(row)
         // a login with a ref can always be named: the name lives in splice's own state, never in its credential file
-        val target = if (row.heads.isEmpty()) {
-            RowEdit(false, false, null)
-        } else {
-            management.edit(row.label, row.primary, first)
-        }
+        val target = management.edit(row.label, row.primary, first)
         val edit = if (row.authExclusion.ref != null) target.copy(canRename = true) else target
         management.write(into, name(row, first, naming), row.authExclusion.ref != null, edit)
         into.put("email", naming.email(row.authExclusion.email))

@@ -99,7 +99,8 @@ public class AccountPool(
             val updated = AccountMembership(accounts)
             joins.hears(accounts)
             val before = synchronized(membershipMonitor) { membership.getAndSet(updated) }
-            if (updated.accounts.any { before.byLabel[it.label]?.auth !== it.auth }) joins.joined()
+            val left = before.accounts.any { it.label !in updated.byLabel }
+            if (left || updated.accounts.any { before.byLabel[it.label]?.auth !== it.auth }) joins.joined()
         }
 
     /** A forwarded caller alone is the legacy path, not a choice between stored logins. */

@@ -9,6 +9,7 @@ import splice.upstream.CredentialHeaders
 import splice.upstream.Provider
 import splice.upstream.credentials.AccountQuotaSource
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 
 /** One discovered OAuth account, with secrets retained behind [auth]. */
 internal data class WiredAccount(
@@ -52,14 +53,32 @@ internal fun interface WiredAccountsRead {
     fun current(): List<WiredAccount>
 }
 
+/** A provider's logins as its routes read them, replaced when a reread finds a login added, removed or renamed. */
+internal class ProviderAccounts(
+    initial: List<WiredAccount>,
+    private val reread: WiredAccountsRead,
+) : WiredAccountsRead {
+    private val current = AtomicReference(initial.toList())
+
+    override fun current(): List<WiredAccount> = current.get()
+
+    fun reread(): List<WiredAccount> = reread.current()
+
+    fun publish(accounts: List<WiredAccount>) {
+        current.set(accounts.toList())
+    }
+}
+
 /** Provider + default auth chosen by dispatch, plus OAuth accounts when this is a pooled head. */
 internal data class Wired(
     val provider: Provider,
     val auth: RefreshableAuthProvider,
     val accounts: List<WiredAccount> = emptyList(),
     val membership: WiredAccountsRead? = null,
+    /** The logins a provider's routes read live, and how to read them again from disk. */
+    val accountSource: ProviderAccounts? = null,
 ) {
-    val liveAccounts: List<WiredAccount> get() = membership?.current() ?: accounts
+    val liveAccounts: List<WiredAccount> get() = accountSource?.current() ?: membership?.current() ?: accounts
 
     init {
         val defaultAuth = accounts.takeIf { it.isNotEmpty() }

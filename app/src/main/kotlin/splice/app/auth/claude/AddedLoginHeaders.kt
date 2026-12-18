@@ -6,7 +6,7 @@
 //
 // FIXED: 2026-12-15 — the oldest added account's token was sent even after it expired. The pool renews only the
 // accounts it serves turns on, so an idle oldest account kept a dead token while newer ones held live ones, and every
-// ask drew a 401: torad-server's Claude list sat on a copy kept from Dec 6. The first account whose token is still
+// ask drew a 401: one machine's Claude list sat on a copy kept from Dec 6. The first account whose token is still
 // alive is asked with now. EndpointModels.presenting watches which account that is and how its token stands, so
 // adding an account, or the one asked with dying or coming back alive, asks again at the next recheck. The pool
 // renewing a live token is not watched: the same account lists the same models, and the head's turns run on the

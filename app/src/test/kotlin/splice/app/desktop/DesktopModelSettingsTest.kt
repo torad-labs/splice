@@ -36,14 +36,14 @@ internal class DesktopModelSettingsTest {
 
     @Test
     fun `non-Claude reasoning models get Desktop effort control even when no Claude Opus is served`() {
-        val modelId = "Inkling-2-Small"
+        val modelId = "Inkwell-2-Small"
         val vocabulary = ChatEffortVocabularyConfig(
             default = "max",
             levels = mapOf("low" to "low", "medium" to "medium", "high" to "high", "xhigh" to "xhigh", "max" to "max"),
         )
         val realinfer = stubProvider(
             key = "realinfer",
-            row = ModelEntry(modelId, "Inkling 2 Small", contextWindow = 409_600),
+            row = ModelEntry(modelId, "Inkwell 2 Small", contextWindow = 409_600),
             vocabulary = vocabulary,
         )
         val local = stubProvider(

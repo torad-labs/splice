@@ -1,7 +1,7 @@
 // NEW: head-catalog (docs/specs/door-default.md). The Splice gateway's answer to Claude Code's model discovery: every
 // model the gateway routes, once, in `splice claude --json`'s order (DoorCatalog.picker, read at each request, so a
 // sign-in, a sign-out or an expired login reaches the next listing with no restart), each labelled as that list labels
-// it and described by the provider that serves it. The one list every session sees (Marcos, Nov 19, 2026: logins
+// it and described by the provider that serves it. The one list every session sees (Nov 19, 2026: logins
 // differ only in which models they serve, never in which models a session can see).
 //
 // The id of each row is one the gateway runs when a turn names it. A Claude model on the row the gateway's own routing

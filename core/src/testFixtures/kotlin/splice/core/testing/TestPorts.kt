@@ -16,7 +16,7 @@
 // connection-refused probe) stays dead.
 //
 // The band is 20000 up to the ephemeral range's start. A machine whose range was widened down
-// (buildbox-home runs 10240-65535) leaves too little room there, so its band starts at 4000 instead,
+// (one build machine runs 10240-65535) leaves too little room there, so its band starts at 4000 instead,
 // still below the range; a development port inside it that is listening fails the bind check.
 //
 // A server a test CONSTRUCTS still binds port 0 and reads back what it bound (kt-tests-bind-port-zero).

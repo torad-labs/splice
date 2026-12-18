@@ -7,7 +7,7 @@ on the machine.
 `docs/specs/door-default.md` built the door for `claude` on one machine: Claude Code's Mantle dialect, where the model a
 request names decides which provider runs it. This spec lets another machine use that door.
 
-Decided by Marcos on Nov 18, 2026: heads are deprecated, so the network goes through the door and not through a command
+Decided on Nov 18, 2026: heads are deprecated, so the network goes through the door and not through a command
 per head; and the tailnet is part of "the network", which reverses the Oct 24 "Tailscale is not part of this" in
 `lan-share.md`.
 

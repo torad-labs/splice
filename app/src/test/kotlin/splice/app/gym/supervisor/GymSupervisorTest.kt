@@ -38,7 +38,7 @@ private const val IDENTITY = """"run_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
     """"episode_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb""""
 private const val EVIDENCE = """"schema":"splice.gym-requests.v1",$IDENTITY,""" +
     """"producer_epoch":"cccccccc-cccc-4ccc-8ccc-cccccccccccc""""
-private const val FRAME = """"schema":"qgre.gym.splice-handoff.v1",$IDENTITY"""
+private const val FRAME = """"schema":"splice.gym.handoff.v1",$IDENTITY"""
 private const val EVENT = """"event_id":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","seq":1,"kind":"terminal""""
 private const val COUNTS = """"last_seq":1,"request_count":0,"turn_count":0,"upstream_count":0"""
 internal const val RUN_UUID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

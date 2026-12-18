@@ -65,14 +65,14 @@ class TranscriptTitleTest {
         fixture.append(aiTitle("Session routing cleanup"))
         assertEquals("Session routing cleanup", title())
 
-        fixture.append(agentName("splice-lead"))
-        assertEquals("splice-lead", title())
+        fixture.append(agentName("docs-writer"))
+        assertEquals("docs-writer", title())
 
         fixture.append(customTitle("OSS codebase cleanup & reorganization"))
         assertEquals("OSS codebase cleanup & reorganization", title())
 
-        fixture.append(customTitle("temple-new-voice"))
-        assertEquals("temple-new-voice", title())
+        fixture.append(customTitle("atlas-new-voice"))
+        assertEquals("atlas-new-voice", title())
     }
 
     @Test

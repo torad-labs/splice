@@ -5,6 +5,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import splice.app.gym.protocol.HANDOFF_SCHEMA
+import splice.app.gym.protocol.HandoffInbound
 import splice.app.gym.protocol.HandoffOutbound
 import splice.app.gym.protocol.HandoffWire
 import splice.lifecycle.gym.GymChildExit
@@ -23,6 +25,7 @@ internal class GymRunIo(val child: GymNativeChild, private val file: GymEvidence
     private val sender = Mutex()
     private val stopped = CompletableDeferred<Unit>()
     private val reason = AtomicReference<String?>()
+    private val schema = AtomicReference<String?>()
     val abortReason: String? get() = reason.get()
     val aborted: Boolean get() = abortReason != null
 
@@ -40,11 +43,23 @@ internal class GymRunIo(val child: GymNativeChild, private val file: GymEvidence
         }
     }
 
+    /** The child speaks one schema for its whole run: the first valid packet names it, and a later packet in
+     *  another is invalid. Frames to the child are written in it. */
+    fun spoke(packet: HandoffInbound): HandoffInbound {
+        val said = when (packet) {
+            is HandoffInbound.Ready -> packet.schema
+            is HandoffInbound.Finished -> packet.schema
+            is HandoffInbound.Invalid -> return packet
+        }
+        schema.compareAndSet(null, said)
+        return if (schema.get() == said) packet else HandoffInbound.Invalid("schema_changed")
+    }
+
     suspend fun send(frame: HandoffOutbound) {
         sender.withLock {
             val cancel = frame is HandoffOutbound.Cancel
             if (aborted && !cancel) return
-            val bytes = HandoffWire.encode(frame)
+            val bytes = HandoffWire.encode(frame, schema.get() ?: HANDOFF_SCHEMA)
             if (bytes == null || child.sendPacket(bytes) != GymPacketSendResult.Sent) {
                 abort("grant_send_failed")
             }

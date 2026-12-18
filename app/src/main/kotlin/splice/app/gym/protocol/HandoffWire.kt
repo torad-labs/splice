@@ -14,14 +14,29 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 
-private const val HANDOFF_SCHEMA = "qgre.gym.splice-handoff.v1"
+/** The handoff schema this release speaks. */
+internal const val HANDOFF_SCHEMA = "splice.gym.handoff.v1"
+
+/** Compatibility alias: the id the first gyms send, from before the schema had a Splice name. A run that opens with
+ *  it is answered with it. Remove it once no supported gym sends it. */
+private const val LEGACY_HANDOFF_SCHEMA = "qgre.gym.splice-handoff.v1"
 
 // why: fd 5 carries one whole v1 message per datagram, never a continuation.
 private const val MAX_PACKET_BYTES = 16_384
 
 internal sealed class HandoffInbound {
-    data class Ready(val runId: String, val episodeId: String, val ordinal: ULong) : HandoffInbound()
-    data class Finished(val runId: String, val episodeId: String) : HandoffInbound()
+    data class Ready(
+        val runId: String,
+        val episodeId: String,
+        val ordinal: ULong,
+        val schema: String = HANDOFF_SCHEMA,
+    ) : HandoffInbound()
+
+    data class Finished(
+        val runId: String,
+        val episodeId: String,
+        val schema: String = HANDOFF_SCHEMA,
+    ) : HandoffInbound()
     data class Invalid(val reason: String) : HandoffInbound()
 }
 
@@ -46,6 +61,7 @@ internal object HandoffWire {
     private val finishedKeys = setOf("schema", "kind", "run_id", "episode_id")
     private val readyKeys = finishedKeys + "ordinal"
     private val unsigned = Regex("0|[1-9][0-9]*")
+    private val schemas = setOf(HANDOFF_SCHEMA, LEGACY_HANDOFF_SCHEMA)
 
     fun ordinal(text: String): ULong? = text.takeIf(unsigned::matches)?.toULongOrNull()
 
@@ -75,18 +91,20 @@ internal object HandoffWire {
         val kind = JsonScalars.strIfString(body["kind"])
         val number = if (body.keys == readyKeys) ordinal(body["ordinal"]) else null
         val validIds = listOf(run, episode).all(gymUuid::matches)
+        val schema = JsonScalars.strIfString(body["schema"])
         return when {
-            JsonScalars.strIfString(body["schema"]) != HANDOFF_SCHEMA -> HandoffInbound.Invalid("wrong_schema")
+            schema !in schemas -> HandoffInbound.Invalid("wrong_schema")
             !validIds -> HandoffInbound.Invalid("invalid_identity")
-            kind == "ready" && number != null -> HandoffInbound.Ready(run, episode, number)
-            kind == "finished" && body.keys == finishedKeys -> HandoffInbound.Finished(run, episode)
+            kind == "ready" && number != null -> HandoffInbound.Ready(run, episode, number, schema.orEmpty())
+            kind == "finished" && body.keys == finishedKeys -> HandoffInbound.Finished(run, episode, schema.orEmpty())
             else -> HandoffInbound.Invalid("invalid_packet")
         }
     }
 
-    fun encode(frame: HandoffOutbound): ByteArray? {
+    /** [frame] in [schema], the one the child opened its run with. */
+    fun encode(frame: HandoffOutbound, schema: String = HANDOFF_SCHEMA): ByteArray? {
         val body = buildJsonObject {
-            put("schema", HANDOFF_SCHEMA)
+            put("schema", schema)
             put("kind", frame.kind)
             put("run_id", frame.episode.runId)
             put("episode_id", frame.episode.episodeId)

@@ -22,7 +22,7 @@ private const val ALLOW = "--episode-id"
 
 class GymSupervisorArgsTest {
     private val options = listOf(
-        "--gym", "/bin/qgre-gym",
+        "--gym", "/bin/my-gym",
         "--server-origin", ORIGIN,
         "--command", "chat",
         "--inference-key-file", "private/key",
@@ -54,7 +54,7 @@ class GymSupervisorArgsTest {
         val flags = options + bounded
         val eval = listOf("eval-model", "--splice-correlation=on", "--decision-events=path with spaces")
         val config = GymSuperviseArgs.parse(flags + "--" + eval)
-        assertEquals(listOf("/bin/qgre-gym") + eval, config.child.argv)
+        assertEquals(listOf("/bin/my-gym") + eval, config.child.argv)
         assertTrue(config.child.containsKey("path with spaces"))
         for (bad in listOf(
             listOf("--"),
@@ -170,7 +170,7 @@ class GymSupervisorArgsTest {
             DisallowedToolCallMode.RETURN_TOOL_ERROR,
         )
         assertEquals(expected, config.scope.toolPolicy(FIRST))
-        assertEquals(listOf("/bin/qgre-gym") + child.drop(1), config.child.argv)
+        assertEquals(listOf("/bin/my-gym") + child.drop(1), config.child.argv)
         for (bad in listOf(
             inline + "--compact-tool-results",
             listOf("--strip-disallowed-from-request", "False"),

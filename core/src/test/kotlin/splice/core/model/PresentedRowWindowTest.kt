@@ -39,19 +39,19 @@ class PresentedRowWindowTest {
 
     @Test
     fun `a 294912 local model with legacy client_model never scales 293842 tokens down to 199274`() {
-        val tpu = ModelEntry(
-            "Local-2-Small-W4A8-TPU",
-            "TPU-Local",
+        val accel = ModelEntry(
+            "Local-2-Small-W4A8-Accel",
+            "Accel-Local",
             contextWindow = 294_912L,
             clientModel = "claude-sonnet-4-6",
         )
         val cat = ModelCatalog(
-            discoveryPrefix = "claude-local-tpu--",
-            models = listOf(tpu),
+            discoveryPrefix = "claude-local-accel--",
+            models = listOf(accel),
             defaultContextWindow = 294_912L,
-            pinnedModel = tpu.id,
+            pinnedModel = accel.id,
         )
-        val wrapped = cat.wrap(tpu.id)
+        val wrapped = cat.wrap(accel.id)
         val raw = WindowUsage(cat).of(wrapped, ClientWindow.Hint())
         assertEquals(293_842L, raw.scale(293_842L), "exact 1:1 tokens when client window is not overridden")
         val larger = WindowUsage(cat).of(wrapped, ClientWindow.Hint(500_000L))

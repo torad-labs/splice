@@ -59,7 +59,7 @@ internal class GymSupervisorRun(
 
     private suspend fun handle(packet: GymPacketRecvResult, episodes: GymEpisodeTracker) {
         when (packet) {
-            is GymPacketRecvResult.Packet -> dispatch(HandoffWire.decode(packet.bytes), episodes)
+            is GymPacketRecvResult.Packet -> dispatch(io.spoke(HandoffWire.decode(packet.bytes)), episodes)
             GymPacketRecvResult.Eof, GymPacketRecvResult.Woken -> Unit
             GymPacketRecvResult.Truncated -> io.abort("truncated_packet")
             GymPacketRecvResult.AncillaryRejected -> io.abort("unexpected_ancillary")

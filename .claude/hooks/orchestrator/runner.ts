@@ -1,6 +1,6 @@
 /** Generic hook dispatcher.
  *
- *  Stolen from kandi-main / qgre-agent .claude/hooks/orchestrator/runner.py, with
+ *  Adapted from an earlier hook orchestrator's runner.py, with
  *  TWO deliberate divergences documented in checks/HARNESS-REVIEW.md:
  *
  *    1. FAIL-CLOSED security modules (KMP-MIGRATION-PLAN.md §2.6, R1). The inherited
@@ -51,7 +51,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const HOOKS_ROOT = dirname(HERE);
 const MODULES_ROOT = join(HOOKS_ROOT, "modules");
 
-// Renamed from kandi's KANDIBUDDY_HOOKS — the per-command kill switch.
+// The per-command kill switch.
 const KILL_SWITCH_ENV = "OC_WORKSPACES_HOOKS";
 const KILL_SWITCH_OFF = "off";
 // Operator on/off switch — a FILE flag alongside the launch-time env var above, so all
@@ -66,7 +66,7 @@ const DISABLED_PREFIX = "_";
 // The only lifecycle whose block must use exit-2 (the reliable PreToolUse deny).
 const PRETOOL_LIFECYCLE = "pretooluse";
 
-// HARDEN-1 (qgre runner lineage): durable module-crash / stdout-pollution record.
+// HARDEN-1 (runner lineage): durable module-crash / stdout-pollution record.
 // Lives in gitignored runtime state beside deploy-gate.json; logging is fail-open —
 // a log-write failure must never break the dispatch it observes.
 const ERROR_LOG = join(dirname(HOOKS_ROOT), "state", "hook-module-errors.log");

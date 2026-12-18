@@ -1,4 +1,4 @@
-// NEW: head-catalog (Nov 19, 2026; Marcos: one list, the Splice gateway's, in every session). What a head's command
+// NEW: head-catalog (Nov 19, 2026: one list, the Splice gateway's, in every session). What a head's command
 // changes in its launch to start Claude Code on the Splice gateway, in Claude Code's gateway mode (GatewayMode), as
 // `claude` does: the gateway's address and key in place of the head's own route and bearer, the head's own model as
 // the gateway lists it, the one window the gateway reports every count as a share of, and no list of the head's own.

@@ -86,13 +86,15 @@ optional `ordinal` may specify its own `tool_policy`, replacing rather than merg
 default. Do not combine a policy-bearing manifest with CLI policy options. The supervisor
 enrolls the selected policy and checks its digest. The child handoff does not change.
 
-### Handoff: qgre.gym.splice-handoff.v1
+### Handoff: splice.gym.handoff.v1
 
 The child inherits **fd 5**, one end of an unnamed `AF_UNIX SOCK_SEQPACKET` socket pair.
 One datagram is one strict UTF-8 JSON object, at most 16,384 bytes. Reject duplicate,
 missing or extra fields, truncation and ancillary descriptors. Every frame has exactly
-`schema:"qgre.gym.splice-handoff.v1"`, `kind`, `run_id:UUID`, `episode_id:UUID` and
-the additional fields below. UUIDs use the evidence format.
+`schema:"splice.gym.handoff.v1"`, `kind`, `run_id:UUID`, `episode_id:UUID` and
+the additional fields below. UUIDs use the evidence format. The supervisor also reads the id the first gyms send,
+`qgre.gym.splice-handoff.v1`, and answers a run that opens with it in the same id; a run keeps one id throughout.
+That alias will be removed once no supported gym sends it.
 
 | Direction | Kind | Additional fields |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ package splice.modes.ccdsession
 // why: matches the Desktop suggested-task queue cap so pending chips never grow unbounded per session.
 internal const val MAX_PENDING_SUGGESTIONS = 20
 
-// why: keeps the last 100 resolved task records per session (contract with the Eli bridge & dismiss_task).
+// why: keeps the last 100 resolved task records per session (contract with the task bridge & dismiss_task).
 internal const val MAX_RESOLVED_TASKS = 100
 
 // why: matches the Desktop schema maximum length for a suggested task title.

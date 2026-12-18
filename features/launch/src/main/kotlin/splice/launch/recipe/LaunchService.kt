@@ -5,7 +5,7 @@
 // ANTHROPIC_API_KEY instead of an ANTHROPIC_AUTH_TOKEN bearer; (2) only the pinned model showed
 // because CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY wasn't set, so the /model picker never queried
 // /v1/models. The bearer stays. Discovery was retired on 2026-08-30 for a materialized roster per head, and came
-// back with head-catalog (Nov 19, 2026; Marcos: one list, the Splice gateway's, in every session): a head's command
+// back with head-catalog (Nov 19, 2026: one list, the Splice gateway's, in every session): a head's command
 // starts Claude Code in its gateway mode at the Splice gateway (GatewayMode), in the head's own folder and on the
 // head's own model, and splice hands it no list of its own anywhere: no roster, no picker cache, no modelOverrides
 // and no tier variables. The gateway's /v1/models is the one list (GatewayModels), and its routing runs a turn on the

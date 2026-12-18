@@ -47,6 +47,12 @@ public fun interface HeadAccountAskSource {
     public fun askAgain(label: String): Boolean
 }
 
+/** Re-reads a provider's logins from disk now and publishes any change into its live pool. A SIBLING of
+ *  [HeadAccountPoolSource] for the reason [HeadAccountPinSource] is one, and found by the same checked cast. */
+public fun interface HeadAccountLoginSource {
+    public fun rereadLogins()
+}
+
 /** The login a pool would send its next turn to, by the real selector order, and the model that answer is for: the
  *  one most of the command's recent turns asked for, null until a turn has asked for one. [asked] is every model the
  *  command's turns asked for in the last hour, the latest first: [model] is one answer, and what is said about the

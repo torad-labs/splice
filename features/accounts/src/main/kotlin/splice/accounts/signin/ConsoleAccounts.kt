@@ -60,10 +60,6 @@ public fun interface HeadRestart {
         return true
     }
 
-    /** Whether a login may be removed or renamed while the command runs. A head restarts for it. A provider the gateway
-     *  serves reads its logins only when splice starts, so it would go on using the old login until then. */
-    public val followsLogins: Boolean get() = true
-
     /** Whether the running head holds the login labelled [label]. */
     public fun holds(label: String): Boolean = true
 

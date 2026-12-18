@@ -57,14 +57,18 @@ internal class ChatArm(
     internal fun chatProvider(ctx: ProviderBuild, label: String): Wired {
         val key = ctx.key
         val providerCfg = ctx.providerCfg
-        val accounts = if (providerCfg.auth.kind == GROK_OAUTH) {
+        val accountSource = if (providerCfg.auth.kind == GROK_OAUTH) {
             val primaryPath = Paths.get(
                 TopologyLoader.expandHome(providerCfg.auth.loginFile ?: AuthKind.GrokOAuth.authFile),
             )
-            grokAccounts.accounts(ctx, primaryPath)
+            ProviderAccounts(
+                grokAccounts.accounts(ctx, primaryPath),
+                WiredAccountsRead { grokAccounts.accounts(ctx, primaryPath) },
+            )
         } else {
-            emptyList()
+            null
         }
+        val accounts = accountSource?.current().orEmpty()
         val auth = accounts.takeIf { it.isNotEmpty() }
             ?.let(WiredAccounts::providerAccount)
             ?.auth
@@ -101,7 +105,7 @@ internal class ChatArm(
             ?.let { StaticChatHeaders(provider, it) }
             ?: provider
         if (ctx.head is ServingSelection.Gateway) registerNativeChat(ctx, ready)
-        return Wired(configured, auth, accounts)
+        return Wired(configured, auth, accounts, accountSource = accountSource)
     }
 
     private fun poolModels(ctx: ProviderBuild): ChatPoolModels? {

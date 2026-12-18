@@ -29,8 +29,13 @@ internal class KimiPassthroughArm(
 
     internal fun kimiOauthProvider(ctx: ProviderBuild, label: String): Wired {
         val staticHeaders = PassthroughHeaders(KIMI_BASE_HEADERS).staticFor(ctx.providerCfg)
-        val logins = kimiOAuth.kimiOauthAccounts(ctx, SSE_HEADERS + staticHeaders)
+        val headers = SSE_HEADERS + staticHeaders
+        val logins = kimiOAuth.kimiOauthAccounts(ctx, headers)
         val accounts = logins.map(KimiOAuthAccount::account)
+        val accountSource = ProviderAccounts(
+            accounts,
+            WiredAccountsRead { kimiOAuth.kimiOauthAccounts(ctx, headers).map(KimiOAuthAccount::account) },
+        )
         val default = WiredAccounts.providerAccount(accounts)
         val identity = logins.single { it.account === default }.identity
         val provider = passthroughAssembly.passthroughProviderFor(
@@ -40,7 +45,7 @@ internal class KimiPassthroughArm(
             base = KimiQuirks().kimi(ctx.key),
             headers = PassthroughHeaders(KIMI_BASE_HEADERS, IdentityHeaders(identity::headers)),
         )
-        return Wired(provider, default.auth, accounts)
+        return Wired(provider, default.auth, accounts, accountSource = accountSource)
     }
 
     internal fun kimiApiKeyProvider(ctx: ProviderBuild, label: String): Wired {

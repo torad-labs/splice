@@ -13,6 +13,7 @@ import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServedTarget
+import splice.app.provider.WiredAccounts
 import splice.app.sources.UsageStoreSource
 import splice.core.auth.ClientAuthProvider
 import splice.core.model.ModelCatalog
@@ -92,11 +93,18 @@ internal class ServedProviderRoute(
     override fun health(): ProviderHealth = route.runtime.health()
 
     override suspend fun login(): ProviderLogin = logins.of(
-        route.wired.auth,
+        liveLoginAuth(),
         forwardsClientAuth,
         route.wired.liveAccounts.map { it.label },
         ctx.faultPlan.loginCommand,
     )
+
+    /** The login a turn would use now, as the pool's live list names it. */
+    private fun liveLoginAuth() = route.wired.liveAccounts
+        .takeIf { it.isNotEmpty() }
+        ?.let(WiredAccounts::providerAccount)
+        ?.auth
+        ?: route.wired.auth
 
     override suspend fun serve(call: ApplicationCall, turn: GatewayTurn) = route.runtime.serve(call, turn)
 

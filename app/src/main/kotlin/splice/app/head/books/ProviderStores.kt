@@ -8,6 +8,7 @@ import splice.app.head.HeadTelemetryStores
 import splice.app.head.HeadTraceStores
 import splice.app.provider.ProviderBuild
 import splice.app.provider.Wired
+import splice.app.provider.WiredAccount
 import splice.app.sources.PerfSourceFiles
 import splice.core.config.StatePaths
 import splice.core.model.ClientWindows
@@ -128,18 +129,22 @@ internal class ProviderStores(
      *  sign-in moved to another account no longer overwrites the first one's windows with no name (Oct 15, 2026). */
     fun accountQuotas(key: String, wired: Wired): MutableMap<String, QuotaTracker> =
         wired.accounts.associateTo(java.util.concurrent.ConcurrentHashMap()) { account ->
-            val file =
-                if (account.primary && account.nativePlace == null) statePaths.quotaFile(key) else account.quota.file
-            val named = QuotaAccountFiles(statePaths.quotaFile(key), account.label, account.auth)
-            // Every login of the head writes its changes to the head's one history file, under its own name.
-            val history = QuotaHistory(statePaths.quotaFile(key), account.label)
-            account.label to QuotaTracker(
-                file,
-                extraFamily = CodexQuotaHeaderFamily(),
-                accounts = named,
-                history = history,
-            ).also {
-                it.credentialListener = account.quota.read as? splice.head.usage.CredentialQuotaListener
-            }
+            account.label to accountQuota(key, account)
         }
+
+    /** The tracker for one login of [key]'s books, named and stored as [accountQuotas] stores it. */
+    fun accountQuota(key: String, account: WiredAccount): QuotaTracker {
+        val file = if (account.primary && account.nativePlace == null) statePaths.quotaFile(key) else account.quota.file
+        val named = QuotaAccountFiles(statePaths.quotaFile(key), account.label, account.auth)
+        // Every login of the head writes its changes to the head's one history file, under its own name.
+        val history = QuotaHistory(statePaths.quotaFile(key), account.label)
+        return QuotaTracker(
+            file,
+            extraFamily = CodexQuotaHeaderFamily(),
+            accounts = named,
+            history = history,
+        ).also {
+            it.credentialListener = account.quota.read as? splice.head.usage.CredentialQuotaListener
+        }
+    }
 }

@@ -1,4 +1,7 @@
-// The installed runners snapshot the worktree, serialize remote runs, and exit with the command's status.
+// A machine sends its Gradle runs to another through a runner it names in this checkout's git config:
+// `git config splice.gradleRunnerLinux <command>` for Linux work and `splice.gradleRunnerMacos <command>` for macOS work.
+// A runner is any command that runs its arguments on that platform from a snapshot of the worktree, serializes its
+// remote runs, and exits with the command's status. With neither key set, Gradle runs here.
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -14,8 +17,11 @@ const APP_JAR = "app/build/libs/app-all.jar";
 const ALL_PLATFORMS = "-Psplice.allPlatforms";
 const MADE_HERE = /(^|:)(jar|installDist|assemble|build|dist\w*|link\w*|publish\w*)$/;
 const SYSTEM = `${type()} ${machine()}`;
-const SYSTEM_RUNNER = type() === "Darwin" ? "on-mac" : "on-box";
-const OTHER_RUNNER = SYSTEM_RUNNER === "on-box" ? "on-mac" : "on-box";
+const LINUX_RUNNER = "splice.gradleRunnerLinux";
+const MACOS_RUNNER = "splice.gradleRunnerMacos";
+const SYSTEM_RUNNER = type() === "Darwin" ? MACOS_RUNNER : LINUX_RUNNER;
+const OTHER_RUNNER = SYSTEM_RUNNER === LINUX_RUNNER ? MACOS_RUNNER : LINUX_RUNNER;
+const NO_RUNNER = `no runner for ${SYSTEM} (git config ${SYSTEM_RUNNER}, found on PATH)`;
 
 export interface GradleRun {
   readonly buildRoot: string;
@@ -30,12 +36,26 @@ interface RunOutput {
   readonly log?: (text: string) => void;
 }
 
+/** The command this checkout names under [key]; only the repository's own config counts, never a global one. */
+function configured(buildRoot: string, env: GradleRun["env"], key: string): string | undefined {
+  const read = Bun.spawnSync(["git", "config", "--local", "--get", key], {
+    cwd: buildRoot,
+    env: { PATH: env.PATH ?? "", HOME: env.HOME ?? "" },
+    stdout: "pipe",
+    stderr: "ignore",
+  });
+  const name = read.exitCode === 0 ? read.stdout.toString().trim() : "";
+  return name === "" ? undefined : name;
+}
+
+/** Undefined means Gradle runs here. A runner that is named but not on PATH is missing, never a reason to run here. */
 function runnersFor({ buildRoot, env }: Location) {
   if (env.CI || env[BUILD_HERE] || !existsSync(join(buildRoot, "tools", "gate", "index.ts"))) return undefined;
+  const named = [configured(buildRoot, env, SYSTEM_RUNNER), configured(buildRoot, env, OTHER_RUNNER)];
+  if (named.every((name) => name === undefined)) return undefined;
   const path = { PATH: env.PATH ?? "" };
-  const matching = Bun.which(SYSTEM_RUNNER, path);
-  const other = Bun.which(OTHER_RUNNER, path);
-  return matching || other ? { matching, other } : undefined;
+  const [matching, other] = named.map((name) => (name === undefined ? null : Bun.which(name, path)));
+  return { matching: matching ?? null, other: other ?? null };
 }
 
 export function keptOffThisMachine(run: Location): boolean {
@@ -44,10 +64,10 @@ export function keptOffThisMachine(run: Location): boolean {
 
 /** Only a known missing runner is unrun. A runner's nonzero status might be a failed check, not unavailability. */
 export function noMachineFor(run: Location, args: readonly string[] = []): string | undefined {
-  return !portableConsoleRun(args) && runnersFor(run)?.matching === null ? `no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}` : undefined;
+  return !portableConsoleRun(args) && runnersFor(run)?.matching === null ? NO_RUNNER : undefined;
 }
 
-// Check the actual host before judging anything; ON_MAC_HOST can redirect either runner. Keep jar bytes on
+// Check the actual host before judging anything; a runner may send the run to another machine than it says. Keep jar bytes on
 // stdout and build logs on stderr so the same locked checkout makes and returns the artifact. EOF on the
 // runner's input cancels the slot without relying on SSH forwarding a signal.
 const REMOTE_SLOT = `
@@ -96,7 +116,7 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   // Prefer the native runner even for portable work: Linux builds must not crowd out Mac-only checks.
   const runner = runners.matching ?? (portable ? runners.other : null);
   if (runner === null) {
-    console.error(`gradle-slot: ${run.label} did not run: no ${SYSTEM_RUNNER} on PATH for ${SYSTEM}. Nothing ran here in its place.`);
+    console.error(`gradle-slot: ${run.label} did not run: ${NO_RUNNER}. Nothing ran here in its place.`);
     return NOT_STARTED;
   }
   if (output.cancel?.aborted) return exitForSignal("SIGTERM");

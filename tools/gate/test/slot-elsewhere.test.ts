@@ -13,20 +13,25 @@ afterAll(() => {
 
 const jar = "app/build/libs/app-all.jar";
 const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
-const matching = type() === "Darwin" ? "on-mac" : "on-box";
-const other = matching === "on-box" ? "on-mac" : "on-box";
+const macos = "macos-runner";
+const linux = "linux-runner";
+const matching = type() === "Darwin" ? macos : linux;
+const other = matching === linux ? macos : linux;
+const keyOf = (runner: string) => (runner === linux ? "splice.gradleRunnerLinux" : "splice.gradleRunnerMacos");
 
-/** Real slot and remote command, with only the transport and the Gradle workload replaced. */
-function worktree(runners = [matching, other]) {
+/** Real slot and remote command, with only the transport and the Gradle workload replaced. [named] are the runners the
+ *  checkout's git config names; [runners] those installed on PATH. */
+function worktree(runners = [matching, other], named = runners) {
   const dir = mkdtempSync(join(tmpdir(), "gate-elsewhere-test-"));
   folders.push(dir);
+  Bun.spawnSync(["git", "init", "-q", dir]);
+  for (const name of named) Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(name), name]);
   const bin = join(dir, "bin");
   const remote = join(dir, "remote");
   const gate = "tools/gate/index.ts";
   const receipt = join(dir, "built-here");
   mkdirSync(bin);
   symlinkSync(process.execPath, join(bin, "bun"));
-  writeFileSync(join(bin, "rig"), "#!/bin/sh\nexit 64\n", { mode: 0o755 });
   writeFileSync(join(dir, "gradlew"), `#!/bin/sh\nprintf '%s\\n' "$@" > "${receipt}"\n`, { mode: 0o755 });
   for (const root of [dir, remote]) mkdirSync(join(root, dirname(gate)), { recursive: true });
   writeFileSync(join(dir, gate), "throw new Error('this fixture must check off-host');");
@@ -92,7 +97,7 @@ describe("Gradle on another machine", () => {
 
   test("only an absent platform runner leaves the tier unrun; a transport failure is not a pass", async () => {
     const missing = worktree([other]);
-    expect(noMachineFor(missing.location())).toContain(`no ${matching} on PATH`);
+    expect(noMachineFor(missing.location())).toContain(`git config ${keyOf(matching)}`);
     expect(await missing.run(checks)).toBe(75);
     expect(missing.builtHere()).toBe(false);
 
@@ -151,13 +156,22 @@ describe("Gradle on another machine", () => {
     }
   });
 
-  test("CI, an explicit local run and a machine without either runner build in place", async () => {
-    for (const env of [{ CI: "true" }, { SPLICE_GRADLE_HERE: "1" }, { PATH: "/usr/bin:/bin" }]) {
-      const tree = worktree();
+  test("CI, an explicit local run and a checkout that names no runner build in place", async () => {
+    const cases: [Record<string, string>, string[]][] = [[{ CI: "true" }, [matching, other]], [{ SPLICE_GRADLE_HERE: "1" }, [matching, other]], [{}, []]];
+    for (const [env, named] of cases) {
+      const tree = worktree([matching, other], named);
       expect(keptOffThisMachine(tree.location(env))).toBe(false);
       expect(noMachineFor(tree.location(env))).toBeUndefined();
       expect(await tree.run(checks, env)).toBe(0);
       expect(tree.builtHere()).toBe(true);
     }
+  });
+
+  test("a runner the checkout names but PATH lacks is missing, and nothing builds here in its place", async () => {
+    const tree = worktree([], [matching, other]);
+    expect(keptOffThisMachine(tree.location())).toBe(true);
+    expect(noMachineFor(tree.location())).toContain(`git config ${keyOf(matching)}`);
+    expect(await tree.run(checks)).toBe(75);
+    expect(tree.builtHere()).toBe(false);
   });
 });

@@ -588,13 +588,13 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     expect(typeof lines[0]?.gradleS).toBe("number");
   });
 
-  test("pre-push checks the clean pushed tip through the supported runner, even when its slot predates it", async () => {
+  test("pre-push checks the clean pushed tip through the runner the checkout names", async () => {
     const root = oneModule();
     const bin = dir("splice-hook-runner-");
-    // The obsolete CLI is still installed; asking it to run anything off-host is a usage error.
-    writeFileSync(join(bin, "rig"), "#!/bin/sh\nexit 64\n", { mode: 0o755 });
-    for (const runner of ["on-box", "on-mac"]) {
+    const runners: [string, string][] = [["splice.gradleRunnerLinux", "linux-runner"], ["splice.gradleRunnerMacos", "macos-runner"]];
+    for (const [key, runner] of runners) {
       writeFileSync(join(bin, runner), '#!/bin/sh\nexec "$@"\n', { mode: 0o755 });
+      git(root, ["config", "--local", key, runner]);
     }
     writeFile(root, "tools/gate/index.ts", `
       if (Bun.env.SPLICE_GRADLE_HERE !== "1") process.exit(64);
@@ -635,12 +635,12 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
   test("a push whose gradle tier no machine could take is sent, and says gradle did not run", async () => {
     const root = oneModule();
     const lines: PushTiming[] = [];
-    // rig's word, asked before the tier starts (elsewhere.ts); the tier itself must then never be started
+    // the runner's word, asked before the tier starts (elsewhere.ts); the tier itself must then never be started
     const started: string[][] = [];
     const { result, text } = await captured(() =>
       prePush(lay(root), pushOf(root, head(root)), {
         gate: compiler(root, started),
-        noMachine: async () => "rig: unreachable",
+        noMachine: async () => "runner: unreachable",
         openRun: () => null,
         legs: NO_LEGS,
         timings: (line) => void lines.push(line),
@@ -658,7 +658,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
     const root = oneModule();
     const red: Leg[] = [{ task: "redLeg", command: ["bun", "-e", "process.exit(3)"], inputs: ["**/*.kt"] }];
     const { result, text } = await captured(() =>
-      prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), noMachine: async () => "rig: unreachable", openRun: () => null, legs: red }),
+      prePush(lay(root), pushOf(root, head(root)), { gate: compiler(root), noMachine: async () => "runner: unreachable", openRun: () => null, legs: red }),
     );
     expect(result).toBe(1);
     expect(text).toContain("PRE-PUSH: FAIL — judged the pushed sha");
@@ -713,7 +713,7 @@ describe("pre-push stops a gradle run whose push cannot pass, and records how lo
       prePush(lay(root), pushOf(root, head(root)), {
         gate: compiler(root),
         keptOff: () => true,
-        noMachine: async () => "rig: no machine",
+        noMachine: async () => "runner: no machine",
         openRun: () => null,
         legs,
         timings: (line) => void lines.push(line),

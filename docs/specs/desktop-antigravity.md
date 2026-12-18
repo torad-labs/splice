@@ -384,4 +384,4 @@ so a project alias into a personal toolkit's subfolder can be refused. The rules
   then invoke each with arguments. Inspect the ACP index and prompts: only the menu names the outside path, the
   outside body is absent, the arguments survive, and both permitted links expand with their real base directories.
 
-Builds and tests run `on-box`. The live test runs here.
+Builds and tests run through the checkout's Gradle runner ([local runs](../local-runs.md)). The live test runs on the machine with Desktop.

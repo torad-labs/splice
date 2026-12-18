@@ -2,8 +2,8 @@
 // the console's Sign in runs: it prints the page Claude Code names, opens that page in the browser, and hands Claude
 // Code the code the person pastes in the terminal. Until this feature it answered that there is no browser login for
 // that kind. Claude Code is a stand-in on the daemon's PATH that prints its page, reads the code and refuses it, so
-// nothing reaches Anthropic. Boots Splice through the server harness, which reads Linux's /proc: it runs on the Linux
-// build box (`rig remote run --to build@buildbox -- bun test <this file>`).
+// nothing reaches Anthropic. Boots Splice through the server harness, which reads Linux's /proc: it runs on Linux
+// (`bun test <this file>`).
 
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn } from "node:child_process";

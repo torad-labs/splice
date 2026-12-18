@@ -1,13 +1,12 @@
 # The Docker E2E in CI: fresh install, modern CLI upgrade from the CDN, and the pre-0.4 installer upgrade
 # from GitHub. All run offline against in-container mocks, using the pinned real Claude Code.
 #
-# Why this job exists: the fresh-machine e2e was red from 2026-09-22 to 2026-09-24 (a `splice status`
-# format change its assertion never followed) and nobody saw it, because nothing ran it. It runs on
-# every PR into main, and on demand (workflow_dispatch). It has no push trigger: the feat/** branches it
-# once ran on no longer exist, and work reaches main through a pull request, which runs it.
+# PRs run affected journeys in parallel. Main and manual runs share one jar and image.
 name: e2e-docker
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -22,7 +21,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  platforms:
+    uses: ./.github/workflows/platforms.yml
+
   docker-e2e:
+    needs: platforms
+    if: needs.platforms.outputs.docker != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.platforms.outputs.docker) }}
     runs-on: ubuntu-latest
     # Measured locally: the jar ~5 min cold, the image ~2 min, the fresh run ~1.5 min, the upgrade
     # rehearsal ~1 min, the plan limit ~4 min (its probe and its client each wait out a window).
@@ -51,12 +59,13 @@ jobs:
       - name: build the fat jar
         run: ./gradlew -q :app:shadowJar --no-daemon
       - name: fresh machine
+        if: matrix.lane != 'upgrade'
         run: tools/e2e/docker/run.sh --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
       - name: installer on Linux with no Java on PATH
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane != 'upgrade' }}
         run: tools/e2e/docker/no-java.sh --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
       - name: upgrade rehearsal from the greatest earlier stable release
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane != 'fresh' }}
         run: |
           set -euo pipefail
           shim=app/src/main/dist/bin/splice-launch
@@ -81,19 +90,20 @@ jobs:
           tools/e2e/docker/run.sh --no-build --upgrade-from "$from" \
             --jar app/build/libs/app-all.jar --shim "$shim"
       - name: legacy installer upgrade from v0.3.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane != 'fresh' }}
         run: tools/e2e/docker/run.sh --no-build --upgrade-from v0.3.2 --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
       # CHANGELOG 0.4.0 (V4-71, V4-72, V4-73): an Anthropic plan-limit 429 reaches the real Claude Code
       # as the in-band error it retries, no no-wait signal leaks through, and the client sleeps until
       # the upstream's reset and resumes (tools/e2e/docker/plan-limit.sh).
       - name: plan limit
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.lane != 'upgrade' }}
         run: tools/e2e/docker/run.sh --no-build --scenario plan-limit --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
       - name: keep the receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-docker-receipts
+          name: e2e-docker-receipts-${{ matrix.lane }}
+          overwrite: true
           path: tools/e2e/receipts/
           retention-days: 14
           if-no-files-found: warn

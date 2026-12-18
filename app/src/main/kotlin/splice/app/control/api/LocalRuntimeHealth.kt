@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Asks each runtime's `GET /health` at once and gives each at most [waitMs], so `splice accounts` stays inside its own
  * read timeout. Only runtimes on this machine are asked: a remote `local = true` server is reached across a network and
- * may guard every route, so its silence here would prove nothing. A read wakes nothing (Rig's gateway answers it from
- * its own state, never by renting a box), and no credential is sent: any answer at all says the runtime is up.
+ * may guard every route, so its silence here would prove nothing. No credential is sent: any
+ * answer at all says the runtime is up.
  */
 internal class LocalRuntimeHealth(
     private val waitMs: Long = HEALTH_WAIT_MS,
@@ -42,7 +42,7 @@ internal class LocalRuntimeHealth(
         }
         return roots.mapValues { (_, root) ->
             val reply: LocalHttpReply? = replies[root]
-            health.read(endpoint(root), reply?.status, reply?.body.orEmpty())
+            health.read(endpoint(root), reply?.status)
         }
     }
 

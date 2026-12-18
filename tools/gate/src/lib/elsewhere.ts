@@ -7,6 +7,7 @@ import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { portableConsoleRun } from "./console-assets.ts";
+import { utf8Env } from "./locale.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
 
 export const BUILD_HERE = "SPLICE_GRADLE_HERE";
@@ -122,9 +123,11 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   if (output.cancel?.aborted) return exitForSignal("SIGTERM");
   const args = portableJar && platforms === undefined ? [...run.args, `${ALL_PLATFORMS}=true`] : run.args;
   console.error(`gradle-slot: ${run.label} goes through ${runner.split("/").at(-1)}${portable ? "" : ` (${SYSTEM})`}`);
+  const remotePlatform = runner === runners.matching ? process.platform : process.platform === "darwin" ? "linux" : "darwin";
+  const locale = utf8Env(remotePlatform);
   const argv = [
     runner, "sh", "-c", REMOTE_SLOT, "splice-gradle", portable ? "" : SYSTEM, artifact ?? "",
-    "env", `${BUILD_HERE}=1`, "bun", "tools/gate", "slot", run.label, "--", ...args,
+    "env", `LC_ALL=${locale.LC_ALL}`, `LANG=${locale.LANG}`, `${BUILD_HERE}=1`, "bun", "tools/gate", "slot", run.label, "--", ...args,
   ];
   return runRemote(run, argv, output, artifact === undefined ? undefined : join(run.buildRoot, artifact));
 }
@@ -136,6 +139,16 @@ async function pump(stream: ReadableStream<Uint8Array> | undefined, log: RunOutp
   log(decoder.decode());
 }
 
+/** The runner process's environment without the caller's locale: ssh forwards LANG and LC_* to the remote host,
+ *  and the remote command sets the locale of the platform it runs on itself. */
+function remoteEnv(env: GradleRun["env"]): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value === "string" && key !== "LANG" && !key.startsWith("LC_")) kept[key] = value;
+  }
+  return kept;
+}
+
 async function runRemote(run: GradleRun, argv: string[], output: RunOutput, target?: string): Promise<number> {
   if (target !== undefined) mkdirSync(dirname(target), { recursive: true });
   const temp = target === undefined ? undefined : mkdtempSync(join(dirname(target), ".splice-jar-"));
@@ -143,7 +156,7 @@ async function runRemote(run: GradleRun, argv: string[], output: RunOutput, targ
   try {
     const child = Bun.spawn(argv, {
       cwd: run.buildRoot,
-      env: run.env,
+      env: remoteEnv(run.env),
       stdin: "pipe",
       stdout: file !== undefined || output.log !== undefined ? "pipe" : "inherit",
       stderr: output.log !== undefined ? "pipe" : "inherit",

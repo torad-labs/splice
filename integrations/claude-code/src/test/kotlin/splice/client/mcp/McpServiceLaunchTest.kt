@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.StatePaths
@@ -102,20 +103,18 @@ class McpServiceLaunchTest {
     }
 
     @Test
-    fun `legacy declarations still beat the environment and do not grant registered cwd authority`() {
-        val tool = Files.createFile(home.resolve("tools-server.ts"))
-        val legacy = EnvReader { if (it == "TEMPLE_TOOLS_SERVER") tool.toString() else null }
+    fun `only a registered record is a service`() {
         val declared = """{"command":"declared","cwd":"$home"}"""
-        Files.writeString(home.resolve(".claude.json"), """{"mcpServers":{"temple":$declared}}""")
-        val source = McpServiceRegistry(home, legacy, paths)
-        assertEquals(Json.parseToJsonElement(declared), source.inputs().single().entry)
+        Files.writeString(home.resolve(".claude.json"), """{"mcpServers":{"notes":$declared}}""")
+        val source = McpServiceRegistry(home, env, paths)
+        assertTrue(source.inputs().isEmpty())
         val saved = """{"command":"saved","cwd":"$home"}"""
-        Files.createDirectories(source.file("temple").parent)
-        Files.writeString(source.file("temple"), """{"server":$saved}""")
+        Files.createDirectories(source.file("notes").parent)
+        Files.writeString(source.file("notes"), """{"server":$saved}""")
+        assertTrue(source.inputs().isEmpty(), "a record without registered provenance is not a service")
+        Files.writeString(source.file("notes"), registered(saved))
         assertEquals(Json.parseToJsonElement(saved), source.inputs().single().entry)
-        assertEquals(emptySet<String>(), sharing.plan(source.inputs()).hosted.keys)
-        Files.writeString(source.file("temple"), registered(saved))
-        assertEquals(setOf("temple"), sharing.plan(source.inputs()).hosted.keys)
+        assertEquals(setOf("notes"), sharing.plan(source.inputs()).hosted.keys)
     }
 
     private fun registered(server: String): String = """{"server":$server,"provenance":"registered_service"}"""

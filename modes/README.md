@@ -139,7 +139,7 @@ and a client that draws MCP Apps can show its pages.
   file when it starts: quit the whole app and reopen it to see a mode turned on or off. Turned off, the server stops
   answering at once, and a Desktop still holding the entry is told it is gone.
 - **A name the person already uses.** A server of the person's own with a mode's server name keeps the name
-  everywhere, wherever splice reads it: imported into splice, in `~/.claude.json`, the Temple's, in the usual
+  everywhere, wherever splice reads it: imported into splice, in `~/.claude.json`, in the usual
   Desktop's `claude_desktop_config.json` (whose servers splice copies into a gateway profile), or in a gateway
   profile's own file, where every entry but splice's bridge entry is theirs. The daemon's `/mcp/<server>` answers
   theirs (or nothing, where splice does not host it), and no launch and no Desktop configuration lists the mode.

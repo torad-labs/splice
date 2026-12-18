@@ -5,7 +5,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.client.mcp.McpServiceCompatibility
 import splice.client.mcp.McpServiceNames
 import splice.core.util.HandledFailures
 import splice.core.util.PathProbe
@@ -55,7 +54,7 @@ internal class McpServiceRequestParser {
         if (args.firstOrNull() != "install" || name == null) return ParseResult(null, null)
         val pairs = args.drop(2).chunked(2)
         val flags = pairs.filter { it.size == 2 }.associate { it[0] to it[1] }
-        val allowed = setOf("--script", "--launch-file", ENDPOINT_FLAG, "--url", "--command", CODEX_HOME_FLAG)
+        val allowed = setOf("--script", "--launch-file", ENDPOINT_FLAG, "--command", CODEX_HOME_FLAG)
         val malformed = pairs.any { it.size != 2 } || flags.size != pairs.size
         return when {
             malformed || !allowed.containsAll(flags.keys) -> ParseResult(null, null)
@@ -64,7 +63,7 @@ internal class McpServiceRequestParser {
         }
     }
 
-    /** An endpoint stands alone: a launch, its command or the app's address beside it is refused, never mixed in. */
+    /** An endpoint stands alone: a launch or its command beside it is refused, never mixed in. */
     private fun endpointRequest(name: String, flags: Map<String, String>): Request? {
         val endpoint = flags[ENDPOINT_FLAG]?.takeIf { validUrl(it) && process.validValue(it) }
         val codexHome = flags[CODEX_HOME_FLAG]?.let(::path)
@@ -76,38 +75,27 @@ internal class McpServiceRequestParser {
     private fun requested(name: String, flags: Map<String, String>): ParseResult {
         val scriptMode = "--script" in flags
         val launchMode = "--launch-file" in flags
-        val appEnv = appEnvironment(name, flags["--url"]) ?: return ParseResult(null, null)
         val codexHome = flags[CODEX_HOME_FLAG]?.let(::path)
         val validShape = scriptMode != launchMode &&
             !(launchMode && "--command" in flags) &&
             !(CODEX_HOME_FLAG in flags && codexHome == null)
         if (!validShape) return ParseResult(null, null)
         return if (scriptMode) {
-            scriptRequest(name, flags, appEnv, codexHome)
+            scriptRequest(name, flags, codexHome)
         } else {
-            launchRequest(name, flags, appEnv, codexHome)
-        }
-    }
-
-    private fun appEnvironment(name: String, url: String?): Map<String, String>? {
-        val key = McpServiceCompatibility.appUrlKey(name)
-        return when {
-            key == null -> if (url == null) emptyMap() else null
-            url == null || !validUrl(url) || !process.validValue(url) -> null
-            else -> mapOf(key to url)
+            launchRequest(name, flags, codexHome)
         }
     }
 
     private fun scriptRequest(
         name: String,
         flags: Map<String, String>,
-        appEnv: Map<String, String>,
         codexHome: Path?,
     ): ParseResult {
         val script = flags["--script"]?.let(::path)?.takeIf { Files.isRegularFile(it) }
         val command = flags["--command"] ?: "bun"
         val request = if (script != null && process.valid(command, listOf(script.toString()), emptyMap())) {
-            Request.Process(command, listOf(script.toString()), null, appEnv, name, codexHome)
+            Request.Process(command, listOf(script.toString()), null, emptyMap(), name, codexHome)
         } else {
             null
         }
@@ -117,13 +105,12 @@ internal class McpServiceRequestParser {
     private fun launchRequest(
         name: String,
         flags: Map<String, String>,
-        appEnv: Map<String, String>,
         codexHome: Path?,
     ): ParseResult {
         val file = flags["--launch-file"]?.let(::path)
         val launch = file?.let(::descriptor)?.let(::launch)
-        val request = launch?.let { Request.Process(it.command, it.args, it.cwd, it.env + appEnv, name, codexHome) }
-        val error = "${McpServiceCompatibility.displayName(name)} $INVALID_LAUNCH_DESCRIPTOR"
+        val request = launch?.let { Request.Process(it.command, it.args, it.cwd, it.env, name, codexHome) }
+        val error = "$name $INVALID_LAUNCH_DESCRIPTOR"
         return if (request == null) ParseResult(null, error) else ParseResult(request, null)
     }
 

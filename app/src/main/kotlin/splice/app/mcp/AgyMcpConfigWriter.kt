@@ -187,7 +187,7 @@ internal class AgyMcpConfigWriter(
         val wasManaged = name in previouslyManaged || (obj != null && normalizer.isSpliceLoopbackEntry(obj))
         return when {
             wasManaged -> false
-            pruneStale && obj != null && staleEntries.isDead(name, obj) -> true
+            pruneStale && obj != null && staleEntries.isDead(obj) -> true
             else -> null
         }
     }

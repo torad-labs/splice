@@ -37,7 +37,7 @@ class AgyMcpAutoSyncAndPruneTest {
     fun `agy writer tracks managed entries, prunes removed servers including the last one, and keeps backups`() {
         val state = tmp.resolve("state")
         val paths = StatePaths(baseOverride = state, homeDir = tmp)
-        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries { _, _ -> false })
+        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries())
         val configFile = tmp.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         Files.createDirectories(configFile.parent)
         Files.writeString(
@@ -84,7 +84,6 @@ class AgyMcpAutoSyncAndPruneTest {
                 osName = "Linux",
                 frontLive = McpFrontCheck { _, _ -> false },
                 bearerOverride = { "TEST-BEARER" },
-                agyPortProbe = LoopbackPortProbe { _, port -> port == 7740 },
             )
 
             val preserved = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY))
@@ -92,18 +91,18 @@ class AgyMcpAutoSyncAndPruneTest {
             assertEquals(listOf("custom"), agyOutcome.unmanagedCollisions)
             assertTrue("unmanaged native collision(s) preserved: custom" in agyOutcome.detail, agyOutcome.detail)
             val afterPreserved = readServers(agyFile)
-            assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrlOf(afterPreserved, "temple"))
+            assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrlOf(afterPreserved, "local-app"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterPreserved, "exa"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
             assertEquals("https://user-own.example/mcp", serverUrlOf(afterPreserved, "custom"))
-            assertTrue(setOf("ast-grep", "exa", "temple").all { it in AgyMcpManagedState(paths).read() })
+            assertTrue(setOf("ast-grep", "exa", "local-app").all { it in AgyMcpManagedState(paths).read() })
             assertFalse("custom" in AgyMcpManagedState(paths).read())
 
             val adopted = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY), adoptUnmanaged = true)
             assertTrue(adopted.outcomes.single().unmanagedCollisions.isEmpty())
             val afterAdopted = readServers(agyFile)
             assertEquals("http://127.0.0.1:3096/mcp/compact/custom", serverUrlOf(afterAdopted, "custom"))
-            assertTrue(setOf("ast-grep", "custom", "exa", "temple").all { it in AgyMcpManagedState(paths).read() })
+            assertTrue(setOf("ast-grep", "custom", "exa", "local-app").all { it in AgyMcpManagedState(paths).read() })
         }
 
     private fun seedCollisionFixture(home: Path): Path {
@@ -111,14 +110,14 @@ class AgyMcpAutoSyncAndPruneTest {
         Files.createDirectories(agyFile.parent)
         Files.writeString(
             agyFile,
-            """{"mcpServers":{"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
+            """{"mcpServers":{"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"serverUrl":"https://mcp.exa.ai/mcp"},""" +
                 """"custom":{"serverUrl":"https://user-own.example/mcp"},""" +
                 """"ast-grep":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep","headers":{"X-Splice-Head":"agy"}}}}""",
         )
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
+            """{"mcpServers":{"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
                 """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=test-key"},""" +
                 """"custom":{"type":"http","url":"https://shared.example/mcp"},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
@@ -132,7 +131,7 @@ class AgyMcpAutoSyncAndPruneTest {
     @Test
     fun `agy writer removes pre-existing splice loopback entries even before managed state existed`() {
         val paths = StatePaths(baseOverride = tmp.resolve("state-legacy"), homeDir = tmp)
-        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries { _, _ -> false })
+        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries())
         val configFile = tmp.resolve("mcp_config.json")
         Files.writeString(
             configFile,
@@ -147,37 +146,37 @@ class AgyMcpAutoSyncAndPruneTest {
     }
 
     @Test
-    fun `dead entry pruning removes broken absolute scripts and unreachable temple but keeps valid servers`() {
+    fun `dead entry pruning removes broken absolute scripts and keeps valid servers including silent HTTP`() {
         val paths = StatePaths(baseOverride = tmp.resolve("state-dead"), homeDir = tmp)
         val configFile = seedMixedDeadAndValidConfig(tmp.resolve("mcp_config.json"))
         val logs = mutableListOf<String>()
-        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries { _, _ -> false }, log = { logs += it })
+        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries(), log = { logs += it })
 
         assertTrue(writer.sync(configFile, mapOf("dev-notes" to httpEntry("https://mcp.example.invalid/mcp"))))
         val servers = readServers(configFile)
         assertFalse("dead-script" in servers)
         assertFalse("dead-binary" in servers)
-        assertFalse("temple" in servers)
+        assertTrue("local-app" in servers, "a silent loopback HTTP entry is preserved")
         assertTrue("disabled-missing" in servers, "explicitly disabled user entry preserved")
         assertTrue("valid-script" in servers, "existing absolute script preserved")
         assertTrue("relative-script" in servers, "relative script arg preserved")
         assertTrue("inline-eval" in servers, "inline eval arg preserved")
         assertTrue("pkg-runner" in servers, "package runner preserved")
-        assertTrue("user-loopback" in servers, "non-temple loopback server preserved")
+        assertTrue("user-loopback" in servers, "unmanaged loopback server preserved")
         assertTrue("user-remote" in servers, "remote user server preserved")
         assertTrue("dev-notes" in servers, "synced server present")
-        assertTrue(logs.any { "pruned stale entries" in it && "dead-script" in it && "temple" in it })
+        assertTrue(logs.any { "pruned stale entries" in it && "dead-script" in it })
     }
 
     @Test
-    fun `reachable temple loopback entry is preserved during sync`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("state-temple"), homeDir = tmp)
-        val reachableFile = tmp.resolve("reachable-temple.json")
-        Files.writeString(reachableFile, """{"mcpServers":{"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"}}}""")
-        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries { _, port -> port == 7740 })
+    fun `silent loopback HTTP entry is preserved during sync`() {
+        val paths = StatePaths(baseOverride = tmp.resolve("state-local-app"), homeDir = tmp)
+        val reachableFile = tmp.resolve("reachable-local-app.json")
+        Files.writeString(reachableFile, """{"mcpServers":{"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"}}}""")
+        val writer = AgyMcpConfigWriter(paths, AgyMcpStaleEntries())
 
         assertFalse(writer.sync(reachableFile, emptyMap()))
-        assertTrue("temple" in readServers(reachableFile))
+        assertTrue("local-app" in readServers(reachableFile))
     }
 
     @Test
@@ -322,7 +321,7 @@ class AgyMcpAutoSyncAndPruneTest {
             """{"mcpServers":{""" +
                 """"dead-script":{"command":"node","args":["$missingScript"],"disabled":false},""" +
                 """"dead-binary":{"command":"$missingBinary","disabled":false},""" +
-                """"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
+                """"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"disabled-missing":{"command":"node","args":["$missingScript"],"disabled":true},""" +
                 """"valid-script":{"command":"node","args":["$validScript"],"disabled":false},""" +
                 """"relative-script":{"command":"node","args":["ide.js"]},""" +
@@ -379,7 +378,6 @@ class AgyMcpAutoSyncAndPruneTest {
         frontLive = McpFrontCheck { _, _ -> false },
         codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
         bearerOverride = { "TEST-BEARER" },
-        agyPortProbe = LoopbackPortProbe { _, _ -> false },
     )
 
     private data class WatcherFixture(

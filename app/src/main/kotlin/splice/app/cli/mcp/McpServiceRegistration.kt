@@ -8,7 +8,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.mcp.MCP_REGISTERED_SERVICE
 import splice.client.mcp.MCP_SERVICE_PROVENANCE_KEY
-import splice.client.mcp.McpServiceCompatibility
 import splice.client.mcp.McpServiceRegistry
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -51,8 +50,7 @@ internal class McpServiceRegistration(private val env: EnvReader) {
     }
 
     private fun nativeHome(previous: JsonObject, wanted: McpServiceRequestParser.Request): String? =
-        wanted.codexHome?.toString() ?: JsonScalars.str(previous, "codex_home")
-            ?: McpServiceCompatibility.codexHome(wanted.name, env)
+        wanted.codexHome?.toString() ?: JsonScalars.str(previous, "codex_home") ?: env("CODEX_HOME")
 
     /** An endpoint keeps nothing of a launch it replaces, and a launch keeps nothing of an endpoint. */
     private fun server(previous: JsonObject?, wanted: McpServiceRequestParser.Request): JsonObject = when (wanted) {
@@ -60,8 +58,7 @@ internal class McpServiceRegistration(private val env: EnvReader) {
             put("type", "http")
             put("url", wanted.url)
         }
-        is McpServiceRequestParser.Request.Process ->
-            launched(previous.takeIf { wanted.name in McpServiceCompatibility.names }, wanted)
+        is McpServiceRequestParser.Request.Process -> launched(previous, wanted)
     }
 
     private fun launched(

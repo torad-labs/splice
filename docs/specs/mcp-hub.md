@@ -178,25 +178,23 @@ provenance permits sharing its exact command, arguments, environment and directo
 strings and environment names are refused before the prior registration is replaced.
 
 An app that serves MCP itself, on one HTTP endpoint for every session, registers that endpoint with the install
-command's `--endpoint URL`, alone or with `--codex-home` (Nov 11, 2026: the rebuilt app answers on a port of its
-own, and the registered stdio server's files were gone, so no session held one of its tools). The registration then holds `{"type":"http","url":URL}` and no process. Splice starts and hosts nothing for
+command's `--endpoint URL`, alone or with `--codex-home`. The registration then holds `{"type":"http","url":URL}` and no process. Splice starts and hosts nothing for
 it: every Claude launch plan and the native Codex entry carry the address as it is, with no Splice access key. A
 launch-form install replaces an endpoint whole, and an endpoint replaces a launch whole. Tool definitions then come
 from the app's own endpoint, so a stopped app fails initialization and tool discovery until it answers again.
 
 Every Claude launch plan includes this service under its registered name, with its tools still named after it.
-The app's current contract is its six fixed tools; dispatch remains available through `act`, not a legacy
-`dispatch_send` alias. Definitions come from the service's local stdio process, never the app's root URL.
-A missing app therefore fails an app-dependent tool call, not initialization or tool discovery.
+Definitions come from the service's local stdio process when it registers a launch. A missing app therefore fails
+an app-dependent tool call, not initialization or tool discovery.
 
 Native Codex is a separate client, not the Claude Code head backed by the Codex Responses API. Splice
 updates only its user-scoped entry of that name under `mcp_servers` through Codex's versioned configuration API, preserving
 other settings and server restrictions. This is the exception to the original no-client-file-write design.
 The entry carries MCP-scoped access only. Config backups and any file containing that access are owner-only.
 An existing shared app-server reloads MCP configuration without being stopped or restarted.
-The bridge preserves the registered runtime argument prefix, working directory and environment before initialization.
+Splice connects to Codex through `codex app-server proxy`, then falls back to an owned stdio config connection.
 Both transport directions admit retained bytes and pause their upstream reader while the downstream writer is blocked.
-A per-frame ceiling does not replace that aggregate queue budget. Refused oversized frames fail the bridge explicitly.
+A per-frame ceiling does not replace that aggregate queue budget. Refused oversized frames fail the connection explicitly.
 
 ## Build order
 

@@ -42,9 +42,8 @@ private const val TURNED_OFF_HERE = "turned off for this folder in /mcp"
 public class McpLaunchPlanner(
     private val home: Path,
     private val managedSettings: Path = ManagedSettings().file,
-    temple: TempleMcpEntry? = null,
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
-    internal val services: McpServiceRegistry = temple?.services ?: McpServiceRegistry(home),
+    internal val services: McpServiceRegistry = McpServiceRegistry(home),
 ) {
     private val json = SourceJson()
     private val realPath = RealPathOrSelf()

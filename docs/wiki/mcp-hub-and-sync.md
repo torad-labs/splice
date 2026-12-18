@@ -340,10 +340,6 @@ A project can declare servers in its own `.splice/mcp-services/NAME.json`, in th
 
 A process record runs in the project folder, or in its `cwd` resolved against the folder. The hub keeps its usual rules: one shared copy per server and folder, so two sessions in one checkout share it and two checkouts each have their own, and a copy per session only when the launch line still depends on the session (a relative path, a location flag, `${VAR}`). `GET /api/mcp` lists each record in its folder's plan with how it is hosted. Nothing needs installing: edit the file and start a new session.
 
-### install temple
-
-Existing registrations need no migration. The legacy `temple` process forms still require `--url URL` to set `TEMPLE_URL`. The endpoint form takes `--endpoint URL` instead. Other services supply any process environment in their launch file.
-
 ## Automatic sync and safe pruning
 
 Once a harness is connected, the daemon keeps it in sync by itself:
@@ -360,9 +356,8 @@ Once a harness is connected, the daemon keeps it in sync by itself:
 | --- | --- |
 | One splice managed before (listed in `agy-mcp-managed.json`, or a splice loopback entry) | It is no longer in the source set |
 | A stdio entry splice never managed | Its `command` is an absolute path confirmed absent, or a known script runner (`node`, `bun`, `deno`, `python`, `python3`, `sh`, `bash`, `zsh`, `ruby`, `perl`, `php`, `tsx`, `ts-node`) whose first script argument is an absolute path confirmed absent |
-| An HTTP entry named `temple` | It points at a loopback port with nothing listening |
 
-Disabled entries, relative paths, bare package commands, inline shells, inaccessible paths and every other remote or loopback HTTP server are never pruned.
+Disabled entries, relative paths, bare package commands, inline shells, inaccessible paths and every remote or loopback HTTP server are never pruned: a service that is down is not a deleted service.
 
 Codex sync only adds and updates entries; it does not remove servers that left the source set.
 

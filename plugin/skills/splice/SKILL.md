@@ -29,7 +29,7 @@ Splice ships four focused skills. Load the specialist skill when the task crosse
 | Task | Skill |
 | --- | --- |
 | Gateway ops, CLI, `splice.toml`, `/api/*`, providers, accounts/quotas, logs, wire/traces, restarts, Team Server Mode | **`splice`** (this skill) |
-| Multi-agent peer messaging (`splice-peers` MCP, `splice peer`), launching/inspecting/stopping/resuming worker seats (`splice launch claude`, `splice session`) | **`splice-peer`** |
+| Starting agent sessions (Desktop `start_session` first, else a `seatd` seat), peer messaging (`splice-peers` MCP, `splice peer`) and inspecting/stopping/resuming seats (`splice session`) | **`splice-peer`** |
 | Authoring or debugging TypeScript Mods v2, External JAR Modes (`[[mods.jar]]`), MCP Apps (`ui://`), or request-lifecycle-only hooks | **`splice-mods`** |
 | Configuring or troubleshooting Claude Code Desktop Policy (`Settings -> Claude Code Desktop Policy`), `/etc/claude-code/managed-settings.json`, `processWrapper`, `code_window`, or `agy` ACP bridge | **`splice-desktop-policy`** |
 

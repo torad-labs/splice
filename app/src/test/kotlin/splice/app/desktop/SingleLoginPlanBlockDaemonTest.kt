@@ -77,6 +77,33 @@ class SingleLoginPlanBlockDaemonTest {
             }
         }
 
+    @Test
+    fun `a single key its provider refused reads unauthenticated until a new key is set`() = runBlocking {
+        try {
+            running {
+                val selector = report().providers.single { it.provider == "xai" }.models.readyModels.single()
+                xai.refusing = 401 to """{"code":"unauthenticated","error":"Incorrect API key provided"}"""
+                val (status, body) = post(selector)
+                assertTrue(status != 200, "the refused turn ends: $body")
+
+                val refused = report()
+                val row = refused.providers.single { it.provider == "xai" }
+                assertEquals(AvailabilityStatus.UNAUTHENTICATED, row.status, "$row")
+                assertEquals(REFUSED, row.reason)
+                val available = AvailabilitySummaryText().tableLines(refused, availableOnly = true)
+                assertTrue(available.none { it.startsWith("xai") }, "`splice accounts --available`: $available")
+
+                // A new key is a new credential: nothing the provider said of the old one holds it.
+                Files.writeString(tmp.resolve("xai.json"), """{"api_key":"fixture-xai-new"}""")
+                val renewed = report().providers.single { it.provider == "xai" }
+                assertEquals(AvailabilityStatus.AVAILABLE, renewed.status, "$renewed")
+            }
+        } finally {
+            xai.stop()
+            client.close()
+        }
+    }
+
     private fun assertBlocked(report: AvailabilityReport) {
         val row = report.providers.single { it.provider == "xai" }
         assertEquals(AvailabilityStatus.UNAUTHENTICATED, row.status, "$row")
@@ -154,3 +181,5 @@ private const val ZERO_LIMIT_429 =
     """{"code":"resource-exhausted","error":"Too many requests for team T and model grok-4.7. """ +
         """Your team's rate limit is — Requests per Minute (actual/limit): 0/0. """ +
         """Your rate limit tier is determined based on your cumulative spend."}"""
+
+private const val REFUSED = "0 of 1 login open · its provider refused the credential; sign in again or set a new key"

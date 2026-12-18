@@ -56,6 +56,7 @@ function spawnHost(protocol: number, life: Int32Array) {
   const command = [process.execPath, ...process.argv.slice(2), String(protocol)];
   const allowed = new Set([
     "PATH", "HOME", "LANG", "TMPDIR", "BUN_BE_BUN", "SPLICE_MOD_NAME", "SPLICE_MOD_ROOT", "SPLICE_MOD_DATA",
+    "SPLICE_PROJECT_ROOT",
   ]);
   const encoder = new TextEncoder();
   function vector(strings: string[]) {

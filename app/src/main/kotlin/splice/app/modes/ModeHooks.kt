@@ -12,6 +12,7 @@ import splice.harness.hook.HookSpec
 import splice.harness.hook.HookWorker
 import splice.harness.hook.ModeHookPort
 import splice.modes.api.FoundMode
+import splice.modes.api.ModeCaller
 import splice.modes.api.ModeHook
 import splice.modes.api.ModeHookAnswer
 import splice.modes.api.ModeHookCall
@@ -23,32 +24,41 @@ import splice.modes.api.ModeHooks as ModeHooksAnswer
 internal class ModeHooks(private val modes: DaemonModes, private val head: String) : ModeHookPort {
     override fun hooks(session: AgentSession): List<HookSpec> {
         val caller = ModeSessions.caller(session.caller) ?: return emptyList()
-        return modes.hooksOn(head, caller).flatMap { mode -> mode.hooks.map { spec(mode, it) } }
+        val global = modes.hooksOn(head, caller).flatMap { mode -> mode.hooks.map { spec(mode, it, mode.name) } }
+        return global + project(session, caller)
     }
 
-    private fun spec(mode: FoundMode, hook: ModeHook): HookSpec = HookSpec(
+    /** The hooks of the archives in the session's own trusted project, after the operator's. */
+    private fun project(session: AgentSession, caller: ModeCaller): List<HookSpec> {
+        val jars = modes.projectModes ?: return emptyList()
+        val root = session.project?.root()?.path ?: return emptyList()
+        return jars.catalog(root).filter { it.hooks.isNotEmpty() && modes.state(it, head, caller).on }
+            .flatMap { mode -> mode.hooks.map { spec(mode, it, jars.store(root, mode)) } }
+    }
+
+    private fun spec(mode: FoundMode, hook: ModeHook, store: String): HookSpec = HookSpec(
         mode.name,
         hookMoment(hook.moment),
         mode.hookOrder,
         hook.timeoutS * 1_000L,
         hook.failClosed,
-        worker(mode, hook),
+        worker(mode, hook, store),
     )
 
-    private fun worker(mode: FoundMode, hook: ModeHook): HookWorker = when (val worker = hook.worker) {
-        null -> HookWorker.InProcess(HookRun { call -> inProcess(mode, call) })
+    private fun worker(mode: FoundMode, hook: ModeHook, store: String): HookWorker = when (val worker = hook.worker) {
+        null -> HookWorker.InProcess(HookRun { call -> inProcess(mode, call, store) })
         is ModeHookWorker.Http -> HookWorker.Http(worker.url, worker.authEnv)
         is ModeHookWorker.Mcp -> HookWorker.Mcp(worker.server, worker.tool)
     }
 
-    private fun inProcess(mode: FoundMode, call: HookCall): HookAnswer {
+    private fun inProcess(mode: FoundMode, call: HookCall, store: String): HookAnswer {
         val handler = mode.handler as? ModeHooksAnswer ?: return HookAnswer.Pass
         val answer = handler.hook(
             ModeHookCall(
                 modeMoment(call.moment),
                 ModeSessions.from(call.session),
                 call.body,
-                modes.store(mode.name),
+                modes.store(store),
             ),
         )
         return answer(answer)

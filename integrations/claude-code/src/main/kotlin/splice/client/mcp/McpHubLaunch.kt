@@ -107,8 +107,10 @@ public class McpHubLaunch(
                 ).orEmpty(),
         )
         val installations = planner.services.read()
-        val managed = installations.map { it.server.name }.toSet()
         val plan = planner.plan(launch.configDir, folder, installations)
+        // Every service record the folder's plan kept, the operator's or a trusted project's, is splice's to pass on.
+        val records = plan.servers.filter { it.provenance == McpServerProvenance.REGISTERED_SERVICE }.map { it.name }
+        val managed = installations.map { it.server.name }.toSet() + records
         val id = launch.launch?.takeIf(::isPid)
         val hub = if (id == null) HubLaunchArgs(emptyList()) else planned(launch, id, plan, managed)
         if (hub.args.isNotEmpty()) return hub

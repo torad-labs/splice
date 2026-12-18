@@ -83,6 +83,26 @@ class McpServiceLaunchTest {
     }
 
     @Test
+    fun `a trusted folder loads its own service records, run in the folder and shared, and an untrusted one none`() {
+        val config = Files.createDirectories(home.resolve(".claude"))
+        val trusted = Files.createDirectories(home.resolve("trusted")).toRealPath()
+        val untrusted = Files.createDirectories(home.resolve("untrusted")).toRealPath()
+        for (folder in listOf(trusted, untrusted)) {
+            val records = Files.createDirectories(folder.resolve(".splice/mcp-services"))
+            val record = """{"server":{"command":"notes-server","args":["serve"]}}"""
+            Files.writeString(records.resolve("notes.json"), record)
+        }
+        Files.writeString(home.resolve(".claude.json"), """{"projects":{"$trusted":{"hasTrustDialogAccepted":true}}}""")
+        val planner = McpLaunchPlanner(home, home.resolve("managed.json"), registry = registry, services = services)
+
+        val notes = planner.plan(config, trusted).servers.single { it.name == "notes" }
+        assertEquals(trusted.toString(), notes.entry.getValue("cwd").jsonPrimitive.content)
+        val shared = sharing.plan(listOf(McpServerInput(notes.name, notes.entry, notes.provenance)))
+        assertEquals(setOf("notes"), shared.hosted.keys)
+        assertFalse(planner.plan(config, untrusted).servers.any { it.name == "notes" })
+    }
+
+    @Test
     fun `only a registered record is a service`() {
         val declared = """{"command":"declared","cwd":"$home"}"""
         Files.writeString(home.resolve(".claude.json"), """{"mcpServers":{"notes":$declared}}""")

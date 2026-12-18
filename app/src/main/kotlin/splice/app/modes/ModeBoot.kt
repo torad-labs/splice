@@ -14,7 +14,7 @@ import splice.topology.RetiredSettings
 import splice.topology.TopologyStatePaths
 
 /** The catalog of the jar [loader] reads, and what boot is handed of it. */
-internal class ModeBoot(private val loader: ClassLoader = ClassLoader.getSystemClassLoader()) {
+internal class ModeBoot(val loader: ClassLoader = ClassLoader.getSystemClassLoader()) {
     private val builtIn = ModeCatalogReader(loader).read()
     private var external: LoadedMods? = null
     var folder: FolderModes? = null

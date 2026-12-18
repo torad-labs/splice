@@ -171,6 +171,9 @@ public class StatePaths(
     public val modSource: Path = Path.of(SPLICE_STATE_HOME, "mods")
     public val globalMods: Path = homeDir.resolve(modSource)
 
+    /** A trusted project's own MCP service records, relative to its folder: the layout of `<state>/mcp-services`. */
+    public val projectServices: Path = Path.of(SPLICE_STATE_HOME, "mcp-services")
+
     private val defaultDir: Path = homeDir.resolve(SPLICE_STATE_HOME).resolve(STATE_LEAF)
 
     private val legacyDir: Path = homeDir.resolve(LEGACY_STATE_HOME).resolve(STATE_LEAF)

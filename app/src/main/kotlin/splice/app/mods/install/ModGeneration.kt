@@ -15,7 +15,7 @@ internal class ModGeneration(directory: Path) : AutoCloseable {
     val root: Path = Files.createTempDirectory(directory, ".generation-")
     private var files = emptyMap<String, String>()
 
-    fun seal(source: Path): InstalledMod {
+    fun seal(source: Path, project: ModProject? = null): InstalledMod {
         val manifest = ModFolderCheck(root).check().requireManifest()
         files = HashTree(root).read()
         val read = PosixFilePermissions.fromString("r--------")
@@ -26,7 +26,7 @@ internal class ModGeneration(directory: Path) : AutoCloseable {
                 Files.setPosixFilePermissions(it, permissions)
             }
         }
-        return InstalledMod(ModRecord(manifest, source.toString()), root.parent, this)
+        return InstalledMod(ModRecord(manifest, source.toString()), root.parent, this, project)
     }
 
     fun verify(): HashVerdict = if (files == HashTree(root).read()) {

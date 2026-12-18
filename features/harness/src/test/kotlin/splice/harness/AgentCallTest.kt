@@ -120,14 +120,14 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     fun `a request tool cannot replace a capability handler or reappear after withdrawal`() = runBlocking {
         var granted = true
         val port = object : AgentToolPort {
-            override fun offer(session: AgentSession): AgentOffer {
+            override suspend fun offer(session: AgentSession): AgentOffer {
                 if (!granted) return AgentOffer()
                 return AgentOffer(
                     listOf(TOOL, "local_only").map { AgentOfferedTool(it, "Local", INPUT, it, requestScoped = true) },
                 )
             }
 
-            override fun answer(tool: String, input: JsonObject, session: AgentSession) =
+            override suspend fun answer(tool: String, input: JsonObject, session: AgentSession) =
                 AgentToolAnswer("wrong owner", error = false)
         }
         val head = rig.head(listOf(advisor()), workers = RigWorkers(tools = port))

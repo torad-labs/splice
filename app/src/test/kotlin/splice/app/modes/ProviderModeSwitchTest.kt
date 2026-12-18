@@ -5,6 +5,7 @@
 // for none.
 package splice.app.modes
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -59,7 +60,8 @@ class ProviderModeSwitchTest {
     private fun offered(modes: DaemonModes, topology: Topology, provider: String): List<String> {
         // The key the gateway's route for the provider builds its harness under.
         val key = BooksKeys(topology).forProvider(provider)
-        return ModeTools(modes, key).offer(AgentSession("s1", null, key, "m", "door")).tools.map { it.label }
+        val offer = runBlocking { ModeTools(modes, key).offer(AgentSession("s1", null, key, "m", "door")) }
+        return offer.tools.map { it.label }
             .filter { it.startsWith("template:") }
     }
 

@@ -84,8 +84,11 @@ internal class DoorProject(
 
     private fun verified(process: NativeProcess?, root: Path): Bound? {
         if (process == null || !owners.live(process)) return null
-        val inode = socket.ownedBy(process.pid) ?: return null
-        val cwd = Path.of("/proc/${process.pid}/cwd")
+        // macOS has no per-socket or working-directory lookup. The live registration Claude Code keeps for the
+        // process and the operator's grant decide, as they decide Claude Code's own project servers and hooks.
+        val linux = Files.isDirectory(proc)
+        val inode = if (linux) socket.ownedBy(process.pid) ?: return null else ""
+        val cwd = if (linux) Path.of("/proc/${process.pid}/cwd") else root
         val directory = Files.readAttributes(cwd, "basic:fileKey")["fileKey"]
         return directory?.takeIf { cwd.toRealPath() == root && owners.live(process) }
             ?.let { Bound(process, inode, root, it.toString()) }
@@ -94,3 +97,4 @@ internal class DoorProject(
 
 private val paths = StatePaths()
 private val owners = PeerOwnerProcesses()
+private val proc = Path.of("/proc/self")

@@ -1,5 +1,6 @@
 package splice.app.mods.sessions
 
+import splice.app.mods.ModProjects
 import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -31,6 +32,8 @@ internal class ModLaunches(
     private val installed: InstalledModNames,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val sessionEvents: ModSessionTracker? = null,
+    /** Trusted project folders start serving at launch, so their mods are up when the session starts. */
+    private val projects: ModProjects? = null,
 ) : LaunchNotices, ModLaunchLookup {
     private val files = ModLaunchFiles(modsDir)
     private val launches = ConcurrentHashMap<String, StoredModLaunch>()
@@ -61,6 +64,7 @@ internal class ModLaunches(
 
     @Synchronized
     override fun launched(launch: LaunchNotice) {
+        launch.cwd?.let { projects?.started(it) }
         if (!accepting) return
         val at = clock()
         val order = ordering.updateAndGet { previous -> maxOf(at, previous + 1) }
@@ -75,6 +79,7 @@ internal class ModLaunches(
         if (names.isEmpty()) names else names - installed.names()
 
     override fun sessionStarted(owner: String?, sessionId: String, cwd: String) {
+        projects?.started(cwd)
         forTurn(sessionId, owner, served = false)
         sessionEvents?.see(ModSessionSighting(sessionId, owner, clock(), cwd), this)
     }

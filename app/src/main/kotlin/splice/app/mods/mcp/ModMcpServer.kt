@@ -56,7 +56,7 @@ internal class ModMcpServer(
         val payload = buildJsonObject {
             put("caller", "model")
             put("session", sessions.identity(name, session))
-            put("server", name)
+            put("server", mod.server)
             put("tool", tool)
             put("arguments", arguments)
         }

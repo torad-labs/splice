@@ -3,6 +3,7 @@ package splice.app.desktop
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.client.ClaudeFolderGrant
 import splice.client.mcp.ClaudeCodeVersionsDir
 import splice.client.wrap.UNWRAPPED_CLAUDE
 import splice.core.config.StatePaths
@@ -16,6 +17,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission.GROUP_WRITE
 import java.nio.file.attribute.PosixFilePermission.OTHERS_WRITE
 import java.nio.file.attribute.PosixFilePermissions
+import java.nio.file.attribute.UserPrincipal
+import java.nio.file.attribute.UserPrincipalLookupService
 
 // why: same registration ceiling as SessionRegistry; an oversized file is not evidence.
 private const val REGISTRATION_BYTES = 65_536
@@ -27,44 +30,63 @@ private const val TRUST_BYTES = 16_777_216
 private const val DESKTOP_RECEIPT_BYTES = 65_536
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 
-/** Folder trust is an explicit grant for the canonical working directory in the operator's own config.
- *  Neither a transcript nor a Desktop history record nor a launch's claimed cwd is a live registration. */
-internal class ProjectRegistration(private val home: Path) {
-    private val user = Files.getOwner(Path.of("/proc/self"))
+/** Folder trust is Claude Code's own grant for the session's canonical working directory, read from the operator's
+ *  config the way Claude Code reads it ([ClaudeFolderGrant]). Neither a transcript nor a Desktop history record nor a
+ *  launch's claimed cwd is a live registration: the session's folder comes from the registration Claude Code itself
+ *  keeps for its live process. On macOS, which has no /proc, the process facts come from the JDK's process handle. */
+internal class ProjectRegistration(home: Path) {
+    // The real home: macOS reports a process's executable by its real path, so /tmp homes compare as /private/tmp.
+    private val home = PathProbe.real(home)
+    private val linux = Files.isDirectory(Path.of("/proc/self"))
+    private val user = if (linux) {
+        Files.getOwner(Path.of("/proc/self"))
+    } else {
+        home.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
+    }
+    private val grant = ClaudeFolderGrant()
 
-    fun trusted(id: String, root: Path): NativeProcess? {
+    /** The live client process registered for session [id] in [root], when the operator trusts [root]. */
+    fun trusted(id: String, root: Path): NativeProcess? = live(id)?.takeIf { it.second == root }?.first
+
+    /** The trusted folder of live session [id], or null when it has no single live registration or no grant. */
+    fun folder(id: String): Path? = live(id)?.second
+
+    /** Whether the operator's own config trusts [root], a real path. */
+    fun granted(root: Path): Boolean {
+        if (!safe(home)) return false
+        val settings = read(home.resolve(".claude.json"), TRUST_BYTES) ?: return false
+        return grant.trusted(settings, root)
+    }
+
+    private fun live(id: String): Pair<NativeProcess, Path>? {
         val config = home.resolve(UserHome.CLAUDE_DIR)
         val sessions = config.resolve("sessions")
         // Claude commonly creates .claude and registration files under umask 002. Authority
         // comes from the private sessions directory and the separate, protected .claude.json.
         if (!safe(home) || !owned(config)) return null
-        if (!safe(sessions) || !granted(root)) return null
-        return Files.newDirectoryStream(sessions, "*.json").use { files ->
-            files.asSequence().mapNotNull { file -> registration(file, id, root) }.singleOrNull()
-        }
-    }
-
-    private fun granted(root: Path): Boolean {
+        if (!safe(sessions)) return null
         val settings = read(home.resolve(".claude.json"), TRUST_BYTES)
-        val projects = settings?.get("projects") as? JsonObject
-        val entry = projects?.get(root.toString()) as? JsonObject
-        return entry?.get("hasTrustDialogAccepted") == JsonPrimitive(true)
+        val found = Files.newDirectoryStream(sessions, "*.json").use { files ->
+            files.asSequence().mapNotNull { file -> registration(file, id) }.toList().singleOrNull()
+        }
+        return found?.takeIf { settings != null && grant.trusted(settings, it.second) }
     }
 
-    private fun registration(file: Path, id: String, root: Path): NativeProcess? {
+    private fun registration(file: Path, id: String): Pair<NativeProcess, Path>? {
         val pid = file.fileName.toString().removeSuffix(".json").toLongOrNull() ?: return null
         val row = read(file, REGISTRATION_BYTES, registration = true) ?: return null
+        val cwd = PathProbe.spelled(JsonScalars.strIfString(row["cwd"]))?.takeIf { it.isAbsolute }
         return when {
             JsonScalars.strIfString(row["sessionId"]) != id -> null
             file.fileName.toString() != "$pid.json" -> null
-            !matches(JsonScalars.strIfString(row["cwd"]), root) -> null
-            else -> process(pid, row)
+            else -> cwd?.let { folder -> process(pid, row)?.let { it to folder.toRealPath() } }
         }
     }
 
     private fun process(pid: Long, row: JsonObject): NativeProcess? {
         if (pid <= 0 || row["pid"] != JsonPrimitive(pid)) return null
-        if (Files.getOwner(Path.of("/proc/$pid")) != user || !installedClient(pid)) return null
+        val live = LiveProcess(pid, linux, home.fileSystem.userPrincipalLookupService)
+        if (live.owner != user || live.running?.let(::installedClient) != true) return null
         return NativeProcess(
             pid,
             JsonScalars.strOrEmpty(row["procStart"]),
@@ -72,8 +94,7 @@ internal class ProjectRegistration(private val home: Path) {
         )
     }
 
-    private fun installedClient(pid: Long): Boolean {
-        val running = Path.of("/proc/$pid/exe")
+    private fun installedClient(running: Path): Boolean {
         val executable = running.toRealPath()
         if (!Files.isRegularFile(executable, NOFOLLOW_LINKS) || !safe(executable)) return false
         if (!Files.isExecutable(executable) || !Files.isSameFile(running, executable)) return false
@@ -100,17 +121,12 @@ internal class ProjectRegistration(private val home: Path) {
     }
 
     private fun desktopRuntime(executable: Path): Boolean {
-        val config = home.resolve(".config")
+        val config = if (linux) home.resolve(".config") else home.resolve("Library/Application Support")
         val base = executable.parent?.parent?.parent ?: return false
         return executable.fileName.toString() == "claude" && base in listOf(
             config.resolve("Claude-3p/claude-code"),
             config.resolve("claude-splice/Claude-3p/claude-code"),
         )
-    }
-
-    private fun matches(cwd: String, root: Path): Boolean {
-        val path = Path.of(cwd)
-        return path.isAbsolute && path.toRealPath() == root
     }
 
     private fun owned(path: Path): Boolean =
@@ -130,4 +146,15 @@ internal class ProjectRegistration(private val home: Path) {
             JsonScalars.strictObjectOrNull(Json, it.decodeToString(throwOnInvalidSequence = true))
         }
     }
+}
+
+/** One live process's owner and running executable: from /proc on Linux, from the JDK's process handle on macOS. */
+private class LiveProcess(pid: Long, linux: Boolean, lookup: UserPrincipalLookupService) {
+    private val handle = if (linux) null else ProcessHandle.of(pid).orElse(null)?.info()
+    val owner: UserPrincipal? = if (linux) {
+        Files.getOwner(Path.of("/proc/$pid"))
+    } else {
+        handle?.user()?.orElse(null)?.let(lookup::lookupPrincipalByName)
+    }
+    val running: Path? = if (linux) Path.of("/proc/$pid/exe") else handle?.command()?.orElse(null)?.let(Path::of)
 }

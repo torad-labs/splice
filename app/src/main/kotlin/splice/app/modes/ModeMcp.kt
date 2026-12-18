@@ -44,8 +44,21 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
         }.filterNot(held::taken)
     }
 
-    /** The servers of the mcp modes on for [head] and offered to [caller], by name. */
-    override fun names(head: String, caller: String): List<String> = on(head, caller).map { it.manifest.server }
+    /** The servers of the mcp modes on for [head] and offered to [caller], by name: the global ones and each served
+     *  project's own archives under `<server>-<tag>`. */
+    override fun names(head: String, caller: String): List<String> {
+        val global = on(head, caller).map { it.manifest.server }
+        val project = modes.held()?.let { daemon ->
+            ModeSessions.caller(caller)?.let { asking ->
+                daemon.projectModes?.let { jars ->
+                    jars.served()
+                        .filter { (_, mode) -> servesMcp(mode) && daemon.state(mode, head, asking).on }
+                        .map { (root, mode) -> jars.store(root, mode.manifest.server) }
+                }
+            }
+        }.orEmpty()
+        return global + project
+    }
 
     /** Even an off mode retains its server name: a Mod cannot take over a session's existing tool names. */
     fun reserves(name: String): Boolean = modes.held()?.catalog?.modes?.any { it.manifest.server == name } == true
@@ -58,14 +71,26 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
      *  (DaemonModes.taken). */
     override fun server(name: String, head: String?, caller: String?): InProcessMcpServer? {
         val held = modes.held() ?: return null
-        val mode = held.catalog.modes.firstOrNull { servesMcp(it) && it.manifest.server == name } ?: return null
         val asking = ModeSessions.caller(caller)
+        val mode = held.catalog.modes.firstOrNull { servesMcp(it) && it.manifest.server == name }
+            ?: return project(held, name, head, asking)
         // a caller not known is answered for whichever caller the mode is on for: the name grants nothing either way
         val callers = asking?.let(::listOf) ?: (listOf(null) + mode.manifest.offer.onFor)
         val offered = callers.any { by ->
             if (head == null) held.everyHead(mode, by).on else held.state(mode, head, by).on
         }
         return if (offered && !held.taken(mode)) ModeMcpServer(mode, held.store(mode.name), head, asking) else null
+    }
+
+    /** A served project's mcp archive at its own address, `<server>-<tag>`: its tools and `ui://` resources for an
+     *  MCP Apps host. It is listed under its own address while served; the project's sessions also get its tools at
+     *  their door. */
+    private fun project(held: DaemonModes, name: String, head: String?, asking: ModeCaller?): InProcessMcpServer? {
+        val jars = held.projectModes ?: return null
+        val (root, mode) = jars.served().firstOrNull { (root, mode) ->
+            servesMcp(mode) && jars.store(root, mode.manifest.server) == name
+        } ?: return null
+        return ModeMcpServer(mode, held.store(jars.store(root, mode)), head, asking)
     }
 
     private fun servesMcp(mode: FoundMode): Boolean {

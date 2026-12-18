@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.app.mods.install.InstalledMod
 import splice.app.mods.install.InstalledMods
+import splice.app.mods.install.ModProject
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
@@ -39,6 +40,10 @@ internal class ModSurface(
     private val exchange: ModExchange,
 ) {
     val name: String get() = mod.name
+
+    /** The name the mod knows itself by: its manifest's, also for a project package. */
+    val server: String get() = mod.server
+    val project: ModProject? get() = mod.project
     val manifest: JsonObject get() = mod.manifest
     val tools: JsonArray get() = loaded.tools
     val events: Set<String> get() = loaded.events

@@ -9,9 +9,19 @@ Extend what every session can do without touching the client: **modes** give the
 [Gym request evidence](../specs/gym-requests-v1.md) is a separate, opt-in management stream for
 bound local turns. A mod, label or manifest cannot enable it. It does not change `requesttags`.
 
-**Adding a local extension?** See [folder discovery, isolation and rollback](../../plugin/skills/splice-mods/SKILL.md)
+**Adding a local extension?** See [folder discovery, project extensions and rollback](../../plugin/skills/splice-mods/SKILL.md)
 or run `splice plugin show splice-mods`. The table and installation commands below describe built-ins and
 managed installations; a folder package does not require an install record or a TOML pin.
+
+**A project's own extensions.** A folder you trust in Claude Code can carry `.splice/mods/` and
+`.splice/mcp-services/` with the same layout and the same powers as `~/.splice/`: TypeScript mods and mode archives
+with tools, `ui://` views, rows, hooks and routes, and MCP server records. They run as you, unsandboxed, under the
+same grant that lets Claude Code run the folder's `.mcp.json` servers and hooks. The folder's sessions get the tools
+at their door as `mcp__project_<server>__<tool>`; while the folder is served, its mods and `kind = "mcp"` archives
+are also listed as MCP servers under `<name>-<tag>` in a launch's MCP list and in Desktop's `claude_desktop_config.json`
+(its connectors), as a global one is. An untrusted folder gets nothing. Linux
+and macOS. See the [skill](../../plugin/skills/splice-mods/SKILL.md) for naming and verification, and
+[a project's own servers](mcp-hub-and-sync.md#a-projects-own-servers) for the records.
 
 ## What is what
 

@@ -35,6 +35,7 @@ internal class ModMcp(
         }
     }
 
+    /** Every mod served now, global or a served project's own (`<name>-<tag>`): the servers a launch or Desktop lists. */
     fun modNames(caller: String): List<String> {
         val mods = runner.surfaces().mapNotNull { offered(it, caller)?.name }
         return if (mods.isEmpty()) emptyList() else mods - theirs.names()

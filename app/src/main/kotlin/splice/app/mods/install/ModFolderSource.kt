@@ -26,15 +26,16 @@ private class ModStamp(source: Path) : ModTree(source, ModBudget()) {
     }
 }
 
-internal class ModFolderSource(paths: StatePaths) {
-    private val policy = GlobalModFiles(paths)
-    private val root = policy.root
-    private val home = policy.home
+internal class ModFolderSource(
+    paths: StatePaths,
+    private val policy: ModFolderPolicy = GlobalModFiles(paths),
+    val project: ModProject? = null,
+) {
     private val stages = paths.modsDir.toAbsolutePath().normalize().resolve("generations")
 
     fun children(): List<Path> {
         if (!policy.available()) return emptyList()
-        return Files.list(root).use {
+        return Files.list(policy.root).use {
             it.filter { path ->
                 !path.fileName.toString().startsWith(".") && Files.isDirectory(path, NOFOLLOW_LINKS)
             }.sorted().toList()
@@ -58,7 +59,7 @@ internal class ModFolderSource(paths: StatePaths) {
         try {
             copy(source, generation.root, expected)
             if (stamp(source) != expected) throw ModRefusal("mod folder changed during staging")
-            return generation.seal(source).also { accepted = true }
+            return generation.seal(source, project).also { accepted = true }
         } finally {
             if (!accepted) generation.close()
         }
@@ -68,10 +69,10 @@ internal class ModFolderSource(paths: StatePaths) {
     // detection and copying must never bring an outside file into the generation.
     private fun copy(source: Path, target: Path, entries: Map<Path, ModEntry>) {
         val budget = ModBudget()
-        Files.newDirectoryStream(home).use { parent ->
+        Files.newDirectoryStream(policy.home).use { parent ->
             if (parent !is SecureDirectoryStream<Path>) {
-                // macOS has no directory-handle traversal. Only for the operator-owned global
-                // tree, use the installer's no-link copy, compare every byte independently and
+                // macOS has no directory-handle traversal. Only for an operator-owned drop
+                // folder, use the installer's no-link copy, compare every byte independently and
                 // recheck the original ownership and file identities before publication.
                 ModCopy(source, target).walk()
                 require(HashTree(source).read() == HashTree(target).read())
@@ -83,7 +84,7 @@ internal class ModFolderSource(paths: StatePaths) {
                     Files.createDirectory(destination)
                 } else {
                     budget.file(entry.size)
-                    read(parent, home.relativize(source).resolve(path), destination, budget)
+                    read(parent, policy.home.relativize(source).resolve(path), destination, budget)
                 }
             }
         }

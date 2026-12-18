@@ -3,6 +3,7 @@ package splice.app.modes
 import splice.app.control.engine.ControlRouteClaims
 import splice.app.desktop.DesktopRosterRefresh
 import splice.app.mods.install.GlobalModFiles
+import splice.app.mods.install.ModFolderPolicy
 import splice.app.mods.sessions.InstalledModNames
 import splice.core.config.StatePaths
 import splice.core.topology.mods.ModJar
@@ -24,15 +25,15 @@ import java.util.HexFormat
 private const val RESCAN_MS = 2_000L
 
 /** Single writer, immutable publications. A broken neighbor cannot prevent an independent upgrade.
- *  Only the operator's directory is eligible for in-process execution. */
+ *  Only the operator's directory, or a project folder the operator trusts in Claude Code, runs in process. */
 internal class FolderModes(
     private val paths: StatePaths,
     private val parent: ClassLoader,
     private val fixed: ModeCatalog,
     private val claims: ControlRouteClaims,
     private val pinned: Set<Path>,
+    private val policy: ModFolderPolicy = GlobalModFiles(paths),
 ) {
-    private val policy = GlobalModFiles(paths)
     private val directory = policy.root
     private val active = mutableMapOf<Path, LoadedMod>()
     private val inspected = mutableMapOf<Path, Stamp>()

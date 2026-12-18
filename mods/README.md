@@ -10,7 +10,7 @@ example mod in [`example/`](example/). The few parts of that contract that are n
 Where a mod's files live, what it is shown and what it can reach are on
 [Disk and privacy](../docs/wiki/disk-and-privacy.md#mods).
 
-### [Folder discovery, project isolation and hot replacement](../plugin/skills/splice-mods/SKILL.md)
+### [Folder discovery, project extensions and hot replacement](../plugin/skills/splice-mods/SKILL.md)
 
 ### Bundled Splice plugin (`splice-mods`)
 

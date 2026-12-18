@@ -1,5 +1,6 @@
 package splice.app.mods.run
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -38,14 +39,25 @@ internal class ModFolderWatch(
     var job: Job? = null
         private set
 
+    /** Completes after the first look at the folder, with every package it found starting. */
+    val scanned = CompletableDeferred<Unit>()
+
     fun start(scope: CoroutineScope) {
         job = scope.launch {
             do {
                 Cancellables.runCatchingBestEffort { scan() }
                     .onFailure { log("[mods] folder discovery: ${SafeFailureText.render(it)}\n") }
+                scanned.complete(Unit)
             } while (ticker.awaitTick(FOLDER_SCAN_MS))
         }
     }
+
+    /** The packages this folder serves now, starting or running. */
+    fun serving(): List<ModSupervisor> = synchronized(runner) { roster.values.filter(::ours) + pending.values }
+
+    // Each watched folder withdraws only its own packages: the global folder's or one project's.
+    private fun ours(supervisor: ModSupervisor): Boolean =
+        supervisor.mod.generation != null && supervisor.mod.project?.root == source.project?.root
 
     private fun scan() {
         val children = source.children().toSet()
@@ -54,7 +66,7 @@ internal class ModFolderWatch(
             seen.keys.removeAll(changed)
             changed.clear()
             retiring.removeAll { it.job.isCompleted }
-            val missing = roster.values.filter { it.mod.generation != null && Path.of(it.mod.source) !in children }
+            val missing = roster.values.filter { ours(it) && Path.of(it.mod.source) !in children }
             missing.forEach(::withdraw)
             (pending.keys - children).forEach(::discard)
         }

@@ -5,9 +5,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.mods.events.ModEventText
+import splice.app.mods.install.ModProject
 import splice.app.mods.sessions.ModLaunches
 import splice.app.mods.sessions.ModLiveSession
 import splice.app.mods.sessions.ModSessionTracker
+import splice.core.util.JsonScalars
 import splice.launch.LaunchModSettings
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
@@ -104,10 +106,16 @@ internal class ModCalls {
 
     fun hostRows(): JsonArray = sessions?.list(null) ?: JsonArray(emptyList())
 
-    fun reply(mod: String, id: Long, method: String?): JsonObject {
+    /** A project package lists only its own project's sessions. */
+    fun reply(mod: String, project: ModProject?, id: Long, method: String?): JsonObject {
         if (method != "sessions.list") return error(id, "This mod host request is not served.")
         val source = sessions ?: return error(id, "The session registry is not available.")
-        val rows = source.list(mod)
+        val listed = source.list(mod)
+        val rows = if (project == null) {
+            listed
+        } else {
+            JsonArray(listed.filter { project.admits(JsonScalars.strIfString((it as? JsonObject)?.get("id"))) })
+        }
         return buildJsonObject {
             put("type", "reply")
             put("id", id)

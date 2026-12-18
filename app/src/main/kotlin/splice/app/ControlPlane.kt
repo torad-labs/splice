@@ -181,6 +181,7 @@ internal class ControlPlane(
     internal val modLaunches = stores.modLaunches
     internal val installedMods = stores.mods
     internal val modRunner = stores.modRunner
+    internal val modProjects = stores.modProjects
 
     /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */
     internal val personMcpNames = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)

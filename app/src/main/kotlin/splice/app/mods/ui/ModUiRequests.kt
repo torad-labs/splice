@@ -2,6 +2,7 @@ package splice.app.mods.ui
 
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.mods.ModRequests
@@ -19,7 +20,7 @@ internal class ModUiRequests(private val app: ModApp, private val owner: Boolean
         val arguments = body["arguments"] as? JsonObject ?: app.refuse("give arguments as an object")
         val payload = buildJsonObject {
             put("caller", "app")
-            put("server", app.name)
+            put("server", app.server)
             put("tool", tool)
             put("arguments", arguments)
         }
@@ -42,7 +43,9 @@ internal class ModUiRequests(private val app: ModApp, private val owner: Boolean
         if (JsonScalars.strIfString(body["theme"]) !in setOf("dark", "light")) app.refuse("choose dark or light")
         val slot = body["slot"] as? JsonObject ?: app.refuse("give a slot")
         val static = staticSlot(slot, surface)
-        return replies.render(app.request(RENDER, JsonObject(body - "session"), static))
+        val row = JsonScalars.strIfString(slot["row"]).takeIf { it.isNotEmpty() }
+        val asked = if (row == null) slot else JsonObject(slot + ("row" to JsonPrimitive(app.inward(row))))
+        return replies.render(app.request(RENDER, JsonObject(body - "session" + ("slot" to asked)), static))
     }
 
     private fun surface(call: ApplicationCall, requested: String? = null): String {

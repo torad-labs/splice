@@ -22,8 +22,14 @@ internal class InstalledMod(
     internal val record: ModRecord,
     private val installed: Path,
     val generation: ModGeneration? = null,
+    /** Set for a trusted project's folder package, which only that project's sessions are served. */
+    val project: ModProject? = null,
 ) {
-    val name: String get() = record.name
+    /** The daemon's name: the manifest's, or for a project package one of its own per folder. */
+    val name: String get() = project?.key(record.name) ?: record.name
+
+    /** The name the mod knows itself by, and the server its own tool calls name. */
+    val server: String get() = record.name
     val manifest: JsonObject get() = record.manifest
     val enabled: Boolean get() = record.enabled
     val linked: Boolean get() = record.linkedPath != null

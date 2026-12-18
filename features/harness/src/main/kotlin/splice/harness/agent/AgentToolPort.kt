@@ -11,10 +11,10 @@ import splice.head.port.VerifiedProject
 public interface AgentToolPort {
     /** What a request of [session] is offered: tools after the client's, in order, and the texts placed once at the end
      *  of its system text, in order. Empty when none is on for the session. */
-    public fun offer(session: AgentSession): AgentOffer
+    public suspend fun offer(session: AgentSession): AgentOffer
 
     /** The answer to a call of the offered tool [tool] with [input], for [session]. */
-    public fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer
+    public suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer
 }
 
 /** The session a request is of: its id, its folder when known, its head, its model, and who sends it (`door`, `head`
@@ -55,8 +55,8 @@ public data class AgentToolAnswer(val text: String, val error: Boolean)
 
 /** A head with no tools beside its capabilities. */
 public object NoAgentTools : AgentToolPort {
-    override fun offer(session: AgentSession): AgentOffer = AgentOffer()
+    override suspend fun offer(session: AgentSession): AgentOffer = AgentOffer()
 
-    override fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
+    override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
         AgentToolAnswer("there is no tool $tool on this head", error = true)
 }

@@ -145,7 +145,7 @@ public class Daemon(
                     it.externalNames,
                 ).also { live ->
                     live.folder = boot.folder
-                    live.projects = ProjectTools(statePaths, log)
+                    live.projects = ProjectTools(statePaths, boot.loader, controlPlane.modRunner, live, log)
                 }
             }
         }

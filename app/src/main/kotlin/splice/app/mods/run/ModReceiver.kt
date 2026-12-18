@@ -109,7 +109,7 @@ internal class ModReceiver(
             drops.transport()
         } else {
             val reply = Cancellables.runCatchingBestEffort {
-                calls.reply(name, id, JsonScalars.str(line, "method"))
+                calls.reply(name, pipe.project, id, JsonScalars.str(line, "method"))
             }.getOrElse { failure ->
                 HandledFailures.record("mods.receiver.call", failure)
                 calls.error(id, "Splice could not list sessions.")

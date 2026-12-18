@@ -36,7 +36,7 @@ class ExternalModeCompatibilityTest {
         serverRoutes(modes)
     }
 
-    private fun doorTools(modes: DaemonModes) {
+    private suspend fun doorTools(modes: DaemonModes) {
         val tools = ModeTools(modes, "acme")
         val input = JsonObject(mapOf("value" to JsonPrimitive("hello")))
         val known = AgentSession("s", null, "acme", "model", "door")

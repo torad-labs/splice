@@ -1,16 +1,18 @@
 package splice.app.modes
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import splice.app.mods.ModNames
+import splice.app.mods.install.ModRefusal
+import splice.app.mods.run.ModRunner
+import splice.app.mods.run.ModSurface
+import splice.app.mods.ui.ModApp
+import splice.app.mods.ui.ModUiReplies
 import splice.core.config.StatePaths
-import splice.core.config.UserHome
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.wire.TOOL_NAME_MAX_LENGTH
@@ -19,134 +21,122 @@ import splice.harness.agent.AgentOfferedTool
 import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
-import splice.head.port.VerifiedProject
-import java.nio.file.Files
+import splice.modes.api.FoundMode
+import splice.modes.api.ModeAnswer
+import splice.modes.api.ModeCall
+import splice.modes.api.ModeKind
+import splice.modes.api.ModeTool
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Semaphore
 
-/** Project packages can answer only their own model tools. No routes, hooks, prompts, app visibility,
- *  sessions service or cross-session MCP registrations pass this boundary. */
-internal class ProjectTools(private val paths: StatePaths, private val log: LogSink) {
-    private val sandbox = ProjectSandbox(paths)
-    private val accepted = ConcurrentHashMap<Scope, Map<Path, Package>>()
-    private val admission = Semaphore(MAX_SCANS)
+// why: a project's first turn waits this long for its packages to load, so it is offered their tools.
+private const val FIRST_LOAD_MS = 10_000L
 
-    fun offer(session: AgentSession, head: String): List<AgentOfferedTool> {
-        val project = session.project?.root() ?: return emptyList()
-        val root = project.path
-        val folder = root.resolve(paths.modSource)
-        val available = root != UserHome.dir(paths.envReader) && Files.isDirectory(folder)
-        if (!available || !admission.tryAcquire()) return emptyList()
-        return try {
-            val scope = Scope(project, head, session.caller)
-            Cancellables.runCatchingBestEffort { load(scope, folder, session) }.getOrElse {
-                HandledFailures.record("project_mods.discovery", it, log)
-                emptyList()
-            }
-        } finally {
-            admission.release()
-        }
+/** A trusted project's own extensions at its sessions' door: its TypeScript mods' and archives' model tools, named
+ *  `mcp__project_<server>__<tool>`, and its door modes' prompts. Only a session whose verified project root is the
+ *  folder is offered them, and the root is verified again on every call. */
+internal class ProjectTools(
+    paths: StatePaths,
+    loader: ClassLoader,
+    private val runner: ModRunner,
+    private val modes: DaemonModes,
+    log: LogSink,
+) {
+    private val folders = checkNotNull(runner.projectFolders) { "the daemon's mod runner serves trusted projects" }
+    private val projects = folders.projects
+
+    /** The served projects' archives, for the routes, hooks and MCP servers beside these tools. */
+    val jars = ProjectModes(paths, loader, projects, log)
+
+    suspend fun offer(session: AgentSession, head: String): AgentOffer {
+        val root = session.project?.root()?.path ?: return AgentOffer()
+        if (!projects.serve(root)) return AgentOffer()
+        folders.ready(root, FIRST_LOAD_MS)
+        val caller = ModeSessions.caller(session.caller)
+        val archives = caller?.let { asking -> jars.catalog(root).filter { modes.state(it, head, asking).on } }
+            .orEmpty()
+        val port = Port(root)
+        val tools = runner.surfaces().filter { it.project?.root == root }.flatMap(port::mod) +
+            archives.flatMap(port::archive)
+        val prompts = archives.filter { it.manifest.kind == ModeKind.DOOR }.mapNotNull { it.prompt }
+        return AgentOffer(tools.groupBy { it.name }.values.mapNotNull { it.singleOrNull() }, prompts)
     }
 
-    private fun load(scope: Scope, folder: Path, session: AgentSession): List<AgentOfferedTool> {
-        val sources = ProjectSources().read(folder, scope.root.directory)
-        if (session.project?.root() != scope.root) return emptyList()
-        val old = accepted[scope].orEmpty()
-        val next = mutableMapOf<Path, Package>()
-        sources.forEach { (path, source) ->
-            val previous = old[path]
-            val loaded = when {
-                source == null -> previous
-                previous?.source?.same(source) == true -> previous
-                else -> Cancellables.runCatchingBestEffort {
-                    check(session.project?.root() == scope.root)
-                    val ready = sandbox.run(source, session, scope.head)
-                    val worker = Package(scope, source, sandbox)
-                    worker.declare(ready)
-                    worker
-                }.getOrElse {
-                    HandledFailures.record("project_mods.validation", it, log)
-                    log("[modes] project worker unavailable or invalid; replacement not activated\n")
-                    previous
-                }
-            }
-            if (loaded != null) next[path] = loaded
-        }
-        if (accepted.size >= CACHED_PROJECTS) accepted.keys.firstOrNull()?.let { accepted.remove(it) }
-        accepted[scope] = next
-        return next.values.flatMap { it.tools }.groupBy { it.name }.values.mapNotNull { it.singleOrNull() }
-    }
+    private sealed class Target
 
-    private data class Scope(val root: VerifiedProject, val head: String, val caller: String)
+    private class ModTarget(val surface: ModSurface, val tool: String) : Target()
 
-    private class Package(
-        private val scope: Scope,
-        val source: ProjectSource,
-        private val sandbox: ProjectSandbox,
-    ) : AgentToolPort {
-        val tools = mutableListOf<AgentOfferedTool>()
-        private val targets = mutableMapOf<String, Pair<String, String>>()
+    private class ArchiveTarget(val mode: FoundMode, val tool: ModeTool) : Target()
 
-        fun declare(ready: JsonObject) {
-            val server = JsonScalars.str(ready, "server")
-            for (row in ready["tools"] as JsonArray) {
-                val tool = row as JsonObject
-                val owner = checkNotNull(server ?: JsonScalars.str(tool, "server"))
-                val name = checkNotNull(JsonScalars.str(tool, "name"))
-                require(ModNames.isToolName(owner) && ModNames.isToolName(name))
-                val ui = (tool["_meta"] as? JsonObject)?.get("ui") as? JsonObject
-                val visibility = ui?.get("visibility")
-                if (visibility != null && JsonPrimitive("model") !in (visibility as? JsonArray).orEmpty()) continue
-                val offered = ModNames.offered("project_$owner", name)
-                require(offered.length <= TOOL_NAME_MAX_LENGTH)
-                val schema = tool["inputSchema"] as JsonObject
-                require(JsonScalars.str(schema, "type") == "object")
-                val description = checkNotNull(JsonScalars.str(tool, "description"))
-                require(description.isNotBlank() && targets.put(offered, owner to name) == null)
-                tools.add(AgentOfferedTool(offered, description, schema, "project: $name", this, requestScoped = true))
-            }
+    /** One offer's tools, answered by the same generation that declared them. */
+    private inner class Port(private val root: Path) : AgentToolPort {
+        private val targets = mutableMapOf<String, Target>()
+
+        fun mod(surface: ModSurface): List<AgentOfferedTool> = ModApp(surface).tools("model").mapNotNull { tool ->
+            val name = JsonScalars.str(tool, "name") ?: return@mapNotNull null
+            offered(surface.server, name, tool["description"], tool["inputSchema"], ModTarget(surface, name))
         }
 
-        override fun offer(session: AgentSession): AgentOffer = AgentOffer(tools)
+        fun archive(mode: FoundMode): List<AgentOfferedTool> = mode.tools.mapNotNull { tool ->
+            val target = ArchiveTarget(mode, tool)
+            offered(mode.manifest.server, tool.name, JsonPrimitive(tool.description), tool.schema, target)
+        }
 
-        override fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
-            val target = targets[tool]?.takeIf { session.caller == scope.caller }
-            if (target == null || session.project?.root() != scope.root) {
+        private fun offered(
+            server: String,
+            tool: String,
+            description: JsonElement?,
+            schema: JsonElement?,
+            target: Target,
+        ): AgentOfferedTool? {
+            val name = ModNames.offered("project_$server", tool)
+            val text = JsonScalars.strIfString(description)
+            if (schema !is JsonObject) return null
+            if (name.length > TOOL_NAME_MAX_LENGTH || text.isBlank()) return null
+            targets[name] = target
+            return AgentOfferedTool(name, text, schema, "project: $tool", this, requestScoped = true)
+        }
+
+        override suspend fun offer(session: AgentSession): AgentOffer = AgentOffer()
+
+        override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
+            val target = targets[tool]
+            val authorized = session.project?.root()?.path == root && projects.served(root)
+            if (target == null || !authorized) {
                 return AgentToolAnswer("project tool is no longer authorized", true)
             }
-            val request = buildJsonObject {
-                put("type", "request")
-                put("id", 1)
-                put("name", "tool.call")
-                putJsonObject("payload") {
-                    put("session", session.id)
-                    put("caller", "model")
-                    put("server", target.first)
-                    put("tool", target.second)
-                    put("arguments", input)
+            return try {
+                when (target) {
+                    is ModTarget -> mod(target, input, session)
+                    is ArchiveTarget -> archive(target, input, session)
                 }
-            }
-            return Cancellables.runCatchingBestEffort {
-                result(sandbox.run(source, session, scope.head, request))
-            }.getOrElse {
-                HandledFailures.record("project_mods.answer", it)
-                AgentToolAnswer("project worker failed", true)
+            } catch (refused: ModRefusal) {
+                AgentToolAnswer(refused.message.orEmpty(), true)
             }
         }
 
-        private fun result(reply: JsonObject): AgentToolAnswer {
-            val value = reply["value"] as? JsonObject ?: reply
-            val content = value["content"] as? JsonArray
-            val text = content?.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }?.joinToString("\n")
-                ?: checkNotNull(JsonScalars.str(value, "text"))
-            return AgentToolAnswer(text, value["isError"] == JsonPrimitive(true))
+        private suspend fun mod(target: ModTarget, input: JsonObject, session: AgentSession): AgentToolAnswer {
+            val surface = target.surface
+            val payload = buildJsonObject {
+                put("caller", "model")
+                put("session", session.id)
+                put("server", surface.server)
+                put("tool", target.tool)
+                put("arguments", input)
+            }
+            val result = ModUiReplies(ModApp(surface)).tool(surface.request("tool.call", payload))
+            val content = (result["content"] as? JsonArray).orEmpty()
+            val text = content.mapNotNull { JsonScalars.str(it as? JsonObject, "text") }.joinToString("\n")
+            return AgentToolAnswer(text, result["isError"] == JsonPrimitive(true))
+        }
+
+        private fun archive(target: ArchiveTarget, input: JsonObject, session: AgentSession): AgentToolAnswer {
+            val mode = target.mode
+            val store = modes.store(jars.store(root, mode))
+            val call = ModeCall(target.tool.name, input, ModeSessions.from(session), store)
+            return when (val run = ModeFailure.run(mode.name) { mode.handler.answer(call) }) {
+                is ModeRun.Threw -> AgentToolAnswer(run.said, error = true)
+                is ModeRun.Done -> AgentToolAnswer(run.value.text, error = run.value is ModeAnswer.Error)
+            }
         }
     }
 }
-
-// why: keep bounded last-good snapshots; an offered package is retained independently until its turn ends.
-private const val CACHED_PROJECTS = 4
-
-// why: leave worker capacity for calls while loading new declarations.
-private const val MAX_SCANS = 2

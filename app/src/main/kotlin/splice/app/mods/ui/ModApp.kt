@@ -18,6 +18,10 @@ internal const val CONSOLE = "console"
 /** One serving generation. Capabilities describe intent; declarations and live handlers decide what works. */
 internal class ModApp(private val mod: ModSurface) {
     val name = mod.name
+
+    /** The name the mod writes into its rows and reads in its calls. A project package's rows are renamed to [name]
+     *  on the way out and back on the way in, so the same mod in two checkouts never shares a row. */
+    val server: String get() = mod.server
     val listsRows = LIST_ROWS in mod.events
 
     fun serves(surface: String): Boolean =
@@ -55,7 +59,18 @@ internal class ModApp(private val mod: ModSurface) {
             put("surface", surface)
             put("allRows", true)
         }
-        return request(LIST_ROWS, query) as? JsonArray ?: refuse("sessions.list did not return rows")
+        val rows = request(LIST_ROWS, query) as? JsonArray ?: refuse("sessions.list did not return rows")
+        return if (server == name) rows else JsonArray(rows.map(::outward))
+    }
+
+    /** One of this mod's row ids as the mod itself spells it. */
+    fun inward(id: String): String = if (server != name && owns(id)) "$server:" + id.substringAfter(':') else id
+
+    private fun outward(row: JsonElement): JsonElement {
+        if (row !is JsonObject || row["mod"] != JsonPrimitive(server)) return row
+        fun renamed(key: String): Pair<String, JsonElement>? = JsonScalars.strIfString(row[key])
+            .takeIf { it.startsWith("$server:") }?.let { key to JsonPrimitive("$name:" + it.substringAfter(':')) }
+        return JsonObject(row + listOfNotNull("mod" to JsonPrimitive(name), renamed("id"), renamed("parent")))
     }
 
     suspend fun request(event: String, payload: JsonObject, static: Boolean = false): JsonElement {

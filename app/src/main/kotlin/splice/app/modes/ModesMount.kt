@@ -25,6 +25,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
 import splice.http.JsonReply
+import splice.modes.api.FoundMode
 import splice.modes.api.ModeKind
 
 private const val MODES_NOT_LOADED = "this daemon has not loaded its modes"
@@ -55,18 +56,26 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
                 }
             }
         }
-        if (folder != null) dynamic(route, modes, folder)
+        if (folder != null || modes.projectModes != null) dynamic(route, modes, folder)
     }
 
-    private fun dynamic(route: Route, modes: DaemonModes, folder: FolderModes) {
+    /** Folder archives' routes: the operator's first, then each served project's. A project route never takes a path
+     *  splice, a pinned mode or the operator's folder already answers. */
+    private fun dynamic(route: Route, modes: DaemonModes, folder: FolderModes?) {
         // A last-resort match, not a Ktor mutation on each reload. Select one immutable generation per call.
         route.route("/api/{modePath...}") {
             handle {
                 val path = call.request.path()
                 val method = call.request.httpMethod.value
-                val served = folder.catalog.modes.filter(folder::discovered).firstNotNullOfOrNull { mode ->
+                fun declared(mode: FoundMode) =
                     mode.handler.routes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
-                        ?.let { ModeRouteCall(mode.name, it, modes.store(mode.name)) }
+                val discovered = folder?.let { it.catalog.modes.filter(it::discovered) }.orEmpty()
+                val global = discovered.firstNotNullOfOrNull { mode ->
+                    declared(mode)?.let { ModeRouteCall(mode.name, it, modes.store(mode.name)) }
+                }
+                val jars = modes.projectModes
+                val served = global ?: jars?.served()?.firstNotNullOfOrNull { (root, mode) ->
+                    declared(mode)?.let { ModeRouteCall(mode.name, it, modes.store(jars.store(root, mode))) }
                 }
                 if (served == null) {
                     call.respond(HttpStatusCode.NotFound)

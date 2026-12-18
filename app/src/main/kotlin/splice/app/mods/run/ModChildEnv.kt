@@ -26,7 +26,8 @@ internal class ModChildEnv(private val env: EnvReader) {
         for (key in listOf("HOME", "LANG", "TMPDIR")) env(key)?.let { put(key, it) }
         val path = listOfNotNull(runtime.executable.parent?.toString(), env("PATH")?.takeIf(String::isNotBlank))
         put("PATH", path.joinToString(File.pathSeparator))
-        put("SPLICE_MOD_NAME", mod.name)
+        put("SPLICE_MOD_NAME", mod.server)
+        mod.project?.let { put("SPLICE_PROJECT_ROOT", it.root.toString()) }
         put("SPLICE_MOD_ROOT", mod.root.toString())
         put("SPLICE_MOD_DATA", data.toString())
         putAll(runtime.env)

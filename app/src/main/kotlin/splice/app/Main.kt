@@ -73,7 +73,6 @@ public suspend fun main(args: Array<String>) {
     // any engine exists. One property covers every embeddedServer in the process, head engines AND
     // ControlServer's, which is why this is a process-wide line and not a per-engine flag.
     when (args.firstOrNull()) {
-        splice.app.modes.PROJECT_WORKER_COMMAND -> splice.app.modes.ProjectJar.run()
         CODE_MODE_PARITY_COMMAND -> CodeModeParityProbe.run(args.drop(1).toTypedArray())
         // `splice` typed alone on a terminal is a person asking what it does, and the CLI answers with its start
         // screen. With no terminal the bare run stays the daemon's, for a unit or script that never spelled `daemon`.

@@ -90,7 +90,9 @@ class GatherModeLifecycleTest {
     )
 
     @Test
-    fun `gather exposes lifecycle-only metadata and injects zero MCP servers or door tools`(@TempDir tmp: Path) {
+    fun `gather exposes lifecycle-only metadata and injects zero MCP servers or door tools`(
+        @TempDir tmp: Path,
+    ) = runBlocking<Unit> {
         val state = Files.createDirectories(tmp.resolve("state"))
         val workspace = sampleWorkspace(tmp)
         val modes = DaemonModes(

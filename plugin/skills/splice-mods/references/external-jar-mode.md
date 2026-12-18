@@ -1,6 +1,6 @@
 # External JAR Modes Reference
 
-For discovery, hot replacement and project restrictions see [Build a Splice extension](../SKILL.md). The API and routes below describe global modes.
+For discovery, hot replacement and trusted project folders see [Build a Splice extension](../SKILL.md). The API and routes below apply to global and project archives alike.
 
 Authoritative reference for packaging, compiling, wiring, and verifying external Splice Modes without touching the Splice source repository.
 

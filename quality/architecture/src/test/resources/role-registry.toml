@@ -51,6 +51,12 @@
 # none, because it looks like work.
 
 [[groups]]
+signature = "(Path)->Unit"
+dated = "2026-12-18"
+names = ["ProjectServed", "RotationArchive"]
+reason = """ProjectServed (app ModProjects.kt) is told once, the first time a session in a folder Claude Code trusts asks for that folder's extensions; the mod runner answers by watching the folder's .splice/mods so its packages start. RotationArchive (core JsonlSink.kt) is handed a log segment that is about to be replaced and moves it out first. Wiring the archive as ProjectServed would move a project's folder away as if it were a rolled log; wiring the project watch as RotationArchive would start mod packages from a log segment path."""
+
+[[groups]]
 signature = "()->PerfAggregateSnapshot"
 dated = "2026-12-16"
 names = ["PerfAggregateSource", "PerfTotalsSource"]

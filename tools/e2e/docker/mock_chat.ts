@@ -245,7 +245,7 @@ async function handle(req: Request, server: Bun.Server<undefined>): Promise<Resp
         return typeof name === "string" ? name : null;
       });
     if (scen === "project") {
-      const probe = /PROBE:(mcp__project_[a-z0-9_]+__probe)/.exec(raw)?.[1];
+      const probe = /PROBE:(mcp__project_[a-z0-9_]+__[a-z0-9_]+)/.exec(raw)?.[1];
       if (probe && offered.includes(probe)) return toolCall(model, stream, "project_call", probe, "{}");
       return reply(model, stream, ["OFFERED: " + offered.filter(n => n?.startsWith("mcp__project_")).sort().join(",")]);
     }

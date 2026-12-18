@@ -45,7 +45,7 @@ Where the server runs depends on whether the MCP hub is on:
 
 A **relative path** here is one that starts with `./` or `../`, or contains a slash and is not an absolute path, an npm `@scope/name`, a URL or a flag.
 
-A hosted server runs in your home directory unless its [installed service](#install-name) specifies a fixed `cwd`. A client or project entry of the same name does not inherit that exception. One that reads its working directory without naming it (`mcp-server-git` with no `--repository`) belongs in `mcp_hosting_exclude`.
+A hosted server runs in your home directory unless its [installed service](#install-name) specifies a fixed `cwd`. A [trusted project's own record](#a-projects-own-servers) runs in its project folder. A client or project `.mcp.json` entry of the same name does not inherit either exception. One that reads its working directory without naming it (`mcp-server-git` with no `--repository`) belongs in `mcp_hosting_exclude`.
 
 ### Lifecycle and limits
 
@@ -333,6 +333,12 @@ A launch file contains a command and a list of arguments, for example `{"command
 Each name has its own owner-only file, `<state>/mcp-services/NAME.json`. Reinstalling the same name backs up a changed registration before replacing it. Splice asks the daemon to refresh all installed services. At refresh and boot it starts eligible processes and updates native Codex entries grouped by Codex home. Use `--codex-home DIR` to select the home for one service. This is separate from connecting a harness to automatic sync.
 
 Without a running daemon the registration is saved for the next boot. If live refresh fails, the registration is still saved; retry the install. See the [command reference](cli-reference.md#mcp-commands) for name rules and exit codes.
+
+### A project's own servers
+
+A project can declare servers in its own `.splice/mcp-services/NAME.json`, in the same format as an installed record: `{"server": {"command": "notes-server", "args": ["serve"]}}`, or `{"server": {"type": "http", "url": "…"}}`. A launch in that folder carries them only when you trust the folder in Claude Code, the same grant under which Claude Code runs the folder's `.mcp.json` servers and hooks; an untrusted folder's records are ignored. They load in any session started in the folder and take precedence over a user-scope server of the same name, as the folder's approved `.mcp.json` servers do.
+
+A process record runs in the project folder, or in its `cwd` resolved against the folder. The hub keeps its usual rules: one shared copy per server and folder, so two sessions in one checkout share it and two checkouts each have their own, and a copy per session only when the launch line still depends on the session (a relative path, a location flag, `${VAR}`). `GET /api/mcp` lists each record in its folder's plan with how it is hosted. Nothing needs installing: edit the file and start a new session.
 
 ### install temple
 

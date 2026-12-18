@@ -2,7 +2,7 @@
 name: splice-mods
 description: >-
   Build, publish, replace and troubleshoot Splice TypeScript mods and external JAR modes,
-  including trusted project tools, global MCP servers, MCP Apps, routes and lifecycle hooks.
+  in a user's home or a trusted project: tools, MCP servers, MCP Apps, rows, routes and hooks.
 ---
 <!-- splice-managed: splice-plugin -->
 
@@ -11,7 +11,7 @@ description: >-
 Build against the installed Splice release. Don't patch the gateway or the copies of this skill
 in a user's home. Choose where the extension belongs **before** running any code.
 
-## One folder layout, two trust boundaries
+## One layout, two places
 
 ```text
 <root>/.splice/mods/
@@ -22,31 +22,48 @@ in a user's home. Choose where the extension belongs **before** running any code
     tools/probe.json
     tools/probe.md
   inventory.jar
+<root>/.splice/mcp-services/
+  notes.json            {"server": {"command": "notes-server", "args": ["serve"]}}
 ```
 
-- **Global:** `<root>` is the operator's home, even with legacy or redirected daemon state.
-  Only publish code the operator trusts with their account. The JAR runs inside the daemon;
-  the Bun process runs as the same user. Manifest capabilities are disclosure, not a sandbox.
-  Global packages can observe sessions, serve MCP, and (for JARs) register routes and hooks.
-- **Project:** `<root>` is the exact working directory Claude Code already trusts. Use small,
-  self-contained **model tools** with text answers. Splice offers them on tool-bearing turns as
-  `mcp__project_<server>__<tool>`, not on the shared MCP endpoint. App-only tools, views,
-  rows, commands, prompts, hooks, HTTP routes and access to shared stores are not exported.
-  A project package never becomes global because a client supplied a path or a session ID.
+- **Global:** `<root>` is the operator's home, even with legacy or redirected daemon state. Every
+  session gets it.
+- **Project:** `<root>` is a folder the operator trusts in Claude Code. Only sessions whose
+  verified project root is that folder get it.
 
-The project boundary currently requires Linux, a local CLI or Desktop Code door connection,
-a unique live registration in the user's Claude Code sessions directory matching the process
-and its working directory, kernel socket ownership, and explicit trust for that canonical path
-in the user's Claude Code configuration. Trust is checked again on invocation. No parent
-search, repository markers, transcript fallback, network relay or implicit home trust.
-Don't write trust on someone's behalf. Missing evidence means no project tools.
+Both places have the same powers: tools, `ui://` views, rows, pages and commands, turn and
+session hooks, archive routes and lifecycle hooks, and MCP server records. Everything runs as the
+operator, unsandboxed: the JAR inside the daemon, a TypeScript mod in its own Bun process, a
+server record under the MCP hub. Manifest capabilities are disclosure, not a sandbox. Only
+publish code the operator would run themselves.
 
-Project workers need `bwrap` with user namespaces and `prlimit`. Validation and calls each run
-in a fresh isolated process with only the package copy and runtime mounted, a temporary store,
-no host network and no daemon credentials. No sandbox means no execution. Keep the tree below
-8 MiB and 512 files/directories. Use regular files only; bundle dependencies. Don't expect
-access to the checkout itself. Use a separate explicitly configured MCP server for work that
-needs permissions beyond this boundary.
+**Trust is the gate for a project.** Claude Code's folder trust (`hasTrustDialogAccepted` for
+the folder, or a parent up to its git root, in `~/.claude.json`) already lets the folder's
+`.mcp.json` servers and hooks run as the user, so Splice serves the folder's `.splice/` under the
+same grant and no other. An untrusted folder, and home itself, get nothing. Withdrawing trust
+withdraws the project's mods, archives and records. Don't write trust on someone's behalf.
+
+What a project gets, and how it differs from global:
+
+- **Tools** reach the project's own sessions at the CLI and Desktop doors as
+  `mcp__project_<server>__<tool>`, from both TypeScript mods and archives (door and `mcp`
+  kinds). They are not added to every launch's or Desktop's MCP list.
+- **Hooks:** a project TypeScript mod hears its own project's sessions and turns only. An
+  archive's door hooks run for its project's sessions after the global ones.
+- **Rows:** `$.sessions.list()` and `next(e)` list only the project's sessions.
+- **Names:** the daemon names a project mod `<name>-<tag>` (`splice mod list`, `/mcp/<name>-<tag>`
+  with its `ui://` views, its rows, store and log), and a project `kind = "mcp"` archive serves
+  `/mcp/<server>-<tag>`; the tag tells checkouts apart, so the same mod in two worktrees runs twice. The mod still knows itself as `<name>`. Archive routes answer
+  only where no built-in, pinned or global route does. A project mod also gets
+  `SPLICE_PROJECT_ROOT`.
+- **MCP records** load in sessions started in the folder, one shared copy per server and
+  folder, running in the folder (or its `cwd` resolved against it). See the MCP hub docs.
+
+A project starts serving when a session launches or starts in it, or at its first door turn,
+whose tools wait up to 10 s for its mods to load. It stops after 30 minutes without a session.
+Verification needs a live Claude Code session registration in `~/.claude/sessions` naming the
+folder. On Linux the door also checks kernel socket ownership and the process's working
+directory; macOS has no such lookup, so the registration and the grant decide there.
 
 ## Choose the package
 
@@ -77,16 +94,17 @@ needs permissions beyond this boundary.
    No TOML path, digest, install command or daemon restart is required for folder discovery.
    Keep the same names. Built-ins and existing pins reserve their names; managed TypeScript
    installs, including disabled ones, take precedence over loose copies.
-3. Global discovery runs at boot and samples filesystem metadata while the daemon runs.
-   Project discovery runs on eligible turns. Confirm the **answer** changes after replacement,
+3. Global discovery runs at boot and samples filesystem metadata while the daemon runs. A
+   served project's folder is sampled the same way. Confirm the **answer** changes after replacement,
    not just the filename or list. Test a malformed replacement in a disposable home: the
    previous accepted generation should still answer. A last-good snapshot isn't a backup
    across restarts. Restore the previous files by rename, or move the package out to withdraw it.
 4. Check global TypeScript status with `splice mod list` or `GET /api/mods`, JARs with
    `GET /api/modes` (check callers and `server_taken`), then make a harmless call from the
    intended client. A client that caches its **tool list** may need a new session or Desktop
-   relaunch to see new names. That doesn't require a daemon restart. For project tools check
-   the actual offer and call from two projects, including one without trust, not a global list.
+   relaunch to see new names. That doesn't require a daemon restart. For a project check the
+   actual offer and call from two projects, including one without trust, not a global list:
+   project mods appear in `splice mod list` as `<name>-<tag>` once a session there starts.
 5. Existing `splice mod install` copies and links and `[[mods.jar]]` pins still work. Keep pins
    for hash enforcement or URL downloads. To migrate a pin, rehearse in a scratch home first.
    Back up the config, binary and original archive, stage a copy, remove only that pin in the

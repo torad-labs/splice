@@ -28,6 +28,11 @@ internal class ModRows(private val mods: InstalledMods) {
         val runtime = status(mod, reported, bun)
         return buildJsonObject {
             mod.manifest.forEach { (key, value) -> put(key, value) }
+            // A trusted project's mod is listed under the daemon's name for it, with the folder it serves.
+            mod.project?.let {
+                put("name", mod.name)
+                put("project", it.root.toString())
+            }
             put("runtime", "ts")
             put("enabled", mod.enabled)
             put("linked", mod.linked)

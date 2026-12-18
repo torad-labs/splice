@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import splice.app.mods.events.TAGGED_REQUEST
 import splice.app.mods.handover.ModDelivery
 import splice.app.mods.handover.ModHandover
+import splice.app.mods.handover.ModHandoverEvents
 import splice.app.mods.install.InstalledMod
 import splice.core.util.WallClock
 import java.io.OutputStream
@@ -23,6 +24,7 @@ internal class ModPipe(
     catalog: ModSurfaceCatalog,
 ) {
     val validateStart = mod.generation != null
+    val project = mod.project
     private val queue = ModQueue(drops, transferLoss)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val replies = Channel<Pair<Long, JsonObject>>(REPLY_CAPACITY)
@@ -127,10 +129,17 @@ internal class ModPipe(
         return true
     }
 
+    /** A project package hears its own lifecycle and only its own project's sessions and turns. */
+    private fun heard(event: ModEvent): Boolean = when {
+        project == null -> true
+        event.sessionId == null -> event.name !in ModHandoverEvents.names
+        else -> project.admits(event.sessionId)
+    }
+
     private fun writeEvent(stream: OutputStream): Boolean {
         val names = queue.subscriptions?.takeIf { queue.writingSince == 0L } ?: return false
         val pending = queue.take(clock()) ?: return false
-        val event = pending.takeIf { it.event.name in names }?.sealed()?.event
+        val event = pending.takeIf { it.event.name in names }?.sealed()?.event?.takeIf(::heard)
         if (event == null) {
             queue.handled()
         } else if (!ModLine.write(stream, event.message())) {

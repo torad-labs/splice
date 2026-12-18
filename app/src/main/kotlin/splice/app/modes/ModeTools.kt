@@ -20,7 +20,7 @@ internal class ModeTools(
     private val head: String,
     private val generation: List<FoundMode>? = null,
 ) : AgentToolPort {
-    override fun offer(session: AgentSession): AgentOffer {
+    override suspend fun offer(session: AgentSession): AgentOffer {
         val caller = ModeSessions.caller(session.caller) ?: return AgentOffer()
         val on = modes.offered(head, caller)
         val source = ModeTools(modes, head, on)
@@ -29,12 +29,13 @@ internal class ModeTools(
                 AgentOfferedTool(it.offeredAs, it.description, it.schema, "${mode.name}: ${it.name}", source)
             }
         }
-        val local = modes.projects?.offer(session, head).orEmpty()
+        val local = modes.projects?.offer(session, head) ?: AgentOffer()
         val names = tools.mapTo(mutableSetOf()) { it.name }
-        return AgentOffer(tools + local.filterNot { it.name in names }, on.mapNotNull { it.prompt })
+        val prompts = on.mapNotNull { it.prompt } + local.prompts
+        return AgentOffer(tools + local.tools.filterNot { it.name in names }, prompts)
     }
 
-    override fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
+    override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
         val mode = (generation ?: modes.catalog.modes).firstOrNull { found ->
             found.manifest.kind == ModeKind.DOOR && found.tools.any { it.offeredAs == tool }
         } ?: return AgentToolAnswer("splice has no mode tool $tool", error = true)

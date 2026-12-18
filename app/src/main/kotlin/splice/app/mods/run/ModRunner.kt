@@ -8,6 +8,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
+import splice.app.mods.ModProjects
 import splice.app.mods.ModRuntime
 import splice.app.mods.ModRuntimeStatus
 import splice.app.mods.handover.ModAcceptedBatches
@@ -37,6 +38,8 @@ internal class ModRunner(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
     private val waiter: Waiter = ProcessWaiter(),
+    /** The trusted project folders whose packages this runner also serves; none where null. */
+    projects: ModProjects? = null,
 ) : ModRuntimeStatus {
     val events = ModEventHub()
     private val calls = ModCalls()
@@ -44,7 +47,11 @@ internal class ModRunner(
     private val setup = ModProcessSetup(paths, log, calls, installed.bun, catalog, io)
     private val scope = LifecycleScope(io)
     private val roster = ConcurrentHashMap<String, ModSupervisor>()
-    private val folders = ModFolderWatch(ModFolderSource(paths), this, installed, roster, catalog, log)
+    private val watches = ModFolderWatches(this, installed, roster, catalog, log)
+    private val folders = watches.open(ModFolderSource(paths))
+
+    /** The trusted project folders served beside the global one; none where this runner serves no projects. */
+    val projectFolders = projects?.let { ModProjectFolders(paths, it, watches, log) }
     private val acceptedBatches = ModAcceptedBatches()
     private var handover: ModHandover? = null
     private var startup: Job? = null
@@ -108,6 +115,7 @@ internal class ModRunner(
         try {
             withTimeoutOrNull(MOD_TEARDOWN_MS) {
                 folders.job?.join()
+                projectFolders?.join()
                 stopping.map(ModSupervisor::job).joinAll()
             }
         } finally {
@@ -174,13 +182,16 @@ internal class ModRunner(
         installed.unreadable?.let { log("[mods] $it\n") }
         phase = Phase.RUNNING
         installed.all().filter { it.enabled }.forEach { changed(it.name) }
-        if (installed.unreadable == null) folders.start(scope)
+        if (installed.unreadable == null) {
+            folders.start(scope)
+            projectFolders?.start(scope)
+        }
     }
 
     @Synchronized
     private fun fence(reason: String, forwarding: ModHandover? = null): List<ModSupervisor> {
         phase = Phase.STOPPED
-        val others = folders.fence()
+        val others = folders.fence() + projectFolders?.fence().orEmpty()
         others.forEach { it.stop(reason) }
         return roster.values.toList().onEach { it.stop(reason, forwarding) } + others
     }

@@ -93,7 +93,7 @@ internal class AgentBeside(
 
     /** The calls [call] made beside the client's, as the model made them; null when a capability among them is no
      *  longer declared. */
-    private fun asked(call: KeptCall, on: CallFor): List<ModelCall>? {
+    private suspend fun asked(call: KeptCall, on: CallFor): List<ModelCall>? {
         val made = call.messages.lastOrNull()?.let(wire::content).orEmpty().filter(wire::isCall)
             .associateBy { wire.callId(it) }
         val session = on.agentSession()

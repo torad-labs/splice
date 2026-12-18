@@ -32,6 +32,7 @@ internal class DaemonModes(
     private val fixed = catalog
     var folder: FolderModes? = null
     var projects: ProjectTools? = null
+    val projectModes: ProjectModes? get() = projects?.jars
     val catalog: ModeCatalog get() = folder?.catalog ?: fixed
     private val switches = AtomicReference(settings)
     private val stores = ConcurrentHashMap<String, ModeStore>()

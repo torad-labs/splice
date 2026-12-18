@@ -97,7 +97,7 @@ internal class AgentCalls(
 
     /** The port's tools and prompts for [request]: only a turn that carries tools is offered them, and never the
      *  requests decision 12 rules out (a worker's own session, the auto-mode review). */
-    private fun ported(request: HarnessRequest, on: CallFor): Ported {
+    private suspend fun ported(request: HarnessRequest, on: CallFor): Ported {
         val session = on.agentSession()?.takeIf { offered(request.shape) } ?: return Ported()
         val offer = port.offer(session)
         return Ported(offer.tools.map { AgentTool.OfPort(it, port, session) }, offer.prompts)

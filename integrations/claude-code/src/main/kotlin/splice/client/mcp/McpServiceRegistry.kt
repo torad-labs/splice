@@ -2,6 +2,7 @@ package splice.client.mcp
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -36,6 +37,7 @@ public class McpServiceRegistry(
     paths: StatePaths = StatePaths(envReader = env, homeDir = home),
 ) {
     private val directory = paths.stateDir.resolve("mcp-services")
+    private val projectDirectory = paths.projectServices
     private val json = SourceJson()
     private val compatibility = LegacyMcpServices(home, env)
 
@@ -70,6 +72,26 @@ public class McpServiceRegistry(
     public fun read(): List<RegisteredMcpService> = snapshot(files(), strict = false, declared = null)
 
     public fun inputs(): List<McpServerInput> = read().map { it.input() }
+
+    /** A trusted [folder]'s own records under `.splice/mcp-services`, in the same format. Each keeps a fixed working
+     *  directory: its `cwd`, resolved against [folder], or [folder] itself, so the hub runs one copy per server and
+     *  folder. Only the caller decides the folder is trusted; nothing here reads a grant. */
+    public fun project(folder: Path): List<McpPlannedServer> =
+        candidates(PathProbe.entries(folder.resolve(projectDirectory))).mapNotNull { path ->
+            val name = path.fileName.toString().removeSuffix(SERVICE_SUFFIX)
+            val entry = (json.topLevel(path)["server"] as? JsonObject)?.takeIf(::runnable) ?: return@mapNotNull null
+            val cwd = JsonScalars.str(entry, "cwd")?.let(folder::resolve) ?: folder
+            val local = JsonScalars.str(entry, "type") != "http"
+            val fixed = if (local) JsonObject(entry + ("cwd" to JsonPrimitive(cwd.normalize().toString()))) else entry
+            val provenance = McpServerProvenance.REGISTERED_SERVICE
+            McpPlannedServer(name, McpPlanScope.PROJECT, path, fixed, provenance = provenance)
+        }
+
+    private fun runnable(entry: JsonObject): Boolean = when (JsonScalars.str(entry, "type")) {
+        null, "stdio" -> !JsonScalars.str(entry, "command").isNullOrBlank()
+        "http" -> !JsonScalars.str(entry, "url").isNullOrBlank()
+        else -> false
+    }
 
     /** A sync may prune a missing service, so an unreadable directory or record is not an empty source. */
     public fun strictInputs(declared: JsonObject): List<McpServerInput> {
@@ -117,12 +139,7 @@ public class McpServiceRegistry(
         if (!registered && name !in McpServiceCompatibility.names) return null
         val entry = record["server"] as? JsonObject ?: return null
         val provenance = if (registered) McpServerProvenance.REGISTERED_SERVICE else McpServerProvenance.CLIENT
-        val valid = when (JsonScalars.str(entry, "type")) {
-            null, "stdio" -> !JsonScalars.str(entry, "command").isNullOrBlank()
-            "http" -> !JsonScalars.str(entry, "url").isNullOrBlank()
-            else -> false
-        }
-        return if (valid) {
+        return if (runnable(entry)) {
             McpPlannedServer(name, McpPlanScope.USER, file(name), entry, provenance = provenance)
         } else {
             null

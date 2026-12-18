@@ -42,7 +42,8 @@ internal class ControlStores(
     val perfRows = PerfSourceFiles(daemon.statePaths, KeptHistory { daemon.config.getConfig().historyWindow })
     val foregroundTools = ForegroundTools()
     val mods = splice.app.mods.install.InstalledMods(daemon.statePaths)
-    val modRunner = ModRunner(daemon.statePaths, mods, daemon.log)
+    val modProjects = splice.app.mods.ModProjects(daemon.statePaths, daemon.log)
+    val modRunner = ModRunner(daemon.statePaths, mods, daemon.log, projects = modProjects)
     private val modSecrets = ModSecretSources(daemon.statePaths.envReader)
     val modText = ModEventText(modSecrets)
     private val modLedger = ModSessionLedger(
@@ -52,7 +53,13 @@ internal class ControlStores(
         KeptHistory { daemon.config.getConfig().historyWindow },
     )
     val modSessions = ModSessionTracker(modRunner.events, modLedger, modText)
-    val modLaunches = ModLaunches(daemon.statePaths.modsDir, daemon.log, installed = mods, sessionEvents = modSessions)
+    val modLaunches = ModLaunches(
+        daemon.statePaths.modsDir,
+        daemon.log,
+        installed = mods,
+        sessionEvents = modSessions,
+        projects = modProjects,
+    )
     val modTurns = ModTurns(modRunner.events, modLaunches, modSessions, modText, daemon.log)
 
     fun rememberModCredentials(providers: Map<String, ProviderConfig>) {

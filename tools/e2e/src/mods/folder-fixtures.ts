@@ -103,7 +103,9 @@ export class FolderMcp {
 
   private constructor(private readonly url: string, private readonly headers: Headers) {}
 
-  static async open(run: ModRun, name: string, extraHeaders: Record<string, string> = {}): Promise<FolderMcp> {
+  static async open(
+    run: ModRun, name: string, extraHeaders: Record<string, string> = {}, tools = ["probe"],
+  ): Promise<FolderMcp> {
     const key = (await Bun.file(join(run.home.state, "mcp-hub/access-key")).text()).trim();
     const headers = new Headers({
       ...extraHeaders, authorization: `Bearer ${key}`,
@@ -119,7 +121,7 @@ export class FolderMcp {
     await ack.body?.cancel();
     assert.equal(ack.status, 202);
     const list = await client.rpc<{ tools: ToolDefinition[] }>("tools/list", {});
-    assert.deepEqual(list.tools.map(t => t.name), ["probe"]);
+    assert.deepEqual(list.tools.map(t => t.name).sort(), [...tools].sort());
     return client;
   }
 
@@ -156,6 +158,14 @@ export class FolderMcp {
     this.session ??= answer[2];
     assert.ok(answer[2] === this.session, "MCP identity changed without a new initialize");
     return Number(answer[1]);
+  }
+
+  /** The text of one declared `ui://` view, read the way an MCP Apps host reads it. */
+  async view(uri: string): Promise<string> {
+    const listed = await this.rpc<{ resources: { uri: string }[] }>("resources/list", {});
+    assert.ok(listed.resources.some(row => row.uri === uri), `${this.url} lists no ${uri}`);
+    const read = await this.rpc<{ contents: { uri: string; text: string }[] }>("resources/read", { uri });
+    return read.contents[0]?.text ?? "";
   }
 
   async probe(expected: number, hold = false): Promise<void> {

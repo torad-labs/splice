@@ -70,7 +70,7 @@ class ExternalModesTest {
     }
 
     @Test
-    fun `an upgrade switches team routes after validation and retains an offered tool`(@TempDir root: Path) {
+    fun `an upgrade switches team routes after validation and retains an offered tool`(@TempDir root: Path) = runTest {
         val fixture = ModFixture(root)
         val folder = Files.createDirectories(root.resolve(".splice/mods"))
         val privateMode = PosixFilePermissions.fromString("rwx------")
@@ -138,7 +138,7 @@ class ExternalModesTest {
     }
 
     @Test
-    fun `a mod bundling JsonObject can answer a real tool call with daemon JSON`(@TempDir root: Path) {
+    fun `a mod bundling JsonObject can answer a real tool call with daemon JSON`(@TempDir root: Path) = runTest {
         val fixture = ModFixture(root)
         val jsonClass = "kotlinx/serialization/json/JsonObject.class"
         val bytes = modJar(extras = mapOf(jsonClass to classBytes(jsonClass)))

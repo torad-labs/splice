@@ -72,6 +72,7 @@ import { APP_CHECK, PACKAGED_TEST, packagedTestReason } from "../lib/packaged-wo
 import { appendPushTiming, type PushTiming, readProfile } from "../lib/prepush-timing.ts";
 import { hasConsoleJvm } from "../lib/console-assets.ts";
 import { gradleElsewhere, keptOffThisMachine, noMachineFor } from "../lib/elsewhere.ts";
+import { utf8Env } from "../lib/locale.ts";
 import { isoSeconds } from "../lib/slot.ts";
 import { exitStatusOf } from "../lib/status.ts";
 import { confineTo, type ImpactInput, impactClause, impactLines, testArgs, testImpact, type TestImpact } from "../lib/test-impact.ts";
@@ -418,7 +419,7 @@ export function failureLines(root: string, output: string): string[] {
 function spawnEnv(extra: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(Bun.env)) if (typeof value === "string" && !key.startsWith("GIT_")) env[key] = value;
-  return { ...env, ...extra };
+  return { ...env, ...extra, ...utf8Env() };
 }
 
 /** The pre-push run's own options. --continue runs every module's suites past a failure, so a red push names every

@@ -195,13 +195,12 @@ splice upgrade --check: the newest release was not read (<reason>)
 3. For each ticked plan: which models to write, whether to keep their context windows, and whether to run one short live turn.
 4. **Optional side-by-side launchers:** `claude-splice` (`~/.local/bin/claude-splice`) and the Claude (Splice) app launcher, which is offered only where Claude Desktop is installed. None is ticked by default; cancelling ends setup.
 5. **Turn on Claude (Splice) gateway mode** (default yes). Asked only on a terminal, once a plan or provider is there to serve it, with Desktop installed and not run by splice: off, on the older door, or applying a configuration of your own in the regular app, which stays applied. Never asked beside a managed Desktop configuration.
-6. **Local model.** Asked only on Linux x86-64 with an NVIDIA card and no `bonsai` head (default no).
-7. **Share MCP servers between sessions?** (default yes). Asked only when `[daemon].mcp_share` isn't set yet. Then MCP import and harness sync, when there are servers to import or `agy`/`codex` is found.
-8. **Codex peer hooks**, when `codex` is found.
-9. **One yes/no per Mode that is off** (default no).
-10. **Automatic updates** (default no). Asked only when `[daemon].auto_update` isn't set.
-11. **Install seatd?** Asked when it isn't installed. Defaults to yes when you chose Desktop, the app launcher, or `agy` is present.
-12. A summary, then **Install now?** (default yes).
+6. **Share MCP servers between sessions?** (default yes). Asked only when `[daemon].mcp_share` isn't set yet. Then MCP import and harness sync, when there are servers to import or `agy`/`codex` is found.
+7. **Codex peer hooks**, when `codex` is found.
+8. **One yes/no per Mode that is off** (default no).
+9. **Automatic updates** (default no). Asked only when `[daemon].auto_update` isn't set.
+10. **Install seatd?** Asked when it isn't installed. Defaults to yes when you chose Desktop, the app launcher, or `agy` is present.
+11. A summary, then **Install now?** (default yes).
 
 **After confirmation:** setup links the commands and applies the seatd choice before adding plans and optional features. If no local plan is selected on a new interactive install, setup asks whether to continue with shortcuts only. It offers pending sign-ins before Desktop activation, runs any requested live checks, then runs `splice doctor`. Successful writes are retained if another step fails; the command reports incomplete setup and exits nonzero.
 

@@ -49,7 +49,7 @@ class StatusTableTest {
     fun `the action column holds its offset when provider names differ in length`() {
         val lines = lines(
             GatewayProvider("or", "OpenRouter", servedModels = 12),
-            GatewayProvider("bonsai-second-runtime", "OpenAI-compatible", servedModels = 1),
+            GatewayProvider("boreal-second-runtime", "OpenAI-compatible", servedModels = 1),
         )
         val (header, short, long) = lines
         assertEquals(short.indexOf("ready"), long.indexOf("ready"), lines.joinToString("\n"))

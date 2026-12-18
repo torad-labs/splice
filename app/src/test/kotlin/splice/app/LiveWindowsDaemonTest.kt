@@ -71,7 +71,7 @@ class LiveWindowsDaemonTest {
         provider = "chat"
         port = $port
         discovery_prefix = "claude-chat--"
-        pinned_model = "bonsai"
+        pinned_model = "boreal"
         claude = { command = "claude-chat", config_dir = '${tmp.resolve(".claude-chat")}' }
     """.trimIndent()
 
@@ -87,8 +87,8 @@ class LiveWindowsDaemonTest {
         local = false
 
         [[providers.chat.models]]
-        id = "bonsai"
-        label = "Bonsai"
+        id = "boreal"
+        label = "Boreal"
         context_window = $window
     """.trimIndent()
 
@@ -235,7 +235,7 @@ class LiveWindowsDaemonTest {
         Files.writeString(paths.desktopFile, """{"on":true}""")
     }
 
-    /** An Ollama runtime on loopback whose one model, `bonsai`, is loaded with [window] tokens of context. */
+    /** An Ollama runtime on loopback whose one model, `boreal`, is loaded with [window] tokens of context. */
     private class Runtime {
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -249,9 +249,9 @@ class LiveWindowsDaemonTest {
                 val _ = exchange.requestBody.readBytes()
                 val body = when ("${exchange.requestMethod} ${exchange.requestURI.path}") {
                     "GET /api/version" -> """{"version":"synthetic"}"""
-                    "GET /v1/models" -> """{"data":[{"id":"bonsai"}]}"""
-                    "GET /api/ps" -> """{"models":[{"name":"bonsai","context_length":$window}]}"""
-                    "POST /api/show" -> """{"model_info":{"bonsai.context_length":131072}}"""
+                    "GET /v1/models" -> """{"data":[{"id":"boreal"}]}"""
+                    "GET /api/ps" -> """{"models":[{"name":"boreal","context_length":$window}]}"""
+                    "POST /api/show" -> """{"model_info":{"boreal.context_length":131072}}"""
                     else -> null
                 }
                 val bytes = (body ?: "{}").toByteArray()

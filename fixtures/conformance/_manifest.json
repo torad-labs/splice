@@ -1,5 +1,5 @@
 {
-  "about": "V4-282 conformance corpus: synthetic request bodies shaped on Claude Code 2.1.283's, one corpus for splice's gate leg (tools/e2e conformance) and rig-lead's head-side half. No provider, no private data: every string here is invented. A class fixture is one Anthropic Messages request plus, per dialect, the checks its upstream request must pass. A string `@id` in a check or in the request is replaced by carriers[id] before use.",
+  "about": "V4-282 conformance corpus: synthetic request bodies shaped on Claude Code 2.1.283's, one corpus for splice's gate leg (tools/e2e conformance) and the head-side checks. No provider, no private data: every string here is invented. A class fixture is one Anthropic Messages request plus, per dialect, the checks its upstream request must pass. A string `@id` in a check or in the request is replaced by carriers[id] before use.",
   "shapedOn": "Claude Code 2.1.283",
   "classes": [
     "task-notification",

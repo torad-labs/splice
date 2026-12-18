@@ -101,12 +101,12 @@ class HeadSystemPromptTest {
         val resolved = HeadSystemPrompt(
             text = "^IMPORTANT: Assist",
             mode = SystemPromptMode.STRIP,
-            source = "project-head:/work/bot:bonsai",
+            source = "project-head:/work/bot:boreal",
         ).resolve()
 
         assertEquals("^IMPORTANT: Assist", resolved?.text)
         assertEquals(SystemPromptMode.STRIP, resolved?.mode)
-        assertEquals("project-head:/work/bot:bonsai strip", resolved?.source)
+        assertEquals("project-head:/work/bot:boreal strip", resolved?.source)
     }
 
     @Test
@@ -114,10 +114,10 @@ class HeadSystemPromptTest {
         val file = Files.writeString(tmp.resolve("hedges.strip"), "# hedges\n(unclosed\n")
 
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            HeadSystemPrompt(file = file.toString(), mode = SystemPromptMode.STRIP, source = "head:bonsai")
+            HeadSystemPrompt(file = file.toString(), mode = SystemPromptMode.STRIP, source = "head:boreal")
         }
 
-        assertTrue(failure.message!!.contains("head:bonsai strip pattern is not a regex"), failure.message)
+        assertTrue(failure.message!!.contains("head:boreal strip pattern is not a regex"), failure.message)
     }
 
     /** V4-172: the zero-byte file a botched write leaves used to skip validation, resolve to null and
@@ -127,7 +127,7 @@ class HeadSystemPromptTest {
         val file = Files.writeString(tmp.resolve("hedges.strip"), "")
 
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            HeadSystemPrompt(file = file.toString(), mode = SystemPromptMode.STRIP, source = "head:bonsai")
+            HeadSystemPrompt(file = file.toString(), mode = SystemPromptMode.STRIP, source = "head:boreal")
         }
 
         assertTrue(failure.message!!.contains("names no pattern"), failure.message)

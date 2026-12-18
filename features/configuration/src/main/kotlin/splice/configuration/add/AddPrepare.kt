@@ -80,15 +80,6 @@ internal class AddPrepare(
         }
     }
 
-    /** A profile a local runtime DESCRIBED (RuntimeHeadAdd), already resolved: no flags to apply and
-     *  nothing to prompt for, then the same refusals, render and parse as a catalogue profile. */
-    fun described(profile: AddProfile, env: EnvReader): AddCandidate? {
-        val asked = AddArgs(profile = profile.name, options = AddOptions(yes = true))
-        val prepared = assembled(asked, profile, profile.head.key, env)
-        if (prepared is AddPrepared.Refused) output.line("splice add: ${texts.cli(prepared.refusal)}")
-        return (prepared as? AddPrepared.Ready)?.candidate
-    }
-
     private fun assembled(
         args: AddArgs,
         resolved: AddProfile,

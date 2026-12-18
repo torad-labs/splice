@@ -183,7 +183,7 @@ class AddBackendRouteTest {
 
     @Test
     fun `a local model opens verifies and saves without asking for an api key`() = runBlocking {
-        val requestJson = """{"profile":"local","name":"bonsai",""" +
+        val requestJson = """{"profile":"local","name":"boreal",""" +
             """"base_url":"http://127.0.0.1:${endpoint.address.port}/v1",""" +
             """"models":[{"id":"m","context_window":1000}]}"""
         val store = KeyStore(KeyStorePath.defaultPath(env))
@@ -196,23 +196,23 @@ class AddBackendRouteTest {
         val login = post("/api/add/$id/login")
         assertEquals(HttpStatusCode.Conflict, login.status)
         assertTrue(error(login).contains("needs no sign-in"), error(login))
-        assertNull(store.read("BONSAI_API_KEY"), "opening and verifying never write a key")
+        assertNull(store.read("BOREAL_API_KEY"), "opening and verifying never write a key")
         assertEquals(HttpStatusCode.OK, post("/api/add/$id/verify").status)
-        assertNull(store.read("BONSAI_API_KEY"))
+        assertNull(store.read("BOREAL_API_KEY"))
 
         val saved = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
-        assertEquals("local-runtime-no-auth", store.read("BONSAI_API_KEY"))
+        assertEquals("local-runtime-no-auth", store.read("BOREAL_API_KEY"))
         val written = Files.readString(config)
-        assertTrue("[providers.bonsai]" in written && "[heads." !in written, written)
+        assertTrue("[providers.boreal]" in written && "[heads." !in written, written)
         assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
     }
 
     @Test
     fun `a local plan never replaces an operator-owned key`() = runBlocking {
-        val name = "BONSAI_API_KEY"
+        val name = "BOREAL_API_KEY"
         assertEquals(HttpStatusCode.OK, put("/api/keys/$name", """{"value":"operator-owned"}""").status)
-        val requestJson = """{"profile":"local","name":"bonsai",""" +
+        val requestJson = """{"profile":"local","name":"boreal",""" +
             """"base_url":"http://127.0.0.1:${endpoint.address.port}/v1",""" +
             """"models":[{"id":"m","context_window":1000}]}"""
         val id = body(post("/api/add", requestJson)).getValue("id").jsonPrimitive.content
@@ -223,14 +223,14 @@ class AddBackendRouteTest {
 
     @Test
     fun `a refused local save takes back only its own placeholder`() = runBlocking {
-        val requestJson = """{"profile":"local","name":"bonsai",""" +
+        val requestJson = """{"profile":"local","name":"boreal",""" +
             """"base_url":"http://127.0.0.1:${endpoint.address.port}/v1",""" +
             """"models":[{"id":"m","context_window":1000}]}"""
         val id = body(post("/api/add", requestJson)).getValue("id").jsonPrimitive.content
         Files.writeString(config, Files.readString(config) + "\n# another edit\n")
         val refused = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.Conflict, refused.status, refused.bodyAsText())
-        assertNull(KeyStore(KeyStorePath.defaultPath(env)).read("BONSAI_API_KEY"))
+        assertNull(KeyStore(KeyStorePath.defaultPath(env)).read("BOREAL_API_KEY"))
     }
 
     /** RED before V4-220 item 3: POST /api/add answered 404; the console could not add a backend. */

@@ -153,13 +153,12 @@ splice setup
 | 3. Models | For each ticked plan, which of its models to write and their context windows, and whether to run one short live turn against it once it is up (default no) | the `--model id:window` rows of that plan's `splice add` |
 | 4. Launchers | `claude-splice` command in `~/.local/bin` (pre-selected by default on Linux and macOS), and, where Claude Desktop is installed, the `Claude (Splice)` app launcher in your applications folder (pre-selected on macOS) | the chosen links and launcher |
 | 5. Claude Desktop | Only where Desktop is installed and Splice doesn't run it yet (off, on the older Code-tab door, or with a configuration of your own applied in the regular app; never beside a managed one): turn on Claude (Splice) gateway mode with `splice desktop on`? (default yes; your regular Desktop stays as it is, and nothing opens the app) | what `splice desktop on` writes, then the managed `processWrapper` offer |
-| 6. Local model | Only on Linux x86-64 with an NVIDIA card and no `bonsai` head yet: hand the card to `rig`, which downloads about 9 GB (about 18 GB of disk in all), writes a systemd user unit and starts the runtime (default no) | `rig`'s files under `~/.local/share/rig`, a `bonsai` head |
-| 7. MCP | Share MCP servers between sessions, which uses less memory (default yes; not asked when `[daemon] mcp_share` is already set), then, only when there is something to bring in or `agy` or `codex` is present, an opt-in import of MCP servers you already have and a sync to the harnesses you pick | `[daemon] mcp_share`, the hub's systemd units when sharing is on, the Splice MCP registry and the harness files (backed up first). See [MCP hub and sync](mcp-hub-and-sync.md) |
-| 8. Codex peer hooks | Only when `codex` is installed: install (default no) or migrate (default yes) the peer hooks in `~/.codex/hooks.json` | the hooks, with the old file kept as `hooks.json.bak` |
-| 9. Modes | One yes/no for each mode that is off (default no); the two sample modes are never offered | `[modes.<name>] on = true`, then one daemon restart |
-| 10. Automatic updates | Install new releases automatically? (default no; not asked once `splice.toml` has said it) | `[daemon] auto_update = true` |
-| 11. seatd | Install `seatd`? Not asked when it is installed. The default answer is yes when you chose Desktop, the Claude (Splice) app launcher or have `agy`, and no otherwise | your answer in `~/.splice/state/seatd.json` and the bundle ([The seatd runtime](#the-seatd-runtime)) |
-| 12. Summary | Everything above in one list, then `Install now?` (default yes). No cancels with nothing written | the install below |
+| 6. MCP | Share MCP servers between sessions, which uses less memory (default yes; not asked when `[daemon] mcp_share` is already set), then, only when there is something to bring in or `agy` or `codex` is present, an opt-in import of MCP servers you already have and a sync to the harnesses you pick | `[daemon] mcp_share`, the hub's systemd units when sharing is on, the Splice MCP registry and the harness files (backed up first). See [MCP hub and sync](mcp-hub-and-sync.md) |
+| 7. Codex peer hooks | Only when `codex` is installed: install (default no) or migrate (default yes) the peer hooks in `~/.codex/hooks.json` | the hooks, with the old file kept as `hooks.json.bak` |
+| 8. Modes | One yes/no for each mode that is off (default no); the two sample modes are never offered | `[modes.<name>] on = true`, then one daemon restart |
+| 9. Automatic updates | Install new releases automatically? (default no; not asked once `splice.toml` has said it) | `[daemon] auto_update = true` |
+| 10. seatd | Install `seatd`? Not asked when it is installed. The default answer is yes when you chose Desktop, the Claude (Splice) app launcher or have `agy`, and no otherwise | your answer in `~/.splice/state/seatd.json` and the bundle ([The seatd runtime](#the-seatd-runtime)) |
+| 11. Summary | Everything above in one list, then `Install now?` (default yes). No cancels with nothing written | the install below |
 
 After confirmation, setup links the commands, applies the seatd choice, adds plans and configures the requested extras. It offers pending sign-ins before enabling Desktop. Optional live turns and `splice doctor` follow. Only a gateway serving terminal models gets a launch command as the main next step. A failed step is reported separately from saved changes. An empty selection can be deferred explicitly. A healthy installation alone doesn't prove a model can reply.
 
@@ -217,7 +216,7 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 | Path | When it asks |
 | --- | --- |
 | `install.sh` | only when it runs in a terminal with input and output both attached (`bash install.sh`), not when piped from `curl`. It runs `splice offer-seatd-pipe`, the installer's hand-off to the same offer and record that setup uses, with `--show` to explain only |
-| `splice setup` | step 11 of the guided flow |
+| `splice setup` | step 10 of the guided flow |
 | `splice setup --update` | step 2, and again as part of putting Desktop on Splice |
 | `splice desktop on` | before it changes Desktop (`Install seatd? [y/N]`) |
 | `splice launch claude-desktop` | before the first side-by-side launch, in a terminal |

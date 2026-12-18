@@ -1,6 +1,6 @@
 // NEW: V4-164 (2026-09-19) — a transport failure named by what happened on the socket.
 //
-// "bonsai: upstream connection failed (no detail) — retry" was a REFUSED CONNECT: llama-server was
+// "local: upstream connection failed (no detail) — retry" was a REFUSED CONNECT: llama-server was
 // not running (its transient unit died with the boot), and the JDK HttpClient throws
 // java.net.ConnectException with a null message, so both surfaces that print a connection failure
 // printed Throwable.message and got nothing. TransportFailures answers "may this be retried"; this

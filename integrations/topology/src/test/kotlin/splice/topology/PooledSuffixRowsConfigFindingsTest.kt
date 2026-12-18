@@ -33,7 +33,7 @@ class PooledSuffixRowsConfigFindingsTest {
         auth = { kind = "api-key", env = "BOX_KEY" }
 
         [[providers.box.models]]
-        id = "bonsai-2-27b"
+        id = "boreal-2-27b"
         context_window = 131072
 
         [[providers.box.models]]
@@ -48,15 +48,15 @@ class PooledSuffixRowsConfigFindingsTest {
 
     @Test
     fun `a suffix pair on a pooled provider is warned at the row that does not apply`() {
-        val rows = warnings(file("bonsai-2-27b[1m]"))
-        assertEquals(listOf("providers.box.models[bonsai-2-27b]"), rows.map { it.path }, rows.toString())
+        val rows = warnings(file("boreal-2-27b[1m]"))
+        assertEquals(listOf("providers.box.models[boreal-2-27b]"), rows.map { it.path }, rows.toString())
         assertEquals(6, rows.single().line, "the first [[providers.box.models]] header")
-        assertFalse("bonsai" in rows.single().message, rows.single().message)
+        assertFalse("boreal" in rows.single().message, rows.single().message)
     }
 
     @Test
     fun `distinct models on a pool, or a suffix pair on a provider that is not pooled, warn nothing`() {
-        assertTrue(warnings(file("bonsai-2-9b")).isEmpty())
-        assertTrue(warnings(file("bonsai-2-27b[1m]", pooled = false)).isEmpty())
+        assertTrue(warnings(file("boreal-2-9b")).isEmpty())
+        assertTrue(warnings(file("boreal-2-27b[1m]", pooled = false)).isEmpty())
     }
 }

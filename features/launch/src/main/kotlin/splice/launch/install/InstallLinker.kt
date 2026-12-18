@@ -208,7 +208,7 @@ internal class InstallLinker(
 }
 
 /** What an install did. A refusal is a sentence splice composed from paths, command names and head keys, so the CLI
- *  boundary prints it verbatim instead of a JVM trace (the V4-212 real-rig run: setup without the launch shim). */
+ *  boundary prints it verbatim instead of a JVM trace (the V4-212 real run: setup without the launch shim). */
 public sealed class InstallResult {
     /** The wrappers are linked. */
     public data object Linked : InstallResult()

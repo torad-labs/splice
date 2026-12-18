@@ -16,7 +16,7 @@ import java.nio.file.Path
 class McpInventoryTest {
 
     private val canonical: Path = Path.of("/home/.claude.json")
-    private val headHome: Path = Path.of("/home/.claude-bonsai")
+    private val headHome: Path = Path.of("/home/.claude-boreal")
 
     private fun entry(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 

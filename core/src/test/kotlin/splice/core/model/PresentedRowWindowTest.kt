@@ -10,11 +10,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 class PresentedRowWindowTest {
-    private val bonsai =
-        ModelEntry("bonsai-2-27b", "Bonsai", contextWindow = 245_760L, clientModel = "claude-sonnet-4-6")
+    private val boreal =
+        ModelEntry("boreal-2-27b", "Boreal", contextWindow = 245_760L, clientModel = "claude-sonnet-4-6")
 
     private fun catalog(vararg rows: ModelEntry, pinned: String = rows.first().id) = ModelCatalog(
-        discoveryPrefix = "claude-bonsai--",
+        discoveryPrefix = "claude-boreal--",
         models = rows.toList(),
         defaultContextWindow = 128_000L,
         pinnedModel = pinned,
@@ -22,17 +22,17 @@ class PresentedRowWindowTest {
 
     @Test
     fun `a legacy client_model row never fabricates a hardcoded 200k window and respects real evidence`() {
-        val cat = catalog(bonsai)
+        val cat = catalog(boreal)
 
-        assertEquals(245_760L, cat.clientContextWindowFor("bonsai-2-27b"))
-        val raw = WindowUsage(cat).of("bonsai-2-27b", ClientWindow.Hint())
+        assertEquals(245_760L, cat.clientContextWindowFor("boreal-2-27b"))
+        val raw = WindowUsage(cat).of("boreal-2-27b", ClientWindow.Hint())
         assertEquals(245_760L, raw.scale(245_760), "no hardcoded 200k discount")
-        val upscaled = WindowUsage(cat).of("bonsai-2-27b", ClientWindow.Hint(500_000))
+        val upscaled = WindowUsage(cat).of("boreal-2-27b", ClientWindow.Hint(500_000))
         assertEquals(500_000L, upscaled.scale(245_760), "live larger session window still scales up to protect ceiling")
-        assertFalse(cat.envGoverned("bonsai-2-27b"))
+        assertFalse(cat.envGoverned("boreal-2-27b"))
         assertEquals(
             300_000L,
-            cat.clientContextWindowFor("bonsai-2-27b", sessionWindow = 300_000L),
+            cat.clientContextWindowFor("boreal-2-27b", sessionWindow = 300_000L),
             "a live session window posted by the client is honored directly",
         )
     }
@@ -61,7 +61,7 @@ class PresentedRowWindowTest {
     @Test
     fun `an unpresented row beside it keeps the env the launch planted`() {
         val qwen = ModelEntry("qwen-local", "Qwen", contextWindow = 131_072L)
-        val cat = catalog(bonsai, qwen, pinned = "qwen-local")
+        val cat = catalog(boreal, qwen, pinned = "qwen-local")
 
         assertTrue(cat.envGoverned("qwen-local"))
         assertEquals(cat.clientLaunchWindow, cat.clientContextWindowFor("qwen-local"))
@@ -69,18 +69,18 @@ class PresentedRowWindowTest {
 
     @Test
     fun `two rows over one upstream id keep their own answers, and an undeclared tier takes its upstream row's`() {
-        val plain = ModelEntry("bonsai-2-27b[500k]", "Bonsai 500k", contextWindow = 500_000L)
-        val cat = catalog(bonsai, plain)
+        val plain = ModelEntry("boreal-2-27b[500k]", "Boreal 500k", contextWindow = 500_000L)
+        val cat = catalog(boreal, plain)
 
-        assertTrue(cat.presented.covers("bonsai-2-27b"))
-        assertTrue(cat.presented.covers("claude-bonsai--bonsai-2-27b"), "the discovery-wrapped spelling")
-        assertFalse(cat.presented.covers("bonsai-2-27b[500k]"), "its own raw row presents nothing")
-        assertTrue(cat.presented.covers("bonsai-2-27b[1m]"), "undeclared: the upstream id's own row answers")
+        assertTrue(cat.presented.covers("boreal-2-27b"))
+        assertTrue(cat.presented.covers("claude-boreal--boreal-2-27b"), "the discovery-wrapped spelling")
+        assertFalse(cat.presented.covers("boreal-2-27b[500k]"), "its own raw row presents nothing")
+        assertTrue(cat.presented.covers("boreal-2-27b[1m]"), "undeclared: the upstream id's own row answers")
     }
 
     @Test
     fun `the overrides map each presented Claude model to its row, and a head presenting none has none`() {
-        assertEquals(mapOf("claude-sonnet-4-6" to "bonsai-2-27b"), catalog(bonsai).presented.overrides)
+        assertEquals(mapOf("claude-sonnet-4-6" to "boreal-2-27b"), catalog(boreal).presented.overrides)
 
         val plain = catalog(ModelEntry("gpt-5.6-sol", "Sol", contextWindow = 272_000L))
         assertEquals(emptyMap<String, String>(), plain.presented.overrides)
@@ -89,11 +89,11 @@ class PresentedRowWindowTest {
 
     @Test
     fun `a client_model the client cannot know, or one named twice, is refused at load`() {
-        val unknown = assertThrows<IllegalArgumentException> { catalog(bonsai.copy(clientModel = "bonsai-large")) }
+        val unknown = assertThrows<IllegalArgumentException> { catalog(boreal.copy(clientModel = "boreal-large")) }
         assertTrue("claude-" in unknown.message.orEmpty(), unknown.message)
 
         val qwen = ModelEntry("qwen-local", "Qwen", contextWindow = 131_072L, clientModel = "claude-sonnet-4-6")
-        val twice = assertThrows<IllegalArgumentException> { catalog(bonsai, qwen) }
+        val twice = assertThrows<IllegalArgumentException> { catalog(boreal, qwen) }
         assertTrue("claude-sonnet-4-6" in twice.message.orEmpty(), twice.message)
     }
 }

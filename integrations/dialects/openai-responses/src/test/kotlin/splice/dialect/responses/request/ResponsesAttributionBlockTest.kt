@@ -1,6 +1,6 @@
 // The Responses dialect's `instructions` no longer carries Claude Code's per-session attribution block.
 // Its fingerprint hashes the session's first user prompt, so two sessions (or a subagent, or the turn after a compaction)
-// sent different first bytes, and the backend's prompt cache forked at the very front (bonsai, Sep 18: the post-compaction
+// sent different first bytes, and the backend's prompt cache forked at the very front (boreal, Sep 18: the post-compaction
 // prompt forked at token 47,374). Two requests that differ only in that fingerprint must build the same instructions.
 package splice.dialect.responses.request
 

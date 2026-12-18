@@ -2,8 +2,8 @@
 // file, McpGlobalRead (splice.app) read exactly one file, `<home>/.claude.json`'s top-level
 // `mcpServers` — kind GLOBAL, one home. Measured on a development box (2026-09-18, confirmed here):
 // the operator has 15 `~/.claude*` roots — Claude Code relocates `.claude.json`
-// itself under CLAUDE_CONFIG_DIR, so `~/.claude-bonsai/.claude.json`, `~/.claude-claude-grok/
-// .claude.json`, … are real, independent files, never symlinks — plus PROJECT overrides nested
+// itself under CLAUDE_CONFIG_DIR, so `~/.claude-<suffix>/.claude.json` files
+// are real, independent files, never symlinks — plus PROJECT overrides nested
 // inside every one of those files (`projects.<path>.mcpServers`), REPO manifests the operator's own
 // repos carry (`.mcp.json`), and two plugin-owned kinds neither reader ever opened: a plugin's own
 // `.mcp.json` and the inline `mcpServers` some plugins declare in `plugin.json`. This is LAW 24 in

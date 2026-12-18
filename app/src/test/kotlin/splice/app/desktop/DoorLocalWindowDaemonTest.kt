@@ -42,7 +42,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** An Ollama runtime on loopback whose one model, `bonsai`, is loaded with [window] tokens of context. */
+/** An Ollama runtime on loopback whose one model, `boreal`, is loaded with [window] tokens of context. */
 private class ReloadingRuntime {
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
@@ -56,9 +56,9 @@ private class ReloadingRuntime {
             val _ = exchange.requestBody.readBytes()
             val body = when ("${exchange.requestMethod} ${exchange.requestURI.path}") {
                 "GET /api/version" -> """{"version":"synthetic"}"""
-                "GET /v1/models" -> """{"data":[{"id":"bonsai"}]}"""
-                "GET /api/ps" -> """{"models":[{"name":"bonsai","context_length":$window}]}"""
-                "POST /api/show" -> """{"model_info":{"bonsai.context_length":131072}}"""
+                "GET /v1/models" -> """{"data":[{"id":"boreal"}]}"""
+                "GET /api/ps" -> """{"models":[{"name":"boreal","context_length":$window}]}"""
+                "POST /api/show" -> """{"model_info":{"boreal.context_length":131072}}"""
                 else -> null
             }
             val bytes = (body ?: "{}").toByteArray()
@@ -114,23 +114,23 @@ class DoorLocalWindowDaemonTest {
         try {
             awaitListening(controlPort)
             awaitSupports1m(desktop, expected = false)
-            assertEquals(Bonsai(supports1m = false, window = BOOT_WINDOW), bonsai(paths, desktop))
+            assertEquals(Boreal(supports1m = false, window = BOOT_WINDOW), boreal(paths, desktop))
 
             // Nothing reads the door now: the daemon's watch of the runtime (every 5 s) reads the new window, and the
             // drift check on its credential beat (every 2 s) publishes it.
             runtime.window = RELOADED_WINDOW
             awaitSupports1m(desktop, expected = true)
-            assertEquals(Bonsai(supports1m = true, window = RELOADED_WINDOW), bonsai(paths, desktop))
+            assertEquals(Boreal(supports1m = true, window = RELOADED_WINDOW), boreal(paths, desktop))
         } finally {
             daemon.stop()
         }
     }
 
-    /** What Desktop's model list says of bonsai, and the window the door's GET /door/v1/models gives it when Desktop
+    /** What Desktop's model list says of boreal, and the window the door's GET /door/v1/models gives it when Desktop
      *  asks with its key (gateway discovery, the list a running Desktop reads). */
-    private data class Bonsai(val supports1m: Boolean, val window: Long)
+    private data class Boreal(val supports1m: Boolean, val window: Long)
 
-    private suspend fun bonsai(paths: StatePaths, desktop: Path): Bonsai {
+    private suspend fun boreal(paths: StatePaths, desktop: Path): Boreal {
         val key = DesktopKey(paths.desktopKeyFile) {}.get()
         val answer = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
             header("Authorization", "Bearer $key")
@@ -138,10 +138,10 @@ class DoorLocalWindowDaemonTest {
         assertEquals(200, answer.status.value, answer.bodyAsText())
         // Read as discovery reads a model list (ListedRows, ListedWindows).
         val row = ListedRows.of(json.parseToJsonElement(answer.bodyAsText())).orEmpty().single()
-        return Bonsai(supports1m(desktop) == true, checkNotNull(ListedWindows.context(row)) { "no window in $row" })
+        return Boreal(supports1m(desktop) == true, checkNotNull(ListedWindows.context(row)) { "no window in $row" })
     }
 
-    /** Waits for Desktop's model list to name bonsai with [expected] as its 1M variant. */
+    /** Waits for Desktop's model list to name boreal with [expected] as its 1M variant. */
     private suspend fun awaitSupports1m(desktop: Path, expected: Boolean) {
         var seen: Boolean? = null
         withTimeoutOrNull(WAIT_MS) {

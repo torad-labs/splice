@@ -22,11 +22,11 @@ class UnpricedReasonTest {
     private fun head(key: String) =
         UsageHead(key, key, HeadUsageSource { UsageView(0L, 0, null, null) }, UsageHeadWarn(0, 0))
 
-    private val heads = listOf(head("claudex"), head("claude-deepseek"), head("claude-bonsai"))
+    private val heads = listOf(head("claudex"), head("claude-deepseek"), head("claude-boreal"))
     private val billing = mapOf(
         "claudex" to UsageBilling.SUBSCRIPTION,
         "claude-deepseek" to UsageBilling.API_RATE,
-        "claude-bonsai" to UsageBilling.LOCAL_RUNTIME,
+        "claude-boreal" to UsageBilling.LOCAL_RUNTIME,
     )
     private val lookup = object : UsageHeadLookup {
         override fun byName(name: String) = heads.filter { it.key == name }
@@ -44,7 +44,7 @@ class UnpricedReasonTest {
     fun `a plan command's turns with no price are on the plan, and an API-key command's have no rate card`() {
         val answer = reasons(EconomicsPayloads(UsageHeads { heads }, lookup = lookup))
         assertEquals(
-            mapOf("claudex" to "plan", "claude-deepseek" to "undeclared", "claude-bonsai" to "local"),
+            mapOf("claudex" to "plan", "claude-deepseek" to "undeclared", "claude-boreal" to "local"),
             answer,
         )
     }
@@ -52,6 +52,6 @@ class UnpricedReasonTest {
     @Test
     fun `a payload that cannot read billing gives no reason rather than a guessed one`() {
         val answer = reasons(EconomicsPayloads(UsageHeads { heads }))
-        assertEquals(mapOf("claudex" to null, "claude-deepseek" to null, "claude-bonsai" to null), answer)
+        assertEquals(mapOf("claudex" to null, "claude-deepseek" to null, "claude-boreal" to null), answer)
     }
 }

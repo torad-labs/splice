@@ -47,8 +47,6 @@ internal class SetupCommand(
     private val env: EnvReader = EnvReader(System::getenv),
     private val profiles: AddProfiles = AddProfiles(),
     private val effects: SetupEffects = SetupEffects(env),
-    /** The optional local-model step (rig), on this class's env and restart. */
-    private val localModel: SetupLocalModel = SetupLocalModel(prompts, env, effects.restart),
 ) {
     private val frame = prompts.frame
     private val stepOut = TerminalOutput { frame.step(it) }
@@ -108,8 +106,7 @@ internal class SetupCommand(
     ): WizardAnswer {
         val bin = InstallLayout().localBin(env)
         val launchers = effects.launchers()
-        val local = localModel.offer(path)
-        val hasProvider = selection.heads.isNotEmpty() || local || hasExistingProviders(path)
+        val hasProvider = selection.heads.isNotEmpty() || hasExistingProviders(path)
         val enableDesktop = offerDesktopGateway(facts.capabilities?.desktop, hasProvider)
         if (!hasProvider && !confirmDeferral()) {
             return WizardAnswer.Cancelled("Setup cancelled. Run splice setup to choose a provider.")
@@ -119,7 +116,6 @@ internal class SetupCommand(
         val agyBinary = facts.capabilities?.harness?.agy
         val wantsSeatd = enableDesktop || launcherChoice.desktopApp || agyBinary != null
         val extras = SetupExtras(
-            local,
             share,
             modes.offer(path).orEmpty(),
             autoUpdate.offer(path),
@@ -129,7 +125,7 @@ internal class SetupCommand(
         )
         val desktopLine = listOf("Enable Claude Desktop gateway (splice desktop on)").filter { enableDesktop }
         val summary = menu.summaryLines(path, bin, selection.heads, launchers.summaryLines(launcherChoice)) +
-            selection.choices.values.map { it.summary } + desktopLine + localModel.summary(local) +
+            selection.choices.values.map { it.summary } + desktopLine +
             mcpShare.summary(share) + codexHooks.summary(hooksChoice) + modes.summary(extras.modes) +
             autoUpdate.summary(extras.autoUpdate)
         frame.note("Summary", summary + seatd.summary(extras.seatd))
@@ -181,7 +177,6 @@ internal class SetupCommand(
         val added = plan.picker.addAll(plan.heads)
         val complete = added.restarted && added.landed.size == plan.heads.size
         val linked = plan.launchers.apply(plan.launcherChoice, frame) == 0
-        val local = localModel.install(plan.extras.local)
         val saved = saveOptions(plan.path, plan.extras)
         val topology = TopologyLoader.loadOrMaterialize(plan.path)
         val signIn = SetupSignIn(
@@ -196,7 +191,7 @@ internal class SetupCommand(
         val desktop = applyDesktopAndAgy(plan, companion)
         val live = headChoices.checkLive(added.landed, topology, env)
         effects.checkup(env)
-        val ok = listOf(complete, linked, local, saved, signedIn, desktop, live).all { it }
+        val ok = listOf(complete, linked, saved, signedIn, desktop, live).all { it }
         return finish(topology, signIn, ok)
     }
 

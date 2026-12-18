@@ -62,7 +62,7 @@ class McpInventoryWiringTest {
 
     /** v0.4.0 mcp review: the census read every `~/.claude-<head>` as another identity's home, so each
      *  server the materializer copied into a head was reported "not this daemon's to rewrite" once per
-     *  head. Both heads here are launched through the real materializer: `bonsai` shares mcps and gets
+     *  head. Both heads here are launched through the real materializer: `boreal` shares mcps and gets
      *  the canonical servers rewritten into its own `.claude.json`; `quiet` isolates mcps and keeps
      *  its own server, which hosting never reads. */
     @Test
@@ -72,36 +72,36 @@ class McpInventoryWiringTest {
         home.resolve(".claude.json").writeText("""{"mcpServers":{"exa":{"command":"npx"}}}""")
         val quiet = home.resolve(".claude-quiet").createDirectories()
         quiet.resolve(".claude.json").writeText("""{"mcpServers":{"own":{"command":"npx"}}}""")
-        val bonsai = home.resolve(".claude-bonsai")
+        val boreal = home.resolve(".claude-boreal")
         val sharing = sharing()
         val heads = listOf(
-            spec(bonsai, "bonsai", ClaudePolicy(share = setOf("mcps"), isolate = emptySet())),
+            spec(boreal, "boreal", ClaudePolicy(share = setOf("mcps"), isolate = emptySet())),
             spec(quiet, "quiet", ClaudePolicy(share = setOf("mcps"), isolate = setOf("mcp"))),
         )
         val materializer = ClaudeConfigMaterializer(home, log = LogSink { }, mcpRewrite = sharing.rewrite())
         val service = LaunchService(materializer)
         heads.forEach { service.launchOutcome(it, emptyList(), dangerouslySkipPermissions = false) }
-        val copied = bonsai.resolve(".claude.json").readText()
-        assertTrue(copied.contains("127.0.0.1:1/mcp/exa"), "setup: bonsai holds the materialized copy")
+        val copied = boreal.resolve(".claude.json").readText()
+        assertTrue(copied.contains("127.0.0.1:1/mcp/exa"), "setup: boreal holds the materialized copy")
 
         val report = McpInventoryWiring(home, sharing, McpGlobalRead(home), heads).inventory.census()
         fun at(dir: Path, name: String) = report.dispositioned.single {
             it.registration.sourceFile == dir.resolve(".claude.json") && it.registration.name == name
         }
         assertEquals(McpDisposition.MIGRATED, at(home, "exa").disposition)
-        val copy = at(bonsai, "exa")
+        val copy = at(boreal, "exa")
         assertEquals(McpDisposition.MIGRATED, copy.disposition, copy.reason)
         assertTrue(copy.reason.contains("head's copy"), copy.reason)
         val own = at(quiet, "own")
         assertEquals(McpDisposition.EXCLUDED, own.disposition)
         assertTrue(own.reason.contains("different Claude Code identity"), own.reason)
 
-        // The operator scopes exa to a directory after bonsai launched: hosting now leaves it as declared,
-        // and bonsai still runs the http copy it was given until its next launch rewrites it.
+        // The operator scopes exa to a directory after boreal launched: hosting now leaves it as declared,
+        // and boreal still runs the http copy it was given until its next launch rewrites it.
         home.resolve(".claude.json").writeText("""{"mcpServers":{"exa":{"command":"npx","cwd":"/x"}}}""")
         val later = McpInventoryWiring(home, sharing, McpGlobalRead(home), heads).inventory.census()
         val stale = later.dispositioned.single {
-            it.registration.sourceFile == bonsai.resolve(".claude.json") && it.registration.name == "exa"
+            it.registration.sourceFile == boreal.resolve(".claude.json") && it.registration.name == "exa"
         }
         assertEquals(McpDisposition.EXCLUDED, stale.disposition, stale.reason)
         assertTrue(stale.reason.contains("stale"), stale.reason)

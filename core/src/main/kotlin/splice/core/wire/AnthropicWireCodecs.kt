@@ -88,7 +88,7 @@ internal object SystemTextSerializer : KSerializer<String?> {
     // text every translated dialect builds its instructions from; the passthrough builds from the raw body and keeps
     // the block. <fp> hashes the session's first user prompt, so the block differs per session, per subagent and at
     // every compaction, and on any other backend it is prompt text that forks the cache at the very front of the
-    // request (bonsai 2026-09-18: the post-compaction prompt forked at token 47,374, right after the tools).
+    // request (measured 2026-09-18 on a local runtime: the post-compaction prompt forked at token 47,374, right after the tools).
     private const val ATTRIBUTION_BLOCK_PREFIX = "x-anthropic-billing-header:"
 }
 

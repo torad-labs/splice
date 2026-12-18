@@ -21,11 +21,10 @@ internal sealed class WizardAnswer {
     ) : WizardAnswer()
 }
 
-/** The wizard's answers beyond plans and launchers: the [local] model step, [share] (`[daemon] mcp_share` and the
+/** The wizard's answers beyond plans and launchers: [share] (`[daemon] mcp_share` and the
  *  optional MCP import and harness sync), [codexHooks] (`~/.codex/hooks.json` peer hooks), the [modes] turned on,
  *  whether [autoUpdate] was turned on, optional [seatd] consent, and whether [enableDesktop] runs `splice desktop on`. */
 internal data class SetupExtras(
-    val local: Boolean,
     val share: McpSetupAnswer,
     val modes: List<String>,
     val autoUpdate: Boolean,

@@ -127,10 +127,8 @@ This verb is not listed in `splice add --help`. A door command of your own is
 
 A provider that speaks the `openai-chat` dialect on a loopback `base_url` (Ollama at `http://localhost:11434/v1`, LM
 Studio at `http://localhost:1234/v1`, vLLM at `http://localhost:8000/v1`) is treated as local. splice itself never
-downloads a model or manages the runtime; on a Linux x86_64 machine with an NVIDIA card, `splice setup` can hand the
-card to [rig](https://github.com/torad-labs/rig), which does: asked (default no), rig installs into
-`~/.local/share/rig`, downloads bonsai-2-27b and an engine for the card (about 9 GB; about 18 GB of disk in all) and
-serves it on 127.0.0.1, and setup adds a `bonsai` head (`claude-bonsai`) from what `rig describe` reports.
+downloads a model or manages the runtime: start the runtime yourself, then add it with `splice add local`, which
+finds Ollama, LM Studio or vLLM on their usual ports when no `--base-url` is given.
 
 | Check | What happens |
 | --- | --- |

@@ -334,7 +334,7 @@ internal class TopologyWindows(
         }
     }
 
-    /** "bonsai-27b 131072 -> 245760, default 131072 -> 245760": what an edit moved, for the log. */
+    /** "local-27b 131072 -> 245760, default 131072 -> 245760": what an edit moved, for the log. */
     private fun changes(before: ModelCatalog, after: ModelCatalog): String {
         val rows = before.models.zip(after.models)
             .filter { (was, now) -> was.contextWindow != now.contextWindow }

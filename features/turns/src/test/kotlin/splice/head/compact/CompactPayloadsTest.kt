@@ -66,7 +66,7 @@ class CompactPayloadsTest {
         fun source(span: CompactSpan?, byOutcome: Map<String, Int>) = object : HeadCompactSource {
             override fun summary(tailN: Int) = CompactView(byOutcome.values.sum(), byOutcome, emptyList(), span)
         }
-        val bonsaiCounts = mapOf("model_text" to 1, "stream_error" to 1)
+        val borealCounts = mapOf("model_text" to 1, "stream_error" to 1)
         val heads = TurnsHeads {
             listOf(
                 TurnsHead(
@@ -74,8 +74,8 @@ class CompactPayloadsTest {
                     source(CompactSpan(10, 90, mapOf("model_text" to 4)), mapOf("model_text" to 6, "empty_model" to 3)),
                 ),
                 TurnsHead(
-                    "bonsai",
-                    source(CompactSpan(50, 80, bonsaiCounts), bonsaiCounts),
+                    "boreal",
+                    source(CompactSpan(50, 80, borealCounts), borealCounts),
                 ),
                 TurnsHead("fresh", source(null, emptyMap())),
             )

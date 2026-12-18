@@ -9,7 +9,7 @@
 // /health pid, the instrumentation status (process_id, identity.build) and the jar the process holds open. A saved seatd
 // is launched directly, and which one ran is read from the process, never from the path it was started by.
 //
-// Recipe, on a machine that can build (on-mac, on-box), from the checkout:
+// Recipe, on a machine that can build, from the checkout:
 //   ./gradlew :app:shadowJar
 //   SPLICE_RECUT_BASE_JAR=$PWD/app/build/libs/app-all.jar bun test tools/e2e/test/published-recut.test.ts
 // Without the variable, the stand-in daemon and seatd tests below still run, and the flow is skipped.

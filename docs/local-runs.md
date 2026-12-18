@@ -11,19 +11,21 @@ A peak here is the memory high-water mark of the run's own processes (cgroup `me
 
 ## Where gradle runs
 
-With `on-box` or `on-mac` on PATH, the Gradle slot sends runs off-host. Linux uses `on-box` and macOS uses
-`on-mac`; for platform-specific work the slot verifies both the remote OS and architecture. The runner copies the current
+A checkout can send its Gradle runs to another machine. Name a runner command in the checkout's git config:
+`git config splice.gradleRunnerLinux <command>` for Linux work and `git config splice.gradleRunnerMacos <command>` for macOS
+work. A runner runs its arguments on that platform (`<command> sh -c …`); for platform-specific work the slot verifies both the remote OS and architecture. The runner copies the current
 tree, serializes runs in its remote checkout, and needs Bun and JDK 21 there. Pre-push sends the clean pushed
 commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
 
-A standalone fat-jar build can use either platform (preferring the Mac). Unless you choose otherwise with
+A standalone fat-jar build can use either platform (preferring this machine's). Unless you choose otherwise with
 `-Psplice.allPlatforms`, it packs every platform's code-mode engine. The slot streams
 `app/build/libs/app-all.jar` back before releasing the remote checkout and replaces the local jar only after
-the build and transfer succeed. CI and machines without either runner build in place. With a runner installed,
+the build and transfer succeed. CI and checkouts that name no runner build in place. A named runner that is not on PATH is missing: nothing builds
+here in its place. With a runner named,
 tasks that need a local path or make an artifact the slot cannot return require an explicit `SPLICE_GRADLE_HERE=1`.
 
-If a tier requires the matching platform and only the other runner is installed, pre-push reports
-`PRE-PUSH: SENT, GRADLE NOT RUN` and leaves that tier to the pull request's checks. An installed runner's failed
+If a tier requires the matching platform and only the other runner is available, pre-push reports
+`PRE-PUSH: SENT, GRADLE NOT RUN` and leaves that tier to the pull request's checks. A named runner's failed
 connection, setup, or Gradle command fails the push; there is no local fallback. A busy runner waits for its
 checkout lock.
 

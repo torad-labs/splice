@@ -4,7 +4,7 @@
 // (its commits and its uncommitted edits alike), that copy builds the jar, and this tree's own sign-in check runs on
 // that jar for the provider the break is aimed at. A patch touches product code only, never the check, its stand-ins
 // or any test, so the check cannot be made to fail by breaking the check. It needs Java, Bun and Playwright's
-// Chromium: it runs on a Mac with Java (`rig remote run --needs system=Darwin/arm64 --needs java -- bun test <this file>`).
+// Chromium: it runs on an Apple silicon Mac with Java (`bun test <this file>`).
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";

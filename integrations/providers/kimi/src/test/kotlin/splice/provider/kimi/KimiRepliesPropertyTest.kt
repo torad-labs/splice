@@ -11,11 +11,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import splice.core.failure.AccountBlock
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
 import splice.core.failure.LiftSource
 import splice.core.failure.LimitWindow
 import splice.core.failure.LoginOwner
+import splice.core.failure.OwnerStep
 import splice.core.failure.ProviderWordsFilter
 import splice.upstream.failure.FailedEvent
 import splice.upstream.failure.FailedReply
@@ -41,6 +43,11 @@ private val PLAN_TIER = listOf(
     "Your current subscription does not have access to this model",
     "Your plan supports only kimi-k3 up to 256k context",
 )
+
+/** The 403 of Dec 17, 2026: a plan that holds no Kimi Code at all, not one model it leaves out. */
+private const val NO_KIMI_CODE_SAID =
+    "Your current subscription does not have access to Kimi Code right now. " +
+        "Upgrade your plan to keep coding with Kimi Code: https://www.kimi.com/code/#pricing"
 
 /** Sentences that say nothing either deviation reads. */
 private val PLAIN = listOf(
@@ -89,6 +96,23 @@ private fun answeredAt(random: Random): Instant =
     Instant.ofEpochSecond(1_793_000_000L + random.nextLong(10_000_000))
 
 class KimiRepliesPropertyTest {
+    @Test
+    fun `a plan without Kimi Code blocks the account until its owner changes the plan, over HTTP and in band`() {
+        val random = Random(330)
+        val blocked = FailureCause.Provider.Forbidden(
+            ProviderWordsFilter.of(NO_KIMI_CODE_SAID),
+            AccountBlock(OwnerStep.CHANGE_PLAN, "kimi.com/code"),
+        )
+        repeat(RUNS) {
+            val reply = reply(STATUSES.random(random), TYPES.random(random), NO_KIMI_CODE_SAID, answeredAt(random))
+
+            assertEquals(blocked, KimiReplies.http(reply), reply.toString())
+            assertFalse(KimiReplies.deadCredential(reply), reply.toString())
+        }
+        val event = FailedEvent("error", body("permission_error", NO_KIMI_CODE_SAID), LoginOwner.SPLICE)
+        assertEquals(blocked, KimiReplies.event(event))
+    }
+
     @Test
     fun `a plan-tier answer is Kimi's verdict on the plan, at any status, in Kimi's own words`() {
         val random = Random(331)

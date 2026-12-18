@@ -20,6 +20,10 @@ internal object AccountSentences {
                 "$whose is blocked until its organization allows subscription access",
                 next = Next.Then("An admin allows it in ${block.where} first, then send the message again."),
             )
+            OwnerStep.CHANGE_PLAN -> Said(
+                "$whose has no access on its current plan",
+                next = Next.Then("Its owner changes the plan in ${block.where} first, then send the message again."),
+            )
         }
     }
 }

@@ -8,6 +8,9 @@ public enum class AvailabilityStatus(public val wire: String, public val label: 
     EXHAUSTED("exhausted", "EXHAUSTED"),
     UNKNOWN("unknown", "UNKNOWN"),
     UNAUTHENTICATED("unauthenticated", "UNAUTHENTICATED"),
+
+    /** The provider's runtime would not serve a turn now: down, loading, or asleep until a request rents its machine. */
+    NOT_READY("not_ready", "NOT READY"),
     ;
 
     public val usable: Boolean get() = this == AVAILABLE || this == PARTIAL

@@ -88,6 +88,10 @@ internal interface ServedProvider {
     /** The plan window the provider reads fully used now, if one is: a reading a picker says beside the model. */
     fun quotaFull(): QuotaFull?
 
+    /** The base URL of the runtime that serves it, for a local provider (`local = true`, or openai-chat on loopback);
+     *  null for a provider reached over a vendor's API. Whether that runtime would serve a turn now is its own word. */
+    val localRuntimeUrl: String? get() = null
+
     /** Live selection evidence after login succeeds; null when the runtime exposes no account standing. */
     suspend fun accounts(nowSeconds: Long): GatewayRoster? = null
 

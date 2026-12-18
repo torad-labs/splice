@@ -37,6 +37,8 @@ internal class ServedProviderRoute(
 
     override val authKind: String? get() = ctx.providerCfg.auth.kind
 
+    override val localRuntimeUrl: String? get() = ctx.providerCfg.takeIf { it.isLocal }?.baseUrl
+
     override val tiers: Map<String, String> get() = catalog.live().client.tierModels
 
     override val pinnedModel: String?

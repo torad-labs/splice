@@ -11,6 +11,10 @@ public enum class AvailabilityStatus(public val wire: String, public val label: 
 
     /** The provider's runtime would not serve a turn now: down, or still loading its model. */
     NOT_READY("not_ready", "NOT READY"),
+
+    /** The provider has a login open but serves no model, so no turn can reach it: its model setting serves none, or
+     *  its provider listed none. */
+    NO_MODELS("no_models", "NO MODELS"),
     ;
 
     public val usable: Boolean get() = this == AVAILABLE || this == PARTIAL

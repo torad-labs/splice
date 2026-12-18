@@ -31,9 +31,8 @@ public class HostedMcpOverlay(
     private val sharing: McpSharing,
     private val dir: Path,
     private val log: LogSink,
-    temple: TempleMcpEntry? = null,
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
-    private val services: McpServiceRegistry = temple?.services ?: McpServiceRegistry(home),
+    private val services: McpServiceRegistry = McpServiceRegistry(home),
 ) {
     /** The launch's `--mcp-config <file>`, or nothing when there is nothing to pass. */
     public fun args(headKey: String): List<String> = arguments(file(headKey))
@@ -41,24 +40,8 @@ public class HostedMcpOverlay(
     public fun file(headKey: String): Path? = overlay(headKey, services.inputs())
 
     /** An isolated head receives services, not the rest of the person's user-scope servers. */
-    public fun managedArgs(headKey: String): List<String> {
-        val inputs = services.inputs()
-        val missing = McpServiceCompatibility.names - inputs.map { it.name }.toSet()
-        val legacy = missing.mapNotNull { name ->
-            val entry = servers()?.get(name) as? JsonObject ?: registry.entries()[name] as? JsonObject
-            entry?.let { McpServerInput(name, it) }
-        }
-        return arguments(write(headKey, inputs + legacy, emptySet()))
-    }
-
-    /** Keep the original single-entry API at the boundary. An explicit null means the service was disabled. */
-    public fun args(headKey: String, templeEntry: McpServerInput?): List<String> = arguments(file(headKey, templeEntry))
-
-    public fun file(headKey: String, templeEntry: McpServerInput?): Path? =
-        overlay(headKey, listOfNotNull(templeEntry), McpServiceCompatibility.names)
-
-    public fun managedArgs(headKey: String, templeEntry: McpServerInput?): List<String> =
-        arguments(write(headKey, listOfNotNull(templeEntry), emptySet()))
+    public fun managedArgs(headKey: String): List<String> =
+        arguments(write(headKey, services.inputs(), emptySet()))
 
     /** Use the folder's actual winners, never reinsert a disabled service or promote an override's provenance. */
     internal fun selectedArgs(launch: HubLaunchFor, plan: McpLaunchPlan, managed: Set<String>): List<String> {
@@ -81,7 +64,7 @@ public class HostedMcpOverlay(
         val imported = registry.entries()
         val base = (imported + local - masked).map { (name, entry) -> McpServerInput(name, entry) }
         val combined = (base + selected).associateBy { it.name }
-        val pass = (imported.keys - local.keys) + McpServiceCompatibility.names + selected.map { it.name }
+        val pass = (imported.keys - local.keys) + selected.map { it.name }
         return write(headKey, combined.values.toList(), combined.keys - pass)
     }
 
@@ -104,7 +87,8 @@ public class HostedMcpOverlay(
         }
     }
 
-    /** His user-scope `mcpServers`, as Claude Code reads them from ~/.claude.json while CLAUDE_CONFIG_DIR is unset. */
+    /** The person's user-scope `mcpServers`, as Claude Code reads them from ~/.claude.json while
+     *  CLAUDE_CONFIG_DIR is unset. */
     private fun servers(): JsonObject? = try {
         Json.parseToJsonElement(Files.readString(home.resolve(Keys.CLAUDE_JSON))).jsonObject[Keys.MCP_SERVERS]
             as? JsonObject

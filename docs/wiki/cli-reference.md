@@ -1342,8 +1342,7 @@ Rules for [installing a service](mcp-hub-and-sync.md#install-name):
 
 - **Name.** Use 1–128 ASCII letters, digits, underscores or hyphens, without a leading hyphen. A name identifies one service across restarts and reinstalls.
 - **Parsing.** Flags are strict pairs after `install NAME`. Repeated, unknown or unpaired flags exit 2. URLs must use `http` or `https` and have a host.
-- **Legacy compatibility.** For `install temple` only, both process forms also require `--url URL`, passed as `TEMPLE_URL`. The endpoint form never takes `--url`. Existing Temple registrations and discovery fallbacks still work.
-- **Codex home.** Splice uses `--codex-home`, then the saved home for this name, then `TEMPLE_CODEX_HOME` (Temple only), then `CODEX_HOME`. With none set, native refresh uses an existing `~/.codex` directory.
+- **Codex home.** Splice uses `--codex-home`, then the saved home for this name, then `CODEX_HOME`. With none set, native refresh uses an existing `~/.codex` directory.
 - **Storage.** Splice writes `<state>/mcp-services/NAME.json` (0600). Before replacing a changed registration it saves `NAME.json.bak-<12 hex>`. A write failure exits 1.
 - **Refresh.** After saving, splice calls `POST /api/mcp/services/refresh` with the management key and waits up to 90 s. A successful refresh exits 0. With no daemon or key it exits 0 and the next boot picks up the registration. Other failures exit 1; the registration remains saved. Retry the same install.
 

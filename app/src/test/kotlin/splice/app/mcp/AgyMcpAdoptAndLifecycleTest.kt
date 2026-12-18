@@ -42,14 +42,14 @@ class AgyMcpAdoptAndLifecycleTest {
             Files.writeString(
                 agyFile,
                 """{"mcpServers":{""" +
-                    """"temple":{"serverUrl":"http://localhost:7740/mcp/"},""" +
+                    """"local-app":{"serverUrl":"http://localhost:7740/mcp/"},""" +
                     """"exa":{"serverUrl":"https://mcp.exa.ai/mcp","headers":{"x-api-key":"existing"}},""" +
                     """"muted":{"serverUrl":"https://muted.example/mcp","disabled":true}}}""",
             )
             Files.writeString(
                 home.resolve(".claude.json"),
                 """{"mcpServers":{""" +
-                    """"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
+                    """"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
                     """"exa":{"type":"http","url":"https://mcp.exa.ai/mcp?exaApiKey=from-claude"},""" +
                     """"muted":{"type":"http","url":"https://muted.example/mcp"}}}""",
             )
@@ -59,7 +59,7 @@ class AgyMcpAdoptAndLifecycleTest {
             val outcome = report.outcomes.single()
             assertEquals(listOf("muted"), outcome.unmanagedCollisions)
             val servers = readServers(agyFile)
-            assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrl(servers, "temple"))
+            assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrl(servers, "local-app"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrl(servers, "exa"))
             assertEquals("https://muted.example/mcp", serverUrl(servers, "muted"))
         }
@@ -74,13 +74,13 @@ class AgyMcpAdoptAndLifecycleTest {
         Files.writeString(
             agyFile,
             """{"mcpServers":{""" +
-                """"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
+                """"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"},""" +
                 """"ast-grep":{"serverUrl":"http://127.0.0.1:3096/mcp/ast-grep","headers":{"X-Splice-Head":"agy"}}}}""",
         )
         Files.writeString(
             home.resolve(".claude.json"),
             """{"mcpServers":{""" +
-                """"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
+                """"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"},""" +
                 """"ast-grep":{"command":"uvx","args":["ast-grep-server"]}}}""",
         )
 
@@ -91,7 +91,7 @@ class AgyMcpAdoptAndLifecycleTest {
 
         assertTrue(autoSync.syncOnStartup())
         val servers = readServers(agyFile)
-        assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrl(servers, "temple"))
+        assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrl(servers, "local-app"))
         assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrl(servers, "ast-grep"))
         assertTrue("splice-peers" in servers)
         assertTrue(McpHarness.AGY in McpUserRegistry(paths).read().harnesses)
@@ -104,11 +104,11 @@ class AgyMcpAdoptAndLifecycleTest {
         seedAgyInstalled(home)
         val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
         Files.createDirectories(agyFile.parent)
-        val initial = """{"mcpServers":{"temple":{"serverUrl":"http://127.0.0.1:7740/mcp"}}}"""
+        val initial = """{"mcpServers":{"local-app":{"serverUrl":"http://127.0.0.1:7740/mcp"}}}"""
         Files.writeString(agyFile, initial)
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"}}}""",
+            """{"mcpServers":{"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"}}}""",
         )
         val paths = StatePaths(baseOverride = state, homeDir = home)
         val env = envFor(home, state)
@@ -121,7 +121,7 @@ class AgyMcpAdoptAndLifecycleTest {
         DesktopRecords(paths.desktopFile) {}.update { it.copy(on = true) }
         assertTrue(autoSync.syncOnStartup())
         val servers = readServers(agyFile)
-        assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrl(servers, "temple"))
+        assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrl(servers, "local-app"))
         assertTrue("splice-peers" in servers)
     }
 
@@ -162,7 +162,7 @@ class AgyMcpAdoptAndLifecycleTest {
         DesktopRecords(paths.desktopFile) {}.update { it.copy(on = true) }
         Files.writeString(
             home.resolve(".claude.json"),
-            """{"mcpServers":{"temple":{"type":"http","url":"http://127.0.0.1:7740/mcp"}}}""",
+            """{"mcpServers":{"local-app":{"type":"http","url":"http://127.0.0.1:7740/mcp"}}}""",
         )
         val env = EnvReader { key ->
             when (key) {
@@ -187,7 +187,7 @@ class AgyMcpAdoptAndLifecycleTest {
             assertTrue(verb.upgrade(listOf("--aftercare")))
             val agyFile = home.resolve(".gemini").resolve("config").resolve("mcp_config.json")
             val servers = readServers(agyFile)
-            assertEquals("http://127.0.0.1:3096/mcp/compact/temple", serverUrl(servers, "temple"))
+            assertEquals("http://127.0.0.1:3096/mcp/compact/local-app", serverUrl(servers, "local-app"))
             assertTrue("splice-peers" in servers)
             assertTrue(outLines.any { "synced Antigravity (agy) MCP servers" in it }, outLines.toString())
         }
@@ -216,6 +216,5 @@ class AgyMcpAdoptAndLifecycleTest {
         osName = "Linux",
         frontLive = McpFrontCheck { _, _ -> false },
         bearerOverride = { "TEST-BEARER" },
-        agyPortProbe = LoopbackPortProbe { _, port -> port == 7740 },
     )
 }

@@ -1,7 +1,6 @@
-// Nov 11, 2026: `splice mcp install temple --endpoint URL`,
-// for a Temple that serves its MCP tools itself. The two halves of the command that need no daemon run here as the
-// command runs them: the arguments are parsed and the registration is written. Then the launch plan's own reader says
-// what every client is handed.
+// `splice mcp install NAME --endpoint URL` registers a service that serves its MCP tools itself. The two halves of
+// the command that need no daemon run here as the command runs them: the arguments are parsed and the registration
+// is written. Then the launch plan's own reader says what every client is handed.
 package splice.app.cli.mcp
 
 import kotlinx.serialization.json.Json
@@ -12,15 +11,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.mcp.McpServiceRegistry
-import splice.client.mcp.TempleMcpEntry
 import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val ENDPOINT = "http://127.0.0.1:7740/mcp"
-
-// why: the old Temple's address, which its stdio tools server was given as TEMPLE_URL
 private const val APP = "http://127.0.0.1:7741"
 
 class McpServiceEndpointInstallTest {
@@ -31,41 +27,40 @@ class McpServiceEndpointInstallTest {
     private val parser = McpServiceRequestParser()
     private val home: Path get() = tmp.resolve("home")
     private val paths by lazy { StatePaths(tmp.resolve("state"), nothingSet, home) }
-    private val source by lazy { TempleMcpEntry(home, nothingSet, paths) }
     private val services by lazy { McpServiceRegistry(home, nothingSet, paths) }
 
     @Test
-    fun `an install by endpoint replaces a registered launch with the Temple's own HTTP entry, and back again`() {
-        val launch = Files.writeString(tmp.resolve("launch.json"), """{"command":"bun","args":["tools-server.ts"]}""")
+    fun `an install by endpoint replaces a registered launch with its own HTTP entry, and back again`() {
+        val launch = Files.writeString(tmp.resolve("launch.json"), """{"command":"bun","args":["server.ts"]}""")
 
-        install("--launch-file", launch.toString(), "--url", APP)
-        val launched = json("""{"command":"bun","args":["tools-server.ts"],"env":{"TEMPLE_URL":"$APP"}}""")
-        assertEquals(launched, source.server()?.entry)
+        install("--launch-file", launch.toString())
+        val launched = json("""{"command":"bun","args":["server.ts"],"env":{}}""")
+        assertEquals(launched, services.inputs().single().entry)
 
         install("--endpoint", ENDPOINT)
-        assertEquals(json("""{"type":"http","url":"$ENDPOINT"}"""), source.server()?.entry)
+        assertEquals(json("""{"type":"http","url":"$ENDPOINT"}"""), services.inputs().single().entry)
 
-        install("--launch-file", launch.toString(), "--url", APP)
-        assertEquals(launched, source.server()?.entry, "a launch keeps nothing of the endpoint it replaces")
+        install("--launch-file", launch.toString())
+        assertEquals(launched, services.inputs().single().entry, "a launch keeps nothing of the endpoint it replaces")
     }
 
     @Test
-    fun `an endpoint is refused beside a launch, beside the app's address, and when it is no http address`() {
-        assertNull(asked("--endpoint", ENDPOINT, "--script", tmp.resolve("tools-server.ts").toString()))
+    fun `an endpoint is refused beside a launch, beside a legacy flag, and when it is no http address`() {
+        assertNull(asked("--endpoint", ENDPOINT, "--script", tmp.resolve("server.ts").toString()))
         assertNull(asked("--endpoint", ENDPOINT, "--url", APP))
         assertNull(asked("--endpoint", "file:///etc/hosts"))
         assertNull(asked("--endpoint", "127.0.0.1:7740/mcp"))
     }
 
     @Test
-    fun `a named service keeps its own launch and destination alongside an unchanged legacy installation`() {
+    fun `a named service keeps its own launch and destination alongside an unchanged service registration`() {
         install("--endpoint", ENDPOINT)
-        val legacy = Files.readString(source.registrationFile)
+        val first = Files.readString(services.file("notes"))
         val launch = Files.writeString(
             tmp.resolve("worker.json"),
             """{"command":"worker","args":["serve"],"env":{"MODE":"read"}}""",
         )
-        val env = EnvReader { if (it == "TEMPLE_CODEX_HOME") tmp.resolve("legacy").toString() else null }
+        val env = EnvReader { if (it == "CODEX_HOME") tmp.resolve("codex-home").toString() else null }
         val registration = McpServiceRegistration(env)
         val flags = listOf("install", "notes-api", "--launch-file", launch.toString())
         registration.persist(services, checkNotNull(parser.parse(flags).request))
@@ -73,12 +68,12 @@ class McpServiceEndpointInstallTest {
         val previous = Files.readString(saved)
         val entry = services.read().single { it.server.name == "notes-api" }
         assertEquals(json(Files.readString(launch)), entry.server.entry)
-        assertNull(entry.codexHome)
+        assertEquals(tmp.resolve("codex-home").toString(), entry.codexHome)
         val endpoint = listOf("install", "notes-api", "--endpoint", "https://example.invalid/mcp")
         registration.persist(services, checkNotNull(parser.parse(endpoint).request))
         val backup = Files.newDirectoryStream(saved.parent, "notes-api.json.bak-*").use { it.single() }
         assertEquals(previous, Files.readString(backup))
-        assertEquals(legacy, Files.readString(source.registrationFile))
+        assertEquals(first, Files.readString(services.file("notes")))
         assertTrue("worker" !in Files.readString(saved))
     }
 
@@ -90,14 +85,17 @@ class McpServiceEndpointInstallTest {
         val endpoint = listOf("install", "notes", "--endpoint", ENDPOINT)
         assertNull(parser.parse(endpoint + listOf("--endpoint", ENDPOINT)).request)
         assertNull(parser.parse(endpoint + listOf("--url", APP)).request)
-        assertNull(asked("--script", Files.createFile(tmp.resolve("script")).toString()))
+        val script = Files.createFile(tmp.resolve("script")).toString()
+        assertEquals("notes", parser.parse(listOf("install", "notes", "--script", script)).request?.name)
+        assertNull(parser.parse(listOf("install", "notes", "--launch-file", script, "--url", APP)).request)
     }
 
     private fun asked(vararg flags: String): McpServiceRequestParser.Request? =
-        parser.parse(listOf("install", "temple") + flags).request
+        parser.parse(listOf("install", "notes") + flags).request
 
     private fun install(vararg flags: String) {
-        McpServiceRegistration(nothingSet).persist(services, checkNotNull(asked(*flags)) { "the install was refused" })
+        val request = checkNotNull(asked(*flags)) { "the install was refused" }
+        McpServiceRegistration(nothingSet).persist(services, request)
     }
 
     private fun json(text: String): JsonElement = Json.parseToJsonElement(text)

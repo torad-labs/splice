@@ -29,7 +29,7 @@ import splice.core.wire.HttpStatus
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
-private const val SERVER_NAME = "temple"
+private const val SERVER_NAME = "catalog"
 private const val TOOL = "screen_read"
 private const val BEARER = "Bearer s3cret-token"
 private const val LEAKY_BODY = "s3cret-upstream-body"

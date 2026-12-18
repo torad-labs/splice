@@ -4,7 +4,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.mcp.HUB_FRONT_CONNECT_MS
-import splice.client.mcp.McpServiceCompatibility
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
@@ -46,7 +45,7 @@ internal class McpServiceStartup(
     }
 
     private suspend fun start(host: McpHost, name: String, frontPort: Int?): String? {
-        val label = "${McpServiceCompatibility.displayName(name)} MCP"
+        val label = "$name MCP"
         return if (frontPort != null) {
             val started = host.hub?.start(buildJsonObject { put("server", name) }.toString())
             if (started?.status == HttpStatus.OK) null else "$label could not start through Splice's hub."

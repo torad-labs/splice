@@ -47,7 +47,10 @@ What a project gets, and how it differs from global:
 
 - **Tools** reach the project's own sessions at the CLI and Desktop doors as
   `mcp__project_<server>__<tool>`, from both TypeScript mods and archives (door and `mcp`
-  kinds). They are not added to every launch's or Desktop's MCP list.
+  kinds). While the project is served, its mods and `kind = "mcp"` archives are also listed as
+  MCP servers under their `<name>-<tag>` keys in a launch's MCP list and in Desktop's
+  `claude_desktop_config.json` (its connectors), as a global one is; Desktop reads that file
+  when it starts.
 - **Hooks:** a project TypeScript mod hears its own project's sessions and turns only. An
   archive's door hooks run for its project's sessions after the global ones.
 - **Rows:** `$.sessions.list()` and `next(e)` list only the project's sessions.

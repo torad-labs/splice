@@ -16,8 +16,10 @@ managed installations; a folder package does not require an install record or a 
 **A project's own extensions.** A folder you trust in Claude Code can carry `.splice/mods/` and
 `.splice/mcp-services/` with the same layout and the same powers as `~/.splice/`: TypeScript mods and mode archives
 with tools, `ui://` views, rows, hooks and routes, and MCP server records. They run as you, unsandboxed, under the
-same grant that lets Claude Code run the folder's `.mcp.json` servers and hooks, and only that folder's sessions get
-them: tools arrive at the session's door as `mcp__project_<server>__<tool>`. An untrusted folder gets nothing. Linux
+same grant that lets Claude Code run the folder's `.mcp.json` servers and hooks. The folder's sessions get the tools
+at their door as `mcp__project_<server>__<tool>`; while the folder is served, its mods and `kind = "mcp"` archives
+are also listed as MCP servers under `<name>-<tag>` in a launch's MCP list and in Desktop's `claude_desktop_config.json`
+(its connectors), as a global one is. An untrusted folder gets nothing. Linux
 and macOS. See the [skill](../../plugin/skills/splice-mods/SKILL.md) for naming and verification, and
 [a project's own servers](mcp-hub-and-sync.md#a-projects-own-servers) for the records.
 

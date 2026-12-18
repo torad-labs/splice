@@ -35,9 +35,9 @@ internal class ModMcp(
         }
     }
 
-    /** A project package reaches its own project's sessions at their door, never every launch or Desktop. */
+    /** Every mod served now, global or a served project's own (`<name>-<tag>`): the servers a launch or Desktop lists. */
     fun modNames(caller: String): List<String> {
-        val mods = runner.surfaces().filter { it.project == null }.mapNotNull { offered(it, caller)?.name }
+        val mods = runner.surfaces().mapNotNull { offered(it, caller)?.name }
         return if (mods.isEmpty()) emptyList() else mods - theirs.names()
     }
 

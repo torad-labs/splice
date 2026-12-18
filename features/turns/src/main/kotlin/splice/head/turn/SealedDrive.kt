@@ -15,6 +15,7 @@
 package splice.head.turn
 
 import splice.core.failure.FailureCause
+import splice.head.hold.HeadOwnLogin
 import splice.upstream.transport.UpstreamAuthMissing
 import splice.upstream.transport.UpstreamEnding
 import splice.upstream.transport.UpstreamFailed

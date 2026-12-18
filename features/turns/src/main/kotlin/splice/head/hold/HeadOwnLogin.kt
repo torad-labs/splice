@@ -1,5 +1,5 @@
 // NEW (Dec 17, 2026): what a turn ending on a head's own login says about that login, for a head with no pool.
-package splice.head.turn
+package splice.head.hold
 
 import splice.core.auth.AuthProvider
 import splice.core.failure.AccountBlock

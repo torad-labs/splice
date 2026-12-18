@@ -28,6 +28,7 @@ import splice.head.HeadHealthCounts
 import splice.head.admission.LocalRefusal
 import splice.head.admission.LocalResponses
 import splice.head.compaction.CompactionReplay
+import splice.head.hold.HeadOwnLogin
 import splice.head.transport.CredentialHolds
 import splice.head.transport.SseRoundConsume
 import splice.head.transport.SseRoundDriver

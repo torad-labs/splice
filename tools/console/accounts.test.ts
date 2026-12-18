@@ -65,6 +65,8 @@ test("the lanes stand in splice's order, named as splice names them, each with w
     await expect(lane(page, "Harbor work")).toContainText("serving now");
     await expect(lane(page, "Dock home")).toContainText("next up");
     await expect(lane(page, "Pier spare")).toContainText(/back \w{3} /);
+    const meterFill = (name: string) => lane(page, name).locator(".fig .meter i").first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    bunExpect(await meterFill("Pier spare")).toBe(await meterFill("Harbor work"));
     await expect(lane(page, "Quay old")).toContainText(/sign in/i);
     await expect(page.locator("#serving")).toContainText("harbor@made-up.invalid");
     await lane(page, "Dock home").locator(".mark .nm").click();

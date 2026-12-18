@@ -154,8 +154,8 @@ class UpstreamRosterTest {
         assertEquals("K2.8 Preview", moonshot.single().label)
         assertEquals(1_048_576L, moonshot.single().window.context)
         // llama-server answers under `models`, and a row without a window is "not published", not zero.
-        val local = published("""{"models":[{"id":"/packs/bonsai.gguf"}]}""")
-        assertEquals("/packs/bonsai.gguf", local.single().id)
+        val local = published("""{"models":[{"id":"/packs/boreal.gguf"}]}""")
+        assertEquals("/packs/boreal.gguf", local.single().id)
         assertEquals(null, local.single().window.context)
     }
 
@@ -270,12 +270,12 @@ class UpstreamRosterTest {
 
     @Test
     fun `a local runtime serves whatever it loaded, so an unlisted id is not a fault there`() {
-        val upstream = published("""{"models":[{"id":"/packs/bonsai.gguf"}]}""")
-        val declared = listOf(entry("bonsai-2-27b", 245_760))
+        val upstream = published("""{"models":[{"id":"/packs/boreal.gguf"}]}""")
+        val declared = listOf(entry("boreal-2-27b", 245_760))
         // The SAME input is a fault on a remote provider and not on a local one — that contrast is
         // the whole content of the `local` flag, so both halves are asserted together.
-        assertEquals(RosterVerdict.UNSERVED, verdict(diff.of(declared, upstream), "bonsai-2-27b"))
-        assertEquals(RosterVerdict.SERVED, verdict(diff.of(declared, upstream, local = true), "bonsai-2-27b"))
+        assertEquals(RosterVerdict.UNSERVED, verdict(diff.of(declared, upstream), "boreal-2-27b"))
+        assertEquals(RosterVerdict.SERVED, verdict(diff.of(declared, upstream, local = true), "boreal-2-27b"))
     }
 
     @Test

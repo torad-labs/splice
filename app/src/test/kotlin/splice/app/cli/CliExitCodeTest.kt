@@ -167,7 +167,7 @@ class CliExitCodeTest {
         }
     }
 
-    // `java -jar app-all.jar setup` with no launch shim (the V4-212 real-rig run): the refusal reached the operator
+    // `java -jar app-all.jar setup` with no launch shim (the V4-212 real run): the refusal reached the operator
     // as a JVM trace. It is an answer of the install verb now, so the verb prints it and exits 1 without the boundary.
     @Test
     fun `an install refusal prints its sentence on one line, no stack trace, and exits 1`(@TempDir home: Path) {

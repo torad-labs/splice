@@ -23,7 +23,7 @@ class ClientModelConfigFindingsTest {
         auth = { kind = "api-key", env = "BOX_KEY" }
 
         [[providers.box.models]]
-        id = "bonsai-2-27b"
+        id = "boreal-2-27b"
         context_window = 131072
         client_model = "$first"
 
@@ -46,11 +46,11 @@ class ClientModelConfigFindingsTest {
 
     @Test
     fun `a row presenting a model the client cannot know is refused at the provider's rows`() {
-        val read = read(file("bonsai-large", "claude-sonnet-4-6"))
+        val read = read(file("boreal-large", "claude-sonnet-4-6"))
         val findings = assertInstanceOf(ConfigRead.Refused::class.java, read, read.toString()).findings
         val rows = findings.filter { it.path == "providers.box" }
         assertEquals(1, rows.size, findings.toString())
-        assertFalse("bonsai-large" in rows.single().message, rows.single().message)
+        assertFalse("boreal-large" in rows.single().message, rows.single().message)
     }
 
     @Test

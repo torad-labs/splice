@@ -48,14 +48,14 @@ class SpinnerTest {
     fun `fail leaves a red cross, never the check, and a non-TTY fail is the same plain line as stop`() {
         val buf = StringBuilder()
         val spinner = Spinner(out = buf, tty = true, scheduler = { AutoCloseable { } })
-        spinner.start("rig up")
-        spinner.fail("rig up: stopped")
+        spinner.start("model up")
+        spinner.fail("model up: stopped")
         val text = buf.toString()
         assertTrue(text.contains("$RED✗"), text)
         assertFalse(text.contains("✓"), text)
-        assertTrue(text.endsWith("rig up: stopped\n"), text)
+        assertTrue(text.endsWith("model up: stopped\n"), text)
         val plain = StringBuilder()
-        Spinner(out = plain, tty = false).apply { start("rig up") }.fail("rig up: stopped")
-        assertEquals("rig up: stopped\n", plain.toString())
+        Spinner(out = plain, tty = false).apply { start("model up") }.fail("model up: stopped")
+        assertEquals("model up: stopped\n", plain.toString())
     }
 }

@@ -28,8 +28,8 @@
 // lowered. A not-a-file entry exempts the number of matches it declares, and one more is a write.
 //
 // NOT CAUGHT, and written down. A write through a third-party library handed a path, a shell redirect
-// to an unquoted or literal path, reflection, and files written by a program splice only starts (rig's
-// installer, the JVM's own crash files). The section's prose names the ones it knows.
+// to an unquoted or literal path, reflection, and files written by a program splice only starts (the
+// JVM's own crash files). The section's prose names the ones it knows.
 package splice.quality
 
 import org.junit.jupiter.api.Assertions.assertEquals

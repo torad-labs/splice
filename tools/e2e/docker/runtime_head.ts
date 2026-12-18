@@ -4,7 +4,7 @@
  *
  *  serve <log>                      a llama-server-shaped OpenAI chat runtime on 127.0.0.1: one model,
  *                                   RUNTIME_MODEL, served for any id; every request appended to <log>
- *                                   with the status it got. Like the Bonsai chat template it refuses a
+ *                                   with the status it got. Like the Boreal chat template it refuses a
  *                                   `reasoning_effort` (the row's quirk says it raises). Answers ANSWER
  *                                   with PROMPT_TOKENS of prompt usage. Prints {"port": N} once listening.
  *  quiet <file>                     no [claude-code:unrecognized_model] line in a print-mode stderr or an
@@ -70,7 +70,7 @@ const verbs: Record<string, (argv: string[]) => void | Promise<void>> = {
   serve(argv) {
     const [log] = argv;
     check(log, "usage: serve <log>");
-    const model = process.env["RUNTIME_MODEL"] ?? "bonsai-2-27b";
+    const model = process.env["RUNTIME_MODEL"] ?? "boreal-2-27b";
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -84,7 +84,7 @@ const verbs: Record<string, (argv: string[]) => void | Promise<void>> = {
         } else if (!path.endsWith("/chat/completions")) {
           res = Response.json({ error: { code: 404, message: "File Not Found", type: "not_found_error" } }, { status: 404 });
         } else if ("reasoning_effort" in body) {
-          // The Bonsai chat template's own refusal, as llama-server returns it.
+          // The Boreal chat template's own refusal, as llama-server returns it.
           const message = `raise_exception('Unexpected reasoning effort ${String(body["reasoning_effort"])}')`;
           res = Response.json({ error: { code: 500, message, type: "server_error" } }, { status: 500 });
         } else {

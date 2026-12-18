@@ -73,25 +73,25 @@ class LocalRuntimeOpenAiModelsDaemonTest {
 
     @BeforeAll
     fun setUp(@TempDir tmp: Path) {
-        val keyFile = Files.writeString(tmp.resolve("rig.key"), "rig-key")
+        val keyFile = Files.writeString(tmp.resolve("runtime.key"), "runtime-key")
         val toml = """
             [daemon]
             control_port = $control
 
             [server]
             listen = "127.0.0.1:$listen"
-            commands = ["rig"]
+            commands = ["runtime"]
 
-            [providers.rig]
+            [providers.runtime]
             dialect = "openai-chat"
             base_url = "http://127.0.0.1:${runtime.address.port}/v1"
             local = true
             auth = { kind = "api-key", file = "$keyFile" }
             forward_headers = ["x-test-request"]
 
-            [[providers.rig.models]]
-            id = "bonsai-2-27b"
-            label = "Bonsai 2 27B"
+            [[providers.runtime.models]]
+            id = "boreal-2-27b"
+            label = "Boreal 2 27B"
             context_window = 131072
         """.trimIndent() + "\n"
         val config = Files.writeString(tmp.resolve("splice.toml"), toml)
@@ -120,7 +120,7 @@ class LocalRuntimeOpenAiModelsDaemonTest {
 
     private fun request(path: String, body: String? = null): HttpRequest {
         val publisher = body?.let(HttpRequest.BodyPublishers::ofString) ?: HttpRequest.BodyPublishers.noBody()
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/rig/v1/$path"))
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:$listen/runtime/v1/$path"))
             .method(if (body == null) "GET" else "POST", publisher)
             .header("Content-Type", "application/json")
             .header("x-test-request", "client")
@@ -146,16 +146,16 @@ class LocalRuntimeOpenAiModelsDaemonTest {
     @Test
     fun `the declared model is listed, not the file the runtime lists, and a completion on it reaches the runtime`() {
         val rows = listed().getValue("data").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("bonsai-2-27b"), rows.map { it.getValue("id").jsonPrimitive.content })
-        assertEquals("Bonsai 2 27B", rows.single().getValue("display_name").jsonPrimitive.content)
+        assertEquals(listOf("boreal-2-27b"), rows.map { it.getValue("id").jsonPrimitive.content })
+        assertEquals("Boreal 2 27B", rows.single().getValue("display_name").jsonPrimitive.content)
 
         val completed = http.send(request("chat/completions", CHAT), HttpResponse.BodyHandlers.ofString())
         assertEquals(200, completed.statusCode(), completed.body())
-        assertEquals(listOf("bonsai-2-27b"), named)
+        assertEquals(listOf("boreal-2-27b"), named)
     }
 }
 
-private const val LOADED = """{"object":"list","data":[{"id":"/models/bonsai-2-27b-Q4_K_M.gguf","object":"model"}]}"""
+private const val LOADED = """{"object":"list","data":[{"id":"/models/boreal-2-27b-Q4_K_M.gguf","object":"model"}]}"""
 private const val COMPLETION =
     """{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"usage":{"prompt_tokens":3}}"""
-private const val CHAT = """{"model":"bonsai-2-27b","messages":[{"role":"user","content":"hi"}]}"""
+private const val CHAT = """{"model":"boreal-2-27b","messages":[{"role":"user","content":"hi"}]}"""

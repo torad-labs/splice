@@ -1,5 +1,5 @@
 // NEW: failure-handling slice 3 (2026-10-26). The Chat Completions reader (final-design.md section 7): every head that
-// speaks OpenAI's Chat API (claude-grok, claudeor, the bonsai heads, claude-glml53) reads a failed reply, an in-band
+// speaks OpenAI's Chat API (claude-grok, claudeor, local runtimes, claude-glml53) reads a failed reply, an in-band
 // error chunk, a content-filter finish and a refusal here, once. The status and code rows are OpenAI's own, shared
 // with Responses (OpenAiReplies); a provider that answers differently declares it in its own module (GrokReplies,
 // LocalRuntimeReplies), and the foreign-key rule runs before both (Replies).

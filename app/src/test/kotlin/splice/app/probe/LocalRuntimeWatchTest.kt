@@ -44,8 +44,8 @@ class LocalRuntimeWatchTest {
     )
 
     private val topology = Topology(
-        providers = mapOf("bonsai-rt" to local(8099), "glml-rt" to local(8101)),
-        heads = linkedMapOf("bonsai" to head("bonsai-rt", 3108), "glml53" to head("glml-rt", 3111)),
+        providers = mapOf("boreal-rt" to local(8099), "glml-rt" to local(8101)),
+        heads = linkedMapOf("boreal" to head("boreal-rt", 3108), "glml53" to head("glml-rt", 3111)),
     )
 
     private fun watch(http: LocalHttp) = LocalRuntimeWatch(
@@ -63,7 +63,7 @@ class LocalRuntimeWatchTest {
     fun `a probe's answer is held, naming the silent runtime and not the one that answers`() {
         val watch = watch { _, url, _ -> LocalHttpReply(200, "{}").takeIf { url.contains(":8101") } }
         watch.tick()
-        assertEquals(mapOf("bonsai" to ":8099"), watch.notAnswering())
+        assertEquals(mapOf("boreal" to ":8099"), watch.notAnswering())
     }
 
     @Test
@@ -72,12 +72,12 @@ class LocalRuntimeWatchTest {
         val watch = watch { _, _, _ -> LocalHttpReply(200, "{}").takeIf { up.get() } }
         watch.tick()
         watch.tick()
-        assertEquals(setOf("bonsai", "glml53"), watch.notAnswering().keys)
+        assertEquals(setOf("boreal", "glml53"), watch.notAnswering().keys)
         up.set(true)
         watch.tick()
         assertEquals(emptyMap<String, String>(), watch.notAnswering())
         assertEquals(1, logged.count { it.contains("runtime not answering on :8099") }, logged.toString())
-        assertEquals(1, logged.count { it.contains("bonsai") && it.contains("answering again") }, logged.toString())
+        assertEquals(1, logged.count { it.contains("boreal") && it.contains("answering again") }, logged.toString())
     }
 
     @Test
@@ -102,7 +102,7 @@ class LocalRuntimeWatchTest {
     fun `a watch that dies stops claiming what it can no longer measure, and says so`() {
         val watch = watch { _, _, _ -> null }
         watch.tick()
-        assertEquals(setOf("bonsai", "glml53"), watch.notAnswering().keys)
+        assertEquals(setOf("boreal", "glml53"), watch.notAnswering().keys)
         watch.supervise(CompletableDeferred<Unit>().also { it.completeExceptionally(IllegalStateException("boom")) })
         assertEquals(emptyMap<String, String>(), watch.notAnswering())
         assertTrue(logged.any { it.contains("DIED") }, logged.toString())
@@ -116,8 +116,8 @@ class LocalRuntimeWatchTest {
             local = true,
         )
         val mixed = Topology(
-            providers = mapOf("bonsai-rt" to local(8099), "remote-rt" to remoteProvider),
-            heads = linkedMapOf("bonsai" to head("bonsai-rt", 3108), "remote" to head("remote-rt", 3112)),
+            providers = mapOf("boreal-rt" to local(8099), "remote-rt" to remoteProvider),
+            heads = linkedMapOf("boreal" to head("boreal-rt", 3108), "remote" to head("remote-rt", 3112)),
         )
         val probeInputs = LocalProbeInputs(
             LocalHttp { method, url, _ ->

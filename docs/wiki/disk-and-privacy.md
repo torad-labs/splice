@@ -316,8 +316,7 @@ These files hold settings and statistics. Custom compaction instructions and tea
 | `/tmp/hsperfdata_<user>/<pid>` | The Java runtime's performance counters for each running splice JVM: the daemon, a `splice` command, a code-mode worker. No session content | Only you (0600) | Deleted when that JVM exits | The Java runtime |
 
 Kept in memory only, never on disk: the wire tap. The reasoning cache is kept on disk as listed
-above and in [SECURITY.md](../../.github/SECURITY.md). A program splice starts writes its own files: `splice setup`
-can run rig's installer.
+above and in [SECURITY.md](../../.github/SECURITY.md).
 
 ### Where a mod's files live
 

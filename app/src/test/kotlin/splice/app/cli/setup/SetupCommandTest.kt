@@ -453,12 +453,6 @@ class SetupCommandTest {
                         loginHead = NO_REAL_LOGIN,
                         detect = { emptyFacts() },
                         env = EnvReader { null },
-                        localModel = SetupLocalModel(
-                            SetupPrompts(),
-                            EnvReader { null },
-                            DaemonRestart { true },
-                            host = RigHost(gpu = GpuProbe { emptyList() }),
-                        ),
                         effects = SetupEffects(
                             EnvReader(System::getenv),
                             add = ProfileAdd { error("nothing is ticked") },
@@ -706,14 +700,6 @@ class SetupCommandTest {
                         loginHead = NO_REAL_LOGIN,
                         detect = { emptyFacts().copy(spliceOwned = setOf("chatgpt-oauth", "muse-oauth")) },
                         env = EnvReader { null },
-                        // A console run reaches the local-model offer; left at its default it would
-                        // spawn the real nvidia-smi. No card here, so it is never asked.
-                        localModel = SetupLocalModel(
-                            prompts,
-                            EnvReader { null },
-                            DaemonRestart { true },
-                            host = RigHost(gpu = GpuProbe { emptyList() }),
-                        ),
                         effects = SetupEffects(
                             EnvReader(System::getenv),
                             add = ProfileAdd { error("empty tick must not add") },

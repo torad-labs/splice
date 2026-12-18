@@ -1,5 +1,5 @@
 // NEW: V4-164 — every transport failure splice knows is named in the log by what happened on the
-// socket and against which endpoint. The operator's banner was "bonsai: upstream connection failed
+// socket and against which endpoint. The operator's banner was "boreal: upstream connection failed
 // (no detail) — retry": llama-server was down, and the JDK client's refused connect carries a null
 // message. V4-167: the connect cells use the JDK 21 client's own chains, measured, because every
 // connect failure it throws is a ConnectException and only the last link says which one it was.
@@ -23,9 +23,9 @@ import java.nio.channels.UnresolvedAddressException
 
 class TransportFaultLineTest {
 
-    private val bonsai = "http://127.0.0.1:8099/v1/chat/completions"
+    private val boreal = "http://127.0.0.1:8099/v1/chat/completions"
 
-    private fun reason(e: Throwable, url: String = bonsai) = TransportFaultLine.of(e, url)
+    private fun reason(e: Throwable, url: String = boreal) = TransportFaultLine.of(e, url)
 
     /** The JDK client's connect failure: two ConnectExceptions over the link that says what happened. */
     private fun jdk(last: Throwable, message: String? = null): ConnectException =

@@ -22,7 +22,7 @@
 #                adds one, the real Claude Code through it in print mode (V4-232).
 #   --client-model ID  the runtime row's client_model (default claude-sonnet-4-6, what setup writes);
 #                `none` writes the row as setup wrote it before V4-232.
-#   --runtime-model ID  the runtime row's own id (default bonsai-2-27b). With `--client-model none` and an id
+#   --runtime-model ID  the runtime row's own id (default boreal-2-27b). With `--client-model none` and an id
 #                spelled claude-… the client does not know, the window step prints what the client assumes for it.
 #   --scenario no-node  run tools/e2e/docker/no-node.sh on a machine with Java and a natively installed Claude Code and no
 #                Node anywhere: install.sh, `splice add codex`, claudex, four sessions, doctor, and curl missing.

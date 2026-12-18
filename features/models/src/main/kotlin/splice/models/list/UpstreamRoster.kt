@@ -274,7 +274,7 @@ internal class RosterDiff {
      *  row is the refused turn boot names, as on a remote provider, so splice models agrees with boot (spec §10).
      *  [local] is the provider's own `isLocal`, and it changes ONE verdict: a user-managed runtime
      *  publishes the file it loaded (llama-server lists the .gguf path) and serves THAT model
-     *  whatever id the request names — measured 2026-09-22, a turn on the declared `bonsai-2-27b`
+     *  whatever id the request names — measured 2026-09-22, a turn on a declared model id
      *  was answered by the listed gguf. So an unlisted id is a naming difference there, not the
      *  refused turn it would be on a remote provider, and reporting it as a fault would train the
      *  operator to ignore the one verdict that means "this row cannot work". */

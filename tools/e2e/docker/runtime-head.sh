@@ -3,7 +3,7 @@
 # splice, to the REAL Claude Code at the pinned version. Run INSIDE the container by
 # `run.sh --scenario runtime-head`.
 #
-# The claim under test is V4-232: a fresh claude-bonsai prints no [claude-code:unrecognized_model]
+# The claim under test is V4-232: a fresh claude-boreal prints no [claude-code:unrecognized_model]
 # line and its print-mode stdout is the answer alone, because the row setup writes presents the
 # runtime's model to the client as a Claude model it knows (client_model, written as the head's
 # settings.json modelOverrides); the client then sizes the row from its own table (200k), and usage
@@ -23,8 +23,8 @@ RUNTIME_TS="$(dirname "${BASH_SOURCE[0]}")/runtime_head.ts"
 RUNTIME_HEAD_PORT=3108
 # RUNTIME_MODEL is the row's own id. Spelled claude-… with RUNTIME_CLIENT_MODEL=none it makes an id the client does
 # not know the session's model, which is how each pin reads the window the client assumes for one (#545).
-RUNTIME_MODEL="${RUNTIME_MODEL:-bonsai-2-27b}"
-# The live bonsai row's window: over 200k, so scaling carries the client past its table's number.
+RUNTIME_MODEL="${RUNTIME_MODEL:-boreal-2-27b}"
+# The live boreal row's window: over 200k, so scaling carries the client past its table's number.
 RUNTIME_SERVED=245760
 RUNTIME_CLIENT_MODEL="${RUNTIME_CLIENT_MODEL:-claude-sonnet-4-6}"
 RUNTIME_LOG="$OUT/runtime-requests.jsonl"
@@ -49,9 +49,9 @@ step "runtime mock port readable" mock_values runtime mock_runtime.out port
 stop_if_failed
 RUNTIME_PORT="$(mock_field mock_runtime.out port)"
 
-# ── 2. topology: the row `splice setup` writes for a runtime rig describes ──────────────────────
-# Line for line AddProfiles' rendering of RuntimeHeadAdd's profile (RuntimeHeadAddTest pins the
-# client_model line through the real loader), written before install.sh so init keeps it.
+# ── 2. topology: a local runtime row as earlier `splice setup` releases wrote it ──────────────────
+# Line for line the row that setup's removed local-model step rendered, so a config written then keeps
+# working; written before install.sh so init keeps it.
 write_runtime_topology() {
   local presented=""
   [ "$RUNTIME_CLIENT_MODEL" = "none" ] || presented="client_model = \"$RUNTIME_CLIENT_MODEL\""
@@ -62,26 +62,26 @@ write_runtime_topology() {
 control_port = $CONTROL_PORT
 
 # Added by \`splice setup\`.
-[providers.bonsai]
+[providers.boreal]
 dialect = "openai-chat"
 base_url = "http://127.0.0.1:$RUNTIME_PORT/v1"
-auth = { kind = "api-key", env = "BONSAI_API_KEY" }
-# Served on this machine; the facts are \`rig describe $RUNTIME_MODEL\`'s. The endpoint takes no key:
-# BONSAI_API_KEY in keys.toml is a placeholder, because the api-key kind needs one that resolves.
+auth = { kind = "api-key", env = "BOREAL_API_KEY" }
+# Served on this machine; the facts are the runtime's own. The endpoint takes no key:
+# BOREAL_API_KEY in keys.toml is a placeholder, because the api-key kind needs one that resolves.
 quirks = { reasoning_effort = false, slot_affinity = true }
-[[providers.bonsai.models]]
+[[providers.boreal.models]]
 id = "$RUNTIME_MODEL"
-label = "Ternary Bonsai 2 27B (mock runtime)"
+label = "Ternary Boreal 2 27B (mock runtime)"
 context_window = $RUNTIME_SERVED
 $presented
 
-[heads.bonsai]
-provider = "bonsai"
+[heads.boreal]
+provider = "boreal"
 port = $RUNTIME_HEAD_PORT
-discovery_prefix = "claude-bonsai--"
+discovery_prefix = "claude-boreal--"
 pinned_model = "$RUNTIME_MODEL"
-[heads.bonsai.claude]
-command = "claude-bonsai"
+[heads.boreal.claude]
+command = "claude-boreal"
 EOF
   cat "$HOME/.config/splice/splice.toml"
 }
@@ -93,12 +93,12 @@ install_runtime() {
   local installer="$REPO/install.sh"
   [ -f "$ARTIFACTS/install.sh" ] && installer="$ARTIFACTS/install.sh"
   SPLICE_JAR="$CANDIDATE_JAR" SPLICE_SHIM="$ARTIFACTS/splice-launch" bash "$installer" </dev/null || return 1
-  [ -x "$HOME/.local/bin/claude-bonsai" ] || { echo "claude-bonsai wrapper not linked"; return 1; }
+  [ -x "$HOME/.local/bin/claude-boreal" ] || { echo "claude-boreal wrapper not linked"; return 1; }
   # RuntimeHeadAdd plants a placeholder key the same way: the endpoint takes none.
-  printf '%s' "no-key" | splice key set BONSAI_API_KEY --stdin || return 1
+  printf '%s' "no-key" | splice key set BOREAL_API_KEY --stdin || return 1
   splice version
 }
-step "install.sh from artifacts: claude-bonsai linked" install_runtime
+step "install.sh from artifacts: claude-boreal linked" install_runtime
 
 runtime_cold_start() {
   splice restart </dev/null || return 1
@@ -108,19 +108,19 @@ runtime_cold_start() {
 step "daemon cold start: the runtime head ready" runtime_cold_start
 
 # ── 4. the real client, print mode: no unrecognized_model line, the answer alone ────────────────
-bonsai() { # output-format stdout-file stderr-file
+boreal() { # output-format stdout-file stderr-file
   DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    timeout 120 claude-bonsai -p "Say hello." --output-format "$1" </dev/null > "$2" 2> "$3"
+    timeout 120 claude-boreal -p "Say hello." --output-format "$1" </dev/null > "$2" 2> "$3"
 }
 text_turn() {
-  bonsai text "$OUT/p-text.stdout" "$OUT/p-text.stderr"
+  boreal text "$OUT/p-text.stdout" "$OUT/p-text.stderr"
   local rc=$?
-  echo "claude-bonsai -p exit $rc"
+  echo "claude-boreal -p exit $rc"
   [ $rc -eq 0 ]
 }
 # step runs its command in a subshell, so each turn's first log line is taken here, in the main shell.
 TEXT_FROM="$(wc -l < "$RUNTIME_LOG")"
-step "real Claude Code: claude-bonsai -p answers" text_turn
+step "real Claude Code: claude-boreal -p answers" text_turn
 step "print mode: no [claude-code:unrecognized_model] line" bun "$RUNTIME_TS" quiet "$OUT/p-text.stderr"
 step "print mode: stdout is the answer alone" bun "$RUNTIME_TS" answer "$OUT/p-text.stdout"
 step "the runtime got its own model id and nothing it refuses, answered 200" \
@@ -128,13 +128,13 @@ step "the runtime got its own model id and nothing it refuses, answered 200" \
 
 # ── 5. the client compacts at the runtime's own window: its window for the row and the counts ──────
 json_turn() {
-  bonsai json "$OUT/p-json.stdout" "$OUT/p-json.stderr"
+  boreal json "$OUT/p-json.stdout" "$OUT/p-json.stderr"
   local rc=$?
-  echo "claude-bonsai -p --output-format json exit $rc"
+  echo "claude-boreal -p --output-format json exit $rc"
   [ $rc -eq 0 ]
 }
 JSON_FROM="$(wc -l < "$RUNTIME_LOG")"
-step "real Claude Code: claude-bonsai -p --output-format json answers" json_turn
+step "real Claude Code: claude-boreal -p --output-format json answers" json_turn
 step "the client compacts at the runtime's own window, $RUNTIME_SERVED, through its window and the scaled counts" \
   bun "$RUNTIME_TS" window "$OUT/p-json.stdout" "$RUNTIME_SERVED" "$RUNTIME_LOG" "$JSON_FROM"
 
@@ -155,7 +155,7 @@ interactive_turn() { # first-log-line
   local answered=0 group
   ( cd "$HOME/work" && exec setsid env DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 TERM=xterm-256color bash -c \
-      "sleep 120 | script -qefc \"claude-bonsai --debug-file '$OUT/interactive-debug.log' 'Say hello.'\" /dev/null" \
+      "sleep 120 | script -qefc \"claude-boreal --debug-file '$OUT/interactive-debug.log' 'Say hello.'\" /dev/null" \
       > "$OUT/interactive.tty" 2>&1 ) &
   group=$!
   for _ in $(seq 1 180); do

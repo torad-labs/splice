@@ -55,21 +55,21 @@ class ParagraphStripTest {
     @Test
     fun `a list of only comments and blank lines is a config error naming the layer`() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            ParagraphStrip("# nothing here\n\n   \n", source = "project-head:/work/bot:bonsai")
+            ParagraphStrip("# nothing here\n\n   \n", source = "project-head:/work/bot:boreal")
         }
 
-        assertTrue(failure.message!!.contains("project-head:/work/bot:bonsai"), failure.message)
+        assertTrue(failure.message!!.contains("project-head:/work/bot:boreal"), failure.message)
         assertTrue(failure.message!!.contains("names no pattern"), failure.message)
     }
 
     @Test
     fun `a line that is not a regex is a config error naming the line`() {
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            ParagraphStrip("^fine\n(unclosed", source = "head:bonsai")
+            ParagraphStrip("^fine\n(unclosed", source = "head:boreal")
         }
 
         assertTrue(failure.message!!.contains("`(unclosed`"), failure.message)
-        assertTrue(failure.message!!.contains("head:bonsai"), failure.message)
+        assertTrue(failure.message!!.contains("head:boreal"), failure.message)
     }
 
     // ── V4-172: the repairs both adversarial reviews asked for ──

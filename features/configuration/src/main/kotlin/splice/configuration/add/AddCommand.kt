@@ -29,6 +29,10 @@ import splice.daemonclient.DaemonSettings
 
 internal const val ADD_PAD = 11
 
+/** What keys.toml holds for a local runtime that takes no key. Readable on purpose: an operator who opens the file sees
+ *  why a key with no secret in it is there. */
+internal const val RUNTIME_KEY_PLACEHOLDER = "local-runtime-no-auth"
+
 /** [output] is every line the verb prints; [errors] takes only what resolving the control port says
  *  about a broken splice.toml. [bindable] is for the heads a team's provider definition declares. */
 internal class AddCommand(
@@ -52,12 +56,6 @@ internal class AddCommand(
     private suspend fun profile(args: List<String>, env: EnvReader): Boolean {
         val parsed = AddArgParser().parse(args) ?: return AddArgParser().usage(output)
         val candidate = prepare.candidate(parsed, env) ?: return false
-        return added(candidate, env)
-    }
-
-    /** A provider a local runtime described (RuntimeHeadAdd): no command line, the same everything else. */
-    suspend fun addDescribed(profile: AddProfile, env: EnvReader): Boolean {
-        val candidate = prepare.described(profile, env) ?: return false
         return added(candidate, env)
     }
 

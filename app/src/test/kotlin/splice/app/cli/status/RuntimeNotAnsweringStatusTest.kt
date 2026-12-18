@@ -35,11 +35,11 @@ class RuntimeNotAnsweringStatusTest {
         auth = AuthConfig(kind = "api-key", env = "TEST_LOCAL_KEY"),
     )
 
-    private val runtimes = mapOf("bonsai-rt" to local(8099), "glml-rt" to local(8101))
+    private val runtimes = mapOf("boreal-rt" to local(8099), "glml-rt" to local(8101))
 
     /** The gateway's providers for [runtimes]. */
     private val lineup = GatewayLineup(
-        listOf(GatewayProvider("bonsai-rt", servedModels = 0), GatewayProvider("glml-rt", servedModels = 1)),
+        listOf(GatewayProvider("boreal-rt", servedModels = 0), GatewayProvider("glml-rt", servedModels = 1)),
     )
 
     @Test
@@ -47,15 +47,15 @@ class RuntimeNotAnsweringStatusTest {
         val answering = LocalHttp { _, url, _ -> LocalHttpReply(200, "{}").takeIf { url.contains(":8101") } }
         val down = LocalRuntimeReach(answering).notAnswering(runtimes)
 
-        assertEquals(mapOf("bonsai-rt" to ":8099"), down)
+        assertEquals(mapOf("boreal-rt" to ":8099"), down)
         val lines = StatusTable(CliPalette(ColorDepth.NONE))
             .lines(lineup, StatusReadings(runtimeNotAnswering = down))
-        val bonsai = lines.single { it.contains("bonsai-rt") }
+        val boreal = lines.single { it.contains("boreal-rt") }
         val glml = lines.single { it.contains("glml-rt") }
-        assertTrue(bonsai.contains("runtime not answering on :8099"), bonsai)
-        assertFalse(bonsai.contains("ready"), bonsai)
+        assertTrue(boreal.contains("runtime not answering on :8099"), boreal)
+        assertFalse(boreal.contains("ready"), boreal)
         assertTrue(glml.trimEnd().endsWith("ready"), glml)
-        assertTrue(bonsai.trimStart().first() != glml.trimStart().first(), "the glyph carries the state")
+        assertTrue(boreal.trimStart().first() != glml.trimStart().first(), "the glyph carries the state")
     }
 
     @Test
@@ -78,7 +78,7 @@ class RuntimeNotAnsweringStatusTest {
             ThrowingSupplier { LocalRuntimeReach(wedged, waitMs = 300L).notAnswering(runtimes) },
         )
 
-        assertEquals(setOf("bonsai-rt", "glml-rt"), down.keys)
+        assertEquals(setOf("boreal-rt", "glml-rt"), down.keys)
     }
 
     @Test
@@ -105,7 +105,7 @@ class RuntimeNotAnsweringStatusTest {
     @Test
     fun `each distinct runtime is asked once, however many providers share it`() {
         val asked = Collections.synchronizedList(mutableListOf<String>())
-        val shared = linkedMapOf("bonsai" to local(8099), "bonsai-second" to local(8099))
+        val shared = linkedMapOf("boreal" to local(8099), "boreal-second" to local(8099))
 
         val down = LocalRuntimeReach(
             LocalHttp { _, url, _ ->
@@ -115,7 +115,7 @@ class RuntimeNotAnsweringStatusTest {
         ).notAnswering(shared)
 
         assertEquals(listOf("http://127.0.0.1:8099/v1/models"), asked.toList())
-        assertEquals(mapOf("bonsai" to ":8099", "bonsai-second" to ":8099"), down)
+        assertEquals(mapOf("boreal" to ":8099", "boreal-second" to ":8099"), down)
     }
 
     @Test

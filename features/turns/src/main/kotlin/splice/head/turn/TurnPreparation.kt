@@ -153,7 +153,7 @@ internal sealed class Preparation {
 
     /** Claude Code's stream:false fallback for a STREAMED compaction that lost its client: the same upstream
      *  bytes, so the same compaction. It follows that drive's [recording] and answers it collected into one
-     *  body (RecordedAnswer) instead of starting a second read beside it (rig's finding, 2026-10-25). */
+     *  body (RecordedAnswer) instead of starting a second read beside it (found 2026-10-25). */
     data class CollectedRecording(
         val recording: FrameRecording,
         val key: String,
@@ -418,7 +418,7 @@ internal class TurnPreparation(
         // what that drive left (TurnStreamer records it, LocalResponses serves it), on both transports: a
         // streaming retry replays the recording's frames; a collect retry follows a collect compaction's held
         // answer, or else collects a streamed one's recording, which is Claude Code's stream:false fallback
-        // (rig's findings of 2026-10-24 and 2026-10-25: hack-program cold-prefilled on every interruption).
+        // (found 2026-10-24 and 2026-10-25: a long session cold-prefilled on every interruption).
         // A non-stream turn of any kind is held the same way since 2026-11-09 (CollectTurn): a Claude Code subagent
         // re-sent one stream:false request 228 times in 25 hours, each re-send restarting its five minutes from zero.
         val usage = clientWindow.sizing(call, provider.catalog, route.originalModel, scope.sessionId)

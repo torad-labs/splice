@@ -38,17 +38,17 @@ class TopologyDiscoveryParseTest {
 
         val table = TopologyLoader.parse(
             """
-            [providers.bonsai]
+            [providers.boreal]
             dialect = "openai-chat"
             base_url = "http://127.0.0.1:8100/v1"
-            auth = { kind = "api-key", env = "BONSAI_API_KEY" }
+            auth = { kind = "api-key", env = "BOREAL_API_KEY" }
 
-            [providers.bonsai.discovery]
-            include = ["bonsai-*"]
+            [providers.boreal.discovery]
+            include = ["boreal-*"]
             family = "vast"
             """.trimIndent(),
-        ).providers.getValue("bonsai")
-        assertEquals(ModelDiscoveryConfig(include = listOf("bonsai-*"), family = "vast"), table.discovery)
+        ).providers.getValue("boreal")
+        assertEquals(ModelDiscoveryConfig(include = listOf("boreal-*"), family = "vast"), table.discovery)
 
         val none = provider("""discovery = { include = ["openai/*"] }""")
         assertEquals(null, none.family)

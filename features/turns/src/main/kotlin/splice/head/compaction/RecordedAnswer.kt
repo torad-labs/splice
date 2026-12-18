@@ -1,4 +1,4 @@
-// NEW (rig's finding, 2026-10-25): a streamed compaction's recording, collected into the ONE Messages body
+// NEW (2026-10-25): a streamed compaction's recording, collected into the ONE Messages body
 // a non-stream retry reads. When Claude Code's streamed compaction dies it falls back to stream:false with
 // the same request, and every dialect sends the same upstream bytes either way, so the fallback IS that
 // compaction: it follows the detached drive's recording instead of starting a second read beside it

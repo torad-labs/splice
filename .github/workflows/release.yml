@@ -91,7 +91,7 @@ jobs:
 
   gate:
     # Runs the full sharded repository gate (`ci.yml`: source, tooling, browser, architecture, native,
-    # packaged, 4 JVM shards, release rehearsal, macOS, and exact-candidate receipt collection) in
+    # packaged, 6 JVM shards, release rehearsal, macOS, and exact-candidate receipt collection) in
     # parallel with `build` (~10 min wall clock instead of 39+ min serially on one runner).
     needs: preflight
     if: needs.preflight.outputs.skip != 'true'

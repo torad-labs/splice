@@ -6,7 +6,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { files, hash, json, safePath, save } from "./files.ts";
-import { partitionGraph, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, partitionGraph, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 interface FileRecord { path: string; hash: string; }
@@ -18,6 +18,8 @@ const PRODUCTS = ["app/build/libs/app-all.jar", "app/src/main/dist/bin/splice-la
 // failed on main through the nine merges after it before anyone read it.
 const REHEARSAL_INPUTS = ["install.sh", "app/src/main/dist/bin/splice-launch", ".github/workflows/release.yml"];
 const rehearsalInput = (path: string) => REHEARSAL_INPUTS.includes(path) || path.startsWith("tools/release/");
+// The plan names its JVM workers, so workers and the collector split by the count the plan was made with.
+const shardCount = (plan: Plan) => plan.workers.filter((worker) => worker.id.startsWith("jvm-")).length;
 const root = () => layout().repoRoot;
 const location = () => join(root(), ".ci", "plan.json");
 const sha = () => {
@@ -49,7 +51,7 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], 4, consoleJvm ? new Set([":app:test"]) : undefined);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined);
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
   const body = { ...plan, candidate: sha(), main, graph, consoleJvm };
@@ -88,7 +90,7 @@ export async function execute(id: string): Promise<number> {
       if (shardTasks.length) {
         const shardFile = join(root(), ".ci", "shard.json");
         const weightsFile = join(root(), "tools/gate/config/ci-test-durations.json");
-        save(shardFile, { tasks: shardTasks, index: Number(id.slice(4)), count: 4, weights: existsSync(weightsFile) ? json(weightsFile) : {}, output: join(output, "shards") });
+        save(shardFile, { tasks: shardTasks, index: Number(id.slice(4)), count: shardCount(plan), weights: existsSync(weightsFile) ? json(weightsFile) : {}, output: join(output, "shards") });
         env.SPLICE_CI_SHARDS = shardFile;
       }
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
@@ -156,9 +158,10 @@ export async function collect(directory: string): Promise<number> {
   if(plan.main&&PRODUCTS.some(path=>!productPaths.has(path)))throw new Error("Incomplete main product inventory");
   for (const task of plan.sharded) {
     const manifests = files(resolve(directory)).filter((file)=>file.endsWith(`/shards/${task.replaceAll(":","_")}.json`)).map((file)=>json(file) as {candidates:string[];selected:string[];index:number;count:number});
-    if (manifests.length!==4 || new Set(manifests.map(m=>m.index)).size!==4) throw new Error(`Missing class shard ${task}`);
+    const count = shardCount(plan);
+    if (manifests.length!==count || new Set(manifests.map(m=>m.index)).size!==count) throw new Error(`Missing class shard ${task}`);
     const inventory=JSON.stringify(manifests[0]!.candidates),selected=manifests.flatMap(m=>m.selected);
-    if(manifests.some(m=>m.count!==4||JSON.stringify(m.candidates)!==inventory)||new Set(selected).size!==selected.length||JSON.stringify([...selected].sort())!==inventory)throw new Error(`Incomplete class partition ${task}`);
+    if(manifests.some(m=>m.count!==count||JSON.stringify(m.candidates)!==inventory)||new Set(selected).size!==selected.length||JSON.stringify([...selected].sort())!==inventory)throw new Error(`Incomplete class partition ${task}`);
   }
   if (plan.discovery) {
     // All producers were checked above and their same-candidate XML restored. Run the

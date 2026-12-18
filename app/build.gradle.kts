@@ -165,9 +165,13 @@ val applicationIdentity = tasks.register<splice.release.ApplicationArtifactIdent
     javaSources.from(layout.projectDirectory.dir("src/main/java"))
     source.set(identitySources.map { it.file("splice/app/ApplicationArtifactFingerprint.java") })
 }
-// Do not mark this source root builtBy: Kotlin precedes generation, just like WorkerArchiveStamp.
-sourceSets.main { java.srcDir(identitySources) }
-tasks.named("compileJava") { dependsOn(applicationIdentity) }
+// Only compileJava reads the generated stamp, as in :integrations-codemode. Kotlin precedes generation and needs only
+// the checked-in bridge; as a main source directory the stamp was compileKotlin's input too, absent on its first run
+// and present on the next, so the Gradle call after any fresh build recompiled this module.
+tasks.named<JavaCompile>("compileJava") {
+    dependsOn(applicationIdentity)
+    source(identitySources)
+}
 
 // The example topology is a main RESOURCE (src/main/resources/splice.example.toml), so it is on
 // :app:test's classpath and an input to the task by itself: touch it, the tests that read it re-run.

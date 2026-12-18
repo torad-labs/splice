@@ -4,7 +4,12 @@ export interface TaskNode { path: string; deps: string[]; kind: string; actions:
 export interface Worker { id: string; tasks: string[]; direct: string[]; }
 export interface Plan { workers: Worker[]; obligations: string[]; sharded: string[]; discovery: boolean; }
 export interface Receipt { worker: string; candidate: string; plan: string; ok: boolean; tasks: string[]; direct: string[]; }
-const HEAVY = new Set([":app:test", ":features-turns:test"]);
+// Suites split by class across every JVM worker. :features-server:test joined on Dec 17, 2026: at 357 s it was
+// larger than a balanced share of a pull request's selection, so whichever worker took it whole finished last.
+export const HEAVY = new Set([":app:test", ":features-turns:test", ":features-server:test"]);
+// Six JVM workers since Dec 17, 2026: with measured weights the summed test time per worker falls from 742 s at four
+// to 494 s at six. Each extra worker repeats its own compile, so more workers stop paying once that dominates.
+export const JVM_SHARDS = 6;
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":envE2eMatrix", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":gateTests", ":hookTests", ":releaseTests", ":codeModeQualificationGuards"]);
 

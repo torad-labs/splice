@@ -69,9 +69,13 @@ val workerIdentity = tasks.register<splice.release.WorkerArtifactIdentity>("gene
     classes.set(tasks.named<KotlinCompile>("compileKotlin").flatMap { it.destinationDirectory })
     source.set(identitySources.map { it.file("splice/codemode/WorkerArchiveFingerprint.java") })
 }
-// Do not give this directory a builtBy task: compileKotlin must precede generation, not depend on it.
-sourceSets.main { java.srcDir(identitySources) }
-tasks.named("compileJava") { dependsOn(workerIdentity) }
+// Only compileJava reads the generated stamp. As a main source directory it was also compileKotlin's input, absent on
+// that task's first run and present on the next, so the Gradle call after any fresh build recompiled this module and
+// :app above it (about 70 s of every macOS CI run until Dec 17, 2026). Kotlin needs only the checked-in bridge.
+tasks.named<JavaCompile>("compileJava") {
+    dependsOn(workerIdentity)
+    source(identitySources)
+}
 
 // The worker is a child JVM started from a classpath string; the tests hand it this module's own
 // runtime classpath. :app's codeModePackagedTest hands the same property the shipped fat jar.

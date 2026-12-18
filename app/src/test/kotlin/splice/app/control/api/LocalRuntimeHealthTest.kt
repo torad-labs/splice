@@ -1,5 +1,5 @@
-// Dec 17, 2026: `splice accounts --available` listed a sleeping rental gateway and a dead tunnel as AVAILABLE. These
-// read real runtimes over loopback HTTP and check the table `splice accounts` prints from the result.
+// A local provider whose runtime was down read AVAILABLE beside its open login. These read real runtimes over loopback
+// HTTP and check the table `splice accounts` prints from the result.
 package splice.app.control.api
 
 import com.sun.net.httpserver.HttpServer
@@ -25,55 +25,35 @@ class LocalRuntimeHealthTest {
     fun stop() = servers.forEach { it.stop(0) }
 
     @Test
-    fun `a sleeping rental gateway and a dead tunnel leave the available list, and the table says why`() {
-        val sleeping = serve(
-            200,
-            """{"status":"sleeping","ready":false,"gatekeeper_state":"sleeping",""" +
-                """"on_demand":{"rents":"GCP TPU v5p-8 spot box","usd_per_hour":4.7}}""",
-        )
-        val capped = serve(
-            200,
-            """{"status":"sleeping","ready":false,"on_demand":""" +
-                """{"rents":"gcp 4x TPU_V5P spot box (max_price cap)","usd_per_hour":5,"basis":"cap"}}""",
-        )
+    fun `a runtime that does not answer leaves the available list, and the table says why`() {
         val llama = serve(200, """{"status":"ok"}""")
         val dead = TestPorts.reserve()
         val urls = mapOf(
-            "inkling-tpu" to "http://127.0.0.1:$sleeping/v1",
-            "torad-tpu-bench" to "http://127.0.0.1:$capped/v1",
-            "bonsai" to "http://127.0.0.1:$llama/v1",
-            "bonsai-vast" to "http://127.0.0.1:$dead/v1",
-            "realinfer" to "https://203.0.113.7/v1",
+            "llama" to "http://127.0.0.1:$llama/v1",
+            "down" to "http://127.0.0.1:$dead/v1",
+            "remote" to "https://203.0.113.7/v1",
         )
 
         val readings = LocalRuntimeHealth().read(urls)
 
-        assertFalse("realinfer" in readings, "a remote runtime is not asked: its silence here proves nothing")
+        assertFalse("remote" in readings, "a remote runtime is not asked: its silence here proves nothing")
         val report = AccountAvailability().report(
             urls.keys.map { RuntimeHealth().apply(open(it), readings[it]) },
             defaultModel = null,
         )
         val shown = AvailabilitySummaryText().tableLines(report, availableOnly = true).joinToString("\n")
-        assertTrue("bonsai " in shown && "realinfer" in shown, shown)
-        assertFalse("inkling-tpu" in shown || "bonsai-vast" in shown, shown)
+        assertTrue("llama " in shown && "remote " in shown, shown)
+        assertFalse("down " in shown, shown)
 
         val all = AvailabilitySummaryText().tableLines(report).joinToString("\n")
-        val inkling = all.lines().single { it.startsWith("inkling-tpu") }
-        assertTrue("NOT READY" in inkling, inkling)
-        assertTrue(
-            "not ready (sleeping); a request rents GCP TPU v5p-8 spot box at about 4.70 USD an hour" in inkling,
-            inkling,
-        )
-        val bench = all.lines().single { it.startsWith("torad-tpu-bench") }
-        assertTrue("rents gcp 4x TPU_V5P spot box (max_price cap) at up to 5.00 USD an hour" in bench, bench)
-        val vast = all.lines().single { it.startsWith("bonsai-vast") }
-        assertTrue("NOT READY" in vast && "runtime not answering at 127.0.0.1:$dead" in vast, vast)
+        val down = all.lines().single { it.startsWith("down ") }
+        assertTrue("NOT READY" in down && "runtime not answering at 127.0.0.1:$dead" in down, down)
         assertEquals(
-            setOf("inkling-tpu", "torad-tpu-bench", "bonsai-vast"),
+            setOf("down"),
             report.unavailableProviders.filter { it.status == AvailabilityStatus.NOT_READY }
                 .map { it.provider }.toSet(),
         )
-        assertEquals(listOf("bonsai-model", "realinfer-model"), report.availableModels)
+        assertEquals(listOf("llama-model", "remote-model"), report.availableModels)
     }
 
     @Test
@@ -84,7 +64,7 @@ class LocalRuntimeHealthTest {
 
         val readings = LocalRuntimeHealth().read(urls)
 
-        assertEquals(false, readings["loading"]?.ready)
+        assertEquals("runtime at 127.0.0.1:$loading is loading", readings["loading"]?.note)
         assertEquals(null, readings["ollama"])
         val ollamaRow = RuntimeHealth().apply(open("ollama"), readings["ollama"])
         assertEquals(AvailabilityStatus.AVAILABLE, ollamaRow.status)

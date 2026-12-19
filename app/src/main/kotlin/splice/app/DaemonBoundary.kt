@@ -28,7 +28,6 @@ import splice.core.util.TopologyTypeFailure
 import splice.oauth.OAuthAccountRefused
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
-import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,7 +37,6 @@ import java.nio.file.StandardOpenOption.CREATE
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.concurrent.CancellationException
 
 /** daemon.log and its one roll-over. Only the file lane's worker thread calls [append], so [writer] and [written]
  *  need no lock. Oct 13: the file is held owner-only (0600) each time it is opened, at start and after a roll, so a
@@ -130,17 +128,8 @@ private class DaemonLogFile(private val file: Path, private val rolled: Path, pr
  */
 internal class DaemonBoundary(private val listing: DirectoryListing = FilesListing) {
 
-    internal inline fun <T> runCatchingDaemonBoundary(block: () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: IOException) {
-        Result.failure(failure)
-    } catch (failure: IllegalArgumentException) {
-        Result.failure(failure)
-    } catch (failure: IllegalStateException) {
-        Result.failure(failure)
-    }
+    internal inline fun <T> runCatchingDaemonBoundary(block: () -> T): Result<T> =
+        Cancellables.runCatchingBestEffort(block)
 
     /** #525 (Nov 13, 2026): begins, before the wait for the daemon lock, what the start needs and can make without
      *  it. A daemon the launcher starts beside a running one waits for it to hand over, 3.5 s on the machine this

@@ -74,7 +74,7 @@ internal class LoginAlerting(
     fun watch(scope: CoroutineScope, ticker: Ticker = ProcessTicker()) {
         scope.launch {
             while (ticker.awaitTick(CHECK_MS)) {
-                Cancellables.runCatchingCancellable { check() }.onFailure {
+                Cancellables.runCatchingBestEffort { check() }.onFailure {
                     log("[alerts] logins not checked (${SafeFailureText.render(it)})\n")
                 }
             }

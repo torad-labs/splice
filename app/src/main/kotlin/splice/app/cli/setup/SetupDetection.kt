@@ -9,6 +9,7 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 
 /** Presence of a credential file: exists and non-empty. Never reads a byte of the file. */
 internal fun interface CredentialPresenceProbe {
@@ -41,7 +42,9 @@ internal class SetupDetection(
     private val daemon: DaemonUpProbe,
     private val controlPort: ControlPortResolver = ControlPortResolver { AdminSupport.controlPort(it) },
     private val look: CapabilityProbe = CapabilityProbe {
-        Cancellables.runCatchingBestEffort { CapabilityLook(it).read() }.getOrNull()
+        Cancellables.runCatchingBestEffort { CapabilityLook(it).read() }
+            .onFailure { failure -> HandledFailures.record("setup.detection.capability_look", failure) }
+            .getOrNull()
     },
 ) {
     fun detect(): SetupFacts {

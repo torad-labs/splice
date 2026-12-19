@@ -47,7 +47,7 @@ internal class HeadLines {
     private fun reason(head: JsonObject): String = JsonScalars.str(head, "reason").orEmpty()
 
     /** An RFC 3339 instant in this machine's own time, as `splice status` writes one; the text itself when unreadable. */
-    private fun local(at: String): String = Cancellables.runCatchingCancellable { Instant.parse(at) }.fold(
+    private fun local(at: String): String = Cancellables.runCatchingBestEffort { Instant.parse(at) }.fold(
         onSuccess = { LocalTimeText().at(it.epochSecond) },
         onFailure = { failure ->
             HandledFailures.record("head_lines.parse_instant", failure)

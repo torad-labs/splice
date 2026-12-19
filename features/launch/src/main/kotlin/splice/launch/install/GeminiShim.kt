@@ -9,6 +9,7 @@ import splice.core.config.UserHome
 import splice.core.install.SeatdOnMachine
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.nio.file.Files
@@ -41,7 +42,7 @@ public class GeminiShim(
         Cancellables.runCatchingBestEffort {
             Files.isRegularFile(path(), LinkOption.NOFOLLOW_LINKS) &&
                 Files.getPosixFilePermissions(path()) == EXECUTABLE && Files.readString(path()) == text()
-        }.getOrDefault(false)
+        }.onFailure { HandledFailures.record("launch.gemini_shim.current", it) }.getOrDefault(false)
 
     /** Lays the shim when it is missing or holds other bytes, atomically, 0755. Never throws. */
     public fun lay(): GeminiShimLaid {

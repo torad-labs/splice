@@ -62,7 +62,9 @@ public class SpeedHookRoute(
     /** The hook's answer to [body] on head [key]: `{}` for a prompt that is not a speed command, else a decision that
      *  stops it. Internal so the decision is tested without a socket. */
     internal fun decide(key: String, body: String): JsonObject {
-        val hook = Cancellables.runCatchingBestEffort { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        val hook = Cancellables.runCatchingBestEffort { json.parseToJsonElement(body) as? JsonObject }
+            .onFailure { HandledFailures.record("speed_hook.parse_body", it) }
+            .getOrNull()
         val command = hook?.let { JsonScalars.str(it, "prompt") }?.let(SpeedCommands::parse)
             ?: return JsonObject(emptyMap())
         val session = JsonScalars.str(hook, "session_id").orEmpty()

@@ -1,0 +1,28 @@
+# Background daemon watch loops (`while (ticker.awaitTick(...))`) must isolate every
+# non-cancellation, non-Error failure. Using `Cancellables.runCatchingCancellable` lets
+# `IllegalStateException`, `NoSuchElementException`, `DateTimeParseException`, and other
+# RuntimeExceptions escape and silently kill the background watch loop.
+#
+# COMPLIANT FORM: `Cancellables.runCatchingBestEffort { ... }`
+id: kt-no-cancellable-in-watch-loop
+language: kotlin
+severity: error
+message: "Use Cancellables.runCatchingBestEffort instead of runCatchingCancellable inside periodic watch loops so IllegalStateException and other runtime errors cannot kill the background watcher."
+note: >
+  runCatchingCancellable only captures IOException, UncheckedIOException, SerializationException,
+  and IllegalArgumentException. A periodic watch loop (`while (ticker.awaitTick(...))`) must use
+  runCatchingBestEffort so a single unexpected failure is logged and the next tick still runs.
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/main/**/*.kts"
+rule:
+  kind: call_expression
+  has:
+    kind: navigation_expression
+    regex: '\brunCatchingCancellable$'
+  inside:
+    stopBy: end
+    kind: while_statement
+    has:
+      kind: call_expression
+      regex: 'awaitTick\s*\('

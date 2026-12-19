@@ -28,6 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.app.cli.status.LocalRuntimeReach
 import splice.app.provider.local.LocalProbeRound
+import splice.app.provider.local.LocalRuntimeTiming
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
@@ -53,7 +54,7 @@ internal class LocalRuntimeWatch(
     private val log: LogSink,
     private val windows: LocalWindowRefresh = LocalWindowRefresh { _, _, _, _ -> },
     private val reach: LocalRuntimeReach = LocalRuntimeReach(),
-    private val intervalMs: Long = WATCH_INTERVAL_MS,
+    private val intervalMs: Long = LocalRuntimeTiming().watchIntervalMs(),
     // The blocking probe rides the injected dispatcher and the cadence the injected ticker, as in
     // TurnPathProbeLoop (HD-19); both default to the values the composition root would have chosen.
     private val dispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
@@ -196,10 +197,6 @@ internal class LocalRuntimeWatch(
         provider != null && provider.isLocal && !reach.isLoopback(provider.baseUrl)
     }
 }
-
-// How often each loopback runtime is asked. A runtime that comes back reads as such within a tick, and a
-// refused connection answers at once, so the cost is one short request per loopback runtime per tick.
-private const val WATCH_INTERVAL_MS = 5_000L
 
 // #703: remote `local = true` runtimes (outside loopback) are probed once a minute instead of every 5 s.
 private const val REMOTE_WATCH_INTERVAL_MS = 60_000L

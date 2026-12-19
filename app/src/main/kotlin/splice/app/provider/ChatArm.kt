@@ -73,7 +73,7 @@ internal class ChatArm(
             ?.let(WiredAccounts::providerAccount)
             ?.auth
             ?: KeyAuth().of(ctx)
-        if (providerCfg.isLocal) refuseContradictedRows(ctx)
+        if (providerCfg.isLocal) reportLocalRuntime(ctx)
         // A provider that is several servers: its turns go where its pool says, and each server's health check carries
         // what a turn carries (the provider's headers and its key as it stands at the check). A completion probe
         // (`[server.probe]`) asks this dialect's minimal completion, with the login a turn sends.
@@ -141,10 +141,10 @@ internal class ChatArm(
         return slotTables.forRuntime(ctx.key, ctx.providerCfg.baseUrl, bearer, http)
     }
 
-    /** v0.4.0 (FEATURES.md §10): a local runtime that is UP and contradicts the row refuses the
-     *  head with the runtime's own words; a runtime that is down boots as today (per-turn errors),
-     *  because refusing every head whose runtime is not yet started would be below the status quo. */
-    private fun refuseContradictedRows(ctx: ProviderBuild) {
+    /** A local runtime's transient state (down, unlisted, smaller `--max-model-len`, or another model
+     *  currently loaded) is logged, never thrown: the provider still boots, and declared windows are
+     *  capped to what the runtime actually serves. */
+    private fun reportLocalRuntime(ctx: ProviderBuild) {
         val key = ctx.key
         val providerCfg = ctx.providerCfg
         when (val found = ctx.roster.localRows ?: LocalRowsCheck.Down) {
@@ -159,13 +159,13 @@ internal class ChatArm(
             is LocalRowsCheck.Checked -> {
                 val runtime = found.runtime
                 if (found.refused.isNotEmpty()) {
-                    val refusal = "local runtime ${runtime.kind.label} at ${providerCfg.baseUrl} refuses " +
-                        found.refused.joinToString("; ") { "'${it.id}': ${it.reason}" } +
-                        " (fix the row, or set local = false on the provider to skip this check)"
-                    // The boot reports a failed build by its fixed text (SafeFailureText withholds an
-                    // IllegalStateException's message), so the runtime's own words go to the log here.
-                    log("[$key] $refusal\n")
-                    error(refusal)
+                    val details = found.refused.joinToString("; ") { "'${it.id}': ${it.reason}" }
+                    log(
+                        "[$key] local runtime ${runtime.kind.label} at ${providerCfg.baseUrl} differs from " +
+                            "declared rows ($details); booting anyway and capping context windows to what " +
+                            "the runtime serves\n",
+                    )
+                    return
                 }
                 val version = runtime.version?.let { " $it" }.orEmpty()
                 log("[$key] local runtime ${runtime.kind.label}$version: ${found.rows.size} row(s) validated\n")

@@ -324,7 +324,7 @@ private class NativeChildProcessTree(private val process: Process) {
             val exited = Cancellables.runCatchingBestEffort {
                 child.onExit().get(remaining, TimeUnit.NANOSECONDS)
                 true
-            }.getOrDefault(false)
+            }.onFailure { HandledFailures.record("auth.native_claude.await_exit", it) }.getOrDefault(false)
             if (!exited && child.isAlive) {
                 child.destroyForcibly()
                 HandledFailures.recordResult(

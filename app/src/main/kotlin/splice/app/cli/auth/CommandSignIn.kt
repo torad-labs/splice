@@ -72,7 +72,7 @@ internal class CommandSignIn(
             ?: return Renewed.NotSignedIn("splice's daemon does not know $head")
         if ((auth["present"] as? JsonPrimitive)?.booleanOrNull == true) {
             val expires = JsonScalars.str(auth, "expires_at")?.let { at ->
-                Cancellables.runCatchingCancellable { Instant.parse(at) }.fold(
+                Cancellables.runCatchingBestEffort { Instant.parse(at) }.fold(
                     onSuccess = { it },
                     onFailure = { failure ->
                         HandledFailures.record("cli.command_sign_in.parse_expires_at", failure)

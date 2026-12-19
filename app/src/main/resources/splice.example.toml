@@ -425,9 +425,10 @@ context_window = 256000
 # computer (discovery is where splice finds and places a provider: its models and its machine family).
 # A loopback base_url on the openai-chat dialect is local by default (local = true|false overrides).
 # splice never downloads a model or starts the runtime; at boot and in `splice doctor` it asks the
-# runtime what it serves and REFUSES a row the runtime does not list, that declares more context than
-# the runtime serves, or whose model cannot call tools. A refusal stops boot and is listed with the
-# file's other findings; a runtime that is down does not block boot. Ollama: /api/ps reports the window
+# runtime what it serves and reports any row the runtime does not list, that declares more context
+# than the runtime serves, or whose model cannot call tools as a warning. A mismatch never blocks
+# boot: context windows are capped to what the runtime serves and follow live runtime restarts.
+# Ollama: /api/ps reports the window
 # a LOADED model was given (the model card is only a ceiling); LM Studio: loaded_context_length;
 # vLLM: max_model_len. `splice doctor --live` proves streaming + one tool call per configured model
 # the runtime lists.
@@ -1215,3 +1216,11 @@ context_window = 1000000
 #                           Setting it by hand does not create a unit; it only makes the route
 #                           believe one will restart it — which is why it is documented here
 #                           rather than offered as a knob.
+#   SPLICE_MCP_HUB_PORT     overrides the loopback MCP hub front port (default 3095; valid 1..65535)
+#   SPLICE_PRICES_URL       overrides the URL fetched for published-rates.tsv (HTTPS, or HTTP on loopback only)
+#   SPLICE_RELEASE_URL      overrides the download site root for `splice upgrade` and `releases.json` (HTTPS, or HTTP on loopback only; SPLICE_RELEASE_BASE_URL overrides the exact release directory and takes precedence)
+#   SPLICE_LOCAL_CONNECT_TIMEOUT_S  overrides local-runtime HTTP connect timeout in seconds (default 2, range 1..600)
+#   SPLICE_LOCAL_PROBE_TIMEOUT_S    overrides local-runtime HTTP probe timeout in seconds (default 5, range 1..600)
+#   SPLICE_LOCAL_LIVE_TIMEOUT_S     overrides local-runtime live-turn probe timeout in seconds (default 120, range 1..600)
+#   SPLICE_LOCAL_WATCH_INTERVAL_MS  overrides loopback local-runtime watch cadence in ms (default 5000, range 1000..300000)
+#   SPLICE_PLAN_HOLD_MS     overrides the hold threshold in ms before a session falls back to another model (default 600000, range 1000..604800000)

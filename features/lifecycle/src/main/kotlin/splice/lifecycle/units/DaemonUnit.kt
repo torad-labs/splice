@@ -6,6 +6,7 @@
 package splice.lifecycle.units
 
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.file.Path
 import java.util.jar.JarFile
 
@@ -30,7 +31,7 @@ public class DaemonUnit(private val javaHome: Path, private val splice: Path) {
                     archive.getInputStream(entry).use { it.readBytes().decodeToString() }
                 }
             }
-        }.getOrNull() ?: return null
+        }.onFailure { HandledFailures.record("lifecycle.daemon_unit.read_jar", it) }.getOrNull() ?: return null
         return render(template)
     }
 

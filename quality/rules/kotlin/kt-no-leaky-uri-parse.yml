@@ -1,0 +1,31 @@
+# `Cancellables.runCatchingCancellable` catches only IOException, UncheckedIOException,
+# SerializationException, and IllegalArgumentException. `java.net.URI(String)` throws the checked
+# `URISyntaxException` (NOT `IllegalArgumentException`), so wrapping `URI(...)` in
+# `runCatchingCancellable` silently leaks uncaught URISyntaxException on malformed URLs.
+#
+# COMPLIANT FORMS:
+#   - `Cancellables.runCatchingBestEffort { URI(raw) }`
+#   - `URI.create(raw)` (throws IllegalArgumentException, which runCatchingCancellable catches)
+#   - `try { URI(raw) } catch (failure: URISyntaxException) { ... }`
+id: kt-no-leaky-uri-parse
+language: kotlin
+severity: error
+message: "Do not wrap URI(...) constructor in runCatchingCancellable: URISyntaxException is not caught by runCatchingCancellable. Use Cancellables.runCatchingBestEffort, URI.create(...), or catch URISyntaxException explicitly."
+note: >
+  `java.net.URI(String)` throws checked `URISyntaxException`, which extends `Exception` directly
+  and is NOT caught by `Cancellables.runCatchingCancellable`. Malformed operator or upstream URLs
+  will escape uncaught.
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/main/**/*.kts"
+rule:
+  kind: call_expression
+  has:
+    kind: simple_identifier
+    regex: '^URI$'
+  inside:
+    stopBy: end
+    kind: call_expression
+    has:
+      kind: navigation_expression
+      regex: '\brunCatchingCancellable$'

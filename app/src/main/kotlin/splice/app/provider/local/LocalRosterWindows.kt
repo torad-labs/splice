@@ -18,6 +18,9 @@ internal class LocalRosterWindows(private val published: HeadDiscoveredModels) :
 
     override fun forHead(key: String): List<DiscoveredModel> = rosterFor(key).models
 
+    override fun metadataForHead(key: String): List<DiscoveredModel> =
+        rosterFor(key).models.ifEmpty { legacyRows(key) }
+
     override fun rosterFor(key: String): DiscoveredRoster {
         val current = published.rosterFor(key)
         val measured = legacyRows(key)
@@ -25,8 +28,9 @@ internal class LocalRosterWindows(private val published: HeadDiscoveredModels) :
         joined[key]?.takeIf { it.matches(current, measured) }?.let { return it.roster }
         val byId = measured.associateBy(DiscoveredModel::id)
         val models = current.models.map { row ->
-            val window = byId[row.id]?.contextWindow
-            if (row.contextWindow == null && window != null) row.copy(contextWindow = window) else row
+            val window = (byId[row.id] ?: byId[row.id.removeSuffix(":latest")] ?: byId["${row.id}:latest"])
+                ?.contextWindow
+            if (window != null && row.contextWindow != window) row.copy(contextWindow = window) else row
         }
         val roster = DiscoveredRoster(models, current.live)
         joined[key] = Joined(current, measured, roster)

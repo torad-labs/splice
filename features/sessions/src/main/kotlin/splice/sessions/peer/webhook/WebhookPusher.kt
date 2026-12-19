@@ -108,7 +108,7 @@ public class WebhookPusher(
 
     private suspend fun pushForever(live: WebhookSender) {
         while (true) {
-            Cancellables.runCatchingCancellable { drain(live) }.onFailure { stumbled(it) }
+            Cancellables.runCatchingBestEffort { drain(live) }.onFailure { stumbled(it) }
         }
     }
 

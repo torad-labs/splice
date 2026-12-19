@@ -10,7 +10,11 @@ import splice.core.auth.BearerScheme
 import splice.core.auth.ScopedKey
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
+import splice.core.util.Cancellables
+import splice.core.util.LogSafe
+import splice.core.util.LogSink
 import splice.core.util.PathProbe
+import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
@@ -39,6 +43,13 @@ internal class MetricsKey(private val management: MgmtKey) {
             if (PathProbe.text(path) != wanted) SecureFile.writeAtomic0600(path, wanted)
         } while (management.get() != mgmt)
         return path
+    }
+
+    /** Writes [credentialsFile] without ever aborting daemon boot on an I/O or runtime failure. */
+    fun writeCredentials(paths: StatePaths, log: LogSink) {
+        Cancellables.runCatchingBestEffort { credentialsFile(paths) }.onFailure { failure ->
+            log("[daemon][telemetry] metrics key file not written: ${LogSafe.str(SafeFailureText.render(failure))}\n")
+        }
     }
 }
 

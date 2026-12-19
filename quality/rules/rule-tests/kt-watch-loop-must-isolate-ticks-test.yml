@@ -1,0 +1,34 @@
+id: kt-watch-loop-must-isolate-ticks
+valid:
+  - |
+    while (ticker.awaitTick(1000L)) {
+        Cancellables.runCatchingBestEffort { tick() }.onFailure { log(it) }
+    }
+  - |
+    while (ticker.awaitTick(1000L)) {
+        try {
+            tick()
+        } catch (failure: IOException) {
+            log(failure)
+        }
+    }
+  - |
+    while (isActive) {
+        tick()
+        if (!ticker.awaitTick(1000L)) return@launch
+    }
+invalid:
+  - 'while (ticker.awaitTick(1000L)) tick()'
+  - |
+    while (isActive && ticker.awaitTick(1000L)) {
+        tick()
+    }
+  - |
+    while (runtime.ticker.awaitTick(BUDGET_POLICY_REFRESH_MS)) {
+        store.refresh()
+    }
+  - |
+    while (ticker.awaitTick(1000L)) {
+        // try again next tick
+        work()
+    }

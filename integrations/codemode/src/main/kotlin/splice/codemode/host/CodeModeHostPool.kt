@@ -6,7 +6,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import splice.codemode.CellChannel
+import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.Ticker
 import splice.upstream.failure.CodeModeWorkerLostException
@@ -49,15 +51,18 @@ internal class CodeModeHostPool(
         scope.launch {
             val interval = (idleTimeoutMs / IDLE_SWEEP_DIVISOR).coerceIn(MIN_IDLE_SWEEP_MS, MAX_IDLE_SWEEP_MS)
             while (isActive && ticker.awaitTick(interval)) {
-                val released = lock.locked {
-                    sessions.values.filter { it.users == 0 && now() - it.lastUse >= idleTimeoutMs }.toList().forEach {
-                        it.idleRetired = true
-                        retire(it)
+                Cancellables.runCatchingBestEffort {
+                    val released = lock.locked {
+                        sessions.values.filter { it.users == 0 && now() - it.lastUse >= idleTimeoutMs }.toList()
+                            .forEach {
+                                it.idleRetired = true
+                                retire(it)
+                            }
+                        hosts.filter { host -> host.emptySince?.let { now() - it >= idleTimeoutMs } == true }
+                            .filter(::releaseIdle)
                     }
-                    hosts.filter { host -> host.emptySince?.let { now() - it >= idleTimeoutMs } == true }
-                        .filter(::releaseIdle)
-                }
-                released.forEach(drains::closeWhenDrained)
+                    released.forEach(drains::closeWhenDrained)
+                }.onFailure { HandledFailures.record("codemode.host_pool.idle_sweep", it) }
             }
         }
     }

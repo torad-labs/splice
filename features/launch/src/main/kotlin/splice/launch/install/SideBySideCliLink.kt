@@ -7,6 +7,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -46,11 +47,14 @@ internal class SideBySideCliLink(
      *  a relative symlink resolving to the exact same file on disk. Dangling or ambiguous targets return false. */
     internal fun isOwnedBySplice(link: Path, launchShim: Path): Boolean {
         if (!link.isSymbolicLink()) return false
-        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull() ?: return false
+        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }
+            .onFailure { HandledFailures.record("side_by_side_cli_link.read_symlink", it) }
+            .getOrNull() ?: return false
         val normalizedShim = launchShim.toAbsolutePath().normalize()
         return when {
             target == launchShim || target == normalizedShim -> true
             !target.isAbsolute -> Cancellables.runCatchingBestEffort { Files.isSameFile(link, launchShim) }
+                .onFailure { HandledFailures.record("side_by_side_cli_link.is_same_file", it) }
                 .getOrDefault(false)
             else -> false
         }

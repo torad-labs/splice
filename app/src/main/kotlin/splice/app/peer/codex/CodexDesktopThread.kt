@@ -10,6 +10,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.TurnStart
 import splice.upstream.Ticker
@@ -175,16 +177,30 @@ internal class CodexDesktopThread(
 
     private suspend fun watchOwner() {
         while (ticker.awaitTick(OWNER_CHECK_MS)) {
-            val expected = owner ?: continue
-            val answer = rpc.request("thread-owner-discovery", identity(), COORDINATION_VERSION, DESKTOP_DISCOVERY_MS)
-            val actual = (answer as? CodexIpcAnswer.Result)?.value?.let { JsonScalars.str(it, "handledByClientId") }
-            val gone = answer is CodexIpcAnswer.Error && answer.reason == "no-client-found"
-            val changed = answer is CodexIpcAnswer.Result && actual != expected
-            if (gone || changed) {
-                events.send(CodexEvent("thread/closed", buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
-                close()
-                return
-            }
+            val closed = Cancellables.runCatchingBestEffort {
+                val expected = owner ?: return@runCatchingBestEffort false
+                val answer = rpc.request(
+                    "thread-owner-discovery",
+                    identity(),
+                    COORDINATION_VERSION,
+                    DESKTOP_DISCOVERY_MS,
+                )
+                val actual = (answer as? CodexIpcAnswer.Result)?.value?.let {
+                    JsonScalars.str(it, "handledByClientId")
+                }
+                val gone = answer is CodexIpcAnswer.Error && answer.reason == "no-client-found"
+                val changed = answer is CodexIpcAnswer.Result && actual != expected
+                if (gone || changed) {
+                    events.send(CodexEvent("thread/closed", buildJsonObject { put(CODEX_THREAD_ID_FIELD, thread) }))
+                    close()
+                    true
+                } else {
+                    false
+                }
+            }.onFailure { failure ->
+                HandledFailures.record("codex_desktop_thread.watch_owner", failure)
+            }.getOrDefault(false)
+            if (closed) return
         }
     }
 

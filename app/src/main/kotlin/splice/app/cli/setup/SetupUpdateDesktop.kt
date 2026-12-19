@@ -11,6 +11,7 @@ import splice.app.seatd.SeatdChoice
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.terminal.WizardFrame
 import java.nio.file.Path
 
@@ -71,7 +72,9 @@ internal class SetupUpdateDesktop(
         return when {
             !seatd.installed() -> desktopNeedingSeatd()
             !frame.confirm(question, true) -> SetupUpdate.Outcome(SetupOffer.DECLINED)
-            Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false) ->
+            Cancellables.runCatchingBestEffort { desktopOn() }
+                .onFailure { HandledFailures.record("setup.update_desktop.enable", it) }
+                .getOrDefault(false) ->
                 SetupUpdate.Outcome(SetupOffer.DONE)
             else -> SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
         }
@@ -106,7 +109,9 @@ internal class SetupUpdateDesktop(
         val optIn = frame.confirm("Install seatd and enable Claude (Splice) gateway mode?", true)
         if (!optIn) return SetupUpdate.Outcome(SetupOffer.DECLINED)
         val result = seatd.prepare(SeatdChoice.OPTED_IN)
-        val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(result) }.getOrDefault(false)
+        val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(result) }
+            .onFailure { HandledFailures.record("setup.update_desktop.enable_with_seatd", it) }
+            .getOrDefault(false)
         return if (enabled) SetupUpdate.Outcome(SetupOffer.DONE) else SetupUpdate.Outcome(SetupOffer.DECLINED, open = 1)
     }
 }

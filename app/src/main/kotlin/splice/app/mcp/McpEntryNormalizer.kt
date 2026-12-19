@@ -10,9 +10,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.MCP_HUB_FRONT_PORT
 import splice.client.mcp.MCP_HEAD_HEADER
 import splice.core.config.Knob
+import splice.core.listen.McpHubPort
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.net.URI
@@ -38,7 +38,7 @@ private const val NORMALIZE_COMMAND = "command"
 
 /** Converts harness-specific JSON MCP declarations into canonical Splice entries. */
 internal class McpEntryNormalizer(
-    private val splicePorts: Set<Int> = setOf(MCP_HUB_FRONT_PORT, Knob.CONTROL_PORT.count().toInt()),
+    private val splicePorts: Set<Int> = setOf(McpHubPort().resolve(), Knob.CONTROL_PORT.count().toInt()),
 ) {
     private val urlAuth = McpUrlAuthNormalizer()
 

@@ -21,6 +21,8 @@ import { LIFECYCLES, hook, isLifecycle } from "../lib/hook.ts";
 import { layout } from "../lib/repo.ts";
 import { routingProblems } from "../lib/routing.ts";
 import { mirrorDefinitionProblems, singleSourceProblems } from "../lib/single-source.ts";
+import { hygieneRatchetProblems } from "../lib/hygiene-ratchets.ts";
+import { staticObjectRatchetProblems } from "../lib/static-objects.ts";
 
 export const usage =
   "rules [--tests]                      ast-grep walls + rule routing + config guard (--tests: the rules' own cases only)\n" +
@@ -96,5 +98,21 @@ export async function rules(argv: readonly string[]): Promise<number> {
     return 1;
   }
   console.log("config-guard: PASS");
+
+  const staticObjects = staticObjectRatchetProblems(repoRoot);
+  if (staticObjects.length) {
+    for (const p of staticObjects) console.error(`  ✗ ${p}`);
+    console.error("static-object-ratchet: FAIL");
+    return 1;
+  }
+  console.log("static-object-ratchet: PASS");
+
+  const hygiene = hygieneRatchetProblems(repoRoot);
+  if (hygiene.length) {
+    for (const p of hygiene) console.error(`  ✗ ${p}`);
+    console.error("hygiene-ratchets: FAIL");
+    return 1;
+  }
+  console.log("hygiene-ratchets: PASS");
   return 0;
 }

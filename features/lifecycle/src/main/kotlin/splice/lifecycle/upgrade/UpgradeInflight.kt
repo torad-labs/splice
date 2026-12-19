@@ -73,7 +73,7 @@ internal class JdkUpgradeInflight(
     override fun hold(forMs: Long, heads: Collection<String>?): String? {
         val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key ?: return "the mgmt key is not readable"
         val query = if (heads.isNullOrEmpty()) "ms=$forMs" else "ms=$forMs&heads=${heads.joinToString(",")}"
-        return Cancellables.runCatchingCancellable {
+        return Cancellables.runCatchingBestEffort {
             val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/daemon/compactions/hold?$query"))
                 .timeout(Duration.ofSeconds(PROBE_TIMEOUT_S))
                 .header("Authorization", "Bearer $key")
@@ -91,7 +91,7 @@ internal class JdkUpgradeInflight(
         absent()?.let { return it }
         val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key
             ?: return InflightRead.Unknown("the mgmt key is not readable")
-        return Cancellables.runCatchingCancellable {
+        return Cancellables.runCatchingBestEffort {
             val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/heads"))
                 .timeout(Duration.ofSeconds(PROBE_TIMEOUT_S))
                 .header("Authorization", "Bearer $key")

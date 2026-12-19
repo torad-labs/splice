@@ -47,6 +47,7 @@ internal class McpToolResultFiles(
     }
 
     fun bytes(path: Path): ByteArray? {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
         val attributes = try {
             Files.readAttributes(path, "basic:isRegularFile,size", LinkOption.NOFOLLOW_LINKS)
         } catch (failure: NoSuchFileException) {
@@ -69,13 +70,16 @@ internal class McpToolResultFiles(
     }
 
     /** Refusals invalidate an older receipt even when a caller's new byte limit is smaller than that file. */
-    fun present(path: Path): Boolean = try {
-        val attributes = Files.readAttributes(path, "basic:isRegularFile", LinkOption.NOFOLLOW_LINKS)
-        if (attributes["isRegularFile"] != true) throw IOException("raw MCP receipt is not a regular file")
-        true
-    } catch (failure: NoSuchFileException) {
-        HandledFailures.record("mcp_tool_result_files.present_absent", failure)
-        false
+    fun present(path: Path): Boolean {
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false
+        return try {
+            val attributes = Files.readAttributes(path, "basic:isRegularFile", LinkOption.NOFOLLOW_LINKS)
+            if (attributes["isRegularFile"] != true) throw IOException("raw MCP receipt is not a regular file")
+            true
+        } catch (failure: NoSuchFileException) {
+            HandledFailures.record("mcp_tool_result_files.present_absent", failure)
+            false
+        }
     }
 
     fun publish(path: Path, text: String, atMs: Long) {

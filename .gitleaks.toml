@@ -114,5 +114,5 @@ id = "private-key"
 [[rules.allowlists]]
 description = "PemTls PKCS#8 header/footer regex pattern with no key material (vetted 2026-11-15)"
 condition = "AND"
-paths = ['''(^|/)features/server/src/main/kotlin/splice/server/PemTls\.kt$''']
+paths = ['''(^|/)features/server/src/main/kotlin/splice/server/profile/PemTls\.kt$''']
 regexes = ['''^-{5}BEGIN PRIVATE KEY-{5}\(\.\*\?\)-{5}END PRIVATE KEY-{5}$''']

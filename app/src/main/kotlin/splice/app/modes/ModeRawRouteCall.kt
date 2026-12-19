@@ -205,4 +205,5 @@ internal class ModeRawRouteCall(
     private val credentialHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key")
 }
 
+// why: reads raw bodies in 8 KiB chunks so an upload past the route limit is cut off without holding it.
 private const val RAW_ROUTE_READ_BUFFER_BYTES = 8192

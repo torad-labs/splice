@@ -50,6 +50,9 @@ internal class InstalledMods(paths: StatePaths) : InstalledModNames {
 
     override fun names(): Set<String> = records.keys + folders.keys
 
+    /** Names of the global mods, installed or discovered; project packages keep their own names. */
+    fun globalNames(): Set<String> = records.keys + folders.values.filter { it.project == null }.map { it.name }
+
     @Synchronized
     fun discover(name: String, mod: InstalledMod?): Boolean {
         if (mod != null && name in records) return false

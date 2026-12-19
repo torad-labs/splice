@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.mods.install.ModProject
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpHost
 import splice.control.mcp.inprocess.InProcessMcpServer
@@ -43,7 +44,7 @@ class ModProjectsColdStartTest {
         val now = AtomicLong(1_000L)
         val first = ModProjects(statePaths, {}, home = home, clock = WallClock { now.get() })
         assertTrue(first.serve(realProject))
-        first.recordDesktopServers(realProject, setOf("research-deadbeef"))
+        first.recordDesktopServers(realProject, setOf("research"))
 
         // Persisted owner-only beside the daemon's mod records.
         val record = statePaths.modsDir.resolve("projects.json")
@@ -55,8 +56,8 @@ class ModProjectsColdStartTest {
         val restarted = ModProjects(statePaths, {}, home = home, clock = WallClock { now.get() })
         assertTrue(restarted.active().isEmpty())
         assertFalse(restarted.served(realProject))
-        assertEquals(setOf("research-deadbeef"), restarted.rememberedServers(excluding = emptySet()))
-        assertEquals(realProject, restarted.ownerOf("research-deadbeef"))
+        assertEquals(setOf("research"), restarted.rememberedServers(excluding = emptySet()))
+        assertEquals(realProject, restarted.ownerOf("research"))
 
         // Idle expiry (past 30 minutes) drops active() while preserving Desktop listing and wake target.
         assertTrue(restarted.serve(realProject))
@@ -64,8 +65,8 @@ class ModProjectsColdStartTest {
         now.addAndGet(31 * 60 * 1_000L)
         assertTrue(restarted.active().isEmpty())
         assertFalse(restarted.served(realProject))
-        assertEquals(setOf("research-deadbeef"), restarted.rememberedServers(excluding = emptySet()))
-        assertEquals(realProject, restarted.ownerOf("research-deadbeef"))
+        assertEquals(setOf("research"), restarted.rememberedServers(excluding = emptySet()))
+        assertEquals(realProject, restarted.ownerOf("research"))
 
         // Re-serving after idle expiry notifies listeners again so the folder wakes up.
         val woken = mutableListOf<Path>()
@@ -78,15 +79,15 @@ class ModProjectsColdStartTest {
         now.addAndGet(10_000L)
         writeTrust(home, realProject, trusted = false)
         assertTrue(restarted.rememberedServers(excluding = emptySet()).isEmpty())
-        assertNull(restarted.ownerOf("research-deadbeef"))
+        assertNull(restarted.ownerOf("research"))
 
         // Restoring trust brings it back; removing `.splice/mods` hides it again.
         now.addAndGet(10_000L)
         writeTrust(home, realProject, trusted = true)
-        assertEquals(setOf("research-deadbeef"), restarted.rememberedServers(excluding = emptySet()))
+        assertEquals(setOf("research"), restarted.rememberedServers(excluding = emptySet()))
         Files.delete(modsDir)
         assertTrue(restarted.rememberedServers(excluding = emptySet()).isEmpty())
-        assertNull(restarted.ownerOf("research-deadbeef"))
+        assertNull(restarted.ownerOf("research"))
     }
 
     @Test
@@ -104,14 +105,14 @@ class ModProjectsColdStartTest {
 
         val projects = ModProjects(statePaths, {}, home = home)
         assertTrue(projects.serve(realProject))
-        projects.recordDesktopServers(realProject, setOf("alpha-12345678"))
-        assertEquals(setOf("alpha-12345678"), projects.rememberedServers(excluding = emptySet()))
+        projects.recordDesktopServers(realProject, setOf("alpha"))
+        assertEquals(setOf("alpha"), projects.rememberedServers(excluding = emptySet()))
         assertTrue(projects.rememberedServers(excluding = setOf(realProject)).isEmpty())
 
         projects.recordDesktopServers(realProject, emptySet())
         val restarted = ModProjects(statePaths, {}, home = home)
         assertTrue(restarted.rememberedServers(excluding = emptySet()).isEmpty())
-        assertNull(restarted.ownerOf("alpha-12345678"))
+        assertNull(restarted.ownerOf("alpha"))
     }
 
     @Test
@@ -130,16 +131,16 @@ class ModProjectsColdStartTest {
         }
         val mcp = object : InProcessMcp {
             override suspend fun prepare(name: String, head: String?, caller: String?) {
-                if (name == "research-deadbeef") prepared.set(true)
+                if (name == "research") prepared.set(true)
             }
 
             override fun server(name: String, head: String?, caller: String?): InProcessMcpServer? =
-                server.takeIf { prepared.get() && name == "research-deadbeef" }
+                server.takeIf { prepared.get() && name == "research" }
         }
         val host = InProcessMcpHost(servers = mcp)
 
         val reply = host.post(
-            "research-deadbeef",
+            "research",
             sessionId = null,
             body = """{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}""",
             head = null,
@@ -150,10 +151,117 @@ class ModProjectsColdStartTest {
         assertEquals(200, reply?.status)
     }
 
+    @Test
+    fun `linked worktree roots and legacy hash tags migrate to one clean project name`() {
+        val home = prepareDir(temp.resolve("home-legacy"))
+        val main = prepareDir(temp.resolve("torad-interop-research"))
+        val git = prepareDir(main.resolve(".git"))
+        val worktree = prepareDir(temp.resolve("worktree"))
+        val gitDir = prepareDir(git.resolve("worktrees/research"))
+        Files.writeString(gitDir.resolve("commondir"), "../..\n")
+        Files.writeString(worktree.resolve(".git"), "gitdir: ${gitDir.toAbsolutePath()}\n")
+        prepareDir(main.resolve(".splice/mods"))
+        prepareDir(worktree.resolve(".splice/mods"))
+        val realMain = main.toRealPath()
+        val realWorktree = worktree.toRealPath()
+        val statePaths = StatePaths(
+            envReader = EnvReader { null },
+            baseOverride = temp.resolve("state-legacy"),
+            homeDir = home,
+        )
+        writeTrusts(home, listOf(realMain, realWorktree))
+        val modsDir = Files.createDirectories(statePaths.modsDir)
+        Files.setPosixFilePermissions(modsDir, PosixFilePermissions.fromString("rwx------"))
+        val record = statePaths.modsDir.resolve("projects.json")
+        Files.writeString(record, """{"$realMain":["research-58173ce5"],"$realWorktree":["research-60b421de"]}""")
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("rw-------"))
+
+        val projects = ModProjects(statePaths, {}, home = home)
+        val migrated = Files.readString(record)
+        assertTrue(migrated.contains(realMain.toString()))
+        assertFalse(migrated.contains(realWorktree.toString()))
+        assertFalse(migrated.contains("58173ce5") || migrated.contains("60b421de"))
+        assertEquals(setOf("research"), projects.rememberedServers(excluding = emptySet()))
+        assertEquals(realMain, projects.ownerOf("research"))
+        assertTrue(projects.serve(realWorktree))
+        assertEquals(setOf(realMain), projects.active())
+        assertEquals(realMain, projects.projectRoot(realWorktree))
+        projects.recordDesktopServers(realWorktree, setOf("research"))
+        assertEquals(setOf("research"), projects.rememberedServers(excluding = emptySet()))
+        assertEquals(realMain, projects.ownerOf("research"))
+        assertEquals("research", ModProject(realWorktree, projects).key("research"))
+        assertEquals("research", ModProject(realMain, projects).key("research"))
+    }
+
+    @Test
+    fun `colliding project names use a readable repo slug and clean names stay clean`() {
+        val home = prepareDir(temp.resolve("home-names"))
+        val first = prepareDir(temp.resolve("repo-one"))
+        val second = prepareDir(temp.resolve("repo-two"))
+        val third = prepareDir(temp.resolve("repo-three"))
+        listOf(first, second, third).forEach { prepareDir(it.resolve(".splice/mods")) }
+        val statePaths = StatePaths(
+            envReader = EnvReader { null },
+            baseOverride = temp.resolve("state-names"),
+            homeDir = home,
+        )
+        val realFirst = first.toRealPath()
+        val realSecond = second.toRealPath()
+        val realThird = third.toRealPath()
+        writeTrusts(home, listOf(realFirst, realSecond, realThird))
+
+        val projects = ModProjects(statePaths, {}, home = home, reserved = { setOf("alpha") })
+        assertTrue(projects.serve(realFirst))
+        assertTrue(projects.serve(realSecond))
+        assertTrue(projects.serve(realThird))
+        assertEquals("research", ModProject(realFirst, projects).key("research"))
+        assertEquals("research-repo-two", ModProject(realSecond, projects).key("research"))
+        assertEquals("alpha-repo-three", ModProject(realThird, projects).key("alpha"))
+        projects.recordDesktopServers(realFirst, setOf("research"))
+        projects.recordDesktopServers(realSecond, setOf("research-repo-two"))
+
+        val restarted = ModProjects(statePaths, {}, home = home, reserved = { setOf("alpha") })
+        assertEquals("research", ModProject(realFirst, restarted).key("research"))
+        assertEquals("research-repo-two", ModProject(realSecond, restarted).key("research"))
+        assertEquals(setOf("research", "research-repo-two"), restarted.rememberedServers(excluding = emptySet()))
+        assertEquals(realSecond, restarted.ownerOf("research-repo-two"))
+    }
+
+    @Test
+    fun `legacy hash tag migrating to a reserved name uses the repo slug`() {
+        val home = prepareDir(temp.resolve("home-reserved"))
+        val project = prepareDir(temp.resolve("alpha-repo"))
+        prepareDir(project.resolve(".splice/mods"))
+        val statePaths = StatePaths(
+            envReader = EnvReader { null },
+            baseOverride = temp.resolve("state-reserved"),
+            homeDir = home,
+        )
+        val realProject = project.toRealPath()
+        writeTrusts(home, listOf(realProject))
+        val modsDir = Files.createDirectories(statePaths.modsDir)
+        Files.setPosixFilePermissions(modsDir, PosixFilePermissions.fromString("rwx------"))
+        val record = statePaths.modsDir.resolve("projects.json")
+        Files.writeString(record, """{"$realProject":["alpha-deadbeef"]}""")
+        Files.setPosixFilePermissions(record, PosixFilePermissions.fromString("rw-------"))
+
+        val projects = ModProjects(statePaths, {}, home = home, reserved = { setOf("alpha") })
+        assertEquals(setOf("alpha-alpha-repo"), projects.rememberedServers(excluding = emptySet()))
+        assertEquals(realProject, projects.ownerOf("alpha-alpha-repo"))
+        assertEquals("alpha-alpha-repo", ModProject(realProject, projects).key("alpha"))
+    }
+
     private fun prepareDir(path: Path): Path {
         Files.createDirectories(path)
         Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"))
         return path
+    }
+
+    private fun writeTrusts(home: Path, projects: List<Path>) {
+        val body = projects.joinToString(",") { "\"$it\":{\"hasTrustDialogAccepted\":true}" }
+        val file = home.resolve(".claude.json")
+        Files.writeString(file, """{"projects":{$body}}""")
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
     }
 
     private fun writeTrust(home: Path, project: Path, trusted: Boolean) {

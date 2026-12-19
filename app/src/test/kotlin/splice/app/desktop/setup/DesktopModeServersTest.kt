@@ -218,4 +218,26 @@ class DesktopModeServersTest {
         Files.writeString(target, """{"mcpServers":{"harbor":{"command":"/opt/harbor/bin/serve"}}}""")
         assertEquals("true", ModeRows(held).row(harbor).getValue("server_taken").toString(), "their new server is seen")
     }
+
+    @Test
+    fun `legacy project-tag desktop entries are pruned from the record and the configuration on sync`() {
+        Files.createDirectories(home)
+        val config = Files.createDirectories(profile).resolve("claude_desktop_config.json")
+        val body = """
+            {"mcpServers":{
+              "research-58173ce5":{"command":"$bridge","args":["research-58173ce5"]},
+              "research-60b421de":{"command":"$bridge","args":["research-60b421de"]},
+              "notes":{"command":"notes-mcp"}}}
+        """.trimIndent()
+        Files.writeString(config, body)
+        Files.createDirectories(state)
+        Files.writeString(
+            state.resolve("desktop-own-mcp.json"),
+            """{"servers":["research-58173ce5","research-60b421de","harbor"]}""",
+        )
+        assertTrue(commandSync())
+        assertEquals(mapOf("harbor" to listOf("harbor")), bridged())
+        assertEquals(setOf("harbor", "notes"), servers().keys)
+        assertEquals("""{"servers":["harbor"]}""", Files.readString(state.resolve("desktop-own-mcp.json")))
+    }
 }

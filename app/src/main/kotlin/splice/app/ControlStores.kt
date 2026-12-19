@@ -7,6 +7,8 @@ import splice.app.control.ControlServer
 import splice.app.daemon.BootedTopology
 import splice.app.head.SESSION_FALLBACKS_FILE
 import splice.app.head.SessionFallbackStore
+import splice.app.modes.PersonMcpNames
+import splice.app.mods.ReservedProjectNames
 import splice.app.mods.events.ModEventText
 import splice.app.mods.events.ModSecretSources
 import splice.app.mods.events.ModTurns
@@ -17,6 +19,7 @@ import splice.app.mods.sessions.ModSessionTracker
 import splice.app.probe.PlaygroundProviders
 import splice.app.probe.UpstreamPlaygroundProbe
 import splice.app.sources.PerfSourceFiles
+import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.topology.ProviderConfig
 import splice.sessions.prompt.TeamSlotInstructions
@@ -26,10 +29,16 @@ import splice.usage.alerts.AlertCommand
 import splice.usage.alerts.AlertDelivery
 import splice.usage.alerts.WebhookClient
 
+/** The JAR modes' MCP server names, held so a project package yields them. */
+internal fun interface ModeServerNames {
+    operator fun invoke(): Set<String>
+}
+
 internal class ControlStores(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
     private val daemon: DaemonEnvironment,
     private val probeScope: LifecycleScope,
+    private val modeServers: ModeServerNames = ModeServerNames { emptySet() },
 ) {
     /** V4-131: the daemon's ONE team store: the routes edit it and every head's slot resolver reads it. */
     val teams = ConsoleWiring.teamStore(daemon.statePaths, daemon.log)
@@ -46,7 +55,12 @@ internal class ControlStores(
     val perfRows = PerfSourceFiles(daemon.statePaths, KeptHistory { daemon.config.getConfig().historyWindow })
     val foregroundTools = ForegroundTools()
     val mods = splice.app.mods.install.InstalledMods(daemon.statePaths)
-    val modProjects = splice.app.mods.ModProjects(daemon.statePaths, daemon.log)
+    val personMcpNames = PersonMcpNames(UserHome.dir(daemon.statePaths.envReader), daemon.statePaths)
+    val modProjects = splice.app.mods.ModProjects(
+        daemon.statePaths,
+        daemon.log,
+        reserved = ReservedProjectNames { mods.globalNames() + modeServers() + personMcpNames.names() },
+    )
     val modRunner = ModRunner(daemon.statePaths, mods, daemon.log, projects = modProjects)
     private val modSecrets = ModSecretSources(daemon.statePaths.envReader)
     val modText = ModEventText(modSecrets)

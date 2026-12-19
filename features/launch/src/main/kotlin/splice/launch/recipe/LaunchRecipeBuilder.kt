@@ -13,9 +13,9 @@ import splice.client.wrap.WrappedLaunch
 import splice.core.GATEWAY_VERSION
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.client.SPLICE_CLIENT_HEADER
+import splice.core.process.LaunchMarker
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchSpec
-import splice.sessions.registry.LaunchMarker
 import java.nio.file.Path
 
 internal class LaunchRecipeBuilder(

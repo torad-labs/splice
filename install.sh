@@ -100,8 +100,6 @@ runtime_fix() {
   if [ -n "$PKG" ]; then echo "$PKG $1"; else echo "install $1 from $2"; fi
 }
 
-echo "splice: checking this machine's prerequisites…"
-
 # Java 21+ is the one HARD requirement — the installer itself runs the jar. Everything else is
 # a runtime dependency: verified here with its fix (and an offer to install), re-checked by
 # `splice doctor` at the end, but never a reason to abort an otherwise-working install.
@@ -167,37 +165,41 @@ pick_java() {
   return 0
 }
 
-JAVA_BIN="$(pick_java)"
-if [ -n "$JAVA_BIN" ]; then
-  echo "splice: ✓ java $(java_major "$JAVA_BIN") ($JAVA_BIN)"
-elif [ -n "$REPO_ROOT" ] && [ -z "${SPLICE_JAR:-}" ] || [ "${SPLICE_NO_JAVA_DOWNLOAD:-0}" = 1 ]; then
-  # A checkout builds the jar, which takes a whole JDK; a runtime downloaded for splice is only a JRE.
-  echo "splice: ✗ no Java 21+ found — the splice daemon runs on the JVM (Java 21+)"
-  if ! offer_fix "Java 21" "$(java_fix)"; then
-    echo "splice: Java 21+ is required to continue — install it and re-run" >&2
-    exit 1
-  fi
+resolve_java() {
   JAVA_BIN="$(pick_java)"
-  [ -n "$JAVA_BIN" ] || { echo "splice: Java 21+ is still not found — open a new shell and re-run" >&2; exit 1; }
-else
-  echo "splice: no Java 21+ on this machine; splice will download its own (Eclipse Temurin $TEMURIN_RELEASE)"
-fi
+  if [ -n "$JAVA_BIN" ]; then
+    echo "splice: ✓ java $(java_major "$JAVA_BIN") ($JAVA_BIN)"
+  elif [ -n "$REPO_ROOT" ] && [ -z "${SPLICE_JAR:-}" ] || [ "${SPLICE_NO_JAVA_DOWNLOAD:-0}" = 1 ]; then
+    # A checkout builds the jar, which takes a whole JDK; a runtime downloaded for splice is only a JRE.
+    echo "splice: ✗ no Java 21+ found — the splice daemon runs on the JVM (Java 21+)"
+    if ! offer_fix "Java 21" "$(java_fix)"; then
+      echo "splice: Java 21+ is required to continue — install it and re-run" >&2
+      exit 1
+    fi
+    JAVA_BIN="$(pick_java)"
+    [ -n "$JAVA_BIN" ] || { echo "splice: Java 21+ is still not found — open a new shell and re-run" >&2; exit 1; }
+  else
+    echo "splice: no Java 21+ on this machine; splice will download its own (Eclipse Temurin $TEMURIN_RELEASE)"
+  fi
+}
 
 # perl is the one tool that can take the lock `splice upgrade` holds (take_lock, below), so, like Java, it is a hard
 # requirement: without it the install would write the live jar beside a running upgrade.
-if command -v perl >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
-  echo "splice: ✓ perl"
-else
-  echo "splice: ✗ perl (or mkfifo) not found — the installer takes the lock splice upgrade takes, and only perl can"
-  if ! offer_fix "perl" "$(runtime_fix perl https://www.perl.org)"; then
-    echo "splice: perl is required to continue — install it and re-run" >&2
-    exit 1
+require_perl() {
+  if command -v perl >/dev/null 2>&1 && command -v mkfifo >/dev/null 2>&1; then
+    echo "splice: ✓ perl"
+  else
+    echo "splice: ✗ perl (or mkfifo) not found — the installer takes the lock splice upgrade takes, and only perl can"
+    if ! offer_fix "perl" "$(runtime_fix perl https://www.perl.org)"; then
+      echo "splice: perl is required to continue — install it and re-run" >&2
+      exit 1
+    fi
+    if ! command -v perl >/dev/null 2>&1 || ! command -v mkfifo >/dev/null 2>&1; then
+      echo "splice: perl is still not found — open a new shell and re-run" >&2
+      exit 1
+    fi
   fi
-  if ! command -v perl >/dev/null 2>&1 || ! command -v mkfifo >/dev/null 2>&1; then
-    echo "splice: perl is still not found — open a new shell and re-run" >&2
-    exit 1
-  fi
-fi
+}
 
 RUNTIME_GAPS=0
 check_runtime() {
@@ -211,14 +213,16 @@ check_runtime() {
     RUNTIME_GAPS=$((RUNTIME_GAPS + 1))
   fi
 }
-check_runtime curl "this installer's release downloads need it" \
-  "$(runtime_fix curl https://curl.se)"
-check_runtime claude "splice runs Claude Code — install it before running claude" \
-  "curl -fsSL https://claude.ai/install.sh | bash"
-if [ "$RUNTIME_GAPS" -gt 0 ]; then
-  echo "splice: $RUNTIME_GAPS runtime dependency gap(s) noted — the install continues; fix them"
-  echo "splice: before launching (splice doctor re-checks everything and prints each fix)."
-fi
+check_runtimes() {
+  check_runtime curl "this installer's release downloads need it" \
+    "$(runtime_fix curl https://curl.se)"
+  check_runtime claude "splice runs Claude Code — install it before running claude" \
+    "curl -fsSL https://claude.ai/install.sh | bash"
+  if [ "$RUNTIME_GAPS" -gt 0 ]; then
+    echo "splice: $RUNTIME_GAPS runtime dependency gap(s) noted — the install continues; fix them"
+    echo "splice: before launching (splice doctor re-checks everything and prints each fix)."
+  fi
+}
 JAR_DST="${SHARE_DIR}/splice.jar"
 SHIM_SRC="${REPO_ROOT:+${REPO_ROOT}/app/src/main/dist/bin/splice-launch}"
 # The MCP hub's holder and front (docs/specs/mcp-hub.md) run under systemd --user, so they ship for Linux
@@ -229,20 +233,23 @@ HUB_TMP_DIR=""
 HUB_INSTALLED=0
 HUB_MUTATED=0
 
-mkdir -p "$SHARE_DIR" "$BIN_DIR"
-JAR_TMP="$(mktemp "${SHARE_DIR}/.splice.jar.XXXXXX")"
-SHIM_TMP="$(mktemp "${SHARE_DIR}/.splice-launch.XXXXXX")"
-JAR_BACKUP="$(mktemp "${SHARE_DIR}/.splice.jar.backup.XXXXXX")"
-SHIM_BACKUP="$(mktemp "${SHARE_DIR}/.splice-launch.backup.XXXXXX")"
-rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
-SUMS_TMP=""
-# Set by roll_back when the previous installation could not be put back: the backups are then the
-# only copy of it, so the EXIT trap leaves them for the operator (V4-299).
-KEEP_BACKUPS=0
-# Set once the live install is being changed and cleared when the change is complete or has been put back. An exit
-# in between (a command that failed under `set -e`, a signal) puts the previous installation back by itself, so no
-# way of stopping leaves a live jar without the release state that names it.
-MUTATING=0
+prepare_temps() {
+  mkdir -p "$SHARE_DIR" "$BIN_DIR"
+  JAR_TMP="$(mktemp "${SHARE_DIR}/.splice.jar.XXXXXX")"
+  SHIM_TMP="$(mktemp "${SHARE_DIR}/.splice-launch.XXXXXX")"
+  JAR_BACKUP="$(mktemp "${SHARE_DIR}/.splice.jar.backup.XXXXXX")"
+  SHIM_BACKUP="$(mktemp "${SHARE_DIR}/.splice-launch.backup.XXXXXX")"
+  rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
+  SUMS_TMP=""
+  # Set by roll_back when the previous installation could not be put back: the backups are then the
+  # only copy of it, so the EXIT trap leaves them for the operator (V4-299).
+  KEEP_BACKUPS=0
+  # Set once the live install is being changed and cleared when the change is complete or has been put back. An exit
+  # in between (a command that failed under `set -e`, a signal) puts the previous installation back by itself, so no
+  # way of stopping leaves a live jar without the release state that names it.
+  MUTATING=0
+  trap cleanup EXIT
+}
 cleanup() {
   # A second signal while the install is being put back must not stop the put-back halfway.
   trap '' INT TERM HUP QUIT
@@ -265,7 +272,6 @@ cleanup() {
   remove_staging
   release_lock
 }
-trap cleanup EXIT
 
 # ── One writer to the install at a time ────────────────────────────────────────────────────────
 # `splice upgrade` holds a Java file lock on releases/.upgrade.lock for the whole of its work (UpgradeLock.kt), and this
@@ -817,226 +823,238 @@ commit_java() {
   fi
 }
 
-if [ -z "$JAVA_BIN" ]; then
-  fetch_java
-  echo "splice: ✓ java $(java_major "$JAVA_BIN") (${JAVA_TARGET_BIN:-$JAVA_BIN})"
-fi
+ensure_java() {
+  if [ -z "$JAVA_BIN" ]; then
+    fetch_java
+    echo "splice: ✓ java $(java_major "$JAVA_BIN") (${JAVA_TARGET_BIN:-$JAVA_BIN})"
+  fi
+}
 
 # 1. Obtain the jar. Prefer an explicit SPLICE_JAR, else build from the checkout, else (release
 #    mode) download from splice.torad.ai/download — the repo intentionally ships no binaries. Releases
 #    have been served there since Oct 31, 2026: /download/latest/ follows the newest stable release,
 #    and /download/v<version>/ holds each release as published.
-RELEASE_SITE="https://splice.torad.ai/download"
-if [ -n "${SPLICE_JAR:-}" ]; then
-  echo "splice: installing jar from $SPLICE_JAR"
-  cp "$SPLICE_JAR" "$JAR_TMP"
-  if [ -n "${SPLICE_SHIM:-}" ]; then
-    SHIM_SRC="$SPLICE_SHIM"
+obtain_jar() {
+  RELEASE_SITE="https://splice.torad.ai/download"
+  if [ -n "${SPLICE_JAR:-}" ]; then
+    echo "splice: installing jar from $SPLICE_JAR"
+    cp "$SPLICE_JAR" "$JAR_TMP"
+    if [ -n "${SPLICE_SHIM:-}" ]; then
+      SHIM_SRC="$SPLICE_SHIM"
+    else
+      # The first launcher at hand that pairs with this jar: the bundle's own, the checkout's, the one
+      # already installed. None pairs → empty, and the release's own launcher is fetched below. The
+      # installed one was once reused unchecked, which put a newer jar beside an older launcher. A pair
+      # shares both the shim generation and the release: the launcher's handshake refuses any daemon
+      # whose release is not its own.
+      WANT_SHIM="$(jar_shim "$JAR_TMP")"
+      WANT_RELEASE="$(jar_release "$JAR_TMP")"
+      PAIRED=""
+      for candidate in "$(dirname "$SPLICE_JAR")/splice-launch" "$SHIM_SRC" "${SHARE_DIR}/splice-launch"; do
+        if [ -n "$WANT_SHIM" ] && [ -n "$WANT_RELEASE" ] && [ "$(shim_marker "$candidate")" = "$WANT_SHIM" ] \
+          && [ "$(release_marker "$candidate")" = "$WANT_RELEASE" ]; then
+          PAIRED="$candidate"
+          break
+        fi
+      done
+      SHIM_SRC="$PAIRED"
+    fi
+  elif [ -n "$REPO_ROOT" ]; then
+    echo "splice: building the fat jar (./gradlew :app:shadowJar)…"
+    if [ "$HUB_PLATFORM" = 1 ] && [ -d "${REPO_ROOT}/integrations/mcp-hub" ]; then
+      ( cd "${REPO_ROOT}" && ./gradlew -q :app:shadowJar \
+        :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64 :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64 )
+    else
+      ( cd "${REPO_ROOT}" && ./gradlew -q :app:shadowJar )
+    fi
+    BUILT="${REPO_ROOT}/app/build/libs/app-all.jar"
+    [ -f "$BUILT" ] || { echo "splice: build produced no fat jar at $BUILT" >&2; exit 1; }
+    cp "$BUILT" "$JAR_TMP"
   else
-    # The first launcher at hand that pairs with this jar: the bundle's own, the checkout's, the one
-    # already installed. None pairs → empty, and the release's own launcher is fetched below. The
-    # installed one was once reused unchecked, which put a newer jar beside an older launcher. A pair
-    # shares both the shim generation and the release: the launcher's handshake refuses any daemon
-    # whose release is not its own.
-    WANT_SHIM="$(jar_shim "$JAR_TMP")"
-    WANT_RELEASE="$(jar_release "$JAR_TMP")"
-    PAIRED=""
-    for candidate in "$(dirname "$SPLICE_JAR")/splice-launch" "$SHIM_SRC" "${SHARE_DIR}/splice-launch"; do
-      if [ -n "$WANT_SHIM" ] && [ -n "$WANT_RELEASE" ] && [ "$(shim_marker "$candidate")" = "$WANT_SHIM" ] \
-        && [ "$(release_marker "$candidate")" = "$WANT_RELEASE" ]; then
-        PAIRED="$candidate"
-        break
-      fi
-    done
-    SHIM_SRC="$PAIRED"
-  fi
-elif [ -n "$REPO_ROOT" ]; then
-  echo "splice: building the fat jar (./gradlew :app:shadowJar)…"
-  if [ "$HUB_PLATFORM" = 1 ] && [ -d "${REPO_ROOT}/integrations/mcp-hub" ]; then
-    ( cd "${REPO_ROOT}" && ./gradlew -q :app:shadowJar \
-      :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64 :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64 )
-  else
-    ( cd "${REPO_ROOT}" && ./gradlew -q :app:shadowJar )
-  fi
-  BUILT="${REPO_ROOT}/app/build/libs/app-all.jar"
-  [ -f "$BUILT" ] || { echo "splice: build produced no fat jar at $BUILT" >&2; exit 1; }
-  cp "$BUILT" "$JAR_TMP"
-else
-  if [ -n "${SPLICE_RELEASE_BASE_URL:-}" ]; then
-    RELEASE_BASE="${SPLICE_RELEASE_BASE_URL%/}"
-  elif [ -n "${SPLICE_VERSION:-}" ]; then
-    RELEASE_BASE="${RELEASE_SITE}/v${SPLICE_VERSION#v}"
-  else
-    RELEASE_BASE="${RELEASE_SITE}/latest"
-  fi
-  SUMS_URL="${RELEASE_BASE}/sha256sums.txt"
-  SUMS_TMP="$(mktemp)"
-  download "$SUMS_URL" "$SUMS_TMP"
-  # ONE JAR PER PLATFORM (Nov 12, 2026). splice.jar holds the code-mode isolate of all four platforms, about 476 MB;
-  # a release also lists each platform's own jar, about 210 MB. This platform's is taken when the release lists it. A
-  # release before that, and a platform with no jar of its own, take splice.jar as every install did.
-  JAR_ASSET="splice.jar"
-  PLATFORM_JAR="$(platform_jar)"
-  if [ -n "$PLATFORM_JAR" ] && grep -Eq "[[:space:]]${PLATFORM_JAR//./\\.}\$" "$SUMS_TMP"; then
-    JAR_ASSET="$PLATFORM_JAR"
-  fi
-  JAR_URL="${RELEASE_BASE}/${JAR_ASSET}"
-  echo "splice: downloading $JAR_URL"
-  download "$JAR_URL" "$JAR_TMP"
-  echo "splice: verifying sha256 against $SUMS_URL"
-  verify_sum "$JAR_TMP" "$SUMS_TMP" "$JAR_ASSET"
+    if [ -n "${SPLICE_RELEASE_BASE_URL:-}" ]; then
+      RELEASE_BASE="${SPLICE_RELEASE_BASE_URL%/}"
+    elif [ -n "${SPLICE_VERSION:-}" ]; then
+      RELEASE_BASE="${RELEASE_SITE}/v${SPLICE_VERSION#v}"
+    else
+      RELEASE_BASE="${RELEASE_SITE}/latest"
+    fi
+    SUMS_URL="${RELEASE_BASE}/sha256sums.txt"
+    SUMS_TMP="$(mktemp)"
+    download "$SUMS_URL" "$SUMS_TMP"
+    # ONE JAR PER PLATFORM (Nov 12, 2026). splice.jar holds the code-mode isolate of all four platforms, about 476 MB;
+    # a release also lists each platform's own jar, about 210 MB. This platform's is taken when the release lists it. A
+    # release before that, and a platform with no jar of its own, take splice.jar as every install did.
+    JAR_ASSET="splice.jar"
+    PLATFORM_JAR="$(platform_jar)"
+    if [ -n "$PLATFORM_JAR" ] && grep -Eq "[[:space:]]${PLATFORM_JAR//./\\.}\$" "$SUMS_TMP"; then
+      JAR_ASSET="$PLATFORM_JAR"
+    fi
+    JAR_URL="${RELEASE_BASE}/${JAR_ASSET}"
+    echo "splice: downloading $JAR_URL"
+    download "$JAR_URL" "$JAR_TMP"
+    echo "splice: verifying sha256 against $SUMS_URL"
+    verify_sum "$JAR_TMP" "$SUMS_TMP" "$JAR_ASSET"
 
-  # The launch shim is a release asset too — without it every wrapper symlink dangles.
-  SHIM_URL="${RELEASE_BASE}/splice-launch"
-  echo "splice: downloading $SHIM_URL"
-  download "$SHIM_URL" "$SHIM_TMP"
-  verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
-  SHIM_SRC="$SHIM_TMP"
-fi
+    # The launch shim is a release asset too — without it every wrapper symlink dangles.
+    SHIM_URL="${RELEASE_BASE}/splice-launch"
+    echo "splice: downloading $SHIM_URL"
+    download "$SHIM_URL" "$SHIM_TMP"
+    verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
+    SHIM_SRC="$SHIM_TMP"
+  fi
 
-# A standalone prebuilt JAR can bootstrap its matching release shim when it has no sibling.
-if [ ! -f "$SHIM_SRC" ]; then
-  JAR_VERSION="$(jar_release "$JAR_TMP")"
-  [ -n "$JAR_VERSION" ] || { echo "splice: prebuilt jar has no readable splice version" >&2; exit 1; }
-  RELEASE_BASE="${SPLICE_RELEASE_BASE_URL:-${RELEASE_SITE}/v${JAR_VERSION}}"
-  SUMS_TMP="$(mktemp)"
-  download "${RELEASE_BASE}/sha256sums.txt" "$SUMS_TMP"
-  download "${RELEASE_BASE}/splice-launch" "$SHIM_TMP"
-  verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
-  SHIM_SRC="$SHIM_TMP"
-fi
+  # A standalone prebuilt JAR can bootstrap its matching release shim when it has no sibling.
+  if [ ! -f "$SHIM_SRC" ]; then
+    JAR_VERSION="$(jar_release "$JAR_TMP")"
+    [ -n "$JAR_VERSION" ] || { echo "splice: prebuilt jar has no readable splice version" >&2; exit 1; }
+    RELEASE_BASE="${SPLICE_RELEASE_BASE_URL:-${RELEASE_SITE}/v${JAR_VERSION}}"
+    SUMS_TMP="$(mktemp)"
+    download "${RELEASE_BASE}/sha256sums.txt" "$SUMS_TMP"
+    download "${RELEASE_BASE}/splice-launch" "$SHIM_TMP"
+    verify_sum "$SHIM_TMP" "$SUMS_TMP" splice-launch
+    SHIM_SRC="$SHIM_TMP"
+  fi
+}
 
 # 1b. The MCP hub's pair, from wherever the jar came from: the jar's siblings, the checkout's build, or the
 #     release, verified like the jar. Half a pair is no pair: the front and holder ship and run together.
-if [ "$HUB_PLATFORM" = 1 ]; then
-  HUB_TMP_DIR="$(mktemp -d "${SHARE_DIR}/.splice-mcp.XXXXXX")"
-  for asset in splice-mcp-holder splice-mcp-front; do
-    if [ -n "${SPLICE_JAR:-}" ]; then
-      hub_src="$(dirname "$SPLICE_JAR")/$asset"
-      [ ! -f "$hub_src" ] || cp "$hub_src" "$HUB_TMP_DIR/$asset"
-    elif [ -n "$REPO_ROOT" ]; then
-      hub_src="${REPO_ROOT}/integrations/mcp-hub/build/bin/linuxX64/${asset#splice-mcp-}ReleaseExecutable/${asset}.kexe"
-      [ ! -f "$hub_src" ] || cp "$hub_src" "$HUB_TMP_DIR/$asset"
-    elif [ -n "$SUMS_TMP" ] && grep -Eq "[[:space:]]${asset}\$" "$SUMS_TMP"; then
-      download "${RELEASE_BASE}/${asset}" "$HUB_TMP_DIR/$asset"
-      verify_sum "$HUB_TMP_DIR/$asset" "$SUMS_TMP" "$asset"
+fetch_hub_pair() {
+  if [ "$HUB_PLATFORM" = 1 ]; then
+    HUB_TMP_DIR="$(mktemp -d "${SHARE_DIR}/.splice-mcp.XXXXXX")"
+    for asset in splice-mcp-holder splice-mcp-front; do
+      if [ -n "${SPLICE_JAR:-}" ]; then
+        hub_src="$(dirname "$SPLICE_JAR")/$asset"
+        [ ! -f "$hub_src" ] || cp "$hub_src" "$HUB_TMP_DIR/$asset"
+      elif [ -n "$REPO_ROOT" ]; then
+        hub_src="${REPO_ROOT}/integrations/mcp-hub/build/bin/linuxX64/${asset#splice-mcp-}ReleaseExecutable/${asset}.kexe"
+        [ ! -f "$hub_src" ] || cp "$hub_src" "$HUB_TMP_DIR/$asset"
+      elif [ -n "$SUMS_TMP" ] && grep -Eq "[[:space:]]${asset}\$" "$SUMS_TMP"; then
+        download "${RELEASE_BASE}/${asset}" "$HUB_TMP_DIR/$asset"
+        verify_sum "$HUB_TMP_DIR/$asset" "$SUMS_TMP" "$asset"
+      fi
+    done
+    if [ ! -f "$HUB_TMP_DIR/splice-mcp-holder" ] || [ ! -f "$HUB_TMP_DIR/splice-mcp-front" ]; then
+      rm -f "$HUB_TMP_DIR/splice-mcp-holder" "$HUB_TMP_DIR/splice-mcp-front"
     fi
-  done
-  if [ ! -f "$HUB_TMP_DIR/splice-mcp-holder" ] || [ ! -f "$HUB_TMP_DIR/splice-mcp-front" ]; then
-    rm -f "$HUB_TMP_DIR/splice-mcp-holder" "$HUB_TMP_DIR/splice-mcp-front"
   fi
-fi
+}
 
-JAR_VERSION_OUTPUT="$("$JAVA_BIN" -jar "$JAR_TMP" version)"
-case "$JAR_VERSION_OUTPUT" in
-  "splice "*) ;;
-  *) echo "splice: candidate jar failed validation: ${JAR_VERSION_OUTPUT:-<empty>}" >&2; exit 1 ;;
-esac
+validate_candidate() {
+  JAR_VERSION_OUTPUT="$("$JAVA_BIN" -jar "$JAR_TMP" version)"
+  case "$JAR_VERSION_OUTPUT" in
+    "splice "*) ;;
+    *) echo "splice: candidate jar failed validation: ${JAR_VERSION_OUTPUT:-<empty>}" >&2; exit 1 ;;
+  esac
 
-# The launcher and the jar are version-locked (the launcher refuses a daemon whose release is not its
-# own, and one that serves an older shim generation), so a pair that does not match on both is refused
-# here, before anything goes live, rather than found at the first launch.
-WANT_SHIM="$(jar_shim "$JAR_TMP")"
-HAVE_SHIM="$(shim_marker "$SHIM_SRC")"
-WANT_RELEASE="$(jar_release "$JAR_TMP")"
-HAVE_RELEASE="$(release_marker "$SHIM_SRC")"
-if [ -z "$WANT_SHIM" ] || [ "$HAVE_SHIM" != "$WANT_SHIM" ] || [ -z "$WANT_RELEASE" ] || [ "$HAVE_RELEASE" != "$WANT_RELEASE" ]; then
-  echo "splice: the launcher $SHIM_SRC is ${HAVE_SHIM:-unmarked} for release ${HAVE_RELEASE:-<unmarked>}," \
-    "but this jar needs ${WANT_SHIM:-a launcher it did not name} for release ${WANT_RELEASE:-<unnamed>};" \
-    "install the launcher built with this jar (SPLICE_SHIM=<path>)" >&2
-  exit 1
-fi
-
-# A release whose launcher is older than shim-${LINKED_JAVA_SHIM} never runs the link above, so where the Java this
-# install chose is neither SPLICE_JAVA nor the java on PATH, that release would land and then fail to start its daemon.
-# Refused here, before anything goes live, with the fix.
-HAVE_SHIM_NUMBER="${HAVE_SHIM#shim-}"
-case "$HAVE_SHIM_NUMBER" in '' | *[!0-9]*) HAVE_SHIM_NUMBER=0 ;; esac
-if [ "$HAVE_SHIM_NUMBER" -lt "$LINKED_JAVA_SHIM" ] && [ -z "${SPLICE_JAVA:-}" ] \
-  && [ "$JAVA_BIN" != "$(command -v java 2>/dev/null)" ]; then
-  echo "splice: release ${WANT_RELEASE}'s launcher ($HAVE_SHIM) runs only SPLICE_JAVA or the java on PATH," \
-    "and the java on PATH is not Java 21+" >&2
-  echo "splice:   fix: add  export SPLICE_JAVA=\"${JAVA_TARGET_BIN:-$JAVA_BIN}\"  to your shell rc and re-run with it set," \
-    "or install a release whose launcher is shim-${LINKED_JAVA_SHIM} or newer" >&2
-  exit 1
-fi
-
-# A BUILD MADE FOR ANOTHER MACHINE (Dec 15, 2026). A jar built on a Mac without -Psplice.allPlatforms=true holds the
-# code-mode host of that Mac alone. Installed on a Linux server it passed every check here and every doctor row, and
-# from the next turn each tool call on the ChatGPT provider failed. The jar answers for itself (`check-code-mode`, the
-# readiness a turn asks, against this machine's splice.toml):
-#   exit 3  splice.toml turns code mode on and this jar lacks the host a build for this machine holds. Refused here,
-#           before anything goes live, like a launcher that does not pair: the install it would replace keeps working.
-#   exit 0  with a line when there is something to know and nothing to refuse: no provider has code mode on yet, or no
-#           build holds a host for this machine at all (an Intel Mac), where this jar is as good as any.
-#   other   a jar from before this verb cannot say, and installs as it always did.
-CODE_MODE_EXIT=0
-CODE_MODE_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-code-mode 2>/dev/null </dev/null)" || CODE_MODE_EXIT=$?
-if [ "$CODE_MODE_EXIT" = 3 ]; then
-  printf '%s\n' "$CODE_MODE_SAID" >&2
-  echo "splice: nothing was installed" >&2
-  exit 1
-elif [ "$CODE_MODE_EXIT" = 0 ] && [ -n "$CODE_MODE_SAID" ]; then
-  printf '%s\n' "$CODE_MODE_SAID"
-fi
-
-# The candidate jar boots in isolation before anything live is replaced (safety audit, phase 1): the jar itself runs
-# `check-boot`, which boots this build in a scratch home/state/config on free loopback ports from a sanitized copy of
-# the person's topology, waits for the child's own /health to answer ok, then removes the scratch tree.
-#   exit 3  splice.toml refuses boot (printed findings; the build cannot start).
-#   exit 1  the candidate daemon exited or never became healthy.
-#   exit 0  the candidate booted healthy in isolation.
-#   exit 2  a jar from before this verb cannot say, and installs as it always did.
-BOOT_CHECK_EXIT=0
-BOOT_CHECK_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || BOOT_CHECK_EXIT=$?
-if [ "$BOOT_CHECK_EXIT" != 0 ] && [ "$BOOT_CHECK_EXIT" != 2 ]; then
-  if [ -n "$BOOT_CHECK_SAID" ]; then
-    printf '%s\n' "$BOOT_CHECK_SAID" >&2
-  else
-    echo "splice: the candidate jar failed its isolated boot check (exit $BOOT_CHECK_EXIT)" >&2
+  # The launcher and the jar are version-locked (the launcher refuses a daemon whose release is not its
+  # own, and one that serves an older shim generation), so a pair that does not match on both is refused
+  # here, before anything goes live, rather than found at the first launch.
+  WANT_SHIM="$(jar_shim "$JAR_TMP")"
+  HAVE_SHIM="$(shim_marker "$SHIM_SRC")"
+  WANT_RELEASE="$(jar_release "$JAR_TMP")"
+  HAVE_RELEASE="$(release_marker "$SHIM_SRC")"
+  if [ -z "$WANT_SHIM" ] || [ "$HAVE_SHIM" != "$WANT_SHIM" ] || [ -z "$WANT_RELEASE" ] || [ "$HAVE_RELEASE" != "$WANT_RELEASE" ]; then
+    echo "splice: the launcher $SHIM_SRC is ${HAVE_SHIM:-unmarked} for release ${HAVE_RELEASE:-<unmarked>}," \
+      "but this jar needs ${WANT_SHIM:-a launcher it did not name} for release ${WANT_RELEASE:-<unnamed>};" \
+      "install the launcher built with this jar (SPLICE_SHIM=<path>)" >&2
+    exit 1
   fi
-  echo "splice: nothing was installed" >&2
-  exit 1
-fi
+
+  # A release whose launcher is older than shim-${LINKED_JAVA_SHIM} never runs the link above, so where the Java this
+  # install chose is neither SPLICE_JAVA nor the java on PATH, that release would land and then fail to start its daemon.
+  # Refused here, before anything goes live, with the fix.
+  HAVE_SHIM_NUMBER="${HAVE_SHIM#shim-}"
+  case "$HAVE_SHIM_NUMBER" in '' | *[!0-9]*) HAVE_SHIM_NUMBER=0 ;; esac
+  if [ "$HAVE_SHIM_NUMBER" -lt "$LINKED_JAVA_SHIM" ] && [ -z "${SPLICE_JAVA:-}" ] \
+    && [ "$JAVA_BIN" != "$(command -v java 2>/dev/null)" ]; then
+    echo "splice: release ${WANT_RELEASE}'s launcher ($HAVE_SHIM) runs only SPLICE_JAVA or the java on PATH," \
+      "and the java on PATH is not Java 21+" >&2
+    echo "splice:   fix: add  export SPLICE_JAVA=\"${JAVA_TARGET_BIN:-$JAVA_BIN}\"  to your shell rc and re-run with it set," \
+      "or install a release whose launcher is shim-${LINKED_JAVA_SHIM} or newer" >&2
+    exit 1
+  fi
+
+  # A BUILD MADE FOR ANOTHER MACHINE (Dec 15, 2026). A jar built on a Mac without -Psplice.allPlatforms=true holds the
+  # code-mode host of that Mac alone. Installed on a Linux server it passed every check here and every doctor row, and
+  # from the next turn each tool call on the ChatGPT provider failed. The jar answers for itself (`check-code-mode`, the
+  # readiness a turn asks, against this machine's splice.toml):
+  #   exit 3  splice.toml turns code mode on and this jar lacks the host a build for this machine holds. Refused here,
+  #           before anything goes live, like a launcher that does not pair: the install it would replace keeps working.
+  #   exit 0  with a line when there is something to know and nothing to refuse: no provider has code mode on yet, or no
+  #           build holds a host for this machine at all (an Intel Mac), where this jar is as good as any.
+  #   other   a jar from before this verb cannot say, and installs as it always did.
+  CODE_MODE_EXIT=0
+  CODE_MODE_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-code-mode 2>/dev/null </dev/null)" || CODE_MODE_EXIT=$?
+  if [ "$CODE_MODE_EXIT" = 3 ]; then
+    printf '%s\n' "$CODE_MODE_SAID" >&2
+    echo "splice: nothing was installed" >&2
+    exit 1
+  elif [ "$CODE_MODE_EXIT" = 0 ] && [ -n "$CODE_MODE_SAID" ]; then
+    printf '%s\n' "$CODE_MODE_SAID"
+  fi
+
+  # The candidate jar boots in isolation before anything live is replaced (safety audit, phase 1): the jar itself runs
+  # `check-boot`, which boots this build in a scratch home/state/config on free loopback ports from a sanitized copy of
+  # the person's topology, waits for the child's own /health to answer ok, then removes the scratch tree.
+  #   exit 3  splice.toml refuses boot (printed findings; the build cannot start).
+  #   exit 1  the candidate daemon exited or never became healthy.
+  #   exit 0  the candidate booted healthy in isolation.
+  #   exit 2  a jar from before this verb cannot say, and installs as it always did.
+  BOOT_CHECK_EXIT=0
+  BOOT_CHECK_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || BOOT_CHECK_EXIT=$?
+  if [ "$BOOT_CHECK_EXIT" != 0 ] && [ "$BOOT_CHECK_EXIT" != 2 ]; then
+    if [ -n "$BOOT_CHECK_SAID" ]; then
+      printf '%s\n' "$BOOT_CHECK_SAID" >&2
+    else
+      echo "splice: the candidate jar failed its isolated boot check (exit $BOOT_CHECK_EXIT)" >&2
+    fi
+    echo "splice: nothing was installed" >&2
+    exit 1
+  fi
+}
 
 # 1c. From here to the end of the change this script is the one writer to the install: it holds the lock `splice upgrade`
 #     holds. Taken after the downloads, so a long fetch does not keep an upgrade out, and before the first look at the
 #     live files, which a writer that got in between would change under it.
-if ! take_lock; then
-  case "$LOCK_REPLY" in
-    busy)
-      echo "splice: another splice install or upgrade is running (it holds ${LOCK_FILE}); wait for it, then run the installer again" >&2 ;;
-    unsupported)
-      echo "splice: this machine's perl cannot take the lock splice upgrade holds (a 64-bit Linux or macOS perl can);" \
-        "nothing was installed, because writing beside a running upgrade could leave the install half replaced" >&2 ;;
-    *)
-      echo "splice: could not take the install lock ${LOCK_FILE} (is perl working, and is ${SHARE_DIR} writable?); nothing was installed" >&2 ;;
-  esac
-  exit 1
-fi
+acquire_lock() {
+  if ! take_lock; then
+    case "$LOCK_REPLY" in
+      busy)
+        echo "splice: another splice install or upgrade is running (it holds ${LOCK_FILE}); wait for it, then run the installer again" >&2 ;;
+      unsupported)
+        echo "splice: this machine's perl cannot take the lock splice upgrade holds (a 64-bit Linux or macOS perl can);" \
+          "nothing was installed, because writing beside a running upgrade could leave the install half replaced" >&2 ;;
+      *)
+        echo "splice: could not take the install lock ${LOCK_FILE} (is perl working, and is ${SHARE_DIR} writable?); nothing was installed" >&2 ;;
+    esac
+    exit 1
+  fi
+}
 
 # 2. Atomically replace each live artifact only after every download/validation succeeded.
 # A failed install leaves the previous working jar and shim untouched.
-if [ "$SHIM_SRC" != "$SHIM_TMP" ]; then
-  install -m 0755 "$SHIM_SRC" "$SHIM_TMP"
-else
-  chmod 0755 "$SHIM_TMP"
-fi
-chmod 0644 "$JAR_TMP"
-SHIM_DST="${SHARE_DIR}/splice-launch"
-HAD_JAR=0
-HAD_SHIM=0
-# After `splice upgrade` the live jar is a link into its release folder; a put-back restores the link, not a copy of it.
-JAR_LINK=""
-if [ -f "$JAR_DST" ]; then
-  cp -p "$JAR_DST" "$JAR_BACKUP"
-  HAD_JAR=1
-  if [ -L "$JAR_DST" ]; then JAR_LINK="$(readlink "$JAR_DST")"; fi
-fi
-if [ -f "$SHIM_DST" ]; then
-  cp -p "$SHIM_DST" "$SHIM_BACKUP"
-  HAD_SHIM=1
-fi
+prepare_commit() {
+  if [ "$SHIM_SRC" != "$SHIM_TMP" ]; then
+    install -m 0755 "$SHIM_SRC" "$SHIM_TMP"
+  else
+    chmod 0755 "$SHIM_TMP"
+  fi
+  chmod 0644 "$JAR_TMP"
+  SHIM_DST="${SHARE_DIR}/splice-launch"
+  HAD_JAR=0
+  HAD_SHIM=0
+  # After `splice upgrade` the live jar is a link into its release folder; a put-back restores the link, not a copy of it.
+  JAR_LINK=""
+  if [ -f "$JAR_DST" ]; then
+    cp -p "$JAR_DST" "$JAR_BACKUP"
+    HAD_JAR=1
+    if [ -L "$JAR_DST" ]; then JAR_LINK="$(readlink "$JAR_DST")"; fi
+  fi
+  if [ -f "$SHIM_DST" ]; then
+    cp -p "$SHIM_DST" "$SHIM_BACKUP"
+    HAD_SHIM=1
+  fi
+}
 
 # restore_previous_artifacts — put the previous jar and shim back, or remove the candidates when there
 # were none. Every move and removal is checked (V4-299): under `set -e` the first failed move ended the
@@ -1096,30 +1114,32 @@ roll_back() {
   exit 1
 }
 
-ORIG_JAVA_LINK="$(pointer_state "$JAVA_LINK")"
-MUTATING=1
-commit_java
-if ! mv -f "$JAR_TMP" "$JAR_DST" || ! mv -f "$SHIM_TMP" "$SHIM_DST"; then
-  roll_back "failed to commit candidate artifacts"
-fi
-
-# 2b. The hub pair, when there is one, moved in like the jar after the installed pair is copied aside. A pair
-#     that cannot go in leaves none, so the daemon takes its in-process MCP path rather than run an older pair
-#     beside this jar. A running front or holder keeps its own file through the move.
-if [ -n "$HUB_TMP_DIR" ] && [ -f "$HUB_TMP_DIR/splice-mcp-holder" ]; then
-  for asset in splice-mcp-holder splice-mcp-front; do
-    chmod 0755 "$HUB_TMP_DIR/$asset"
-    [ ! -f "$SHARE_DIR/$asset" ] || cp -p "$SHARE_DIR/$asset" "$HUB_TMP_DIR/$asset.previous"
-  done
-  HUB_MUTATED=1
-  HUB_INSTALLED=1
-  if ! mv -f "$HUB_TMP_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-holder" ||
-    ! mv -f "$HUB_TMP_DIR/splice-mcp-front" "$SHARE_DIR/splice-mcp-front"; then
-    rm -f "$SHARE_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-front"
-    HUB_INSTALLED=0
-    echo "splice: warning: the MCP hub's binaries could not be installed; splice runs MCP servers in-process" >&2
+commit_artifacts() {
+  ORIG_JAVA_LINK="$(pointer_state "$JAVA_LINK")"
+  MUTATING=1
+  commit_java
+  if ! mv -f "$JAR_TMP" "$JAR_DST" || ! mv -f "$SHIM_TMP" "$SHIM_DST"; then
+    roll_back "failed to commit candidate artifacts"
   fi
-fi
+
+  # 2b. The hub pair, when there is one, moved in like the jar after the installed pair is copied aside. A pair
+  #     that cannot go in leaves none, so the daemon takes its in-process MCP path rather than run an older pair
+  #     beside this jar. A running front or holder keeps its own file through the move.
+  if [ -n "$HUB_TMP_DIR" ] && [ -f "$HUB_TMP_DIR/splice-mcp-holder" ]; then
+    for asset in splice-mcp-holder splice-mcp-front; do
+      chmod 0755 "$HUB_TMP_DIR/$asset"
+      [ ! -f "$SHARE_DIR/$asset" ] || cp -p "$SHARE_DIR/$asset" "$HUB_TMP_DIR/$asset.previous"
+    done
+    HUB_MUTATED=1
+    HUB_INSTALLED=1
+    if ! mv -f "$HUB_TMP_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-holder" ||
+      ! mv -f "$HUB_TMP_DIR/splice-mcp-front" "$SHARE_DIR/splice-mcp-front"; then
+      rm -f "$SHARE_DIR/splice-mcp-holder" "$SHARE_DIR/splice-mcp-front"
+      HUB_INSTALLED=0
+      echo "splice: warning: the MCP hub's binaries could not be installed; splice runs MCP servers in-process" >&2
+    fi
+  fi
+}
 
 # run_jar <jar> <args…> — the jar's verbs that touch an install, in THIS script's home and dirs. The
 # jar resolves its dirs from the JVM's user.home, which the JDK reads from the passwd entry rather
@@ -1130,266 +1150,297 @@ run_jar() {
   SPLICE_BIN_DIR="$BIN_DIR" SPLICE_SHARE_DIR="$SHARE_DIR" "$JAVA_BIN" -Duser.home="$HOME" -jar "$@"
 }
 
-# Snapshot whether a splice.toml already existed before `init` materializes one for new installs.
-CONFIG_FILE="${SPLICE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/splice/splice.toml}"
-HAD_CONFIG=0
-[ -f "$CONFIG_FILE" ] && HAD_CONFIG=1
+install_commands() {
+  # Snapshot whether a splice.toml already existed before `init` materializes one for new installs.
+  CONFIG_FILE="${SPLICE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/splice/splice.toml}"
+  HAD_CONFIG=0
+  [ -f "$CONFIG_FILE" ] && HAD_CONFIG=1
 
-# 3. Materialize the topology + atomically link the wrapper commands (+ the `splice` command).
-# A CLI/preflight failure rolls the jar and shim back as one installation generation.
-if ! run_jar "$JAR_DST" init ||
-  ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" install --all; then
-  roll_back "command installation failed"
-fi
+  # 3. Materialize the topology + atomically link the wrapper commands (+ the `splice` command).
+  # A CLI/preflight failure rolls the jar and shim back as one installation generation.
+  if ! run_jar "$JAR_DST" init ||
+    ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" install --all; then
+    roll_back "command installation failed"
+  fi
 
-# 3b. A running hub front takes the new binary by reload (USR2), never a restart, which would drop every session's
-#     MCP connection (the host supervisor's contract, Oct 12). `splice init` above already wrote its settings file.
-if [ "$HUB_INSTALLED" = 1 ] && command -v systemctl >/dev/null 2>&1 &&
-  systemctl --user is-active --quiet splice-mcp-front.service 2>/dev/null; then
-  systemctl --user reload splice-mcp-front.service ||
-    echo "splice: warning: splice-mcp-front.service did not reload; it keeps its old binary until it next starts" >&2
-fi
+  # 3b. A running hub front takes the new binary by reload (USR2), never a restart, which would drop every session's
+  #     MCP connection (the host supervisor's contract, Oct 12). `splice init` above already wrote its settings file.
+  if [ "$HUB_INSTALLED" = 1 ] && command -v systemctl >/dev/null 2>&1 &&
+    systemctl --user is-active --quiet splice-mcp-front.service 2>/dev/null; then
+    systemctl --user reload splice-mcp-front.service ||
+      echo "splice: warning: splice-mcp-front.service did not reload; it keeps its old binary until it next starts" >&2
+  fi
 
-# 4. Fail loudly rather than report success when nothing actually landed. `install --all`
-#    always links the `splice` admin command itself, so its absence means the install failed
-#    (counting arbitrary symlinks would false-pass on unrelated tools already in BIN_DIR).
-if [ ! -L "$BIN_DIR/splice" ] || [ ! -e "$BIN_DIR/splice" ]; then
-  roll_back "install failed — $BIN_DIR/splice missing or dangling"
-fi
+  # 4. Fail loudly rather than report success when nothing actually landed. `install --all`
+  #    always links the `splice` admin command itself, so its absence means the install failed
+  #    (counting arbitrary symlinks would false-pass on unrelated tools already in BIN_DIR).
+  if [ ! -L "$BIN_DIR/splice" ] || [ ! -e "$BIN_DIR/splice" ]; then
+    roll_back "install failed — $BIN_DIR/splice missing or dangling"
+  fi
+}
 # 4a. Record this build under releases/<version>/ for `splice upgrade`: it is what rollback repoints at, and what the
 #     upgrade compares the live launch shim against so a local edit (a host that patches the launcher does so AFTER this
 #     script) is kept rather than overwritten. The slots and the two links change together or not at all: where any step
 #     fails the previous installation is put back whole (restore_previous_artifacts), the live jar included.
-JAR_VERSION="${JAR_VERSION_OUTPUT#splice }"
-RELEASE_DIR="${REL}/${JAR_VERSION}"
-ORIG_CURRENT="$(pointer_state "$CURRENT_LINK")"
-ORIG_PREVIOUS="$(pointer_state "$PREVIOUS_LINK")"
-LIVE_HOLDER=""
-LIVE_FRONT=""
-if [ "$HUB_INSTALLED" = 1 ]; then
-  LIVE_HOLDER="${SHARE_DIR}/splice-mcp-holder"
-  LIVE_FRONT="${SHARE_DIR}/splice-mcp-front"
-fi
-mkdir -p "$REL" || roll_back "could not create $REL"
-# The release that was current becomes `previous`, so the first `splice upgrade --rollback` after an install.sh run
-# has somewhere to go instead of skipping a version (review 2026-09-14).
-PREVIOUS_SLOT=""
-PREVIOUS_REQUIRED=0
-PREVIOUS_NOTE=""
-# The published version can stay the same while its bytes change. Snapshot the live pair,
-# not just its version string. A repeat of identical bytes must not replace previous.
-saved=""
-old_release=""
-if [ "$HAD_JAR" = 1 ]; then old_release="$(jar_release "$JAR_BACKUP")"; fi
-current_slot=""
-if [ -L "$CURRENT_LINK" ]; then current_slot="$(readlink "$CURRENT_LINK")"; fi
-same_version_slot=0
-if [ ! -L "$CURRENT_LINK" ] || [ "$current_slot" = "$JAR_VERSION" ] ||
-  [[ "$current_slot" == "${JAR_VERSION}+rollback."* || "$current_slot" == "${JAR_VERSION}.rollback."* ]]; then
-  same_version_slot=1
-fi
-if [ "$old_release" = "$JAR_VERSION" ] && [ "$same_version_slot" = 1 ]; then
-  same=0
-  cmp -s "$JAR_BACKUP" "$JAR_DST" || same=$?
-  case "$same" in
-    0)
-      # A reinstall after rollback must not overwrite the other build's archive.
-      if [[ "$current_slot" == "${JAR_VERSION}+rollback."* || "$current_slot" == "${JAR_VERSION}.rollback."* ]] &&
-        [[ "$current_slot" != */* ]]; then
-        RELEASE_DIR="${REL}/${current_slot}"
-      fi ;;
-    1)
-      [ "$HAD_SHIM" = 1 ] || roll_back "could not preserve the previous jar and launcher"
-      prefix="${JAR_VERSION}+rollback."
-      [[ "$JAR_VERSION" != *+* ]] || prefix="${JAR_VERSION}.rollback."
-      saved="$(mktemp -d "${REL}/${prefix}XXXXXXXX")" || roll_back "could not stage the rollback copy"
-      MADE_SLOTS+=("$saved")
-      rm -rf "$saved" || roll_back "could not stage the rollback copy"
-      publish_slot "$saved" "$JAR_BACKUP" "$SHIM_BACKUP" "$(saved_hub_source splice-mcp-holder)" \
-        "$(saved_hub_source splice-mcp-front)" || roll_back "could not preserve the previous jar and launcher"
-      PREVIOUS_SLOT="${saved##*/}"
-      PREVIOUS_REQUIRED=1
-      ;;
-    *) roll_back "could not compare installed and candidate jars" ;;
-  esac
-elif [ -L "$CURRENT_LINK" ] && [ "$current_slot" != "$JAR_VERSION" ]; then
-  # Only a whole slot is a rollback target; a current link that names none leaves `previous` as it was.
-  if plain_slot_name "$current_slot" && [ -f "${REL}/${current_slot}/splice.jar" ] &&
-    [ -f "${REL}/${current_slot}/splice-launch" ]; then
-    PREVIOUS_SLOT="$current_slot"
-  else
-    echo "splice: warning: ${CURRENT_LINK} names no complete release ($current_slot); previous is left as it was" >&2
+publish_release() {
+  JAR_VERSION="${JAR_VERSION_OUTPUT#splice }"
+  RELEASE_DIR="${REL}/${JAR_VERSION}"
+  ORIG_CURRENT="$(pointer_state "$CURRENT_LINK")"
+  ORIG_PREVIOUS="$(pointer_state "$PREVIOUS_LINK")"
+  LIVE_HOLDER=""
+  LIVE_FRONT=""
+  if [ "$HUB_INSTALLED" = 1 ]; then
+    LIVE_HOLDER="${SHARE_DIR}/splice-mcp-holder"
+    LIVE_FRONT="${SHARE_DIR}/splice-mcp-front"
   fi
-elif [ ! -L "$CURRENT_LINK" ] && [ "$HAD_JAR" = 1 ]; then
-  # A flat install (before 0.4.0) is being replaced: its jar and shim are still in hand as the
-  # backups, so record them under their version and make them `previous` — otherwise the first
-  # install.sh run that introduces releases/ leaves nothing to roll back to (review 2026-09-14).
-  OLD_VERSION="$old_release"
-  if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$JAR_VERSION" ] &&
-    grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([-+][0-9A-Za-z.-]+)?$' <<<"$OLD_VERSION"; then
-    OLD_DIR="${REL}/${OLD_VERSION}"
-    old_shim=""
-    [ "$HAD_SHIM" != 1 ] || old_shim="$SHIM_BACKUP"
-    publish_slot "$OLD_DIR" "$JAR_BACKUP" "$old_shim" "" "" ||
-      roll_back "could not record the previous release $OLD_VERSION"
-    PREVIOUS_SLOT="$OLD_VERSION"
-    PREVIOUS_NOTE="splice: previous release $OLD_VERSION kept at $OLD_DIR (splice upgrade --rollback target)"
+  mkdir -p "$REL" || roll_back "could not create $REL"
+  # The release that was current becomes `previous`, so the first `splice upgrade --rollback` after an install.sh run
+  # has somewhere to go instead of skipping a version (review 2026-09-14).
+  PREVIOUS_SLOT=""
+  PREVIOUS_REQUIRED=0
+  PREVIOUS_NOTE=""
+  # The published version can stay the same while its bytes change. Snapshot the live pair,
+  # not just its version string. A repeat of identical bytes must not replace previous.
+  saved=""
+  old_release=""
+  if [ "$HAD_JAR" = 1 ]; then old_release="$(jar_release "$JAR_BACKUP")"; fi
+  current_slot=""
+  if [ -L "$CURRENT_LINK" ]; then current_slot="$(readlink "$CURRENT_LINK")"; fi
+  same_version_slot=0
+  if [ ! -L "$CURRENT_LINK" ] || [ "$current_slot" = "$JAR_VERSION" ] ||
+    [[ "$current_slot" == "${JAR_VERSION}+rollback."* || "$current_slot" == "${JAR_VERSION}.rollback."* ]]; then
+    same_version_slot=1
   fi
-fi
-publish_slot "$RELEASE_DIR" "$JAR_DST" "$SHIM_DST" "$LIVE_HOLDER" "$LIVE_FRONT" ||
-  roll_back "could not record the new release under $RELEASE_DIR"
-# `ln -sfn` into a REAL directory named previous would succeed by linking inside it, so set_pointer refuses to replace
-# anything but a link and reads each link back. A `previous` that cannot be set is said, and the install goes on
-# without it, except where it is the only copy of the build being replaced.
-if [ -n "$PREVIOUS_SLOT" ]; then
-  if set_pointer previous "$PREVIOUS_SLOT"; then
-    [ -z "$PREVIOUS_NOTE" ] || echo "$PREVIOUS_NOTE"
-  elif [ "$PREVIOUS_REQUIRED" = 1 ]; then
-    roll_back "could not select the previous build for rollback"
-  else
-    echo "splice: warning: ${PREVIOUS_LINK} is not a link to $PREVIOUS_SLOT (something else is in its way);" \
-      "splice upgrade --rollback has no target until it is removed" >&2
-  fi
-fi
-set_pointer current "${RELEASE_DIR##*/}" || roll_back "could not select the new release"
-# Commit point: current now names the new release, so the install is whole. Clear MUTATING before deleting displaced
-# copies or backups so a signal during settlement never rolls back into deleted state.
-MUTATING=0
-echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
-settle_publication
-# 4b. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's updater may replace it when
-#     [daemon] auto_update = true. A jar copied into place by hand never carries it.
-printf 'install.sh\n' > "${SHARE_DIR}/managed-install" ||
-  echo "splice: warning: could not write ${SHARE_DIR}/managed-install; auto-update leaves this install alone" >&2
-rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
-if [ -n "${JAVA_FETCH_TMP:-}" ]; then
-  rm -rf "$JAVA_FETCH_TMP"
-  JAVA_FETCH_TMP=""
-fi
-
-if [ "$HAD_JAR" = 1 ]; then
-  echo "splice: a splice that is already running keeps the old build until it restarts; run:  splice restart"
-fi
-
-echo
-echo "splice: installed ${JAR_VERSION} (jar: $JAR_DST)"
-
-# 5. Verify, don't assume: run the same checkup a user would. Its findings are NEXT STEPS
-#    (a missing API key is expected before `splice add openrouter`), never an installer failure —
-#    everything above already validated the artifacts that this script is responsible for.
-echo
-echo "splice: verifying the install (splice doctor)…"
-if SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" doctor; then
-  :
-else
-  echo
-  echo "splice: the ✗/! checks above are next steps with their fixes — the install itself landed."
-fi
-
-# The installed jar owns the explanation, the prompt and the consent record.
-# Piped installs (`! [ -t 0 ] || ! [ -t 1 ]`) and SPLICE_NONINTERACTIVE=1 always pass --show so they
-# never block or hijack /dev/tty; interactive runs (`splice setup` / `splice setup --update`) prompt there.
-_interactive_tty=0
-if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then _interactive_tty=1; fi
-seatd_offer=(offer-seatd-pipe)
-if [ "$_interactive_tty" != 1 ]; then
-  seatd_offer+=(--show)
-fi
-if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
-  echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
-fi
-# On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
-# Seatd was already offered/refreshed by `offer-seatd-pipe` above, so pass `--skip-seatd` to avoid double-fetching.
-if [ "$HAD_JAR" = 1 ]; then
-  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto --skip-seatd; then
-    echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
-  fi
-fi
-# Every install mutation (Java runtime/link, jar, launcher, hub, release links, managed marker, and consented seatd
-# refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
-release_lock
-
-# Offer to restart an already-running daemon for existing users on an interactive terminal.
-# Piped/non-interactive upgrades intentionally leave a live daemon running until `splice restart` or the next wrapper handover.
-if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ] && [ "$_interactive_tty" = 1 ]; then
-  if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
-    case "$PROMPT_REPLY" in
-      "" | y | Y | yes | YES)
-        SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
-          echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
+  if [ "$old_release" = "$JAR_VERSION" ] && [ "$same_version_slot" = 1 ]; then
+    same=0
+    cmp -s "$JAR_BACKUP" "$JAR_DST" || same=$?
+    case "$same" in
+      0)
+        # A reinstall after rollback must not overwrite the other build's archive.
+        if [[ "$current_slot" == "${JAR_VERSION}+rollback."* || "$current_slot" == "${JAR_VERSION}.rollback."* ]] &&
+          [[ "$current_slot" != */* ]]; then
+          RELEASE_DIR="${REL}/${current_slot}"
+        fi ;;
+      1)
+        [ "$HAD_SHIM" = 1 ] || roll_back "could not preserve the previous jar and launcher"
+        prefix="${JAR_VERSION}+rollback."
+        [[ "$JAR_VERSION" != *+* ]] || prefix="${JAR_VERSION}.rollback."
+        saved="$(mktemp -d "${REL}/${prefix}XXXXXXXX")" || roll_back "could not stage the rollback copy"
+        MADE_SLOTS+=("$saved")
+        rm -rf "$saved" || roll_back "could not stage the rollback copy"
+        publish_slot "$saved" "$JAR_BACKUP" "$SHIM_BACKUP" "$(saved_hub_source splice-mcp-holder)" \
+          "$(saved_hub_source splice-mcp-front)" || roll_back "could not preserve the previous jar and launcher"
+        PREVIOUS_SLOT="${saved##*/}"
+        PREVIOUS_REQUIRED=1
         ;;
+      *) roll_back "could not compare installed and candidate jars" ;;
     esac
+  elif [ -L "$CURRENT_LINK" ] && [ "$current_slot" != "$JAR_VERSION" ]; then
+    # Only a whole slot is a rollback target; a current link that names none leaves `previous` as it was.
+    if plain_slot_name "$current_slot" && [ -f "${REL}/${current_slot}/splice.jar" ] &&
+      [ -f "${REL}/${current_slot}/splice-launch" ]; then
+      PREVIOUS_SLOT="$current_slot"
+    else
+      echo "splice: warning: ${CURRENT_LINK} names no complete release ($current_slot); previous is left as it was" >&2
+    fi
+  elif [ ! -L "$CURRENT_LINK" ] && [ "$HAD_JAR" = 1 ]; then
+    # A flat install (before 0.4.0) is being replaced: its jar and shim are still in hand as the
+    # backups, so record them under their version and make them `previous` — otherwise the first
+    # install.sh run that introduces releases/ leaves nothing to roll back to (review 2026-09-14).
+    OLD_VERSION="$old_release"
+    if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$JAR_VERSION" ] &&
+      grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([-+][0-9A-Za-z.-]+)?$' <<<"$OLD_VERSION"; then
+      OLD_DIR="${REL}/${OLD_VERSION}"
+      old_shim=""
+      [ "$HAD_SHIM" != 1 ] || old_shim="$SHIM_BACKUP"
+      publish_slot "$OLD_DIR" "$JAR_BACKUP" "$old_shim" "" "" ||
+        roll_back "could not record the previous release $OLD_VERSION"
+      PREVIOUS_SLOT="$OLD_VERSION"
+      PREVIOUS_NOTE="splice: previous release $OLD_VERSION kept at $OLD_DIR (splice upgrade --rollback target)"
+    fi
   fi
-fi
+  publish_slot "$RELEASE_DIR" "$JAR_DST" "$SHIM_DST" "$LIVE_HOLDER" "$LIVE_FRONT" ||
+    roll_back "could not record the new release under $RELEASE_DIR"
+  # `ln -sfn` into a REAL directory named previous would succeed by linking inside it, so set_pointer refuses to replace
+  # anything but a link and reads each link back. A `previous` that cannot be set is said, and the install goes on
+  # without it, except where it is the only copy of the build being replaced.
+  if [ -n "$PREVIOUS_SLOT" ]; then
+    if set_pointer previous "$PREVIOUS_SLOT"; then
+      [ -z "$PREVIOUS_NOTE" ] || echo "$PREVIOUS_NOTE"
+    elif [ "$PREVIOUS_REQUIRED" = 1 ]; then
+      roll_back "could not select the previous build for rollback"
+    else
+      echo "splice: warning: ${PREVIOUS_LINK} is not a link to $PREVIOUS_SLOT (something else is in its way);" \
+        "splice upgrade --rollback has no target until it is removed" >&2
+    fi
+  fi
+  set_pointer current "${RELEASE_DIR##*/}" || roll_back "could not select the new release"
+  # Commit point: current now names the new release, so the install is whole. Clear MUTATING before deleting displaced
+  # copies or backups so a signal during settlement never rolls back into deleted state.
+  MUTATING=0
+  echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
+  settle_publication
+  # 4b. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's updater may replace it when
+  #     [daemon] auto_update = true. A jar copied into place by hand never carries it.
+  printf 'install.sh\n' > "${SHARE_DIR}/managed-install" ||
+    echo "splice: warning: could not write ${SHARE_DIR}/managed-install; auto-update leaves this install alone" >&2
+  rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
+  if [ -n "${JAVA_FETCH_TMP:-}" ]; then
+    rm -rf "$JAVA_FETCH_TMP"
+    JAVA_FETCH_TMP=""
+  fi
 
-# Offer Claude Desktop support when Desktop is detected and not already on Splice (with upfront reassurance).
-# Piped/non-interactive installs pass --show so they never block on stdin.
-desktop_offer=(offer-desktop)
-if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
-  desktop_offer+=(--show)
-fi
-if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${desktop_offer[@]}"; then
-  echo "splice: Desktop setup did not finish. Check local models with splice status before retrying."
-fi
+  if [ "$HAD_JAR" = 1 ]; then
+    echo "splice: a splice that is already running keeps the old build until it restarts; run:  splice restart"
+  fi
 
-# A command an earlier release left linked to the shim is doctor's row above, with the rm that clears it:
-# only the topology knows whether a command is still claimed. The hardcoded claudeor notice that stood here
-# told an operator whose topology names `command = "claudeor"` to delete a working command (2026-09-23).
-
-# The installer itself creates a starter. Ask the same topology reader as setup,
-# including after a previous install was interrupted or an interactive offer completed.
-if ! NEXT_CMD="$(SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" setup --next)"; then
-  NEXT_CMD="splice doctor"
-fi
-case "$NEXT_CMD" in
-  "splice setup") NEXT_HINT="# connect a local provider; no local models configured yet" ;;
-  "splice remote") NEXT_HINT="# check saved remote commands; these are terminal-only" ;;
-  "splice setup --update") NEXT_HINT="# review optional features; splice status shows available models" ;;
-  *) NEXT_CMD="splice doctor"; NEXT_HINT="# check the configuration before launching" ;;
-esac
-
-if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/dev/null)" = "$SHIM_DST" ] &&
-  [ -e "$BIN_DIR/claude-splice" ]; then
   echo
-  echo "splice: claude-splice is installed ($BIN_DIR/claude-splice): a shortcut for Claude Code on Splice"
-  echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
-  echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
-fi
+  echo "splice: installed ${JAR_VERSION} (jar: $JAR_DST)"
+}
+
 managed_mac_launcher() {
   local app="$1" marker="$1/Contents/.splice-managed"
   [ ! -L "$app" ] && [ ! -L "$app/Contents" ] && [ ! -L "$marker" ] && [ -f "$marker" ] &&
     awk 'NF { ok=($0 == "managed by splice"); exit } END { exit !ok }' "$marker"
 }
-_mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
-if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
-  if managed_mac_launcher "$_mac_apps_dir/Claude (Splice).app" ||
-    managed_mac_launcher "$HOME/Applications/Claude (Splice).app"; then
-    echo "splice: Claude (Splice) is installed in Applications. Its gateway needs local models."
-    echo "        Your regular Claude Desktop stays untouched."
-  else
-    echo "splice: once local models are available, run 'splice desktop on' to install Claude (Splice)"
-    echo "        in Applications (your regular Claude Desktop stays untouched)."
-  fi
-elif [ "$(uname -s)" = Linux ] && { command -v claude-desktop >/dev/null 2>&1 || [ -x /usr/bin/claude-desktop ] || [ -x /opt/Claude/claude-desktop ]; }; then
-  _linux_desktop_entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop"
-  if [ -f "$_linux_desktop_entry" ] && grep -q '^# Managed by splice$' "$_linux_desktop_entry" 2>/dev/null; then
-    echo "splice: Claude (Splice) app shortcut installed. Its gateway needs local models."
-    echo "        Your regular Claude Desktop stays untouched."
-  else
-    echo "splice: once local models are available, run 'splice desktop on' to install the Claude (Splice)"
-    echo "        app launcher (your regular Claude Desktop stays untouched)."
-  fi
-fi
 
-case ":$PATH:" in
-  *":$BIN_DIR:"*)
+# 5. Verify, don't assume: run the same checkup a user would. Its findings are NEXT STEPS
+#    (a missing API key is expected before `splice add openrouter`), never an installer failure —
+#    everything above already validated the artifacts that this script is responsible for.
+post_install() {
+  echo
+  echo "splice: verifying the install (splice doctor)…"
+  if SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" doctor; then
+    :
+  else
     echo
-    echo "Next:  ${NEXT_CMD}     ${NEXT_HINT}"
-    echo "       (splice doctor checks the install and prints the fix for anything wrong)"
-    ;;
-  *)
+    echo "splice: the ✗/! checks above are next steps with their fixes — the install itself landed."
+  fi
+
+  # The installed jar owns the explanation, the prompt and the consent record.
+  # Piped installs (`! [ -t 0 ] || ! [ -t 1 ]`) and SPLICE_NONINTERACTIVE=1 always pass --show so they
+  # never block or hijack /dev/tty; interactive runs (`splice setup` / `splice setup --update`) prompt there.
+  _interactive_tty=0
+  if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then _interactive_tty=1; fi
+  seatd_offer=(offer-seatd-pipe)
+  if [ "$_interactive_tty" != 1 ]; then
+    seatd_offer+=(--show)
+  fi
+  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
+    echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
+  fi
+  # On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
+  # Seatd was already offered/refreshed by `offer-seatd-pipe` above, so pass `--skip-seatd` to avoid double-fetching.
+  if [ "$HAD_JAR" = 1 ]; then
+    if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto --skip-seatd; then
+      echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
+    fi
+  fi
+  # Every install mutation (Java runtime/link, jar, launcher, hub, release links, managed marker, and consented seatd
+  # refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
+  release_lock
+
+  # Offer to restart an already-running daemon for existing users on an interactive terminal.
+  # Piped/non-interactive upgrades intentionally leave a live daemon running until `splice restart` or the next wrapper handover.
+  if [ "$HAD_CONFIG" = 1 ] && [ "$HAD_JAR" = 1 ] && [ "$_interactive_tty" = 1 ]; then
+    if read_prompt "splice: restart the running splice daemon onto the new build now? [Y/n] "; then
+      case "$PROMPT_REPLY" in
+        "" | y | Y | yes | YES)
+          SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" restart ||
+            echo "splice: run 'splice restart' when ready to switch the running daemon onto the new build"
+          ;;
+      esac
+    fi
+  fi
+
+  # Offer Claude Desktop support when Desktop is detected and not already on Splice (with upfront reassurance).
+  # Piped/non-interactive installs pass --show so they never block on stdin.
+  desktop_offer=(offer-desktop)
+  if [ "${SPLICE_NONINTERACTIVE:-0}" = 1 ] || [ ! -t 0 ] || [ ! -t 1 ]; then
+    desktop_offer+=(--show)
+  fi
+  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${desktop_offer[@]}"; then
+    echo "splice: Desktop setup did not finish. Check local models with splice status before retrying."
+  fi
+
+  # A command an earlier release left linked to the shim is doctor's row above, with the rm that clears it:
+  # only the topology knows whether a command is still claimed. The hardcoded claudeor notice that stood here
+  # told an operator whose topology names `command = "claudeor"` to delete a working command (2026-09-23).
+
+  # The installer itself creates a starter. Ask the same topology reader as setup,
+  # including after a previous install was interrupted or an interactive offer completed.
+  if ! NEXT_CMD="$(SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" setup --next)"; then
+    NEXT_CMD="splice doctor"
+  fi
+  case "$NEXT_CMD" in
+    "splice setup") NEXT_HINT="# connect a local provider; no local models configured yet" ;;
+    "splice remote") NEXT_HINT="# check saved remote commands; these are terminal-only" ;;
+    "splice setup --update") NEXT_HINT="# review optional features; splice status shows available models" ;;
+    *) NEXT_CMD="splice doctor"; NEXT_HINT="# check the configuration before launching" ;;
+  esac
+
+  if [ -L "$BIN_DIR/claude-splice" ] && [ "$(readlink "$BIN_DIR/claude-splice" 2>/dev/null)" = "$SHIM_DST" ] &&
+    [ -e "$BIN_DIR/claude-splice" ]; then
     echo
-    echo "Add $BIN_DIR to your PATH (export PATH=\"$BIN_DIR:\$PATH\"), then run:  ${NEXT_CMD}"
-    echo "(splice doctor checks the install and prints the fix for anything wrong)"
-    ;;
-esac
+    echo "splice: claude-splice is installed ($BIN_DIR/claude-splice): a shortcut for Claude Code on Splice"
+    echo "        with your existing settings, MCPs, skills, and projects while leaving your default claude,"
+    echo "        ~/.claude/settings.json, ~/.claude.json, and personal skills untouched."
+  fi
+  _mac_apps_dir="${SPLICE_MAC_APPLICATIONS_DIR:-/Applications}"
+  if [ "$(uname -s)" = Darwin ] && { [ -d "$_mac_apps_dir/Claude.app" ] || [ -d "$HOME/Applications/Claude.app" ]; }; then
+    if managed_mac_launcher "$_mac_apps_dir/Claude (Splice).app" ||
+      managed_mac_launcher "$HOME/Applications/Claude (Splice).app"; then
+      echo "splice: Claude (Splice) is installed in Applications. Its gateway needs local models."
+      echo "        Your regular Claude Desktop stays untouched."
+    else
+      echo "splice: once local models are available, run 'splice desktop on' to install Claude (Splice)"
+      echo "        in Applications (your regular Claude Desktop stays untouched)."
+    fi
+  elif [ "$(uname -s)" = Linux ] && { command -v claude-desktop >/dev/null 2>&1 || [ -x /usr/bin/claude-desktop ] || [ -x /opt/Claude/claude-desktop ]; }; then
+    _linux_desktop_entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/ai.torad.claude-splice.desktop"
+    if [ -f "$_linux_desktop_entry" ] && grep -q '^# Managed by splice$' "$_linux_desktop_entry" 2>/dev/null; then
+      echo "splice: Claude (Splice) app shortcut installed. Its gateway needs local models."
+      echo "        Your regular Claude Desktop stays untouched."
+    else
+      echo "splice: once local models are available, run 'splice desktop on' to install the Claude (Splice)"
+      echo "        app launcher (your regular Claude Desktop stays untouched)."
+    fi
+  fi
+
+  case ":$PATH:" in
+    *":$BIN_DIR:"*)
+      echo
+      echo "Next:  ${NEXT_CMD}     ${NEXT_HINT}"
+      echo "       (splice doctor checks the install and prints the fix for anything wrong)"
+      ;;
+    *)
+      echo
+      echo "Add $BIN_DIR to your PATH (export PATH=\"$BIN_DIR:\$PATH\"), then run:  ${NEXT_CMD}"
+      echo "(splice doctor checks the install and prints the fix for anything wrong)"
+      ;;
+  esac
+}
+
+main() {
+  echo "splice: checking this machine's prerequisites…"
+  resolve_java
+  require_perl
+  check_runtimes
+  prepare_temps
+  ensure_java
+  obtain_jar
+  fetch_hub_pair
+  validate_candidate
+  acquire_lock
+  prepare_commit
+  commit_artifacts
+  install_commands
+  publish_release
+  post_install
+}
+
+# Run only when executed (including `curl ... | bash`, where BASH_SOURCE is empty). Sourcing defines the
+# stage helpers without installing anything.
+if [ -z "${BASH_SOURCE[0]-}" ] || [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main "$@"
+fi

@@ -39,7 +39,7 @@ Full TypeScript declarations are bundled beside this file in [contract.ts](contr
 
 Turn handlers use the default `Register` (equivalent to `Register<"observe">`). Every handler receives `($, e, next)`. Events are deeply frozen (`Object.freeze`). On turn events, return values and changed events passed to `next(e)` have **no effect on the turn** (logged once per event to `<logs>/mods/<name>.log`): a mod cannot modify, answer, drop or delay an actual turn.
 
-Use `Register<"serve">` to answer your own tools without changing the turn event types. Handlers that answer: `tool.call` filtered to the mod's own tool `{ tool }` or own server `{ server }` (receives that call's `arguments`, from a model or an authenticated app action; returns a `ToolResult`; an unfiltered `tool.call`, or one for another server's tool, only observes the model's tool blocks and never answers, and a declared tool no handler answers is not offered), `sessions.list` (returns rows), `ui.render` (returns `{ html, title, height? }`) and `command.run` (returns `{ text }`). A model's calls to other servers' tools stay metadata only. A mod handles at most **16** requests at once, counted until their handlers return; extra requests are refused at once. The `session` on a tool call that arrives over MCP identifies the connection and is opaque: do not parse it or compare it with a session row's `id`. Calling `await next(e)` invokes the mod's next handler for that event. `.catch(($, e, next) => ...)` is served and receives `e` plus `error: { message, name?, stack? }`.
+Use `Register<"serve">` to answer your own tools without changing the turn event types. `Register<"full">` is **not served** by this host: it is declared by the contract for reference only. Use `Register` (observe) or `Register<"serve">`. Handlers that answer: `tool.call` filtered to the mod's own tool `{ tool }` or own server `{ server }` (receives that call's `arguments`, from a model or an authenticated app action; returns a `ToolResult`; an unfiltered `tool.call`, or one for another server's tool, only observes the model's tool blocks and never answers, and a declared tool no handler answers is not offered), `sessions.list` (returns rows), `ui.render` (returns `{ html, title, height? }`) and `command.run` (returns `{ text }`). A model's calls to other servers' tools stay metadata only. A mod handles at most **16** requests at once, counted until their handlers return; extra requests are refused at once. The `session` on a tool call that arrives over MCP identifies the connection and is opaque: do not parse it or compare it with a session row's `id`. Calling `await next(e)` invokes the mod's next handler for that event. `.catch(($, e, next) => ...)` is served and receives `e` plus `error: { message, name?, stack? }`.
 
 ### Lifecycle & session events
 
@@ -120,7 +120,7 @@ Event refusals appear when the mod registers the event. Turn handlers also get a
 
 | Feature | Exact refusal line |
 | --- | --- |
-| Turn changes | An observe-only notice (turn handlers cannot change, answer or drop a turn). |
+| Turn changes | An observe-only notice (turn handlers cannot change, answer or drop a turn). `Register<"full">` is not served. |
 | `on("http.request", ...)` | `Mod <name>: http.request is not served yet.` |
 | `on("launch.prepare", ...)` | `Mod <name>: launch.prepare is not served yet; Splice does not run mod code while a session launches.` |
 

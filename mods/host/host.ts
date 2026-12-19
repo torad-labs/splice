@@ -17,14 +17,17 @@ const REQUEST_CALLS = 16;
 const protocol = process.argv[2] === undefined ? null : Number(process.argv[2]);
 const requests = ["sessions.list", "ui.render", "command.run", "tool.call"] as const satisfies readonly EventName[];
 type RequestName = typeof requests[number];
-const served = new Set<string>([
+const servedEvents = [
   "mod.start", "mod.stop", "session.start", "session.end", "turn.start", "request.send",
   "stream.event", "response.receive", "turn.complete", "request.tagged", ...requests,
-] satisfies EventName[]);
+] as const satisfies readonly EventName[];
+const served = new Set<string>(servedEvents);
+// Every event the contract declares is either served or named here with its refusal, so a new contract
+// event cannot silently fall through as an unlabelled "not served yet".
 const unserved = {
   "http.request": "http.request is not served yet.",
   "launch.prepare": "launch.prepare is not served yet; Splice does not run mod code while a session launches.",
-} satisfies Partial<Record<EventName, string>>;
+} satisfies Record<Exclude<EventName, typeof servedEvents[number]>, string>;
 
 type Payload = Readonly<Record<string, unknown>>;
 type Next = (event: unknown) => Promise<unknown>;
@@ -547,7 +550,7 @@ class Hooks {
     if (this.#warned.has(event)) return;
     this.#warned.add(event);
     this.handle.log(`A handler for ${event} passed a changed event to next() or returned a value; ` +
-      "in this version of Splice that has no effect on the turn.");
+      "Register<\"full\"> is not served, so in this version of Splice that has no effect on the turn.");
   }
 
   #error(event: string, error: unknown): ModError {
@@ -593,7 +596,7 @@ class Host {
       await this.#load(hooks.on, files);
       if (this.#abort.signal.aborted) return 0;
       this.#hooks = hooks;
-      const notice = `Mod ${this.name}: turn handlers observe only.`;
+      const notice = `Mod ${this.name}: turn handlers observe only; Register<"full"> is not served.`;
       const refused = [...hooks.refused];
       if (!this.#pipe.send({
         type: "ready", events: hooks.events, observing: hooks.observing, notice, refused, declared_not_served: [],

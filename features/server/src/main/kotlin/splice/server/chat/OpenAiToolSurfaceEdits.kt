@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.ToolShapeOutcome
+import splice.core.turn.ToolSurfaceEventTee
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
@@ -32,7 +33,13 @@ internal class OpenAiToolSurfaceEdits(private val surface: ActiveToolSurface) {
             return null
         }
         // ActiveToolSurface reports both counts when shaping, including for a refused forced choice.
-        val active = ask.gym?.let { surface.copy(events = it) } ?: surface
+        val active = if (ask.lifecycle == null) {
+            surface
+        } else {
+            surface.copy(
+                events = ToolSurfaceEventTee(surface.events, ask.lifecycle),
+            )
+        }
         return when (val outcome = active.shapeOpenAiChatRequest(raw)) {
             is ToolShapeOutcome.Refused -> {
                 voice.refuse(call, HttpStatus.BAD_REQUEST, outcome.reason)

@@ -45,6 +45,8 @@ import splice.core.turn.ASKED_MODEL_HEADER
 import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.core.turn.TURN_DOOR_HEADER
+import splice.core.turn.TurnLifecycleObserver
+import splice.core.turn.TurnTransport
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -112,7 +114,7 @@ public class ShareRelay(
         var server = way.next()
         while (server != null) {
             val request = request(call, server.target, ask.body, own) { it in ask.headers.carried }
-            val sent = outwardSend(request, held, server.name, ask.gym)
+            val sent = outwardSend(request, held, server.name, ask.lifecycle)
             val failure = sent.exceptionOrNull() ?: return Sent.Answered(sent.getOrThrow(), server.name)
             if (!failures.neverConnected(failure)) return Sent.Silent(silent(server.name))
             server = way.next()
@@ -125,15 +127,19 @@ public class ShareRelay(
         request: HttpRequest,
         held: HeldAnswer,
         who: String,
-        gym: splice.core.turn.GymRequestObservation?,
+        lifecycle: TurnLifecycleObserver?,
     ): Result<HttpResponse<AnswerBody>> {
-        if (gym == null) return send(request, held, who)
+        if (lifecycle == null) return send(request, held, who)
         val started = kotlin.time.TimeSource.Monotonic.markNow()
         var status: Int? = null
         try {
             return send(request, held, who).also { status = it.getOrNull()?.statusCode() }
         } finally {
-            gym.upstream(splice.core.turn.GymTransport.HTTP, status, started.elapsedNow().inWholeMilliseconds)
+            lifecycle.upstream(
+                TurnTransport.HTTP,
+                status,
+                started.elapsedNow().inWholeMilliseconds,
+            )
         }
     }
 

@@ -6,8 +6,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.content.ByteArrayContent
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
+import splice.core.client.LocalLaunchHeaders
 import splice.core.perf.UpstreamAttemptTiming
-import splice.core.turn.GymHeaders
 import splice.upstream.RoundBody
 import splice.upstream.sse.AttemptRecorder
 import java.util.concurrent.atomic.AtomicReference
@@ -93,7 +93,7 @@ internal class HeaderRules {
      *  default (the intent) instead of duplicating it. Casing of the surviving entry is kept. */
     internal fun dedupeCaseInsensitive(headers: Map<String, String>): Map<String, String> =
         headers.entries
-            .filterNot { GymHeaders.reserved(it.key) }
+            .filterNot { LocalLaunchHeaders.privateHeader(it.key) }
             .associateBy({ it.key.lowercase() }, { it.key to it.value })
             .values
             .toMap()

@@ -17,8 +17,7 @@ import splice.server.audit.ServerAudit
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
 import splice.server.caller.NativeChatAccess
-import splice.server.caller.NativeGym
-import splice.server.caller.NativeGymAdmission
+import splice.server.caller.NativeKeys
 import splice.server.load.ServerLoad
 import splice.server.metrics.MetricPeople
 import splice.server.metrics.ServerMetrics
@@ -39,7 +38,6 @@ public data class ServerReach(
     val gateway: TeamGateway? = null,
     val mods: ServerModRoutes? = null,
     val adopted: AdoptedBootstrap? = null,
-    val gym: NativeGymAdmission? = null,
 )
 
 public class ServerMode(
@@ -93,7 +91,7 @@ public class ServerMode(
 
     @Volatile
     private var listener: ServerListener? = null
-    public val nativeGym: NativeGym? get() = listener?.gym
+    public val nativeKeys: NativeKeys? get() = listener?.nativeKeys
     public val nativeChat: NativeChatAccess = NativeChatAccess()
 
     private var transfersOwnership = false
@@ -113,7 +111,6 @@ public class ServerMode(
         val stores = ListenerStores(keys, people, limits, upstreamApi, books, metrics, admin)
         val opened = ServerListenerWiring(server, stores, io, log, clock, waiter)
             .build(heads, reach, configDir, signinSecret, nativeChat)
-        opened.gym.admission = reach.gym
         opened.start(address)
         transfersOwnership = reach.adopted?.checkedRetirement == true
         listener = opened

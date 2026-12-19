@@ -16,7 +16,7 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
         0L
     }
     private val attemptStartedAt = perf.elapsedMs()
-    private var generation = perf.gym?.takeIf { recordLegacy }
+    private var generation = perf.lifecycle?.takeIf { recordLegacy }
     private var acceptedAt: Long? = null
     private var fragmentAt: Long? = null
     private var earlyFragment = false
@@ -31,7 +31,7 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
     }
 
     public fun finish(outcome: String) {
-        generation?.upstream(splice.core.turn.GymTransport.WS, null, perf.elapsedMs() - attemptStartedAt)
+        generation?.upstream(splice.core.turn.TurnTransport.WS, null, perf.elapsedMs() - attemptStartedAt)
         if (recordLegacy) perf.upstream.beforeFinish(attempt)
         observations?.finish(outcome)
     }

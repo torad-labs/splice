@@ -8,8 +8,8 @@ package splice.head
 
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
+import splice.core.client.LocalLaunchHeaders
 import splice.core.topology.SHARE_NODE_TOKEN
-import splice.core.turn.GymHeaders
 
 /** [callers]' headers for a gateway turn, without the call's own credential in any spelling. Where the provider
  *  forwards a caller's login ([forwardsCallerLogin]) the credential slot instead holds the node's word
@@ -23,7 +23,9 @@ internal class GatewayUpstreamHeaders(
     override fun upstreamHeaders(call: ApplicationCall): Map<String, String> {
         val withheld = GatewayTurns.of(call)?.withheldHeaders.orEmpty()
         val rest = callers.upstreamHeaders(call).filterKeys { name ->
-            !GymHeaders.reserved(name) && (credentialHeaders + withheld).none { it.equals(name, ignoreCase = true) }
+            !LocalLaunchHeaders.privateHeader(
+                name,
+            ) && (credentialHeaders + withheld).none { it.equals(name, ignoreCase = true) }
         }
         return if (forwardsCallerLogin) rest + (HttpHeaders.Authorization to "Bearer $SHARE_NODE_TOKEN") else rest
     }

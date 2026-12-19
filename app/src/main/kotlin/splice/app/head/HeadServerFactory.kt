@@ -60,6 +60,8 @@ internal class HeadServerFactory(
     /** The daemon installs its offer-only observer before assembling provider runtimes or heads. */
     internal var turnObservers: TurnObservers = NoTurnObservers
     internal var policyResolver: splice.core.turn.ToolSurfacePolicyResolver? = null
+    internal var modePolicies: splice.app.modes.ModePolicyResolver? = null
+    internal var lifecycleSource: splice.core.turn.TurnLifecycleSource? = null
 
     /** Assigned before any head is assembled; the callback reads the login owner at request time. */
     internal var credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null }
@@ -198,20 +200,25 @@ internal class HeadServerFactory(
 
     /** The head's shared and per-head seams. Its own function since V4-134 added the console reporter,
      *  which took [headServerFor] past detekt's method-length ceiling. */
-    private fun seams(key: String): HeadDeps.HeadSeams = HeadDeps.HeadSeams(
-        requestMaterializationGate = requestMaterializationGate,
-        clientVersions = clientVersions,
-        session = HeadDeps.SessionSeams(
-            sessionProject = SessionProjectLookup { prompts.sessionProject.projectFor(it) },
-            slotInstructions = console?.slots,
-            compactionTail = compactionTail,
-            harness = capabilities.forHead(key, log),
-            policyResolver = policyResolver,
-        ),
-        reports = HeadDeps.HeadReports(
-            events = console?.forHead(key) ?: NoHeadEvents,
-            served = served,
-            observers = turnObservers,
-        ),
-    )
+    private fun seams(key: String): HeadDeps.HeadSeams {
+        val modeHead = key.removePrefix(splice.core.config.PROVIDER_LAYER_PREFIX)
+        return HeadDeps.HeadSeams(
+            requestMaterializationGate = requestMaterializationGate,
+            clientVersions = clientVersions,
+            session = HeadDeps.SessionSeams(
+                sessionProject = SessionProjectLookup { prompts.sessionProject.projectFor(it) },
+                slotInstructions = console?.slots,
+                compactionTail = compactionTail,
+                harness = capabilities.forHead(key, log),
+                policyResolver = modePolicies?.forHead(modeHead) ?: policyResolver,
+                lifecycleSource = lifecycleSource,
+                modeHead = modeHead,
+            ),
+            reports = HeadDeps.HeadReports(
+                events = console?.forHead(key) ?: NoHeadEvents,
+                served = served,
+                observers = turnObservers,
+            ),
+        )
+    }
 }

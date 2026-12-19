@@ -3,7 +3,7 @@ package splice.head.transport.headers
 
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
-import splice.core.turn.GymHeaders
+import splice.core.client.LocalLaunchHeaders
 import splice.head.transport.CallerCredential
 import splice.head.transport.ListValuedHeaders
 import splice.head.transport.WsRoundInputs
@@ -34,7 +34,7 @@ internal class SseRoundHeaders(private val provider: Provider, private val onRet
         val caller = CallerCredential.over(drive.turnHeaders, creds)
         val combined = provider.extraHeaders(creds) + ListValuedHeaders.over(account, caller) +
             httpRoutingHeaders(inputs)
-        val headers = combined.filterKeys { !GymHeaders.reserved(it) }
+        val headers = combined.filterKeys { !LocalLaunchHeaders.privateHeader(it) }
         val key = CredentialKey.fromHeaders(
             CredentialKey.headers(creds, headers),
             (creds as? Credentials.ApiKey)?.header,

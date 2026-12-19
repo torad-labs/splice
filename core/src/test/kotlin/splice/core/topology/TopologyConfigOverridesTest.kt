@@ -283,13 +283,13 @@ class TopologyConfigOverridesTest {
             dialect = Dialect.ANTHROPIC_PASSTHROUGH,
             baseUrl = "https://gateway.example.test",
             auth = AuthConfig("api-key"),
-            forwardHeaders = listOf(" x-SPLICE-launch-owner ", "x-splice-customer-tag"),
+            forwardHeaders = listOf(" x-SPLICE-launch-owner ", "x-splice-no-hold"),
         )
         val topology = Topology(providers = mapOf("acme" to provider))
         val finding = TopologyFindings.of(topology, stateBase = tmp, rosters = false)
             .single { it.path == "providers.acme.forward_headers" }
         assertTrue("x-SPLICE-launch-owner" in finding.message)
-        assertTrue("x-splice-customer-tag" !in finding.message)
+        assertTrue("x-splice-no-hold" !in finding.message)
     }
 
     @Test

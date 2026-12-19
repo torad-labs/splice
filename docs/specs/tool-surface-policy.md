@@ -1,9 +1,8 @@
 # Session tool-surface policy
 
-Declare `tool_policy` per grant/session through [Gym enrollment or `splice gym supervise`](gym-requests-v1.md).
-There is no head-level `splice.toml` setting. Omitting the policy preserves the existing
-tool surface, transcript and evidence schema. An empty object opts into policy evidence
-with the defaults below.
+A mode supplies `tool_policy` through the generic `ModeToolSurfaceProvider` API (modes/README.md,
+"Tool surface policy"). There is no head-level `splice.toml` setting. Omitting the policy preserves the
+existing tool surface and transcript. An empty object opts into the defaults below.
 
 ```json
 {
@@ -39,9 +38,9 @@ A supported enrollment installs a binding for the daemon epoch, not a credential
 sandbox. Unsupported probes install no binding and report no policy digest. Messages heads and the door (including Antigravity) use the session from
 `metadata.user_id` or `x-claude-code-session-id`; conflicting bound identities fail.
 Native Chat uses `x-splice-session-id`, `x-splice-launch-owner` and the authenticated key,
-person and command. Keep these identities on every request. Gym proof and correlation
-control model observation, **not** enforcement. Closing or revoking observation does not
-unbind the session. Use a fresh session for a new policy.
+person and command. Keep these identities on every request. A mode supplies the binding; observation
+and correlation headers never lift policy. Closing or revoking observation does not unbind the
+session. Use a fresh session for a new policy.
 
 ## Requests and answers
 

@@ -29,11 +29,11 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.Credentials
+import splice.core.client.LocalLaunchHeaders
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.perf.WsAttemptTiming
-import splice.core.turn.GymHeaders
 import splice.core.turn.TurnMeta
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -105,8 +105,8 @@ internal class ResponsesWsRunner(
         val chain = identity.chainKey(meta) ?: return null
         // Codex's x-client-request-id rides the per-turn set, as on its HTTP POST (CodexRoutingHeaders, fix 4 of the
         // Oct 27 Responses fixes): codex-rs names its thread with it on both transports.
-        val localFree = turnHeaders.filterKeys { !GymHeaders.reserved(it) }
-        val headers = (handshakeHeaders(creds) + localFree).filterKeys { !GymHeaders.reserved(it) }
+        val localFree = turnHeaders.filterKeys { !LocalLaunchHeaders.privateHeader(it) }
+        val headers = (handshakeHeaders(creds) + localFree).filterKeys { !LocalLaunchHeaders.privateHeader(it) }
         val key = identity.connectionKey(chain, meta, headers)
         val seed = ResponsesWsPrefiller.PrefillSeed(request, chain, key, headers, meta, perf)
         val prefillContext = if (webSocketPolicy.acceptsPrefill(request)) prefiller.context(seed) else null
@@ -177,7 +177,7 @@ internal class ResponsesWsRunner(
             // window where a concurrent clear bumped the epoch after the frame was built on
             // now-stale context, and the post-bump epoch still matched at commit — resurrecting the
             // state the clear existed to bar.
-            val routing = seed.meta.upstreamHeaders.snapshot().filterKeys { !GymHeaders.reserved(it) }
+            val routing = seed.meta.upstreamHeaders.snapshot().filterKeys { !LocalLaunchHeaders.privateHeader(it) }
             val metadata = requestMetadata.forTurn(seed.request, turnHeaders, routing)
             val built = session.frameAndEpoch(seed.chain, seed.request, conn.generation, metadata, seed.meta.compact)
             pending = ResponsesWsIdentity.PendingCommit(built.committed ?: seed.request, conn.generation, built.epoch)

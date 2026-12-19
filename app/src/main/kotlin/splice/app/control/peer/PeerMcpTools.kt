@@ -48,7 +48,11 @@ internal class PeerMcpTools(
             ).send(call)
             return
         }
-        val surface = policies?.forRequest(call.request.headers, caller.sessionId)
+        val surface = policies?.forRequest(
+            call.request.headers,
+            caller.sessionId,
+            PEER_MCP_SERVER,
+        )
         val host = InProcessMcpHost(surface) { name, _, _ ->
             PeerMcpServer(parts, sends, self, sessions, retirement, principal).takeIf { name == PEER_MCP_SERVER }
         }

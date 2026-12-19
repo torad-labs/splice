@@ -1,0 +1,37 @@
+# Periodic background watch loops (`while (...awaitTick(...))`) inside production code must
+# isolate each tick with `Cancellables.runCatchingBestEffort` (or an explicit `try` block) so one
+# transient or unexpected RuntimeException cannot silently kill the background job for the rest
+# of the daemon's lifetime.
+id: kt-watch-loop-must-isolate-ticks
+language: kotlin
+severity: error
+message: "Periodic awaitTick watch loop has no tick-level isolation: wrap the tick body in Cancellables.runCatchingBestEffort { ... }.onFailure { ... } so one failure cannot silently kill the background loop."
+note: >
+  An uncaught exception inside `scope.launch { while (ticker.awaitTick(...)) work() }` cancels the
+  background coroutine permanently. Wrap the tick body with `Cancellables.runCatchingBestEffort`
+  and log/record the failure so the next tick still runs.
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/main/**/*.kts"
+rule:
+  kind: while_statement
+  all:
+    - any:
+        - has:
+            kind: call_expression
+            regex: 'awaitTick\s*\('
+        - has:
+            kind: conjunction_expression
+            has:
+              stopBy: end
+              kind: call_expression
+              regex: 'awaitTick\s*\('
+    - not:
+        any:
+          - has:
+              stopBy: end
+              kind: try_expression
+          - has:
+              stopBy: end
+              kind: call_expression
+              regex: '\brunCatchingBestEffort\b'

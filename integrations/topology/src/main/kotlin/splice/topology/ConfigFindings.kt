@@ -37,9 +37,9 @@ public sealed class ConfigRead {
     public data class Refused(val findings: List<TopologyFinding>) : ConfigRead()
 }
 
-/** What a local runtime that is up says about the rows a topology declares (v0.4.0 section 10, fail-closed boot): a row
- *  it serves less of, a model it does not list, a model it says cannot call tools. Each refusal is a finding with a key
- *  path ([ModelRowLine] reads its line). The network lives in :app; a reader with no runtime to ask passes nothing. */
+/** What a local runtime that is up says about the rows a topology declares: a row it serves less of, a model it does
+ *  not list, or a capability mismatch. Reported as boot warnings — never boot refusals — because a transient local
+ *  runtime's current load or `--max-model-len` must never stop the daemon from starting. */
 public fun interface LocalRowFindings {
     public fun of(topology: Topology): List<TopologyFinding>
 }
@@ -119,8 +119,10 @@ public object ConfigFindings {
         )
         val ready = topology.copy(extensions = extensions)
         val warnings = TopologyFindings.warnings(topology)
-            .map { it.copy(line = rowOrKeyLine(text, it.path)) } + beside.retired?.warnings(topology).orEmpty()
-        return refused(checks + OperatorTelemetryFindings.of(topology) + local + elsewhere, ready, warnings)
+            .map { it.copy(line = rowOrKeyLine(text, it.path)) } +
+            beside.retired?.warnings(topology).orEmpty() +
+            local
+        return refused(checks + OperatorTelemetryFindings.of(topology) + elsewhere, ready, warnings)
     }
 
     /** The first path segments the server's listener serves its commands at: each `[server] commands` entry, and the

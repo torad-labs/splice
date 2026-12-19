@@ -3,6 +3,7 @@ package splice.app.cli.launch
 
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,7 +39,7 @@ internal class TopologyLaunchProfileLookup(
         if (!Files.exists(path)) return emptySet()
         return Cancellables.runCatchingBestEffort {
             TopologyLoader.parse(Files.readString(path)).launch.profiles.keys
-        }.getOrNull().orEmpty()
+        }.onFailure { HandledFailures.record("cli.launch_catalogs.parse_profiles", it) }.getOrNull().orEmpty()
     }
 }
 

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.model.ModelCatalog
 import splice.core.parse.AnthropicTurnBody
+import splice.core.util.EnvReader
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -23,7 +24,23 @@ import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountView
 
 // why: a hold that ends sooner than this is a rate limit the turn waits out on its own login; a spent plan runs days.
-private const val PLAN_HOLD_MS = 10 * 60_000L
+private const val DEFAULT_PLAN_HOLD_MS = 10 * 60_000L
+
+// why: lower bound prevents sub-second overrides from treating transient jitter as a spent plan.
+private const val MIN_PLAN_HOLD_MS = 1_000L
+
+// why: upper bound (7 days) prevents Long overflow in `now() + planHoldMs` while still covering weekly plan resets.
+private const val MAX_PLAN_HOLD_MS = 7L * 24 * 60 * 60_000L
+
+internal class PlanHoldTiming(
+    private val env: EnvReader = EnvReader(System::getenv),
+) {
+    fun holdMs(): Long = env("SPLICE_PLAN_HOLD_MS")
+        ?.trim()
+        ?.toLongOrNull()
+        ?.takeIf { it in MIN_PLAN_HOLD_MS..MAX_PLAN_HOLD_MS }
+        ?: DEFAULT_PLAN_HOLD_MS
+}
 
 // why: the request body's field that names the model, the one field a fallback changes.
 private const val TURN_BODY_MODEL = "model"
@@ -49,6 +66,8 @@ internal class HeldModelFallback(
     private val held: HeldLogins = HeldLogins { true },
     private val now: WallClock = WallClock(System::currentTimeMillis),
 ) {
+    private val planHoldMs: Long = PlanHoldTiming().holdMs()
+
     /** [parsed] as it goes upstream for [session], through [door] (null for none): under another model when the rule
      *  above holds. */
     fun applied(parsed: AnthropicTurnBody, session: String?, door: String? = null): AnthropicTurnBody {
@@ -94,7 +113,7 @@ internal class HeldModelFallback(
         never: Set<String>,
     ): Boolean {
         val view = pool.view(null, catalog.stripSuffixes(model))
-        val horizon = (now() + PLAN_HOLD_MS) / 1_000
+        val horizon = (now() + planHoldMs) / 1_000
         val logins = view.accounts.filter { signedIn(it) && it.label !in never }
         val holds = logins.mapNotNull { heldToo[it.label] ?: view.blockedUntilEpochSecondsByLabel[it.label] }
         return logins.none { it.available && it.label !in heldToo } && holds.isNotEmpty() && holds.all { it > horizon }

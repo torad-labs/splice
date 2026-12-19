@@ -77,7 +77,9 @@ internal class UninstallCommand(
     }
 
     private fun reportForeign(command: String, link: Path) {
-        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull()
+        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }
+            .onFailure { HandledFailures.record("uninstall_command.read_foreign_symlink", it) }
+            .getOrNull()
         val pointing = target?.let { " -> $it" }.orEmpty()
         output.line("splice: left foreign '$command' alone ($link$pointing)")
     }

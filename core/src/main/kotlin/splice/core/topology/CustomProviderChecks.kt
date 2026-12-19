@@ -143,7 +143,7 @@ internal class CustomProviderChecks(private val topology: Topology, private val 
             )
         }
 
-    private fun absoluteHttp(url: String): Boolean = Cancellables.runCatchingCancellable { URI(url.trim()) }.fold(
+    private fun absoluteHttp(url: String): Boolean = Cancellables.runCatchingBestEffort { URI(url.trim()) }.fold(
         onSuccess = { uri -> (uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank() },
         onFailure = { failure ->
             HandledFailures.record("custom_provider.parse_served_window_url", failure)

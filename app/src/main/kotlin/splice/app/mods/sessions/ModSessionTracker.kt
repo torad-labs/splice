@@ -10,6 +10,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import splice.app.mods.events.ModEventText
 import splice.app.mods.run.ModEventHub
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.launch.LaunchNotice
 import splice.launch.ModsOff
@@ -84,7 +86,11 @@ internal class ModSessionTracker(
 
     suspend fun sweep() {
         while (ticker.awaitTick(SESSION_SWEEP_MS)) {
-            if (observing && hub.listening) active.expired().forEach(::finish)
+            Cancellables.runCatchingBestEffort {
+                if (observing && hub.listening) active.expired().forEach(::finish)
+            }.onFailure { failure ->
+                HandledFailures.record("mod_session_tracker.sweep", failure)
+            }
         }
     }
 

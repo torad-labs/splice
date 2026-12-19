@@ -37,7 +37,9 @@ import kotlinx.coroutines.launch
 import splice.core.failure.FailureCause
 import splice.core.failure.Stall
 import splice.core.turn.WatchdogBudget
+import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.upstream.ClientFrameEmitted
@@ -345,7 +347,10 @@ public class TurnWatchdog(
             ).milliseconds
             // Same coercion floor (250ms) as launchIn, so this is delay(interval)'s exact value.
             while (isActive && ticker.awaitTick(interval.inWholeMilliseconds)) {
-                if (totalCapExpired()) {
+                val expired = Cancellables.runCatchingBestEffort { totalCapExpired() }
+                    .onFailure { HandledFailures.record("upstream.watchdog.total_cap_tick", it) }
+                    .getOrDefault(false)
+                if (expired) {
                     target.cancel()
                     return@launch
                 }

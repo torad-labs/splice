@@ -108,12 +108,18 @@ internal class ModProjects(
         val held = trust
         if (held != null && now - held.at < SESSION_TTL_MS) held.roots[root]?.let { return it }
         val file = home.resolve(".claude.json")
-        val stamp = Cancellables.runCatchingBestEffort {
-            Files.getLastModifiedTime(file, NOFOLLOW_LINKS) to Files.size(file)
-        }.getOrNull()
+        val stamp = if (!Files.exists(file, NOFOLLOW_LINKS)) {
+            null
+        } else {
+            Cancellables.runCatchingBestEffort {
+                Files.getLastModifiedTime(file, NOFOLLOW_LINKS) to Files.size(file)
+            }.onFailure { HandledFailures.record("mods.projects.claude_json_stamp", it) }.getOrNull()
+        }
         val known = held?.takeIf { it.stamp == stamp }
         val verdict = known?.roots?.get(root)
-            ?: Cancellables.runCatchingBestEffort { registration.granted(root) }.getOrDefault(false)
+            ?: Cancellables.runCatchingBestEffort { registration.granted(root) }
+                .onFailure { HandledFailures.record("mods.projects.trust_check", it) }
+                .getOrDefault(false)
         trust = Trust(stamp, now, known?.roots.orEmpty() + (root to verdict))
         return verdict
     }

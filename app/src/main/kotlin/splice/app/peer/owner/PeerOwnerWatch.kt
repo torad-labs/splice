@@ -2,6 +2,8 @@ package splice.app.peer.owner
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.upstream.Ticker
@@ -43,6 +45,10 @@ internal class PeerOwnerWatch(
     /** Periodically sweeps dead, zombie, orphaned, and gone-seat peers until the ticker stops. */
     suspend fun sweepLoop(retirement: PeerOwnerRetirement, ticker: Ticker = ProcessTicker()) {
         retirement.sweep()
-        while (ticker.awaitTick(pollIntervalMs)) retirement.sweep()
+        while (ticker.awaitTick(pollIntervalMs)) {
+            Cancellables.runCatchingBestEffort { retirement.sweep() }.onFailure { failure ->
+                HandledFailures.record("peer_owner_watch.sweep", failure)
+            }
+        }
     }
 }

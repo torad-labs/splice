@@ -2,7 +2,6 @@
 // (honoring `[daemon] mcp_hosting`, `mcp_hosting_exclude`, and `mcp_share`) for harness sync.
 package splice.app.mcp
 
-import splice.app.MCP_HUB_FRONT_PORT
 import splice.app.McpGlobalRead
 import splice.app.cli.AdminSupport
 import splice.client.mcp.McpAccessKey
@@ -14,6 +13,7 @@ import splice.client.mcp.McpShareChoice
 import splice.client.mcp.McpSharing
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
+import splice.core.listen.McpHubPort
 import splice.core.mcp.McpUserRegistry
 import splice.core.topology.DaemonConfig
 import splice.core.util.EnvReader
@@ -36,10 +36,13 @@ internal class McpHarnessSharing(
     fun inputs(home: Path): List<McpServerInput> =
         McpGlobalRead(home, log, McpServiceRegistry(home, env, paths), McpUserRegistry(paths)).inputs()
 
-    fun endpointPrefix(): String = if (seams.frontLive.live(paths.stateDir, MCP_HUB_FRONT_PORT)) {
-        "http://127.0.0.1:$MCP_HUB_FRONT_PORT/mcp/"
-    } else {
-        controlPrefix()
+    fun endpointPrefix(): String {
+        val hubPort = McpHubPort(env).resolve()
+        return if (seams.frontLive.live(paths.stateDir, hubPort)) {
+            "http://127.0.0.1:$hubPort/mcp/"
+        } else {
+            controlPrefix()
+        }
     }
 
     /** The daemon's own MCP address on its control port, where it answers the servers it holds itself (its mcp

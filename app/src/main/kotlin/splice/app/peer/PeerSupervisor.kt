@@ -103,7 +103,11 @@ internal class PeerSupervisor(
     /** Adopts what runs, then reconciles every 10 s until the daemon stops. */
     suspend fun run(ticker: Ticker = ProcessTicker()) {
         adopt()
-        while (ticker.awaitTick(RECONCILE_MS)) reconcile()
+        while (ticker.awaitTick(RECONCILE_MS)) {
+            Cancellables.runCatchingBestEffort { reconcile() }.onFailure { failure ->
+                HandledFailures.record("peer_supervisor.reconcile", failure)
+            }
+        }
     }
 
     /** Starts [name]'s helper unless one runs, and waits at most 10 s for it to register: its pid, or null while it

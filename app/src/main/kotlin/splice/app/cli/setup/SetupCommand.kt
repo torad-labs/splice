@@ -244,6 +244,7 @@ internal class SetupCommand(
         val said = mutableListOf<String>()
         prompts.spinner.start("Installing")
         val result = Cancellables.runCatchingBestEffort { runInstall(TerminalOutput { said += it }) }
+            .onFailure { HandledFailures.record("setup.command.run_install", it) }
         val installed = result.getOrNull() is InstallResult.Linked
         if (installed) prompts.spinner.stop("Installed wrappers") else prompts.spinner.fail("Install failed")
         said.forEach { frame.step(it.removePrefix("splice: ")) }

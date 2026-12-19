@@ -17,10 +17,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.MCP_HUB_FRONT_PORT
 import splice.client.mcp.McpAccessKey
 import splice.client.mcp.McpHeaderRegeneration
 import splice.client.mcp.McpHeaderUpdate
+import splice.core.listen.McpHubPort
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import java.io.IOException
@@ -106,7 +106,7 @@ internal class McpAccessRoutes(private val key: McpAccessKey) {
             previous,
             setOf(
                 "http://127.0.0.1:${call.request.local.localPort}/mcp/",
-                "http://127.0.0.1:$MCP_HUB_FRONT_PORT/mcp/",
+                "http://127.0.0.1:${McpHubPort().resolve()}/mcp/",
             ),
             key.publicationFile().parent.resolve("header-backups"),
         )

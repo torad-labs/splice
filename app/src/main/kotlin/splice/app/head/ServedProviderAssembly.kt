@@ -59,11 +59,13 @@ internal class ServedProviderAssembly(
     }.toSet()
 
     /** Assembles and starts one runtime per provider. After the heads are assembled, since a head of the same identity
-     *  builds the books first and the gateway's route is a second route over them. */
+     *  builds the books first and the gateway's route is a second route over them. Uses
+     *  [Cancellables.runCatchingBestEffort] so any non-cancellation, non-Error provider failure (including
+     *  [IllegalStateException]) isolates that provider alone and can never abort daemon startup. */
     fun open(retained: Set<String>) {
         routes.forEach { (provider, route) ->
             val trace = keys.traceForProvider(provider, retained)
-            Cancellables.runCatchingCancellable { serve(provider, route, trace) }.onFailure { failure ->
+            Cancellables.runCatchingBestEffort { serve(provider, route, trace) }.onFailure { failure ->
                 val why = SafeFailureText.render(failure)
                 unbuilt[provider] = why
                 log("[$provider] not served by the gateway: $why\n")

@@ -1,0 +1,13 @@
+id: kt-no-leaky-uri-parse
+valid:
+  - 'Cancellables.runCatchingBestEffort { URI(raw) }'
+  - 'Cancellables.runCatchingCancellable { URI.create(raw) }'
+  - |
+    try {
+        URI(raw)
+    } catch (failure: URISyntaxException) {
+        null
+    }
+invalid:
+  - 'Cancellables.runCatchingCancellable { URI(raw) }'
+  - 'Cancellables.runCatchingCancellable { Files.readAllBytes(Paths.get(URI(url))) }'

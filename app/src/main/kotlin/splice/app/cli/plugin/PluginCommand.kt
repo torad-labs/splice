@@ -10,6 +10,7 @@ import splice.app.plugin.SplicePlugin
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.nio.file.Path
 
 internal const val PLUGIN_USAGE = "install [--dir <path>] | uninstall [--dir <path>] | status | show [skill]"
@@ -144,7 +145,9 @@ internal class PluginCommand(
     }
 
     private fun resolveDir(raw: String): Path? {
-        val parsed = Cancellables.runCatchingBestEffort { plugin.customPluginDir(Path.of(raw)) }.getOrNull()
+        val parsed = Cancellables.runCatchingBestEffort { plugin.customPluginDir(Path.of(raw)) }
+            .onFailure { HandledFailures.record("cli.plugin.resolve_dir", it) }
+            .getOrNull()
         if (parsed == null) err.line("splice plugin: invalid --dir path")
         return parsed
     }

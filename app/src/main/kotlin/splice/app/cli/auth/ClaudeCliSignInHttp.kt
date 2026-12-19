@@ -2,10 +2,11 @@
 // /api/auth/{head}/login endpoints with the daemon's management key.
 package splice.app.cli.auth
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.cli.AdminSupport
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.daemonclient.MgmtKeyRead
@@ -34,7 +35,7 @@ internal interface ClaudeCliSignInClient {
 }
 
 internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val http = HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(SIGNIN_HTTP_TIMEOUT_S))
         .build()
@@ -72,7 +73,7 @@ internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
         val res = http.send(req, HttpResponse.BodyHandlers.ofString())
         val parsed = Cancellables.runCatchingBestEffort {
             json.parseToJsonElement(res.body()) as? JsonObject
-        }.getOrNull()
+        }.onFailure { HandledFailures.record("cli.claude_sign_in.parse_body", it) }.getOrNull()
         CliHttpResponse(res.statusCode(), parsed)
     }.getOrElse { failure ->
         CliHttpResponse(0, null, SafeFailureText.render(failure))

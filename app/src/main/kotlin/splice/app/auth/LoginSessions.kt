@@ -35,6 +35,7 @@ import splice.configuration.add.AddSignIn
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.LruSizing
@@ -241,7 +242,9 @@ private class LoginLanding(
         if (pooled != null && restart?.holds(pooled) == false) return landNew(pooled, restart)
         cell.getAndUpdate { it.copy(state = LoginState.SIGNED_IN, failure = null, label = label) }
         if (restart == null) return
-        val restarted = Cancellables.runCatchingBestEffort { restart.signedInAgain(label) }.getOrDefault(false)
+        val restarted = Cancellables.runCatchingBestEffort { restart.signedInAgain(label) }
+            .onFailure { HandledFailures.record("login_sessions.restart_signed_in", it) }
+            .getOrDefault(false)
         if (restarted) cell.getAndUpdate { it.copy(state = LoginState.LIVE_AFTER_RESTART) }
     }
 

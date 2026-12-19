@@ -13,6 +13,7 @@ import splice.core.listen.IpLiterals
 import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -36,7 +37,9 @@ public class ListenerSockets(
     private val units: SpliceUnits,
     private val output: TerminalOutput,
     private val cgroup: OwnCgroup = OwnCgroup {
-        Cancellables.runCatchingBestEffort { Files.readString(Path.of("/proc/self/cgroup")) }.getOrNull().orEmpty()
+        Cancellables.runCatchingBestEffort { Files.readString(Path.of("/proc/self/cgroup")) }
+            .onFailure { HandledFailures.record("lifecycle.listener_sockets.read_cgroup", it) }
+            .getOrNull().orEmpty()
     },
 ) : RestartSockets {
     /** Unit name to splice's bytes for each loopback listener's socket. */

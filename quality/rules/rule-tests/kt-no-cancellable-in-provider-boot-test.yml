@@ -1,0 +1,5 @@
+id: kt-no-cancellable-in-provider-boot
+valid:
+  - 'Cancellables.runCatchingBestEffort { serve(provider, route, trace) }'
+invalid:
+  - 'Cancellables.runCatchingCancellable { serve(provider, route, trace) }'

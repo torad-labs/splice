@@ -102,7 +102,7 @@ rule:
               regex: "^\\.(getOrNull|getOrDefault)$"
         - has:
             stopBy: end
-            regex: "\\brunCatching(Cancellable)?\\b"
+            regex: "\\brunCatching(Cancellable|BestEffort|Cleanup)?\\b"
         - not:
             has:
               stopBy: end
@@ -137,7 +137,7 @@ rule:
                   - pattern: var $RECV = $$$INIT
               - has:
                   stopBy: end
-                  regex: "\\brunCatching(Cancellable)?\\b"
+                  regex: "\\brunCatching(Cancellable|BestEffort|Cleanup)?\\b"
               - not:
                   has:
                     stopBy: end

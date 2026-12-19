@@ -8,6 +8,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.UpstreamConfig
 import splice.core.topology.catalog.ModelListHeaders
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.models.list.ListedModel
 import splice.models.list.ModelList
@@ -41,6 +42,6 @@ internal class UpstreamModelProbe(
             // answering to its undated one too (Dialect.listPage, Dialect.undated). [url] stays the bare one.
             val reply = runInterruptible { client("GET", provider.dialect.listPage(url), null) }
             if (reply?.status == HttpStatus.OK) ModelList.rows(reply.body, provider.dialect) else null
-        }.getOrNull()
+        }.onFailure { HandledFailures.record("models.upstream_probe.sample", it) }.getOrNull()
     }
 }

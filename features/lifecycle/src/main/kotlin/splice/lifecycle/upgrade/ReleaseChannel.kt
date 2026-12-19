@@ -8,19 +8,21 @@ package splice.lifecycle.upgrade
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
 
-// why: every published release, newest first (tools/release/src/lib/downloads.ts writes it, the site never caches it).
-private const val RELEASES_LIST = "$RELEASE_SITE/releases.json"
-
-internal class ReleaseChannel(private val fetch: UpgradeFetch = JdkUpgradeFetch()) {
+internal class ReleaseChannel(
+    private val fetch: UpgradeFetch = JdkUpgradeFetch(),
+    private val env: EnvReader = EnvReader(System::getenv),
+) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** The highest published version on the channel: never a draft, and a prerelease only when [beta]. */
     fun newest(beta: Boolean): Upgraded<String> {
+        val listUrl = "${ReleaseUrls.site(env)}/releases.json"
         val body = try {
-            fetch(RELEASES_LIST)
+            fetch(listUrl)
         } catch (failed: UpgradeFetchFailed) {
             return Upgraded.Refused("reading the releases list failed: ${failed.why}")
         }

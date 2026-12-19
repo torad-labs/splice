@@ -88,7 +88,7 @@ internal class JdkUpgradeFetch(
         }
 
     private fun local(url: String): ByteArray? =
-        Cancellables.runCatchingCancellable { Files.readAllBytes(Paths.get(URI(url))) }.getOrElse { e ->
+        Cancellables.runCatchingBestEffort { Files.readAllBytes(Paths.get(URI(url))) }.getOrElse { e ->
             if (e is NoSuchFileException) {
                 HandledFailures.record("upgrade_fetch.read_local_absent", e)
                 null

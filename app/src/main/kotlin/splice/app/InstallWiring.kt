@@ -14,6 +14,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallCommand
@@ -101,7 +102,7 @@ internal object InstallWiring {
         val path = TopologyLoader.configPath(env)
         val topology = Cancellables.runCatchingBestEffort {
             if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)) else null
-        }.getOrNull()
+        }.onFailure { HandledFailures.record("install_wiring.read_topology", it) }.getOrNull()
         McpFrontEnv(path.resolveSibling("mcp-front.env"))
             .write(StatePaths(envReader = env).stateDir.resolve("mcp-hub"), AdminSupport.controlPort(topology, env))
             ?.let { said += it.removePrefix("splice: ") }

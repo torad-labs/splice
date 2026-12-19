@@ -9,6 +9,7 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.lifecycle.hub.HubUnits
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -52,7 +53,7 @@ internal class SetupMcpShare(
             val current = TopologyLoader.parse(Files.readString(path))
             val writer = TopologyWriter(path, StatePaths().configBackupsDir, TopologyParse(TopologyLoader::parse))
             writer.write(current.copy(daemon = current.daemon.copy(mcpShare = share)), writer.tree(current))
-        }
+        }.onFailure { HandledFailures.record("setup.mcp_share.save", it) }
         val refused = result.getOrNull() as? TopologyWriteResult.Refused
         val why = refused?.findings?.joinToString("; ") { it.text() } ?: result.exceptionOrNull()?.message
         why?.let {
@@ -72,6 +73,7 @@ internal class SetupMcpShare(
             null
         } else {
             Cancellables.runCatchingBestEffort { TopologyLoader.parse(Files.readString(path)).daemon.mcpShare }
+                .onFailure { HandledFailures.record("setup.mcp_share.read_topology", it) }
                 .getOrNull()
         }
 }

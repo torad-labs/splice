@@ -38,6 +38,43 @@ public data class ProviderHold(
     public var rateLimitReply: NativeReply? = null
         internal set
     val isEmpty: Boolean get() = providerResetAtEpochSeconds == null && plan == null && models.isEmpty()
+
+    /** True once every still-active hold component of this [ProviderHold] is durably reflected in [target]. */
+    public fun isPersistedIn(
+        target: ProviderHold?,
+        expectedReply: NativeReply?,
+        nowSeconds: Long,
+    ): Boolean {
+        if (!resetPersisted(target, nowSeconds)) return false
+        if (!replyPersisted(target, expectedReply, nowSeconds)) return false
+        return planPersisted(target?.plan, nowSeconds) &&
+            modelsPersisted(target?.models.orEmpty(), nowSeconds)
+    }
+
+    private fun resetPersisted(target: ProviderHold?, nowSeconds: Long): Boolean {
+        val wanted = providerResetAtEpochSeconds?.takeIf { it > nowSeconds } ?: return true
+        return (target?.providerResetAtEpochSeconds ?: 0L) >= wanted
+    }
+
+    private fun replyPersisted(
+        target: ProviderHold?,
+        expectedReply: NativeReply?,
+        nowSeconds: Long,
+    ): Boolean {
+        if (rateLimitReply == null) return true
+        val activeReset = providerResetAtEpochSeconds?.let { it > nowSeconds } == true
+        val activePlan = plan?.let { !it.modelUnknown && it.resetEpochSeconds > nowSeconds } == true
+        return (!activeReset && !activePlan) || target?.rateLimitReply == expectedReply
+    }
+
+    private fun planPersisted(target: PlanLimit?, nowSeconds: Long): Boolean {
+        val wanted = plan?.takeIf { !it.modelUnknown && it.resetEpochSeconds > nowSeconds } ?: return true
+        return (target?.resetEpochSeconds ?: 0L) >= wanted.resetEpochSeconds
+    }
+
+    private fun modelsPersisted(target: List<PlanLimit>, nowSeconds: Long): Boolean = models
+        .filter { it.forOneModel && it.resetEpochSeconds > nowSeconds }
+        .all { wanted -> target.any { it.model == wanted.model && it.resetEpochSeconds >= wanted.resetEpochSeconds } }
 }
 
 /** Where a head's or pool account's [ProviderHold] lives between restarts. */

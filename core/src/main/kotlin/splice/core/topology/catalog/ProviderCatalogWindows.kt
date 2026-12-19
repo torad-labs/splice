@@ -2,7 +2,9 @@ package splice.core.topology.catalog
 
 import splice.core.model.CatalogWindows
 import splice.core.model.CodexCompactionReserves
+import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
+import splice.core.model.ModelTierSuffix
 import splice.core.topology.AuthKind
 import splice.core.topology.DEFAULT_WINDOW_FLOOR
 import splice.core.topology.ProviderConfig
@@ -14,12 +16,20 @@ internal class ProviderCatalogWindows(private val provider: ProviderConfig) {
         ?: rows.firstOrNull()?.contextWindow
         ?: DEFAULT_WINDOW_FLOOR
 
-    fun at(window: Long?): CatalogWindows = CatalogWindows(
-        extraWindows = window?.let { n -> provider.extraWindows.map { it.copy(contextWindow = n) } }
-            ?: provider.extraWindows,
+    fun at(window: Long?, discovered: List<DiscoveredModel> = emptyList()): CatalogWindows = CatalogWindows(
+        extraWindows = provider.extraWindows.map { entry ->
+            entry.copy(contextWindow = cappedLocal(entry.id, window ?: entry.contextWindow, discovered))
+        },
         windowRules = window?.let { n -> provider.windowRules.map { it.copy(contextWindow = n) } }
             ?: provider.windowRules,
         headWindow = window,
         compactionReserveDefaults = CodexCompactionReserves.takeIf { provider.auth.kind == AuthKind.ChatgptOAuth.wire },
     )
+
+    private fun cappedLocal(id: String, declared: Long, discovered: List<DiscoveredModel>): Long {
+        if (!provider.isLocal) return declared
+        val bare = ModelTierSuffix.strip(id)
+        val served = discovered.firstOrNull { bare in it.spellings }?.contextWindow?.takeIf { it > 0 }
+        return if (served != null) minOf(declared, served) else declared
+    }
 }

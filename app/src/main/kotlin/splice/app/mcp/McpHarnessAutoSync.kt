@@ -73,7 +73,10 @@ internal class McpHarnessAutoSync(
         scope.launch {
             runSafe("startup") { syncOnStartup() }
             while (timing.ticker.awaitTick(MCP_WATCH_POLL_MS)) {
-                runSafe("watch") { checkForChanges() }
+                Cancellables.runCatchingBestEffort { runSafe("watch") { checkForChanges() } }.onFailure { failure ->
+                    log("[mcp-sync] watch error (${SafeFailureText.render(failure)})\n")
+                    HandledFailures.record("mcp_harness_auto_sync.watch_loop", failure)
+                }
             }
         }
     }
@@ -198,7 +201,7 @@ internal class McpHarnessAutoSync(
     }
 
     private suspend inline fun runSafe(phase: String, block: () -> Unit) {
-        val result = Cancellables.runCatchingCancellable { block() }.onFailure { failure ->
+        val result = Cancellables.runCatchingBestEffort { block() }.onFailure { failure ->
             log("[mcp-sync] $phase error (${SafeFailureText.render(failure)})\n")
         }
         HandledFailures.recordResult(result, "mcp_harness_auto_sync.$phase")

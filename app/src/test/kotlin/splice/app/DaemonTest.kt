@@ -326,6 +326,7 @@ class DaemonTest {
     @Test
     fun `daemon isolation catches expected startup failures`() {
         assertTrue(boundary.runCatchingDaemonBoundary { throw IllegalStateException("bad head") }.isFailure)
+        assertTrue(boundary.runCatchingDaemonBoundary { throw NoSuchElementException("missing key") }.isFailure)
     }
 
     @Test

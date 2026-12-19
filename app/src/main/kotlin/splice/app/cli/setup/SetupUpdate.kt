@@ -14,6 +14,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.launch.install.GeminiShimLaid
 import splice.launch.install.InstallCommand
 import splice.topology.TopologyLoader
@@ -40,7 +41,7 @@ internal class SetupUpdate(
         get() = Cancellables.runCatchingBestEffort {
             val quiet = TerminalOutput { }
             InstallCommand(quiet, quiet).runsShim(CLAUDE_COMMAND, env)
-        }.getOrDefault(false)
+        }.onFailure { HandledFailures.record("setup.update.check_claude_wrapped", it) }.getOrDefault(false)
 
     /** False only when there is no install to update; every offer declined is still a good run. */
     suspend fun run(): Boolean {
@@ -145,7 +146,9 @@ internal class SetupUpdate(
         if (on.isEmpty()) return Outcome(SetupOffer.DECLINED)
         val failed = modes.save(path, on)
         val saved = failed < on.size
-        val restarted = !saved || Cancellables.runCatchingBestEffort { effects.restart() }.getOrDefault(false)
+        val restarted = !saved || Cancellables.runCatchingBestEffort { effects.restart() }
+            .onFailure { HandledFailures.record("setup.update.restart_after_modes", it) }
+            .getOrDefault(false)
         if (saved && !restarted) {
             frame.step("Could not restart the daemon; restart splice for newly enabled modes to take effect.")
         }

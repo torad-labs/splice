@@ -453,7 +453,7 @@ public data class ProviderConfig(
                 selectedModels.map { it.copy(contextWindow = headWindow(it, window, facts)) }
             },
             defaultContextWindow = catalogWindows.default(window, selectedModels),
-            windows = catalogWindows.at(window),
+            windows = catalogWindows.at(window, facts),
             client = ClientModelPolicy(
                 tierModels = selection.tiers,
                 open = clientPicksModels && !publishedOnly,
@@ -520,7 +520,7 @@ public data class ProviderConfig(
             val model = listed[ModelTierSuffix.strip(entry.id)]
             val ceiling = model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
             val window = if (isLocal) {
-                declaredWindowFor(entry.id) ?: model?.contextWindow?.takeIf { it > 0 } ?: entry.contextWindow
+                ProviderWindowCaps(this).localListedWindow(entry, model)
             } else {
                 entry.contextWindow
             }
@@ -588,12 +588,38 @@ public data class ProviderConfig(
      *  window may narrow it, never widen it. Translated providers still replace declared targets with
      *  the head's window. An undeclared model stays below its published backend ceiling; an unpublished
      *  window takes the head's. The client uses each resulting row window as its usage-scaling divisor. */
-    private fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
-        if (clientPicksModels && entry.contextWindow > 0) return minOf(window, entry.contextWindow)
-        if (isLocal || models.any { it.id == entry.id }) return window
+    private fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long =
+        ProviderWindowCaps(this).headWindow(entry, window, discovered)
+}
+
+private class ProviderWindowCaps(private val provider: ProviderConfig) {
+    fun localListedWindow(entry: ModelEntry, model: DiscoveredModel?): Long {
+        val declared = provider.declaredWindowFor(entry.id)
+        val served = model?.contextWindow?.takeIf { it > 0 }
+        return when {
+            declared != null && served != null -> minOf(declared, served)
+            else -> declared ?: served ?: entry.contextWindow
+        }
+    }
+
+    fun headWindow(entry: ModelEntry, window: Long, discovered: List<DiscoveredModel>): Long {
+        val ceiling = when {
+            provider.clientPicksModels -> entry.contextWindow.takeIf { it > 0 }
+            provider.isLocal -> localServedWindow(entry, discovered)
+            provider.models.any { it.id == entry.id } -> null
+            else -> publishedWindow(entry, discovered)
+        }
+        return if (ceiling != null) minOf(window, ceiling) else window
+    }
+
+    private fun localServedWindow(entry: ModelEntry, discovered: List<DiscoveredModel>): Long? {
+        val bare = ModelTierSuffix.strip(entry.id)
+        return discovered.firstOrNull { bare in it.spellings }?.contextWindow?.takeIf { it > 0 }
+    }
+
+    private fun publishedWindow(entry: ModelEntry, discovered: List<DiscoveredModel>): Long? {
         val model = discovered.firstOrNull { it.id == entry.id }
-        val published = model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
-        return published?.let { minOf(window, it) } ?: window
+        return model?.maxContextWindow?.takeIf { it > 0 } ?: model?.contextWindow?.takeIf { it > 0 }
     }
 }
 

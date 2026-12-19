@@ -373,7 +373,6 @@ features/sessions/src/main/kotlin/splice/sessions/peer/journal/JournalLines.kt::
 features/sessions/src/main/kotlin/splice/sessions/peer/journal/JournalRecords.kt::JournalRecords
 features/sessions/src/main/kotlin/splice/sessions/peer/journal/MessageMarks.kt::MessageDigests
 features/sessions/src/main/kotlin/splice/sessions/peer/journal/MessageMarks.kt::MessageMarks
-features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerStore.kt::PeerMapOps
 features/sessions/src/main/kotlin/splice/sessions/peer/webhook/WebhookBody.kt::WebhookBody
 features/sessions/src/main/kotlin/splice/sessions/peer/webhook/WebhookSignature.kt::WebhookSignature
 features/sessions/src/main/kotlin/splice/sessions/peer/webhook/WebhookUrl.kt::WebhookUrl

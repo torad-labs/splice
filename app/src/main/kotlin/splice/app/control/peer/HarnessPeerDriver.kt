@@ -12,6 +12,7 @@ import splice.sessions.peer.PeerSubmission
 import splice.sessions.peer.SendOutcome
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
@@ -52,13 +53,14 @@ internal class HarnessPeerDrivers(private val parts: PeerParts) {
 
     /** Resolves by peer name, session ID, readable seat/display name, or `cc-<pid>` to a Splice socket target. */
     suspend fun resolve(query: String): HarnessPeerResolution {
-        val peer = PeerSeatTargets.findPeer(parts.store, query) ?: return resolveUnregistered(query)
-        val owner = parts.store.nativeOwners[peer.name]
+        val snap = parts.store.snapshot
+        val peer = PeerSeatTargets.findPeer(snap, query) ?: return resolveUnregistered(query)
+        val owner = snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) {
             return HarnessPeerResolution(PeerTarget.NotRunning("the peer owner has exited"))
         }
-        val resolved = registeredTarget(peer, owner)
-        val label = parts.store.labels[peer.name]
+        val resolved = registeredTarget(snap, peer, owner)
+        val label = snap.labels[peer.name]
         val seat = parts.seatd?.resolveSeat(query, owner?.pid, peer.sessionId, label?.seat)
         return resolved.copy(seat = seat)
     }
@@ -81,28 +83,32 @@ internal class HarnessPeerDrivers(private val parts: PeerParts) {
         return HarnessPeerResolution(target, seat = liveSeat)
     }
 
-    private fun registeredTarget(peer: PeerConfig, owner: NativeProcess?): HarnessPeerResolution {
-        val harness = parts.store.harnesses[peer.name]
+    private fun registeredTarget(
+        snap: PeerSnapshot,
+        peer: PeerConfig,
+        owner: NativeProcess?,
+    ): HarnessPeerResolution {
+        val harness = snap.harnesses[peer.name]
         val config = config(harness)
         val isLocal = config?.driver == HarnessPeerProtocol.COMMAND || config?.driver == HarnessPeerProtocol.WEBHOOK
         val target = when {
             harness != null && config?.autoSubscribe != true -> PeerTarget.NotRunning("the harness peer is not enabled")
             config != null && isLocal -> return localTarget(peer, config, owner)
-            peer.name in parts.store.nativeInboxes -> inboxTarget(peer.name)
+            peer.name in snap.nativeInboxes -> inboxTarget(snap, peer.name)
             else -> targets.resolve(peer.name)
         }
         return HarnessPeerResolution(target)
     }
 
-    private fun inboxTarget(name: String): PeerTarget {
-        val inbox = ownerRecord(name) ?: return PeerTarget.NoSocket("the peer's harness has no live inbox")
+    private fun inboxTarget(snap: PeerSnapshot, name: String): PeerTarget {
+        val inbox = ownerRecord(name, snap) ?: return PeerTarget.NoSocket("the peer's harness has no live inbox")
         val checked = targets.resolveRecord(inbox, name)
         return if (checked is PeerTarget.One) PeerTarget.One(inbox.copy(name = name)) else checked
     }
 
-    fun ownerRecord(name: String): SessionRecord? {
-        val owner = parts.store.nativeOwners[name]?.takeIf(processes::live) ?: return null
-        val legacy = name !in parts.store.harnesses
+    fun ownerRecord(name: String, snap: PeerSnapshot = parts.store.snapshot): SessionRecord? {
+        val owner = snap.nativeOwners[name]?.takeIf(processes::live) ?: return null
+        val legacy = name !in snap.harnesses
         return parts.registry.read().singleOrNull {
             it.availability != SessionAvailability.GONE && it.process.pid == owner.pid &&
                 (it.process.procStart == owner.procStart || (legacy && it.process.procStart == null))
@@ -114,28 +120,30 @@ internal class HarnessPeerDrivers(private val parts: PeerParts) {
         message.local?.let { deliverLocal(message, it) } ?: deliverSocket(message)
 
     private suspend fun deliverSocket(message: HarnessPeerMessage): SendOutcome {
-        val peer = message.target.name?.let(parts.store::get) ?: return native.deliver(message)
-        val owner = parts.store.nativeOwners[peer.name]
+        val snap = parts.store.snapshot
+        val peer = message.target.name?.let(snap.peers::get) ?: return native.deliver(message)
+        val owner = snap.nativeOwners[peer.name]
         if (owner != null && !processes.live(owner)) return SendOutcome.Failed("the peer owner has exited")
-        return dispatch(message, peer)
+        return dispatch(snap, message, peer)
     }
 
-    private suspend fun dispatch(message: HarnessPeerMessage, peer: PeerConfig): SendOutcome {
-        val config = config(parts.store.harnesses[peer.name])
+    private suspend fun dispatch(snap: PeerSnapshot, message: HarnessPeerMessage, peer: PeerConfig): SendOutcome {
+        val config = config(snap.harnesses[peer.name])
         return when {
-            config?.driver == HarnessPeerProtocol.ACP && peer.name in parts.store.nativeInboxes ->
-                acp.deliver(message.copy(inbox = ownerRecord(peer.name)))
+            config?.driver == HarnessPeerProtocol.ACP && peer.name in snap.nativeInboxes ->
+                acp.deliver(message.copy(inbox = ownerRecord(peer.name, snap)))
             message.target.sessionId != peer.sessionId -> native.deliver(message)
-            peer.name in parts.store.codexThreads -> codex.deliver(message)
+            peer.name in snap.codexes -> codex.deliver(message)
             else -> native.deliver(message)
         }
     }
 
     private suspend fun deliverLocal(message: HarnessPeerMessage, binding: LocalPeerBinding): SendOutcome {
+        val snap = parts.store.snapshot
         val name = message.target.name.orEmpty()
-        val sameSession = parts.store.get(name)?.sessionId == message.target.sessionId
-        val config = config(parts.store.harnesses[name])
-        val owner = parts.store.nativeOwners[name]
+        val sameSession = snap.peers[name]?.sessionId == message.target.sessionId
+        val config = config(snap.harnesses[name])
+        val owner = snap.nativeOwners[name]
         val current = if (config != null && owner != null) LocalPeerBinding(config, owner) else null
         return if (sameSession && current == binding) {
             fallback.deliver(message)
@@ -166,12 +174,15 @@ internal class HarnessPeerDrivers(private val parts: PeerParts) {
     }
 
     internal object PeerSeatTargets {
-        fun findPeer(store: splice.sessions.peer.store.PeerStore, query: String): PeerConfig? {
-            val labels = store.labels
-            return store.get(query)
-                ?: store.list().singleOrNull { it.sessionId == query }
-                ?: store.list().singleOrNull { labels[it.name]?.seat == query }
-                ?: store.list().singleOrNull { labels[it.name]?.displayName == query }
+        fun findPeer(store: splice.sessions.peer.store.PeerStore, query: String): PeerConfig? =
+            findPeer(store.snapshot, query)
+
+        fun findPeer(snap: PeerSnapshot, query: String): PeerConfig? {
+            val peers = snap.peers.values
+            return snap.peers[query]
+                ?: peers.singleOrNull { it.sessionId == query }
+                ?: peers.singleOrNull { snap.labels[it.name]?.seat == query }
+                ?: peers.singleOrNull { snap.labels[it.name]?.displayName == query }
         }
 
         fun registryRecordFor(records: List<SessionRecord>, seat: SeatdSeat): SessionRecord? {

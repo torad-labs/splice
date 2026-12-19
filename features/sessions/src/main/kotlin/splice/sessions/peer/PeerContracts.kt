@@ -92,7 +92,12 @@ public data class PeerConfig(
     public val keyId: String get() = key.id
 }
 
-public data class PeerPrincipal(val name: String)
+public data class PeerPrincipal(
+    val name: String,
+    val sessionId: String,
+    val generation: Long,
+    val keyId: String,
+)
 
 /** A's: frames on the wire. */
 public interface PeerOutbox {

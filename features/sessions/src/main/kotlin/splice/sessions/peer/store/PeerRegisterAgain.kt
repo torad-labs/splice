@@ -34,6 +34,7 @@ internal class PeerRegisterAgain(private val processes: PeerOwnerProcesses = Pee
             owner = asked,
             nativeInbox = request.nativeInbox,
             harness = request.harness,
+            generation = if (held != asked) existing.generation + 1L else existing.generation,
         )
         return RegisterAgain.Keep(updated, if (updated == existing) RegisterOutcome.SAME else RegisterOutcome.UPDATED)
     }

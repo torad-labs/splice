@@ -63,16 +63,22 @@ internal class PeerStdioOwner(
     }
 
     private fun resolveExisting(current: PeerStore, ancestors: List<NativeProcess>): OwnedPeer? {
-        val owners = current.nativeOwners
-        val candidates = current.list().filter { it.name in current.harnesses || it.name in current.codexThreads }
+        val snap = current.snapshot
+        val owners = snap.nativeOwners
+        val candidates = snap.peers.values.filter { it.name in snap.harnesses || it.name in snap.codexes }
         val namedThread = place.codexThread
-        val match = ancestors.firstNotNullOfOrNull { owner ->
+        val found = ancestors.firstNotNullOfOrNull { owner ->
             val matching = candidates.filter { owners[it.name] == owner }
-            matching.singleOrNull() ?: matching.singleOrNull { current.codexThreads[it.name]?.thread == namedThread }
+            matching.singleOrNull() ?: matching.singleOrNull { snap.codexes[it.name]?.thread == namedThread }
                 ?.takeIf { namedThread != null }
         } ?: return null
-        val owner = owners[match.name] ?: return null
-        return OwnedPeer(match.name, match.sessionId, owner, current)
+        val owner = owners[found.name]
+        val generation = snap.byKeyHash[found.keySha256]?.generation
+        return if (owner != null && generation != null) {
+            OwnedPeer(found.name, found.sessionId, owner, current, generation)
+        } else {
+            null
+        }
     }
 
     private fun autoAttach(
@@ -82,7 +88,8 @@ internal class PeerStdioOwner(
         nativeInbox: Boolean,
         desktop: OwnedHarness?,
     ): ResolvedPeer {
-        if (owner in store.nativeOwners.values || store.get(name) != null) return ResolvedPeer(null)
+        val snap = store.snapshot
+        if (owner in snap.nativeOwners.values || name in snap.peers) return ResolvedPeer(null)
         val mgmtKey = place.mgmtKey() ?: return ResolvedPeer(null)
         val cwd = place.cwd.toAbsolutePath().normalize().toString()
         val body = PeerRegistrationBody.buildOwned(
@@ -110,8 +117,9 @@ internal data class OwnedPeer(
     val sessionId: String,
     val owner: NativeProcess,
     val store: PeerStore,
+    val generation: Long,
 ) {
-    fun key(): String? = store.ownedKeys.read(name, sessionId, owner)
+    fun key(): String? = store.ownedKeys.read(name, sessionId, owner, generation)
 }
 
 /** What a stdio bridge reads from where it runs: the peers' settings folder, the control plane, the management key, the

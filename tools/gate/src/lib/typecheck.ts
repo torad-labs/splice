@@ -22,6 +22,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isGitCheckout, isSnapshotRoot, snapshotTreeFiles } from "./repo.ts";
 
 export const CONFIG = "tools/gate/config/typecheck.json";
 
@@ -66,6 +67,9 @@ export function loadConfig(root: string): TypecheckConfig {
 
 /** Every tracked TypeScript source, repo-relative. The denominator. */
 export function trackedSources(root: string): string[] {
+  if (!isGitCheckout(root) && isSnapshotRoot(root)) {
+    return snapshotTreeFiles(root).filter((f) => /\.(?:ts|tsx|mts|cts)$/.test(f));
+  }
   const r = spawnSync("git", ["-C", root, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts"], { encoding: "utf8" });
   if (r.status !== 0) throw new WallError(`typecheck: git ls-files failed (${(r.stderr || "").trim()}) — refusing to report a pass for a census that did not run`);
   return r.stdout.split("\0").filter((p) => p !== "").sort();

@@ -40,7 +40,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { recordHandledError } from "./handled-error.ts";
-import { layout } from "./repo.ts";
+import { isGitCheckout, isSnapshotRoot, layout, snapshotTreeFiles } from "./repo.ts";
 import {
   analyzeShell,
   analyzeWords,
@@ -80,6 +80,10 @@ export interface Enumeration {
 
 /** Tracked plus untracked-not-ignored, minus what the worktree deleted without staging it. */
 export function enumerate(root: string): Enumeration {
+  if (!isGitCheckout(root) && isSnapshotRoot(root)) {
+    const tracked = snapshotTreeFiles(root);
+    return { tracked, untracked: [], all: tracked };
+  }
   const deleted = new Set(lsZ(root, "--deleted"));
   const tracked = lsZ(root, "--cached").filter((f) => !deleted.has(f)).sort();
   const untracked = lsZ(root, "--others", "--exclude-standard").sort();

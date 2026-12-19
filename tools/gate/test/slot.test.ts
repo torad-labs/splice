@@ -58,9 +58,11 @@ describe("the gradle slot", () => {
   // The shared checkout is the git common dir's parent. Read from there, not from where this suite runs: the gate and
   // pre-push run it inside their own build trees, which take their own locks (the next tests).
   test("the lock is the project directory's own: beside the checkout's build root", () => {
-    const common = git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
-    const checkout = { repoRoot: dirname(common), buildRoot: dirname(common) };
-    expect(lockPath(checkout, {})).toBe(join(dirname(common), ".gradle-slot.lock"));
+    const checkoutRoot = existsSync(join(real.repoRoot, ".git"))
+      ? dirname(git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim())
+      : real.repoRoot;
+    const checkout = { repoRoot: checkoutRoot, buildRoot: checkoutRoot };
+    expect(lockPath(checkout, {})).toBe(join(checkoutRoot, ".gradle-slot.lock"));
   });
 
   test("the lock sits at the path .gitignore keeps out of the tree", () => {
@@ -76,7 +78,9 @@ describe("the gradle slot", () => {
   });
 
   test("each build tree takes its own lock, so neither a push nor a local gate blocks the checkout's builders", () => {
-    const gitDir = git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-dir").trim();
+    const gitDir = existsSync(join(real.repoRoot, ".git"))
+      ? git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-dir").trim()
+      : join(real.repoRoot, ".git");
     const checkout = { repoRoot: dirname(gitDir), buildRoot: dirname(gitDir) };
     for (const name of ["tree", "gate"]) {
       const tree = join(gitDir, "splice-prepush", name);

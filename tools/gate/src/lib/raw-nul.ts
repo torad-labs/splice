@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isErrno, recordHandledError } from "./handled-error.ts";
+import { isGitCheckout, isSnapshotRoot, snapshotTreeFiles } from "./repo.ts";
 
 export interface RawNulHit {
   readonly line: number;
@@ -31,6 +32,9 @@ export function formatRawNulHit(relPath: string, hit: RawNulHit): string {
 
 /** Every tracked *.ts, *.mts, *.cts file under [repoRoot], repo-relative and sorted. */
 export function trackedTypeScriptSources(repoRoot: string): string[] {
+  if (!isGitCheckout(repoRoot) && isSnapshotRoot(repoRoot)) {
+    return snapshotTreeFiles(repoRoot).filter((f) => /\.(?:ts|mts|cts)$/.test(f));
+  }
   const result = spawnSync("git", ["-C", repoRoot, "ls-files", "-z", "--", "*.ts", "*.mts", "*.cts"], {
     encoding: "utf8",
   });

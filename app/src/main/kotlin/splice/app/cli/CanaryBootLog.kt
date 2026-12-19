@@ -6,7 +6,6 @@ package splice.app.cli
 import splice.core.terminal.TerminalOutput
 import splice.core.util.HandledFailures
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -33,11 +32,10 @@ internal class CanaryBootLog(private val said: TerminalOutput) {
             val length = Files.size(path)
             val start = maxOf(0L, length - TAIL_BYTES)
             val size = (length - start).coerceAtMost(TAIL_BYTES).toInt()
-            RandomAccessFile(path.toFile(), "r").use { file ->
-                file.seek(start)
-                val bytes = ByteArray(size)
-                val read = file.read(bytes)
-                if (read <= 0) "" else String(bytes, 0, read, Charsets.UTF_8)
+            Files.newInputStream(path).use { input ->
+                input.skipNBytes(start)
+                val bytes = input.readNBytes(size)
+                if (bytes.isEmpty()) "" else String(bytes, Charsets.UTF_8)
             }
         } catch (failure: IOException) {
             HandledFailures.record("cli.boot_canary.log_tail", failure)

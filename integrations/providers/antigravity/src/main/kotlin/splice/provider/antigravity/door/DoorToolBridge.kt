@@ -58,7 +58,7 @@ internal data class BridgedToolResult(
 internal class PromptMailbox {
     private val channel = Channel<BridgedToolCall>(Channel.UNLIMITED)
 
-    // Guarded by DoorToolBridge.lock.
+    // Guarded by PromptRegistry.stateLock.
     var open: Boolean = true
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel

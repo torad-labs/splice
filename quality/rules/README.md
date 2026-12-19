@@ -69,3 +69,26 @@ Node tree on 2026-08-10; their Kotlin successors live in `quality/rules/kotlin/`
   weakening a rule still has to survive the gate and review. Treat "a blocked
   write means fix the code, not the wall" as the standing convention it now is
   rather than something enforced at write time.
+
+## Architecture laws and detekt
+
+The structural laws live in `quality/architecture/` and run as
+`:quality-architecture:test` inside `./gradlew check`. `ConstructorWidthLawTest`
+keeps the coupling invariant: a domain primary constructor may name types from
+at most 6 distinct `splice.*` subsystems, with hand-edited debt in
+`constructor-width-baseline.json`. Composition roots and wiring/mount roots
+(`Daemon`, `ControlPlane`, `ControlServer`, `LaunchService`,
+`HeadServerFactory`, `*Wiring`, `*Mount(s)`, `*Assembly`) are out of scope so
+they can wire collaborators in their constructors instead of mutable `var`s
+assigned after construction.
+
+`ConcentrationLawTest` was retired on 2026-12-19: its 30-file package cap drove
+27+ packages to shard into single-file packages, and its median-ratio metric
+punished healthy splits of neighbouring packages. File and package
+concentration is not gated.
+
+`quality/detekt/detekt.yml` sets idiomatic structural ceilings
+(`TooManyFunctions` 25, `LongMethod` 80, `LargeClass` 600, `ReturnCount` 5).
+`LongParameterList` ignores defaulted parameters and skips `@Serializable`
+outside-format records. Suppression of detekt quality rules stays banned by
+`kt-no-quality-suppress` and detekt's `ForbiddenSuppress`.

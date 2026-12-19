@@ -5,7 +5,7 @@
 // reach that module. A wrongly skipped test reaches main, so where the
 // selection is unsure it selects more.
 import { describe, expect, test } from "bun:test";
-import { scanSource } from "../src/lib/kotlin-source.ts";
+import { outsideLawInputs, scanSource } from "../src/lib/kotlin-source.ts";
 import type { ModuleGraph } from "../src/lib/selector.ts";
 import {
   confineTo,
@@ -955,6 +955,149 @@ describe("the scan of one source", () => {
     expect(loads('val k = Class.forName("splice.core.Clock")')).toBe(false);
     expect(loads('// Class.forName(name) and ServiceLoader in a comment')).toBe(false);
     expect(loads('val s = "ServiceLoader"')).toBe(false);
+  });
+});
+
+describe("the AST scan reads tricky Kotlin and Java sources", () => {
+  test("strings: escaped quotes, dollars and backslashes, raw quote runs, multi-dollar strings and nested templates", () => {
+    const scan = scanSource(
+      kt(
+        "splice.core",
+        "fun f() {",
+        '    val escaped = "literal \\$NotDollar and ${Seen} and \\"quoted\\""',
+        '    val launcher = "\\`\\$\\\\" + "after"',
+        '    val raw = """raw " and "" and ${RawSeen} /* no */ // no"""',
+        '    val rawQuote = """ends in a quote""""',
+        '    val md = $"""literal NotAKeyword here"""',
+        '    val nested = "${mapOf("}" to \'{\').size} $After"',
+        '    val commentTpl = "${/* } ${ Fake } */ Real} tail"',
+        "    val ch = '\"' + '\\'' + '\\\\'",
+        "    // HiddenAfter",
+        "    /* outer /* HiddenNested */ still */",
+        "    val tail = TailName",
+        "}",
+      ),
+      "core/src/main/kotlin/splice/core/TrickyStrings.kt",
+    );
+    expect(scan.parsed).toBe(true);
+    expect(scan.strings).toEqual([
+      "literal $NotDollar and ",
+      ' and "quoted"',
+      "`$\\",
+      "after",
+      'raw " and "" and ',
+      " /* no */ // no",
+      'ends in a quote"',
+      "literal NotAKeyword here",
+      "}",
+      " ",
+      " tail",
+    ]);
+    for (const name of ["raw", "rawQuote", "escaped", "launcher", "md", "nested", "commentTpl", "ch", "Seen", "RawSeen", "After", "Real", "TailName", "mapOf", "size"]) {
+      expect({ name, seen: scan.code.has(name) }).toEqual({ name, seen: true });
+    }
+    for (const name of ["NotDollar", "NotAKeyword"]) expect({ name, seen: scan.code.has(name) }).toEqual({ name, seen: false });
+    for (const name of ["HiddenAfter", "HiddenNested", "Fake"]) expect({ name, seen: scan.tokens.has(name) }).toEqual({ name, seen: false });
+    expect(scan.tokens.has("NotAKeyword")).toBe(true);
+  });
+
+  test("multiline declarations, annotations, sealed families and delegated supertypes", () => {
+    const scan = scanSource(
+      [
+        "package splice.core",
+        "",
+        '@Suppress("UNUSED")',
+        "sealed interface Shape {",
+        "    data class Inner(val n: Int) : Shape",
+        "    object Only : Shape",
+        "}",
+        "",
+        "internal sealed class Carried(val n: Int) : Shape by Helper(n) {",
+        "    fun value() = n",
+        "}",
+        "",
+        '@Deprecated("x")',
+        "open class After<T : Comparable<T>>(",
+        "    val seed: T,",
+        ") : Shape by Other(seed) {",
+        '    override fun toString() = "x}"',
+        "}",
+        "",
+        "operator fun String.times(n: Int) = this.repeat(n)",
+        "fun <T : Comparable<T>> List<T>.secondOrNull(",
+        "    fallback: T? = null,",
+        "): T? = getOrNull(1) ?: fallback",
+        "private const val PRIVATE_DOLLAR = 0",
+        "val asCast = Any() as? String",
+        "fun label(): Int { return@label 1 }",
+        "val num = 1_000L + 0xFFuL + 1.5e2f",
+        "",
+      ].join("\n"),
+      "core/src/main/kotlin/splice/core/Decls.kt",
+    );
+    expect(scan.parsed).toBe(true);
+    expect([...scan.declared].sort()).toEqual(["After", "Carried", "DeclsKt", "Shape", "asCast", "label", "num", "secondOrNull", "times"].sort());
+    expect([...scan.sealed].sort()).toEqual(["Carried", "Shape"]);
+    expect([...scan.values].sort()).toEqual(["asCast", "label", "num", "secondOrNull", "times"]);
+    expect(scan.classes).toEqual([
+      { name: "Carried", law: false, runnable: false },
+      { name: "After", law: false, runnable: false },
+    ]);
+    expect(scan.code.has("as")).toBe(true);
+    expect(scan.code.has("operator")).toBe(true);
+  });
+
+  test("imports placed after declarations are still read as directives", () => {
+    const scan = scanSource(
+      ["package splice.core", "", "class First", "", "import java.nio.charset.Charset", "import java.util.*", "", "class Second", ""].join("\n"),
+      "core/src/main/kotlin/splice/core/Misplaced.kt",
+    );
+    expect(scan.imports).toEqual(["java.nio.charset.Charset"]);
+    expect(scan.wildcards).toEqual(["java.util"]);
+    expect([...scan.declared].sort()).toEqual(["First", "MisplacedKt", "Second"]);
+  });
+
+  test("Java text blocks, escaped strings and comments do not hide imports or declarations", () => {
+    const scan = scanSource(
+      [
+        "package splice.core;",
+        "import java.util.*;",
+        "import static java.nio.charset.Charset.forName;",
+        "import java.nio.charset.Charset;",
+        "// class Hidden {}",
+        "/* block class AlsoHidden {} */",
+        "public class JavaThing extends Base implements Runnable {",
+        '    String a = "escaped \\" and \\\\";',
+        '    String b = """',
+        '        text " block ${notTemplate} \\"" "',
+        '        """;',
+        "    char c = '\"';",
+        "    void run() { Class<?> k = Class.forName(name); }",
+        "}",
+        "",
+      ].join("\n"),
+      "core/src/main/java/splice/core/JavaThing.java",
+    );
+    expect(scan.parsed).toBe(true);
+    expect(scan.imports).toEqual(["java.nio.charset.Charset.forName", "java.nio.charset.Charset"]);
+    expect(scan.wildcards).toEqual(["java.util"]);
+    expect(scan.strings).toEqual(['escaped " and \\', '\n        text " block ${notTemplate} "" "\n        ']);
+    expect(scan.declared).toEqual(["JavaThing"]);
+    expect(scan.classes).toEqual([{ name: "JavaThing", law: false, runnable: false }]);
+    expect(scan.loadsByName).toBe(true);
+    expect(scan.code.has("notTemplate")).toBe(false);
+    expect(scan.tokens.has("notTemplate")).toBe(true);
+    for (const name of ["Hidden", "AlsoHidden"]) expect({ name, seen: scan.tokens.has(name) }).toEqual({ name, seen: false });
+  });
+
+  test("law task inputs: direct files are exempt, nested matching does not exempt, and nested templates keep source order", () => {
+    expect(outsideLawInputs('tasks.named<Test>("lawTest") { inputs.files(rootProject.file("docs/wiki/a.md")) }')).toEqual(["lawTest"]);
+    expect(outsideLawInputs('tasks.named<Test>("lawTest") { inputs.file(rootProject.layout.projectDirectory.dir("docs/wiki").asFileTree.matching { include("*.md") }) }')).toEqual([
+      "lawTest",
+      "*.md",
+    ]);
+    expect(outsideLawInputs('val outside = "other"; tasks.named<Test>("lawTest") { inputs.files(rootProject.file("docs/wiki/a.md")) }')).toEqual(["other", "lawTest"]);
+    expect(outsideLawInputs('val x = "${"${"inner"}"} outer"')).toEqual(["inner", " outer"]);
   });
 });
 

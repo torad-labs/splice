@@ -40,7 +40,8 @@
     "@types/bun": "^1.4.5",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@xterm/headless": "6.0.0",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "web-tree-sitter": "0.25.10"
   },
   "trustedDependencies": [
     "@ast-grep/cli"

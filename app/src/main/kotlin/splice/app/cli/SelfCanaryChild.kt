@@ -5,7 +5,7 @@ package splice.app.cli
 
 import splice.app.desktop.setup.SpliceSelf
 
-private const val COMMAND = "daemon"
+private const val DAEMON_ARG = "daemon"
 
 internal fun interface CanaryChild {
     /** The command that runs the candidate daemon in [scratch], or null when the running build cannot be located. */
@@ -16,7 +16,7 @@ internal class SelfCanaryChild : CanaryChild {
     override fun command(scratch: CanaryScratch): List<String>? {
         val base = SpliceSelf().command()
         val java = base.firstOrNull() ?: return null
-        return listOf(java) + flags(scratch) + base.drop(1) + COMMAND
+        return listOf(java) + flags(scratch) + base.drop(1) + DAEMON_ARG
     }
 
     private fun flags(scratch: CanaryScratch): List<String> = listOf(

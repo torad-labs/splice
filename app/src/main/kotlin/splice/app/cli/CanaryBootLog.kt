@@ -9,9 +9,15 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-private const val TAIL_BYTES = 8192L
+// why: keep 8 KiB of the boot log tail so a failed candidate prints enough to diagnose without echoing a whole log.
+private const val BOOT_LOG_TAIL_BYTES = 8192L
+
+// why: print only the last four lines of the boot log tail.
 private const val TAIL_MAX_LINES = 4
+
+// why: cap each reported boot log line at 240 characters.
 private const val TAIL_LINE_CHARS = 240
+
 private val SECRET = Regex(
     "(?i)(authorization\\s*[:=]\\s*(?:bearer\\s+|basic\\s+)?|bearer\\s+|" +
         "(?:api[_-]?key|token|password|secret)\\s*[:=]\\s*)\\S+",
@@ -30,8 +36,8 @@ internal class CanaryBootLog(private val said: TerminalOutput) {
         if (!Files.isRegularFile(path)) return ""
         return try {
             val length = Files.size(path)
-            val start = maxOf(0L, length - TAIL_BYTES)
-            val size = (length - start).coerceAtMost(TAIL_BYTES).toInt()
+            val start = maxOf(0L, length - BOOT_LOG_TAIL_BYTES)
+            val size = (length - start).coerceAtMost(BOOT_LOG_TAIL_BYTES).toInt()
             Files.newInputStream(path).use { input ->
                 input.skipNBytes(start)
                 val bytes = input.readNBytes(size)

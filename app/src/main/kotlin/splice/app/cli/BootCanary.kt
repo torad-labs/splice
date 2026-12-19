@@ -28,6 +28,8 @@ import java.nio.file.Path
 import java.util.Comparator
 
 private const val CANARY_PREFIX = "splice-canary-"
+
+// why: cap an isolated boot probe at 90 seconds so a hung candidate cannot block install.
 private const val CANARY_TIMEOUT_MS = 90_000L
 
 internal class BootCanary(

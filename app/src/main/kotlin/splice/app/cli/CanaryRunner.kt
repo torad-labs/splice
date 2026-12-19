@@ -12,10 +12,14 @@ import splice.daemonclient.DaemonProbe
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+// why: poll the isolated daemon every 150 ms while waiting for health.
 private const val CANARY_POLL_MS = 150L
+
+// why: wait up to 5 seconds for the canary child to stop cleanly.
 private const val STOP_WAIT_SECONDS = 5L
 private const val DEFAULT_PATH = "/usr/bin:/bin"
-private const val MILLIS_PER_SECOND = 1000L
+
+// why: cap a reported failure line at 240 characters.
 private const val FAILURE_TEXT_CHARS = 240
 
 internal class CanaryRunner(
@@ -133,9 +137,9 @@ internal class CanaryRunner(
     private fun unready(awaited: AwaitResult, port: Int): String {
         awaited.note?.let { return "the boot check was $it before /health became ready" }
         val view = awaited.view ?: return "the test daemon did not answer /health on 127.0.0.1:$port within " +
-            "${timeoutMs / MILLIS_PER_SECOND}s"
+            "${timeoutMs / 1000L}s"
         val heads = view.heads
-        return "health on 127.0.0.1:$port was not ready within ${timeoutMs / MILLIS_PER_SECOND}s " +
+        return "health on 127.0.0.1:$port was not ready within ${timeoutMs / 1000L}s " +
             "(ready heads ${heads.ready ?: "?"}/${heads.total ?: "?"}, failed heads ${heads.failed ?: "?"})"
     }
 

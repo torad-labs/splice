@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 
+// why: bound port probing attempts while covering transient bind failures.
 private const val PORT_TRIES = 256
 
 internal class CanaryPorts(private val excluded: Set<Int>) {

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.hub.io.Clock
 
 /** Where one server for one launch runs, as the daemon said. */
 data class Route(val server: String, val launch: String) {
@@ -16,7 +17,7 @@ data class Route(val server: String, val launch: String) {
     var listing: String? = null
     val waiters = ArrayList<(String?) -> Unit>()
 
-    fun key(): String = "$server\n$launch"
+    fun key(): RouteKey = RouteKey(server, launch)
 }
 
 /** Candidate holder supplied by the daemon from its current canonical configured tuple. */
@@ -28,17 +29,19 @@ class Routes(
     private val clock: Clock,
     private val changed: () -> Unit,
 ) {
-    private val known = HashMap<String, Route>()
-    private val toldRoots = HashSet<String>()
+    private val known = HashMap<RouteKey, Route>()
+    private val toldRoots = HashSet<RouteKey>()
+    private val keyCodec = RouteKeyCodec()
     private val generations = RouteGenerations(daemon, timers, clock, changed)
     internal val attestations = RouteAttestations(generations)
     internal val ownership = RouteOwnership(known)
     internal val replacements = RouteReplacements(known, daemon, timers, clock)
     internal val pins = RoutePins(daemon)
 
-    fun of(server: String, launch: String): Route = Route(server, launch).let { known.getOrPut(it.key()) { it } }
+    fun of(server: String, launch: String): Route =
+        known.getOrPut(RouteKey(server, launch)) { Route(server, launch) }
 
-    fun byKey(key: String): Route? = known[key]
+    fun byKey(key: RouteKey): Route? = known[key]
 
     fun generation(socket: String): String? = known.values.firstOrNull { it.socket == socket }?.generation
 
@@ -112,12 +115,14 @@ class Routes(
     fun restore(saved: JsonObject?) {
         saved?.forEach { (key, value) ->
             val routeBody = value as? JsonObject ?: return@forEach
-            val route = Route(Rpc.str(routeBody, SERVER) ?: return@forEach, Rpc.str(routeBody, LAUNCH).orEmpty())
+            val server = Rpc.str(routeBody, SERVER) ?: return@forEach
+            val launch = Rpc.str(routeBody, LAUNCH).orEmpty()
+            val route = Route(server, launch)
             route.socket = Rpc.str(routeBody, SOCKET)
             route.generation = Rpc.str(routeBody, GENERATION)
-            route.shared = Rpc.str(routeBody, SHARED) != "false"
+            route.shared = Rpc.bool(routeBody, SHARED) ?: true
             route.listing = Rpc.str(routeBody, LISTING)
-            known[key] = route
+            known[keyCodec.parse(key) ?: route.key()] = route
         }
     }
 
@@ -126,16 +131,17 @@ class Routes(
         known.values.filter { it.socket != null && it.generation == null }.forEach(generations::refresh)
     }
 
-    fun state(): JsonObject =
+    internal fun state(overrides: Map<RouteKey, RoutePatch> = emptyMap()): JsonObject =
         JsonObject(
-            known.mapValues { (_, route) ->
-                buildJsonObject {
+            known.entries.associate { (key, route) ->
+                val patch = overrides[key]
+                key.wire() to buildJsonObject {
                     put(SERVER, route.server)
                     put(LAUNCH, route.launch)
-                    put(SOCKET, route.socket)
-                    put(GENERATION, route.generation)
+                    put(SOCKET, if (patch != null) patch.socket else route.socket)
+                    put(GENERATION, if (patch != null) patch.generation else route.generation)
                     put(SHARED, route.shared)
-                    put(LISTING, route.listing)
+                    put(LISTING, if (patch != null) patch.listing else route.listing)
                 }
             },
         )
@@ -167,7 +173,7 @@ class Routes(
         val parsed = JsonText.objectOrNull(body) ?: return
         route.socket = Rpc.str(parsed, SOCKET) ?: route.socket
         route.generation = Rpc.str(parsed, GENERATION)
-        route.shared = Rpc.str(parsed, SHARED) != "false"
+        route.shared = Rpc.bool(parsed, SHARED) ?: true
         route.listing = Rpc.str(parsed, LISTING)
         changed()
     }

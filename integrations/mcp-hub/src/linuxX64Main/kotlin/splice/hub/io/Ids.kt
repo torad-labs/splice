@@ -1,8 +1,8 @@
-// The identities the front reads or makes up: a session's id, whether a launch's process still runs, and which holder
+// The identities the hub reads or makes up: a session's id, whether a launch's process still runs, and which holder
 // process listens at a socket path now.
 @file:OptIn(ExperimentalForeignApi::class)
 
-package splice.hub.front
+package splice.hub.io
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -24,8 +24,10 @@ object Ids {
     fun session(): String {
         val bytes = ByteArray(ID_BYTES)
         val fd = open("/dev/urandom", O_RDONLY)
-        bytes.usePinned { read(fd, it.addressOf(0), ID_BYTES.convert()) }
-        close(fd)
+        if (fd >= 0) {
+            bytes.usePinned { read(fd, it.addressOf(0), ID_BYTES.convert()) }
+            close(fd)
+        }
         return bytes.joinToString("") { (it.toInt() and BYTE_MASK).toString(HEX).padStart(2, '0') }
     }
 

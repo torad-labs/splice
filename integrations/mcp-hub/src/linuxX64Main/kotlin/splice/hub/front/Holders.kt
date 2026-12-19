@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.hub.io.Clock
 
 /** One holder's socket, as the front sees it. */
 data class Holder(val socket: String) {
@@ -77,22 +78,36 @@ data class Holder(val socket: String) {
     }
 }
 
+/** Mutable-in-lifecycle replacement progress stored as an immutable value on [HolderDrain]. */
+internal data class DrainProgress(
+    val candidate: ReplacementCandidate? = null,
+    val ownerClaim: String? = null,
+    val moved: Set<RouteKey> = emptySet(),
+    val phase: ReplacementPhase = ReplacementPhase.PAUSED,
+    val blocker: String? = null,
+)
+
 /** The exact retained server contract a future replacement must match after this target's wire calls settle. */
-data class HolderDrain(
-    val server: String,
-    val launch: String,
+internal data class HolderDrain(
+    val target: RouteKey,
     val socket: String,
     val generation: String,
     val protocolVersion: String,
     val capabilities: JsonObject,
+    val progress: DrainProgress = DrainProgress(),
 ) {
-    var candidate: ReplacementCandidate? = null
-    var ownerClaim: String? = null
-    var moved = emptySet<String>()
-    var phase = PAUSED
-    var blocker: String? = null
+    val server: String get() = target.server
+    val launch: String get() = target.launch
+    val candidate: ReplacementCandidate? get() = progress.candidate
+    val ownerClaim: String? get() = progress.ownerClaim
+    val moved: Set<RouteKey> get() = progress.moved
+    val phase: ReplacementPhase get() = progress.phase
+    val blocker: String? get() = progress.blocker
 
-    fun key(): String = "$server\n$launch"
+    fun key(): RouteKey = target
+
+    fun withProgress(transform: (DrainProgress) -> DrainProgress): HolderDrain =
+        copy(progress = transform(progress))
 
     fun state(): JsonObject = buildJsonObject {
         put(SERVER, server)
@@ -101,7 +116,7 @@ data class HolderDrain(
         put(GENERATION, generation)
         put(Rpc.PROTOCOL, protocolVersion)
         put(CAPABILITIES, capabilities)
-        put(PHASE, phase)
+        put(PHASE, phase.wire)
         candidate?.let {
             put(CANDIDATE_SOCKET, it.socket)
             put(CANDIDATE_TUPLE, it.tuple)
@@ -109,7 +124,7 @@ data class HolderDrain(
             put(CANDIDATE_SHARED, it.shared)
         }
         ownerClaim?.let { put(OWNER_CLAIM, it) }
-        if (moved.isNotEmpty()) put(MOVED, JsonArray(moved.map(::JsonPrimitive)))
+        if (moved.isNotEmpty()) put(MOVED, JsonArray(moved.map { key -> JsonPrimitive(key.wire()) }))
         blocker?.let { put(BLOCKER, it) }
     }
 }
@@ -124,7 +139,12 @@ internal class Holders(
     private val persistence: HolderPersistence,
 ) {
     private val known = HashMap<String, Holder>()
-    internal val replacements = HolderReplacements(known, persistence::changed, persistence::checkpoint)
+    internal val replacements = HolderReplacements(
+        known,
+        routes.ownership::applyPatches,
+        persistence::changed,
+        persistence::checkpointProposal,
+    )
 
     /** Retains a restored ledger’s socket identity until exact exit evidence settles it. */
     fun remember(socket: String): Holder = known.getOrPut(socket) { Holder(socket) }
@@ -135,15 +155,12 @@ internal class Holders(
     }
 
     /** Probing is read-only. Only a positive exit receipt may mark state; actual pruning checks every remaining owner. */
-    fun exitPending(holder: Holder, generation: String): Boolean = listOf(
-        known[holder.socket] === holder,
-        holder.generation == generation,
-        holder.exitConfirmedGeneration != generation,
-        holder.link == null,
-        holder.control == null,
-        !holder.connecting,
-        holder.waiters.isEmpty(),
-    ).all { it }
+    fun exitPending(holder: Holder, generation: String): Boolean {
+        val tracked = known[holder.socket] === holder && holder.generation == generation
+        val unconfirmed = holder.exitConfirmedGeneration != generation && holder.link == null && holder.control == null
+        val idle = !holder.connecting && holder.waiters.isEmpty()
+        return tracked && unconfirmed && idle
+    }
 
     /** Removes only generations whose retirement or rollback exit is durable and has released every front owner. */
     fun prune() {
@@ -163,19 +180,21 @@ internal class Holders(
 
     private fun evictable(holder: Holder): Boolean {
         val generation = holder.exitConfirmedGeneration ?: return false
-        return listOf(
-            holder.generation == generation,
-            holder.retirementFence == null,
-            holder.link == null,
-            !holder.connecting,
-            holder.waiters.isEmpty(),
-            !routes.ownership.owns(holder.socket, generation),
-            !replacements.owns(holder, generation),
-            !relay.awaitsExit(holder, generation),
-            holder.settlementRecovery == null,
-            holder.reverseResponseRetries == 0,
-            holder.reverseResponseRetryGeneration == null,
-        ).all { it }
+        return detachedAndIdle(holder, generation) && unownedAndSettled(holder, generation)
+    }
+
+    private fun detachedAndIdle(holder: Holder, generation: String): Boolean {
+        val sameGen = holder.generation == generation && holder.retirementFence == null
+        val noLink = holder.link == null && !holder.connecting
+        return sameGen && noLink && holder.waiters.isEmpty()
+    }
+
+    private fun unownedAndSettled(holder: Holder, generation: String): Boolean {
+        val noRouteOrReplacement = !routes.ownership.owns(holder.socket, generation) &&
+            !replacements.owns(holder, generation)
+        val noWork = !relay.awaitsExit(holder, generation) && holder.settlementRecovery == null
+        val noRetries = holder.reverseResponseRetries == 0 && holder.reverseResponseRetryGeneration == null
+        return noRouteOrReplacement && noWork && noRetries
     }
 
     internal val links = HolderLinks(
@@ -212,36 +231,6 @@ internal const val BLOCKER = "blocker"
 internal const val MOVED = "moved"
 internal const val OWNER_CLAIM = "owner_claim"
 internal const val CANDIDATE_SHARED = "candidate_shared"
-internal const val PAUSED = "admission_paused"
-internal const val CANDIDATE_STARTING = "candidate_starting"
-internal const val CANDIDATE_READY = "candidate_ready"
-internal const val CANDIDATE_BLOCKED = "candidate_blocked"
-internal const val COMMITTING = "candidate_committing"
-internal const val ROUTED = "candidate_routed"
-internal const val RETIRING = "retiring_old_holder"
-internal const val RETIRE_BLOCKED = "retire_blocked"
-internal const val ROLLBACK_PENDING = "rollback_pending"
-internal const val ROLLING_BACK = "rolling_back"
-internal const val RETIRE_UNKNOWN = "retirement_unknown"
-internal const val ROLLBACK_UNKNOWN = "rollback_unknown"
-internal const val OLD_HOLDER_LOST = "old_holder_lost"
-internal const val UNPINNING = "unpinning"
-internal val pausingPhases = setOf(
-    PAUSED,
-    CANDIDATE_STARTING,
-    CANDIDATE_READY,
-    CANDIDATE_BLOCKED,
-    COMMITTING,
-    ROUTED,
-    RETIRING,
-    RETIRE_BLOCKED,
-    ROLLBACK_PENDING,
-    ROLLING_BACK,
-    RETIRE_UNKNOWN,
-    ROLLBACK_UNKNOWN,
-    OLD_HOLDER_LOST,
-    UNPINNING,
-)
 internal const val HANDSHAKE_BUDGET = 60_000L
 internal const val NO_REPLACEMENT_PRIMITIVE =
     "no canonical replacement tuple is supplied by the running daemon; old holder left intact"

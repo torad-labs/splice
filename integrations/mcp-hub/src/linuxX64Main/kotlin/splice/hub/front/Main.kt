@@ -50,6 +50,10 @@ import platform.posix.signal
 import platform.posix.stat
 import platform.posix.unlink
 import platform.posix.write
+import splice.hub.io.Clock
+import splice.hub.io.Loop
+import splice.hub.io.Sys
+import splice.hub.io.Watched
 import kotlin.concurrent.AtomicInt
 
 fun main(args: Array<String>) {
@@ -291,8 +295,18 @@ class Timers(private val clock: Clock) : Watched(-1) {
 
     override fun due() {
         val now = clock.now()
-        val fire = due.filter { it.time <= now }
-        due.removeAll(fire)
+        val fire = ArrayList<Scheduled>()
+        var write = 0
+        for (i in due.indices) {
+            val scheduled = due[i]
+            if (!scheduled.active) continue
+            if (scheduled.time <= now) {
+                fire.add(scheduled)
+            } else {
+                due[write++] = scheduled
+            }
+        }
+        while (due.size > write) due.removeAt(due.lastIndex)
         fire.forEach { scheduled ->
             if (scheduled.active) {
                 scheduled.active = false
@@ -388,7 +402,8 @@ class HubFiles(private val dir: String) {
     fun admits(path: String, headers: Map<String, String>): Boolean =
         when {
             path.startsWith(MCP_PATH) -> accessKey?.let { headers["authorization"] == "Bearer $it" } == true
-            path in setOf(HOLDER_DRAIN, HOLDER_DRAIN_STATUS, HOLDER_DRAIN_REPLACE) -> managementAdmits(headers)
+            path == HOLDER_DRAIN || path == HOLDER_DRAIN_STATUS || path == HOLDER_DRAIN_REPLACE ->
+                managementAdmits(headers)
             else -> false
         }
 
@@ -412,7 +427,13 @@ class HubFiles(private val dir: String) {
 
     fun loadState(): JsonObject? = HubStateReader().load("$dir/front.json")
 
-    fun saveState(text: String): Boolean = stateWriter.write("$dir/front.json", text) == StateWriteOutcome.COMMITTED
+    internal fun writeState(text: String): CheckpointOutcome = when (stateWriter.write("$dir/front.json", text)) {
+        StateWriteOutcome.COMMITTED -> CheckpointOutcome.COMMITTED
+        StateWriteOutcome.FAILED -> CheckpointOutcome.NOT_COMMITTED
+        StateWriteOutcome.AMBIGUOUS -> CheckpointOutcome.UNKNOWN
+    }
+
+    fun saveState(text: String): Boolean = writeState(text) == CheckpointOutcome.COMMITTED
 
     /** The kept tools/list answer, or null when there is none. */
     fun listing(path: String?): JsonElement? = path?.let(::read)?.let { text ->

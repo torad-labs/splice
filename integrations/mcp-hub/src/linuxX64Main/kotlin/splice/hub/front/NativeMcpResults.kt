@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.hub.io.Clock
 
 /** Writes the same schema-1 carrier the daemon reads. The native module deliberately has no JVM dependencies. */
 class NativeMcpResults(files: HubFiles, private val clock: Clock) {

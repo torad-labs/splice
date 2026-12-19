@@ -5,6 +5,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import splice.hub.io.Clock
+import splice.hub.io.Ids
 
 internal class HolderHandshakeFlow(
     internal val context: HolderLinkContext,
@@ -280,13 +282,10 @@ internal class HolderProof(private val routes: Routes) {
     fun baseline(holder: Holder): Boolean =
         holder.generation == null && initialized(holder) && identityMatches(holder)
 
-    fun unproven(holder: Holder): Boolean =
-        listOf(
-            holder.generation == null && !baseline(holder),
-            changed(holder),
-            missingIdentity(holder),
-            incompleteAttempt(holder),
-        ).any { it }
+    fun unproven(holder: Holder): Boolean {
+        val unbacked = (holder.generation == null && !baseline(holder)) || changed(holder)
+        return unbacked || missingIdentity(holder) || incompleteAttempt(holder)
+    }
 
     private fun initialized(holder: Holder): Boolean =
         holder.init != null && holder.handshakeId == null
@@ -379,7 +378,18 @@ internal class HolderMemory(
         }
     }
 
-    fun state(): JsonObject = JsonObject(known.values.mapNotNull(::remembered).toMap())
+    fun state(overrides: Map<String, HolderReplacementPatch> = emptyMap()): JsonObject {
+        val merged = LinkedHashMap<String, JsonObject>()
+        known.values.forEach { holder ->
+            remembered(holder, overrides[holder.socket])?.let { (socket, record) -> merged[socket] = record }
+        }
+        overrides.forEach { (socket, patch) ->
+            if (socket !in known) {
+                remembered(Holder(socket), patch)?.let { (key, record) -> merged[key] = record }
+            }
+        }
+        return JsonObject(merged)
+    }
 
     private fun restore(holder: Holder, body: JsonObject) {
         holder.generation = Rpc.str(body, GENERATION)
@@ -389,28 +399,35 @@ internal class HolderMemory(
         holder.handshakeGeneration = Rpc.str(body, HANDSHAKE_GENERATION)
         holder.handshakeIdentity = Rpc.str(body, HANDSHAKE_IDENTITY)
         holder.lastCall = (body[LAST_CALL] as? JsonPrimitive)?.longOrNull ?: 0L
-        holder.initializedPending = Rpc.str(body, INITIALIZED_PENDING) == "true"
-        holder.initializedUncertain = Rpc.str(body, INITIALIZED_UNCERTAIN) == "true"
+        holder.initializedPending = Rpc.bool(body, INITIALIZED_PENDING) == true
+        holder.initializedUncertain = Rpc.bool(body, INITIALIZED_UNCERTAIN) == true
         holder.retirementFence = Rpc.str(body, RETIREMENT_FENCE)
         holder.exitConfirmedGeneration = Rpc.str(body, EXIT_CONFIRMED_GENERATION)?.takeIf { it == holder.generation }
         holder.reverseResponseRetries = Rpc.str(body, REVERSE_RESPONSE_RETRIES)?.toIntOrNull() ?: 0
-        holder.settlementProtocol = Rpc.str(body, SETTLEMENT_PROTOCOL) == "true"
-        holder.recoveryUncertain = Rpc.str(body, RECOVERY_UNCERTAIN) == "true" || proof.unproven(holder)
+        holder.settlementProtocol = Rpc.bool(body, SETTLEMENT_PROTOCOL) == true
+        holder.recoveryUncertain = Rpc.bool(body, RECOVERY_UNCERTAIN) == true || proof.unproven(holder)
         holder.handshakeId?.removePrefix(HELLO)?.toLongOrNull()?.let { next = maxOf(next, it) }
     }
 
-    private fun remembered(holder: Holder): Pair<String, JsonObject>? {
+    private fun remembered(
+        holder: Holder,
+        patch: HolderReplacementPatch? = null,
+    ): Pair<String, JsonObject>? =
+        if (shouldPersist(holder, patch)) holder.socket to records.record(holder, patch) else null
+
+    private fun shouldPersist(holder: Holder, patch: HolderReplacementPatch?): Boolean {
         val hasHandshake = holder.init != null || holder.handshakeId != null
-        val persisted = listOf(
-            hasHandshake,
-            holder.recoveryUncertain,
-            holder.initializedUncertain,
-            holder.retirementFence != null,
-            holder.exitConfirmedGeneration != null,
-            holder.reverseResponseRetries != 0,
-            holder.settlementProtocol,
-        ).any { it }
-        return if (persisted) holder.socket to records.record(holder) else null
+        val hasUncertainty = holder.recoveryUncertain || holder.initializedUncertain
+        val hasProtocol = holder.reverseResponseRetries != 0 || holder.settlementProtocol
+        val hasCore = hasHandshake || hasUncertainty
+        val hasExtra = hasProtocol || hasLifecycle(holder, patch)
+        return hasCore || hasExtra
+    }
+
+    private fun hasLifecycle(holder: Holder, patch: HolderReplacementPatch?): Boolean {
+        val fence = if (patch != null) patch.retirementFence else holder.retirementFence
+        val exitConfirmed = if (patch != null) patch.exitConfirmedGeneration else holder.exitConfirmedGeneration
+        return fence != null || exitConfirmed != null
     }
 }
 

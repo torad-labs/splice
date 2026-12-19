@@ -8,8 +8,8 @@ internal class HubOwnerPins(
     private val holders: Holders,
     private val confirmed: () -> Unit,
 ) {
-    private val active = HashMap<String, String>()
-    private val pending = HashSet<String>()
+    private val active = HashMap<RouteKey, String>()
+    private val pending = HashSet<RouteKey>()
     private val capture = HolderCandidateDetails()
 
     fun ready(drain: HolderDrain): Boolean = drain.ownerClaim?.let { active[drain.key()] == it } == true
@@ -35,14 +35,14 @@ internal class HubOwnerPins(
     }
 
     private fun matches(retained: HolderDrain?, captured: HolderDrain): Boolean =
-        retained?.let { it.socket == captured.socket && it.generation == captured.generation } == true
+        retained != null && retained.socket == captured.socket && retained.generation == captured.generation
 
     fun maintain(drains: List<HolderDrain>) {
         val kept = drains.map(HolderDrain::key).toSet()
         active.keys.retainAll(kept)
         drains.forEach { drain ->
             when {
-                drain.phase == UNPINNING -> resume(drain) {}
+                drain.phase == ReplacementPhase.UNPINNING -> resume(drain) {}
                 !ready(drain) -> ensure(drain) {}
             }
         }
@@ -70,8 +70,14 @@ internal class HubOwnerPins(
         if (failure != null) return done(failure)
         active.remove(drain.key())
         val route = routes.byKey(drain.key())
-        val removed = route?.let(holders.replacements.candidates::finishResume) == true
-        done(if (removed) null else "the owner released its pin but local drain removal could not be persisted")
+        val outcome = route?.let(holders.replacements.candidates::finishResume) ?: CheckpointOutcome.NOT_COMMITTED
+        val message = when (outcome) {
+            CheckpointOutcome.COMMITTED -> null
+            CheckpointOutcome.NOT_COMMITTED ->
+                "the owner released its pin but local drain removal could not be persisted"
+            CheckpointOutcome.UNKNOWN -> "the owner released its pin and local drain removal outcome is unknown"
+        }
+        done(message)
     }
 
     private fun ensure(drain: HolderDrain, done: (String?) -> Unit) {
@@ -89,12 +95,13 @@ internal class HubOwnerPins(
 
     private fun adopted(drain: HolderDrain, claim: String, done: (String?) -> Unit) {
         val route = routes.byKey(drain.key())
-        if (route?.let { holders.replacements.candidates.adoptClaim(it, claim) } != true) {
+        val adopted = route?.let { holders.replacements.candidates.adoptClaim(it, claim) }
+        if (adopted == null) {
             pending.remove(drain.key())
             routes.pins.release(drain, claim) {}
             done("the owner claim could not be retained with the drain")
         } else {
-            confirm(drain, claim, done)
+            confirm(adopted, claim, done)
         }
     }
 
@@ -102,7 +109,8 @@ internal class HubOwnerPins(
         routes.pins.confirm(drain, claim) { failure ->
             pending.remove(drain.key())
             val retained = holders.replacements.candidates.drain(drain.server, drain.launch)
-            val current = listOf(retained === drain, drain.ownerClaim == claim, drain.phase != UNPINNING).all { it }
+            val sameDrain = matches(retained, drain)
+            val current = sameDrain && retained?.ownerClaim == claim && retained.phase != ReplacementPhase.UNPINNING
             if (failure == null && current) {
                 active[drain.key()] = claim
                 confirmed()

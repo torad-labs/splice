@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
@@ -47,6 +48,11 @@ object Rpc {
         )
 
     fun str(o: JsonObject?, key: String): String? = (o?.get(key) as? JsonPrimitive)?.contentOrNull
+
+    fun bool(o: JsonObject?, key: String): Boolean? {
+        val primitive = o?.get(key) as? JsonPrimitive ?: return null
+        return if (primitive.isString) null else primitive.booleanOrNull
+    }
 
     /** The words a daemon answer carries in its error field, if it carries any. */
     fun daemonWords(body: String): String? = JsonText.objectOrNull(body)?.let { str(it, "error") }

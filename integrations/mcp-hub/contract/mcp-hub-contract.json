@@ -1,0 +1,196 @@
+{
+  "files": {
+    "hub_dir": "mcp-hub",
+    "front_state": "front.json",
+    "access_key": "access-key",
+    "mgmt_key": "mgmt-key",
+    "tool_results_dir": "mcp-tool-results",
+    "listings_dir": "mcp-listings"
+  },
+  "front_state_fields": {
+    "top_level": ["routes", "holders", "drains", "sessions", "relay"],
+    "route_fields": ["server", "launch", "socket", "generation", "shared", "listing"],
+    "holder_fields": [
+      "generation",
+      "identity",
+      "initialize",
+      "last_call",
+      "retirement_fence",
+      "exit_confirmed_generation"
+    ],
+    "drain_fields": [
+      "server",
+      "launch",
+      "socket",
+      "generation",
+      "protocolVersion",
+      "capabilities",
+      "phase",
+      "candidate_socket",
+      "candidate_tuple",
+      "candidate_generation",
+      "candidate_shared",
+      "owner_claim",
+      "moved",
+      "blocker"
+    ],
+    "relay_fields": ["wire_keys", "calls", "server_requests"],
+    "route_key_delimiter": "\n"
+  },
+  "drain_routes": {
+    "pause": "/mgmt/mcp/holders/drain",
+    "status": "/mgmt/mcp/holders/drain/status",
+    "replace": "/mgmt/mcp/holders/drain/replace",
+    "mcp_prefix": "/mcp/"
+  },
+  "daemon_routes": {
+    "resolve": "/api/mcp/hub/resolve",
+    "attest": "/api/mcp/hub/attest",
+    "start": "/api/mcp/hub/start",
+    "listing": "/api/mcp/hub/listing",
+    "roots": "/api/mcp/hub/roots",
+    "replacement_start": "/api/mcp/hub/replacement/start",
+    "replacement_commit": "/api/mcp/hub/replacement/commit",
+    "replacement_retire": "/api/mcp/hub/replacement/retire",
+    "replacement_rollback": "/api/mcp/hub/replacement/rollback",
+    "replacement_exit": "/api/mcp/hub/replacement/exit",
+    "pin_acquire": "/api/mcp/hub/replacement/pin/acquire",
+    "pin_confirm": "/api/mcp/hub/replacement/pin/confirm",
+    "pin_release": "/api/mcp/hub/replacement/pin/release"
+  },
+  "headers": {
+    "authorization": "authorization",
+    "mcp_session_id": "Mcp-Session-Id",
+    "splice_launch": "X-Splice-Launch"
+  },
+  "replacement_phases": {
+    "all": [
+      "admission_paused",
+      "candidate_starting",
+      "candidate_ready",
+      "candidate_blocked",
+      "candidate_committing",
+      "candidate_routed",
+      "retiring_old_holder",
+      "retire_blocked",
+      "rollback_pending",
+      "rolling_back",
+      "retirement_unknown",
+      "rollback_unknown",
+      "old_holder_lost",
+      "unpinning"
+    ],
+    "unpinning": "unpinning"
+  },
+  "protocol_versions": [
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05"
+  ],
+  "sample_front_state": {
+    "routes": {
+      "alpha\nlaunch-1": {
+        "server": "alpha",
+        "launch": "launch-1",
+        "socket": "/tmp/hub/alpha-old.sock",
+        "generation": "gen-old-1",
+        "shared": true,
+        "listing": null
+      },
+      "beta\n": {
+        "server": "beta",
+        "launch": "",
+        "socket": "/tmp/hub/beta.sock",
+        "generation": "gen-beta-1",
+        "shared": false,
+        "listing": null
+      }
+    },
+    "holders": {
+      "/tmp/hub/alpha-old.sock": {
+        "generation": "gen-old-1",
+        "identity": "101-1-1",
+        "initialize": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {}
+        },
+        "last_call": 1700000001000,
+        "initialized_pending": false,
+        "initialized_uncertain": false,
+        "settlement_protocol": true,
+        "recovery_uncertain": false
+      },
+      "/tmp/hub/beta.sock": {
+        "generation": "gen-beta-1",
+        "identity": "102-1-1",
+        "initialize": {
+          "protocolVersion": "2025-11-25",
+          "capabilities": {}
+        },
+        "last_call": 1700000002000,
+        "initialized_pending": false,
+        "initialized_uncertain": false,
+        "recovery_uncertain": false
+      }
+    },
+    "drains": {
+      "alpha\nlaunch-1": {
+        "server": "alpha",
+        "launch": "launch-1",
+        "socket": "/tmp/hub/alpha-old.sock",
+        "generation": "gen-old-1",
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "phase": "candidate_ready",
+        "candidate_socket": "/tmp/hub/alpha-new.sock",
+        "candidate_tuple": "tuple-new-1",
+        "candidate_generation": "gen-new-1",
+        "candidate_shared": true,
+        "owner_claim": "claim-alpha-1",
+        "moved": ["alpha\nlaunch-1"]
+      },
+      "beta\n": {
+        "server": "beta",
+        "launch": "",
+        "socket": "/tmp/hub/beta.sock",
+        "generation": "gen-beta-1",
+        "protocolVersion": "2025-11-25",
+        "capabilities": {},
+        "phase": "unpinning",
+        "owner_claim": "claim-beta-1"
+      }
+    },
+    "sessions": {
+      "sess-1": "alpha\nlaunch-1",
+      "sess-2": "beta\n"
+    },
+    "relay": {
+      "wire_keys": {
+        "forward": 2,
+        "reverse": 1
+      },
+      "calls": {
+        "f:1": {
+          "socket": "/tmp/hub/alpha-old.sock",
+          "generation": "gen-old-1",
+          "client_id": 7,
+          "session": "sess-1",
+          "method": "tools/call",
+          "at": 100,
+          "recorded": true
+        }
+      },
+      "server_requests": {
+        "s:1": {
+          "socket": "/tmp/hub/beta.sock",
+          "generation": "gen-beta-1",
+          "response_id": 9,
+          "session": "sess-2",
+          "answering": false,
+          "response_recorded": false
+        }
+      }
+    }
+  }
+}

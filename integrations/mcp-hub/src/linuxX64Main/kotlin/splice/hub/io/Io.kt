@@ -1,13 +1,14 @@
-// The front's I/O: one poll loop over nonblocking descriptors, with deadlines. Everything the front does is a reaction
-// to one of these becoming ready or a deadline passing, so it needs no threads.
+// The hub's shared POSIX I/O: descriptor wrappers, Unix/TCP socket helpers, monotonic/wall clocks, and the front's
+// single-threaded poll loop over nonblocking descriptors with deadlines.
 @file:OptIn(ExperimentalForeignApi::class)
 
-package splice.hub.front
+package splice.hub.io
 
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CArrayPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.IntVar
+import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.UIntVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
@@ -57,7 +58,6 @@ import platform.posix.setsockopt
 import platform.posix.socket
 import platform.posix.timespec
 import platform.posix.write
-import splice.hub.io.Bytes
 
 /** Milliseconds on the monotonic clock. */
 class Clock {
@@ -72,6 +72,66 @@ class Clock {
         val ts = alloc<timespec>()
         clock_gettime(CLOCK_REALTIME, ts.ptr)
         ts.tv_sec * MILLIS + ts.tv_nsec / NANOS_PER_MILLI
+    }
+}
+
+/** One nonblocking-capable POSIX descriptor shared by both the front and holder binaries. */
+class Fd(val fd: Int) {
+    fun nonblocking(): Fd = apply {
+        val flags = fcntl(fd, F_GETFL)
+        if (flags >= 0) fcntl(fd, F_SETFL, flags or O_NONBLOCK)
+    }
+
+    fun cloexec(): Fd = apply { fcntl(fd, F_SETFD, FD_CLOEXEC) }
+
+    /** Bytes read into [buf], 0 at end of file or on an error, -1 when nothing is ready now. */
+    fun readInto(buf: ByteArray): Int {
+        while (true) {
+            val n = buf.usePinned { read(fd, it.addressOf(0), buf.size.convert()) }.toInt()
+            if (n >= 0) return n
+            if (errno == EINTR) continue
+            return if (errno == EAGAIN) -1 else 0
+        }
+    }
+
+    /** Bytes written from the front of [buf], 0 when the peer cannot take any now, -1 when it is gone. */
+    fun writeFrom(buf: Bytes, limit: Int = buf.size): Int {
+        if (limit == 0) return 0
+        var n: Int
+        do {
+            n = buf.data.usePinned { write(fd, it.addressOf(0), limit.convert()) }.toInt()
+        } while (n < 0 && errno == EINTR)
+        return classifyWrite(n)
+    }
+
+    private fun classifyWrite(n: Int): Int = when {
+        n > 0 -> n
+        n < 0 && errno == EAGAIN -> 0
+        else -> -1
+    }
+}
+
+/** Shared Linux sockaddr_un packing (two-byte AF_UNIX family followed by NUL-terminated path). */
+class UnixSocket {
+    fun pack(scope: MemScope, path: String): CArrayPointer<ByteVar>? {
+        val bytes = path.encodeToByteArray()
+        if (bytes.size >= SUN_PATH) return null
+        val addr = scope.allocArray<ByteVar>(UNIX_ADDR_SIZE)
+        addr[0] = AF_UNIX.toByte()
+        addr[1] = 0
+        bytes.forEachIndexed { i, b -> addr[FAMILY + i] = b }
+        addr[FAMILY + bytes.size] = 0
+        return addr
+    }
+
+    fun bind(fd: Int, path: String): Boolean = memScoped {
+        val addr = pack(this, path) ?: return@memScoped false
+        bind(fd, addr.reinterpret(), UNIX_ADDR_SIZE.convert()) == 0
+    }
+
+    fun connect(fd: Int, path: String): Boolean = memScoped {
+        val addr = pack(this, path) ?: return@memScoped false
+        connect(fd, addr.reinterpret(), UNIX_ADDR_SIZE.convert()) == 0
     }
 }
 
@@ -137,8 +197,11 @@ class Loop(private val clock: Clock) {
     }
 }
 
-/** Raw descriptor calls, each answering in the loop's terms. */
+/** Raw descriptor calls, each answering in the loop's terms. Single-threaded, so [readBuffer] is reused across calls. */
 class Sys {
+    private val readBuffer = ByteArray(CHUNK)
+    private val unix = UnixSocket()
+
     /** Lets [fd] survive an exec, for the front's in-place upgrade. */
     fun inherit(fd: Int) {
         fcntl(fd, F_SETFD, 0)
@@ -150,32 +213,25 @@ class Sys {
     }
 
     fun nonblocking(fd: Int): Int = fd.also {
-        val flags = fcntl(it, F_GETFL)
-        if (flags >= 0) fcntl(it, F_SETFL, flags or O_NONBLOCK)
-        protect(it)
+        Fd(it).nonblocking().cloexec()
     }
 
     /** Bytes read into [into], 0 at end of file or on an error, -1 when nothing is ready now. */
     fun readInto(fd: Int, into: Bytes): Int {
-        val chunk = ByteArray(CHUNK)
-        while (true) {
-            val n = chunk.usePinned { read(fd, it.addressOf(0), CHUNK.convert()) }.toInt()
-            if (n > 0) into.append(chunk, n)
-            if (n >= 0) return n
-            if (errno == EINTR) continue
-            return if (errno == EAGAIN) -1 else 0
-        }
+        val n = Fd(fd).readInto(readBuffer)
+        if (n > 0) into.append(readBuffer, n)
+        return n
     }
 
     /** Writes what it can of [from], dropping what was written. False when the peer is gone. */
     fun flush(fd: Int, from: Bytes): Boolean {
+        val descriptor = Fd(fd)
         while (from.size > 0) {
-            val n = from.data.usePinned { write(fd, it.addressOf(0), from.size.convert()) }.toInt()
-            // a write that stopped: EAGAIN waits for the next turn, anything but EINTR means the peer is gone
+            val n = descriptor.writeFrom(from)
             if (n > 0) {
                 from.drop(n)
-            } else if (n == 0 || errno != EINTR) {
-                return n < 0 && errno == EAGAIN
+            } else {
+                return n == 0
             }
         }
         return true
@@ -213,18 +269,10 @@ class Sys {
     }
 
     /** A connect to the Unix socket at [path]; -1 when nothing listens there. Local, so it is done at once. */
-    fun connectUnix(path: String): Int = memScoped {
+    fun connectUnix(path: String): Int {
         val fd = socket(AF_UNIX, SOCK_STREAM, 0)
-        if (fd < 0) return@memScoped -1
-        val addr = allocArray<ByteVar>(FAMILY + SUN_PATH)
-        addr[0] = AF_UNIX.toByte()
-        addr[1] = 0
-        val bytes = path.encodeToByteArray()
-        if (bytes.size >= SUN_PATH) return@memScoped -1.also { close(fd) }
-        bytes.forEachIndexed { i, b -> addr[FAMILY + i] = b }
-        addr[FAMILY + bytes.size] = 0
-        val connected = connect(fd, addr.reinterpret(), (FAMILY + SUN_PATH).convert()) == 0
-        if (connected) nonblocking(fd) else -1.also { close(fd) }
+        if (fd < 0) return -1
+        return if (unix.connect(fd, path)) nonblocking(fd) else -1.also { close(fd) }
     }
 
     /** sockaddr_in for 127.0.0.1:[port], by hand: family, port in network order, then the address. */
@@ -248,6 +296,7 @@ class Sys {
 
 const val IN = POLLIN
 const val OUT = POLLOUT
+const val UNIX_ADDR_SIZE = 2 + 108
 private const val CHUNK = 64 * 1024
 private const val MILLIS = 1000L
 private const val NANOS_PER_MILLI = 1_000_000L

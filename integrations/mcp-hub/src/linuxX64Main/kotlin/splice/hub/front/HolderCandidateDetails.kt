@@ -15,8 +15,8 @@ internal class HolderCandidateLinks(
         val drain = candidate(holder) ?: return null
         val reason = details.verify(drain, init)
         if (reason == null) {
-            if (drain.phase in setOf(PAUSED, CANDIDATE_STARTING, CANDIDATE_BLOCKED)) drain.phase = CANDIDATE_READY
-            drain.blocker = null
+            val nextPhase = if (drain.phase.verifiesToReady) ReplacementPhase.CANDIDATE_READY else drain.phase
+            store.put(drain.withProgress { it.copy(phase = nextPhase, blocker = null) })
         } else {
             failed(holder, reason)
         }
@@ -24,12 +24,20 @@ internal class HolderCandidateLinks(
     }
 
     fun failed(holder: Holder, words: String) {
-        candidate(holder)?.let {
-            it.phase = details.failedPhase(it.phase)
-            it.blocker = words
+        candidate(holder)?.let { drain ->
+            store.put(drain.withProgress { it.copy(phase = drain.phase.onCandidateFailed(), blocker = words) })
         }
         holder.settle(words)
         changed()
+    }
+
+    fun oldLost(holder: Holder, generation: String?, words: String): Boolean {
+        val old = old(holder, generation) ?: return false
+        val nextPhase = old.phase.onOldHolderLost()
+        if (nextPhase != old.phase) {
+            store.put(old.withProgress { it.copy(phase = nextPhase, blocker = words) })
+        }
+        return true
     }
 
     fun candidate(holder: Holder): HolderDrain? =
@@ -49,6 +57,9 @@ internal class HolderCandidateLinks(
 }
 
 internal class HolderCandidateDetails {
+    private val phaseCodec = ReplacementPhaseCodec()
+    private val keyCodec = RouteKeyCodec()
+
     fun capture(route: Route, holder: Holder?): Pair<HolderDrain?, String?> {
         val captured = CapturedHolder(route, holder)
         val refusal = captured.refusal()
@@ -63,16 +74,8 @@ internal class HolderCandidateDetails {
 
     fun restore(store: HolderReplacementStore, saved: JsonObject?) {
         stored(saved)?.drain()?.let { restored ->
-            store.drains[restored.key()] = restored
+            store.put(restored)
         }
-    }
-
-    fun failedPhase(phase: String): String = when (phase) {
-        ROUTED -> ROLLBACK_PENDING
-        RETIRING, RETIRE_BLOCKED -> RETIRE_UNKNOWN
-        ROLLING_BACK, ROLLBACK_UNKNOWN -> ROLLBACK_UNKNOWN
-        ROLLBACK_PENDING, RETIRE_UNKNOWN -> phase
-        else -> CANDIDATE_BLOCKED
     }
 
     private fun stored(saved: JsonObject?): StoredDrain? = saved?.let { document ->
@@ -89,7 +92,7 @@ internal class HolderCandidateDetails {
             ),
             candidate(document).replacement(),
             moved(document),
-            Rpc.str(document, PHASE),
+            phaseCodec.parse(Rpc.str(document, PHASE)),
             Rpc.str(document, BLOCKER),
             Rpc.str(document, OWNER_CLAIM),
         )
@@ -99,16 +102,12 @@ internal class HolderCandidateDetails {
         Rpc.str(document, CANDIDATE_SOCKET),
         Rpc.str(document, CANDIDATE_TUPLE),
         Rpc.str(document, CANDIDATE_GENERATION),
-        when (Rpc.str(document, CANDIDATE_SHARED)) {
-            "true" -> true
-            "false" -> false
-            else -> null
-        },
+        Rpc.bool(document, CANDIDATE_SHARED),
     )
 
-    private fun moved(document: JsonObject): Set<String> =
+    private fun moved(document: JsonObject): Set<RouteKey> =
         (document[MOVED] as? JsonArray)
-            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.let(keyCodec::parse) }
             ?.toSet()
             .orEmpty()
 }
@@ -133,8 +132,7 @@ private data class CapturedHolder(
     }
 
     fun drain(): HolderDrain = HolderDrain(
-        route.server,
-        route.launch,
+        RouteKey(route.server, route.launch),
         requireNotNull(holder).socket,
         requireNotNull(generation),
         requireNotNull(protocol),
@@ -145,18 +143,20 @@ private data class CapturedHolder(
 private data class StoredDrain(
     val holder: StoredHolder,
     val candidate: ReplacementCandidate?,
-    val moved: Set<String>,
-    val phase: String?,
+    val moved: Set<RouteKey>,
+    val phase: ReplacementPhase,
     val blocker: String?,
     val ownerClaim: String?,
 ) {
-    fun drain(): HolderDrain? = holder.drain()?.also {
-        it.candidate = candidate
-        it.moved = moved
-        it.phase = phase ?: PAUSED
-        it.blocker = blocker
-        it.ownerClaim = ownerClaim
-    }
+    fun drain(): HolderDrain? = holder.drain()?.copy(
+        progress = DrainProgress(
+            candidate = candidate,
+            ownerClaim = ownerClaim,
+            moved = moved,
+            phase = phase,
+            blocker = blocker,
+        ),
+    )
 }
 
 private data class StoredHolder(
@@ -168,8 +168,7 @@ private data class StoredHolder(
 ) {
     fun drain(): HolderDrain? = if (complete()) {
         HolderDrain(
-            requireNotNull(target.server),
-            requireNotNull(target.launch),
+            RouteKey(requireNotNull(target.server), requireNotNull(target.launch)),
             requireNotNull(socket),
             requireNotNull(generation),
             requireNotNull(protocol),
@@ -179,8 +178,12 @@ private data class StoredHolder(
         null
     }
 
-    private fun complete(): Boolean =
-        listOf(target.server, target.launch, socket, generation, protocol, capabilities).none { it == null }
+    private fun complete(): Boolean {
+        val hasTarget = target.server != null && target.launch != null
+        val hasHolder = socket != null && generation != null
+        val hasContract = protocol != null && capabilities != null
+        return hasTarget && hasHolder && hasContract
+    }
 }
 
 private data class StoredTarget(
@@ -205,5 +208,8 @@ private data class StoredCandidateRecord(
         null
     }
 
-    private fun complete(): Boolean = listOf(socket, tuple, generation, shared).none { it == null }
+    private fun complete(): Boolean {
+        val hasIdentity = socket != null && tuple != null
+        return hasIdentity && generation != null && shared != null
+    }
 }

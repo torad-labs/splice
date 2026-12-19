@@ -1,5 +1,7 @@
 package splice.hub.front
 
+import splice.hub.io.Clock
+
 /** Leaves socket input untouched until the daemon attests the generation this link may represent. */
 internal class HolderGenerationReads(
     private val attestations: RouteAttestations,

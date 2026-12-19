@@ -39,14 +39,14 @@ match.
 
 ## Embedded code-mode host
 
-The Codex code-mode host is bundled from the official OpenAI Codex 0.159.1 release
+The Codex code-mode host is bundled from the official OpenAI Codex 0.165.0 release
 under the Apache License, Version 2.0. Splice verifies each executable's SHA-256
 when packaging and extracting it. Target-specific origin URLs, release tag commit,
 archive hashes and executable hashes are recorded in
 `integrations/codemode/native/*/host.properties` and in the shipped SBOM. The full
 upstream license is embedded at `META-INF/licenses/codex-code-mode-host/LICENSE`.
 Release-tag provenance does not assert a verified upstream build attestation.
-Source: https://github.com/openai/codex/tree/rust-v0.159.1
+Source: https://github.com/openai/codex/tree/rust-v0.165.0
 
 The legacy GraalJS worker is retained only as a test and parity-qualification reference; it is not
 bundled in a release artifact. Its GraalJS community libraries (Copyright (c) 2019, Oracle and/or

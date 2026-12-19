@@ -5,9 +5,12 @@
 package splice.lifecycle.restart
 
 import splice.core.terminal.TerminalOutput
-import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
+import splice.lifecycle.process.ProcessOutcome
+import splice.lifecycle.process.ProcessRequest
+import splice.lifecycle.process.ProcessRunner
+import splice.lifecycle.process.ProcessStderr
 
 /**
  * Delivers one signal to the daemon process — `destroy()` (TERM) or `destroyForcibly()` (KILL).
@@ -36,7 +39,10 @@ internal data class StopTarget(
 
 /** The splice daemon holding a port, found through `ss` and scoped by its command line so a signal
  *  never reaches another process on the box. [errors] hears when the lookup itself fails. */
-internal class DaemonPortOwner(private val errors: TerminalOutput) {
+internal class DaemonPortOwner(
+    private val errors: TerminalOutput,
+    private val runner: ProcessRunner = ProcessRunner(),
+) {
 
     /** A busy or older daemon may not supply a PID. In that case only the original socket owner can be
      *  a signal target; never discover one for the first time after asking for shutdown. */
@@ -66,13 +72,29 @@ internal class DaemonPortOwner(private val errors: TerminalOutput) {
         }
     }
 
-    private fun pidsOnPort(port: Int): List<Long> = Cancellables.runCatchingCancellable {
-        ProcessBuilder("ss", "-ltnpH", "( sport = :$port )").redirectErrorStream(true).start()
-            .inputStream.bufferedReader().use { it.readText() }
-            .let { Regex("pid=(\\d+)").findAll(it).map { m -> m.groupValues[1].toLong() }.distinct().toList() }
-    }.onFailure {
-        // An empty list and "ss is missing / refused" read identically to the stop ladder, which is
-        // the 2026-07-18 shape exactly: say which one happened.
-        errors.line("[daemon] port->pid lookup via ss failed (${SafeFailureText.render(it)})")
-    }.getOrDefault(emptyList())
+    private fun pidsOnPort(port: Int): List<Long> = when (
+        val outcome = runner.run(
+            ProcessRequest(
+                command = listOf("ss", "-ltnpH", "( sport = :$port )"),
+                timeoutMs = SS_TIMEOUT_MS,
+                stderr = ProcessStderr.MERGE_INTO_STDOUT,
+            ),
+        )
+    ) {
+        is ProcessOutcome.Exited ->
+            Regex("pid=(\\d+)").findAll(outcome.stdout).map { m -> m.groupValues[1].toLong() }.distinct().toList()
+        is ProcessOutcome.TimedOut -> {
+            errors.line("[daemon] port->pid lookup via ss failed (timed out)")
+            emptyList()
+        }
+        is ProcessOutcome.Failed -> {
+            // An empty list and "ss is missing / refused" read identically to the stop ladder, which is
+            // the 2026-07-18 shape exactly: say which one happened.
+            errors.line("[daemon] port->pid lookup via ss failed (${SafeFailureText.render(outcome.cause)})")
+            emptyList()
+        }
+    }
 }
+
+// why: `ss` answers in milliseconds; a bound prevents a stuck socket lookup from stalling the stop ladder.
+private const val SS_TIMEOUT_MS = 15_000L

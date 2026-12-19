@@ -31,12 +31,13 @@ class LaunchLabelsTest(@param:TempDir private val home: Path) {
         val service = LaunchService(
             ClaudeConfigMaterializer(home),
             wrapState = WrapStateRead { ClaudeToRun.ThroughPath },
-        ).apply {
-            door = object : ClaudeDoor {
-                override suspend fun launch() = DoorLaunchSpec(emptyMap(), emptyList(), "{}", 200_000)
-                override fun onDoor() = true
-            }
-        }
+            plugins = LaunchPlugins(
+                door = object : ClaudeDoor {
+                    override suspend fun launch() = DoorLaunchSpec(emptyMap(), emptyList(), "{}", 200_000)
+                    override fun onDoor() = true
+                },
+            ),
+        )
         val audit = object : LaunchAudit {
             override fun launched(key: String, argv: List<String>) = Unit
             override fun warned(message: String) = Unit

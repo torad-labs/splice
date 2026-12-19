@@ -6,11 +6,7 @@
 // unit's restart counter climbed to a 46 s backoff.
 package splice.lifecycle.start
 
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
+import splice.lifecycle.process.SystemctlClient
 
 // why: systemd's two names for a unit at rest, which holds no daemon; every other state runs one or is bringing one
 // up or down (active, reloading, activating, deactivating).
@@ -26,28 +22,11 @@ internal fun interface UnitActiveState {
 
 /** What `systemctl --user <args>` prints, bounded: null when there is no manager to ask, it answers non-zero, or it
  *  does not answer in time. Its stderr is discarded, as [JdkSystemctl]'s is. */
-internal class SystemctlText(private val timeoutMs: Long = SYSTEMCTL_TIMEOUT_MS) {
-    fun of(args: List<String>): String? {
-        val process = Cancellables.runCatchingCancellable {
-            UserManagerBus.supply(ProcessBuilder(listOf("systemctl", "--user") + args))
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
-        }.getOrElse { failure ->
-            HandledFailures.record("unit_active_state.systemctl_start", failure)
-            return null
-        }
-        return try {
-            val bytes = CompletableFuture.supplyAsync { process.inputStream.readAllBytes() }
-                .get(timeoutMs, TimeUnit.MILLISECONDS)
-            val answered = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS) && process.exitValue() == 0
-            bytes.toString(Charsets.UTF_8).takeIf { answered }
-        } catch (failure: TimeoutException) {
-            HandledFailures.record("unit_active_state.systemctl_timeout", failure)
-            null
-        } finally {
-            process.destroyForcibly()
-        }
-    }
+internal class SystemctlText(
+    private val timeoutMs: Long = SYSTEMCTL_TIMEOUT_MS,
+    private val client: SystemctlClient = SystemctlClient(),
+) {
+    fun of(args: List<String>): String? = client.output(args, timeoutMs, "unit_active_state.systemctl")
 }
 
 /** The real one: `systemctl --user show --property=ActiveState --value <unit>`. A unit systemd does not know reads

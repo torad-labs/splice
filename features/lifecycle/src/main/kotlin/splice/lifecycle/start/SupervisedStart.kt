@@ -11,13 +11,11 @@
 // selector list is the shim's `unitDefaults()` byte for byte (SupervisedStartTest pins the two).
 package splice.lifecycle.start
 
-import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonSettings
+import splice.lifecycle.process.SystemctlClient
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 
 /** An explicit config, binary or endpoint always selects a separate install. A launcher can also export
  *  the service's own state directory, which does not select another daemon. */
@@ -87,22 +85,12 @@ internal object UserManagerBus {
 }
 
 /** The real one: bounded, output discarded; a missing systemctl or a timeout is a non-zero answer. */
-internal class JdkSystemctl(private val timeoutMs: Long = SYSTEMCTL_TIMEOUT_MS) : Systemctl {
-    override fun invoke(args: List<String>): Int = Cancellables.runCatchingCancellable {
-        val process = UserManagerBus.supply(ProcessBuilder(listOf("systemctl", "--user") + args))
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-            process.exitValue()
-        } else {
-            process.destroyForcibly()
-            SYSTEMCTL_TIMED_OUT
-        }
-    }.getOrElse { failure ->
-        HandledFailures.record("supervised_start.systemctl", failure)
-        SYSTEMCTL_ABSENT
-    }
+internal class JdkSystemctl(
+    private val timeoutMs: Long = SYSTEMCTL_TIMEOUT_MS,
+    private val client: SystemctlClient = SystemctlClient(),
+) : Systemctl {
+    override fun invoke(args: List<String>): Int =
+        client.status(args, timeoutMs, "supervised_start.systemctl", SYSTEMCTL_TIMED_OUT, SYSTEMCTL_ABSENT)
 }
 
 /** The supervisor unit a cold start routes to: the operator's SPLICE_SUPERVISOR_UNIT (default

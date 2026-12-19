@@ -56,10 +56,16 @@ class UpgradeCheckRoutesTest {
         }
     }
 
-    private val checks = UpgradeChecks(EnvReader { null }, WallClock { now }).also {
-        val noGh = UpgradeProcess { _, _ -> UpgradeExit(NO_SUCH_COMMAND, "") }
-        it.release = UpgradeRelease(TerminalOutput { }, fetch, noGh, "java")
-    }
+    private val checks = UpgradeChecks(
+        env = EnvReader { null },
+        clock = WallClock { now },
+        release = UpgradeRelease(
+            TerminalOutput { },
+            fetch,
+            UpgradeProcess { _, _ -> UpgradeExit(NO_SUCH_COMMAND, "") },
+            "java",
+        ),
+    )
 
     private fun ApplicationTestBuilder.mount() {
         val routes = UpgradeCheckRoutes({ checks }, Dispatchers.IO)
@@ -113,9 +119,12 @@ class UpgradeCheckRoutesTest {
              {"draft":false,"prerelease":true,"tag_name":"v0.4.1-beta.2"}]
         """.trimIndent()
         val beta = AutoUpdateSettings { AutoUpdatePolicy(enabled = true, beta = true) }
-        val onBeta = UpgradeChecks(EnvReader { null }, WallClock { now }, beta).also {
-            it.channel = ReleaseChannel(UpgradeFetch { list.toByteArray() })
-        }
+        val onBeta = UpgradeChecks(
+            env = EnvReader { null },
+            clock = WallClock { now },
+            settings = beta,
+            channel = ReleaseChannel(UpgradeFetch { list.toByteArray() }),
+        )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1+build.7", read.latest)
     }
@@ -125,9 +134,12 @@ class UpgradeCheckRoutesTest {
         val list = """[{"draft":false,"prerelease":true,"tag_name":"v0.4.1-beta.2"}]"""
         val lists = mutableListOf<String>()
         val beta = AutoUpdateSettings { AutoUpdatePolicy(enabled = true, beta = true) }
-        val onBeta = UpgradeChecks(EnvReader { null }, WallClock { now }, beta).also {
-            it.channel = ReleaseChannel(UpgradeFetch { url -> lists += url; list.toByteArray() })
-        }
+        val onBeta = UpgradeChecks(
+            env = EnvReader { null },
+            clock = WallClock { now },
+            settings = beta,
+            channel = ReleaseChannel(UpgradeFetch { url -> lists += url; list.toByteArray() }),
+        )
         val read = (onBeta.check() as UpgradeCheckOutcome.Done).snapshot
         assertEquals("0.4.1-beta.2", read.latest)
         assertEquals(listOf("https://splice.torad.ai/download/releases.json"), lists)

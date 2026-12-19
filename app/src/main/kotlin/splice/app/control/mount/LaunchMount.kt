@@ -33,13 +33,19 @@ internal class LaunchMount(
     log: LogSink,
     private val guard: ControlGuard,
     sessions: LaunchSessions,
+    peerLaunch: LaunchService.PeerLaunch? = null,
 ) {
     private val launchHeads = LaunchHeadAdapter.heads(heads, resolver)
     private val foregroundRoute = ForegroundHookRoute(launchHeads, sessions.activity)
     private val launchAudit = LaunchHeadAdapter.audit(audit)
-    private val launchRoutes = LaunchRoutes(launchHeads, launchService, launchAudit, JsonBody()).apply {
-        proof = sessions.proof(guard)
-    }
+    private val launchRoutes = LaunchRoutes(
+        launchHeads,
+        launchService,
+        launchAudit,
+        JsonBody(),
+        proof = sessions.proof(guard),
+        peerLaunch = peerLaunch,
+    )
 
     // V4-129 review: the wrap routes act on the SAME wrap the launch route resolves a wrapped
     // `claude` through (LaunchService.wrap), so what /api/claude-head/wrap writes is what /launch

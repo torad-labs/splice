@@ -58,18 +58,15 @@ public class UpgradeChecks(
     private val env: EnvReader,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val settings: AutoUpdateSettings = AutoUpdateSettings { null },
+    private val release: UpgradeRelease = UpgradeRelease(
+        TerminalOutput { },
+        JdkUpgradeFetch(),
+        JdkUpgradeProcess(),
+        // The JVM this daemon runs on, which install.sh chose: the java on PATH may be older than 21, or none.
+        ProcessHandle.current().info().command().orElse("java"),
+    ),
+    private val channel: ReleaseChannel = ReleaseChannel(),
 ) {
-    /** The release reader. Internal and replaceable so a test puts its fake at the network edge; production never touches it. */
-    internal var release: UpgradeRelease =
-        UpgradeRelease(
-            TerminalOutput { },
-            JdkUpgradeFetch(),
-            JdkUpgradeProcess(),
-            // The JVM this daemon runs on, which install.sh chose: the java on PATH may be older than 21, or none.
-            ProcessHandle.current().info().command().orElse("java"),
-        )
-
-    internal var channel: ReleaseChannel = ReleaseChannel()
 
     private val last = AtomicReference(UpgradeSnapshot(UpgradeReadState.NEVER, null, null, null))
     private val running = AtomicBoolean(false)

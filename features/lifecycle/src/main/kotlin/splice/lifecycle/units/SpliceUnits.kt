@@ -15,7 +15,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
-import splice.lifecycle.start.UserManagerBus
+import splice.lifecycle.process.SystemctlClient
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -23,7 +23,6 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.TimeUnit
 
 /** The daemon's unit, as splice lays it. */
 public const val DAEMON_UNIT_NAME: String = "splice.service"
@@ -96,16 +95,11 @@ public class SpliceUnits(
     internal fun present(name: String): Boolean =
         listOf(unitDir, overrideDir).any { Files.exists(it.resolve(name), LinkOption.NOFOLLOW_LINKS) }
 
+    private val systemctlClient = SystemctlClient(command = command)
+
     /** The user manager's trimmed answer to [args] when it exits 0 within the bound; null for any other outcome. */
-    internal fun systemctl(args: List<String>): String? = Cancellables.runCatchingBestEffort {
-        val process = UserManagerBus.supply(ProcessBuilder(command + args))
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        val out = process.inputStream.bufferedReader().use { it.readText() }
-        val done = process.waitFor(TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!done) process.destroyForcibly()
-        out.trim().takeIf { done && process.exitValue() == 0 }
-    }.onFailure { HandledFailures.record("lifecycle.splice_units.systemctl", it) }.getOrNull()
+    internal fun systemctl(args: List<String>): String? =
+        systemctlClient.output(args, TIMEOUT_MS, "lifecycle.splice_units.systemctl")?.trim()
 
     /** Puts [bytes] in [unitDir] as [name] through a sibling file and a rename, so systemd never reads half a unit.
      *  True when the file changed; false where it already held them, or where the write failed, which it says. */

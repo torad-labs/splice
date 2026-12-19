@@ -28,11 +28,17 @@ private const val HEAD = "acme"
 class OwnMcpHeadLaunchTest(@param:TempDir private val tmp: Path) {
     private val state: Path = Files.createDirectories(tmp.resolve("state"))
 
-    private val service = LaunchService(ClaudeConfigMaterializer(tmp)).also {
-        val sharing =
-            McpSharing(true, emptySet(), "http://127.0.0.1:3096/mcp/", { "k-mcp" }, DirectoryProbe { false })
-        it.ownMcp = OwnMcpLaunch({ _, _ -> listOf("visual") }, sharing, state, LogSink { })
-    }
+    private val service = LaunchService(
+        ClaudeConfigMaterializer(tmp),
+        plugins = LaunchPlugins(
+            ownMcp = OwnMcpLaunch(
+                { _, _ -> listOf("visual") },
+                McpSharing(true, emptySet(), "http://127.0.0.1:3096/mcp/", { "k-mcp" }, DirectoryProbe { false }),
+                state,
+                LogSink { },
+            ),
+        ),
+    )
 
     private val spec = LaunchSpec(
         trees = HeadTrees(tmp.resolve(".claude-acme")),

@@ -24,13 +24,7 @@ internal class ModMcpLaunch(
     private val state: Path,
     private val log: LogSink,
 ) {
-    fun bind(service: LaunchService) {
-        val peers = service.peerLaunch
-        service.peerLaunch = LaunchService.PeerLaunch { caller, recipe ->
-            val offered = added(recipe)
-            peers?.attach(caller, offered) ?: offered
-        }
-    }
+    fun asPeerLaunch(): LaunchService.PeerLaunch = LaunchService.PeerLaunch { _, recipe -> added(recipe) }
 
     fun added(recipe: LaunchRecipe): LaunchRecipe {
         val owner = recipe.env[FOREGROUND_OWNER_ENV]

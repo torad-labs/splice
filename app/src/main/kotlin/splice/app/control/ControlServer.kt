@@ -185,8 +185,6 @@ internal class ControlServer(
     )
 
     private val models = ModelsMount(heads, ports, guard)
-    private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
-    private val launch = LaunchMount(heads, resolver, launchService, audit, log, guard, launchSessions)
 
     // Oct 10, 2026: the console's pages at /, open rows that carry no data (ConsoleMount). Oct 26, 2026: and its
     // sign-in, a single-use code traded for the console key, so no address carries a key.
@@ -209,9 +207,17 @@ internal class ControlServer(
     @Volatile
     internal var peerServices: PeerServices = PeerServices()
 
-    init {
-        launchService?.peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) }
-    }
+    private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
+    private val launch = LaunchMount(
+        heads,
+        resolver,
+        launchService,
+        audit,
+        log,
+        guard,
+        launchSessions,
+        peerLaunch = peers?.let { mount -> LaunchService.PeerLaunch(mount::launched) },
+    )
 
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md): its door and `splice desktop`.
     private val desktop = DesktopRoutes(ports, guard, ClaudeLink { launchService?.wrap })

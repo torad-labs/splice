@@ -40,11 +40,15 @@ private const val DOOR = "http://127.0.0.1:3096/door"
 private const val STARTING = "claude-gpt-5.6-sol"
 
 class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
-    private fun service(ambient: Map<String, String> = emptyMap()) = LaunchService(
+    private fun service(
+        ambient: Map<String, String> = emptyMap(),
+        plugins: LaunchPlugins = LaunchPlugins(),
+    ) = LaunchService(
         ClaudeConfigMaterializer(tmp),
         envReader = EnvReader { ambient[it] },
         wrap = WrappedHead(tmp),
         wrapState = WrapStateRead { ClaudeToRun.ThroughPath },
+        plugins = plugins,
     )
 
     private fun spec(
@@ -78,12 +82,11 @@ class DoorLaunchEnvTest(@param:TempDir private val tmp: Path) {
         val plugin = Files.createDirectory(tmp.resolve("terminal-only")).toRealPath()
         val configDir = Files.createDirectories(tmp.resolve(".claude"))
         Files.createSymbolicLink(configDir.resolve("splice-terminal-plugin"), plugin)
-        val service = service().apply {
-            door = object : ClaudeDoor {
-                override suspend fun launch() = spec()
-                override fun onDoor() = true
-            }
+        val door = object : ClaudeDoor {
+            override suspend fun launch() = spec()
+            override fun onDoor() = true
         }
+        val service = service(plugins = LaunchPlugins(door = door))
         val outcome = HeadlessLaunch(service).onDoor(tmp) as LaunchOutcome.Ready
         assertFalse("--plugin-dir=$plugin" in outcome.recipe.argv)
     }

@@ -1,13 +1,13 @@
 // NEW: macOS parity — the launcher's child writes a non-secret declaration of its parent's exact birth.
 package splice.app.cli
 
-import splice.core.config.StatePaths
-import splice.core.process.LaunchDeclaration
-import splice.core.process.LaunchOwners
-import splice.core.process.LaunchTerminal
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.topology.Topology
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchDeclaration
+import splice.storage.process.LaunchOwners
+import splice.storage.process.LaunchTerminal
 import splice.topology.TopologyLoader
 import java.net.URI
 

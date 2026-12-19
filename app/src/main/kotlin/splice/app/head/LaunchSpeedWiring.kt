@@ -6,13 +6,13 @@ package splice.app.head
 import splice.app.control.ManagedHead
 import splice.app.provider.ServingProviders
 import splice.core.model.HeadDiscoveredModels
-import splice.core.speed.SessionSpeeds
 import splice.core.speed.SpeedCatalog
 import splice.core.topology.AuthKind
 import splice.launch.LaunchModelSelection
 import splice.launch.recipe.DoorSpeedTarget
 import splice.launch.recipe.DoorSpeedTargets
 import splice.launch.recipe.LaunchSpeeds
+import splice.storage.speed.SessionSpeeds
 
 internal class LaunchSpeedWiring(private val sessions: SessionSpeeds, rosters: HeadDiscoveredModels) {
     private val catalog = SpeedCatalog(rosters)

@@ -11,13 +11,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.head.usage.BucketBytes
 import splice.head.usage.BucketCost
 import splice.head.usage.BucketTokens
 import splice.head.usage.BucketTools
 import splice.head.usage.EconomicsBucket
 import splice.head.usage.EconomicsTurnCounts
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

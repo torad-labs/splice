@@ -14,14 +14,14 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.mcp.McpHarnessCli
-import splice.client.mcp.McpRootsVerdicts
-import splice.client.mcp.McpServerSpec
-import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.McpServerSpec
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
+import splice.storage.mcp.FileMcpRootsVerdicts
+import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -303,7 +303,7 @@ class McpHarnessSyncTest {
             val home = seedSyncFixtures(tmp.resolve("home-roots"))
             val state = tmp.resolve("state-roots")
             Files.createDirectories(state)
-            McpRootsVerdicts(state.resolve("mcp-roots-bound"))
+            FileMcpRootsVerdicts(state.resolve("mcp-roots-bound"))
                 .record(McpServerSpec("ast-grep", "uvx", listOf("ast-grep-server"), emptyMap()))
             val paths = StatePaths(baseOverride = state, homeDir = home)
             val env = EnvReader { key -> if (key == "SPLICE_STATE_DIR") state.toString() else null }

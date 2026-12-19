@@ -7,8 +7,8 @@ package splice.app.daemon
 
 import splice.client.ClaudeConfigMaterializer
 import splice.client.login.HookExec
-import splice.client.mcp.McpRewrite
 import splice.client.resume.ResumeHookTarget
+import splice.core.mcp.McpRewrite
 import java.nio.file.Path
 
 /** Builds the daemon's [ClaudeConfigMaterializer]. The caller NAMES the exec so the noexec

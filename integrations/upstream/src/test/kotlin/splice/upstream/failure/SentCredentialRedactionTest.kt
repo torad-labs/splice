@@ -19,8 +19,8 @@ import splice.core.failure.LoginOwner
 import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.ProviderErrors
-import splice.core.topology.ERROR_MESSAGES_WHOLE
 import splice.core.util.ElapsedClock
+import splice.topology.ERROR_MESSAGES_WHOLE
 import splice.upstream.RoundBody
 import splice.upstream.StreamRead
 import splice.upstream.Waiter

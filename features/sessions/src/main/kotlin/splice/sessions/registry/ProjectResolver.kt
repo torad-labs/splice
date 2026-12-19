@@ -16,10 +16,10 @@
 // every configured folder; in repo mode they are the repos this resolver has been asked about.
 package splice.sessions.registry
 
-import splice.core.config.ProjectFolderCheck
 import splice.core.util.ElapsedClock
 import splice.core.util.MonoClock
-import splice.core.util.PathProbe
+import splice.storage.config.ProjectFolderCheck
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -8,6 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.model.ModelRates
 import splice.core.prompt.HeadSystemPrompt
+import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.catalog.FIRST_PUBLISHED_MODEL
 import splice.core.util.TopologySlotsFailure
@@ -77,7 +78,14 @@ public sealed class ServingSelection {
 
     /** An explicitly empty prompt opts out of the shipped instructions. Preserve the source names
      *  in prompt records, including those shared by a head and its provider. */
-    public fun systemPromptFor(key: String, configDir: Path, shipped: String? = null): HeadSystemPrompt =
+    public fun systemPromptFor(
+        key: String,
+        configDir: Path,
+        shipped: String? = null,
+        readFile: SystemPromptFileRead = SystemPromptFileRead {
+            throw IllegalStateException("a prompt file reader is required")
+        },
+    ): HeadSystemPrompt =
         if (shipped != null && !hasPrompt) {
             HeadSystemPrompt(text = shipped, configDir = configDir, source = "splice:$key")
         } else {
@@ -86,6 +94,7 @@ public sealed class ServingSelection {
                 file = systemPromptFile,
                 mode = systemPromptMode ?: SystemPromptMode.APPEND,
                 configDir = configDir,
+                readFile = readFile,
                 source = "head:$key",
             )
         }
@@ -95,7 +104,13 @@ public sealed class ServingSelection {
      *  none. It is how one table both deletes paragraphs from the client's field and adds its own text, which a
      *  single `system_prompt_mode` cannot say. Null when neither key is set; both set, an unreadable file or a
      *  pattern list with no pattern is a load error (HeadSystemPrompt). */
-    public fun systemPromptStripFor(key: String, configDir: Path): HeadSystemPrompt? =
+    public fun systemPromptStripFor(
+        key: String,
+        configDir: Path,
+        readFile: SystemPromptFileRead = SystemPromptFileRead {
+            throw IllegalStateException("a prompt file reader is required")
+        },
+    ): HeadSystemPrompt? =
         if (systemPromptStrip == null && systemPromptStripFile == null) {
             null
         } else {
@@ -104,6 +119,7 @@ public sealed class ServingSelection {
                 file = systemPromptStripFile,
                 mode = SystemPromptMode.STRIP,
                 configDir = configDir,
+                readFile = readFile,
                 source = "head:$key",
             )
         }

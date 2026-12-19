@@ -5,20 +5,22 @@ package splice.app.mcp
 import splice.app.McpGlobalRead
 import splice.app.cli.AdminSupport
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpBearer
-import splice.client.mcp.McpRootsVerdicts
-import splice.client.mcp.McpServerInput
 import splice.client.mcp.McpServiceRegistry
-import splice.client.mcp.McpShareChoice
-import splice.client.mcp.McpSharing
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.listen.McpHubPort
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpBearer
+import splice.core.mcp.McpEndpoint
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpShareChoice
+import splice.core.mcp.McpSharing
 import splice.core.topology.DaemonConfig
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.mcp.FileMcpRootsVerdicts
+import splice.storage.mcp.McpUserRegistry
 import splice.topology.TopologyLoader
 import java.io.IOException
 import java.nio.file.Files
@@ -50,8 +52,8 @@ internal class McpHarnessSharing(
     fun controlPrefix(): String = "http://127.0.0.1:${seams.controlPortOverride ?: AdminSupport.controlPort(env)}/mcp/"
 
     /** Always-on budgeted compact projection prefix served by the daemon for tool-budget-constrained harnesses. */
-    fun compactEndpoint(): splice.client.mcp.McpEndpoint =
-        splice.client.mcp.McpEndpoint("${controlPrefix()}compact/", seams.bearerOverride ?: defaultBearer())
+    fun compactEndpoint(): splice.core.mcp.McpEndpoint =
+        splice.core.mcp.McpEndpoint("${controlPrefix()}compact/", seams.bearerOverride ?: defaultBearer())
 
     fun planner(endpointPrefix: String): McpSharing {
         val daemon = readDaemonConfig()
@@ -64,8 +66,9 @@ internal class McpHarnessSharing(
             exclude = exclude,
             endpointPrefix = endpointPrefix,
             bearer = bearer,
-            rootsBound = McpRootsVerdicts(paths.stateDir.resolve("mcp-roots-bound"), log),
+            rootsBound = FileMcpRootsVerdicts(paths.stateDir.resolve("mcp-roots-bound"), log),
             shareByDefault = share,
+            isDirectory = DirectoryProbe { Files.isDirectory(Path.of(it)) },
         )
     }
 

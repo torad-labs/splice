@@ -1,9 +1,9 @@
 package splice.app.observability
 
 import splice.app.sources.observability.PerfAggregateStore
-import splice.core.perf.observation.aggregate.PerfAccumulator
-import splice.core.util.AsyncFileIo
-import splice.core.util.PerfWorkPhase
+import splice.observability.aggregate.PerfAccumulator
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 

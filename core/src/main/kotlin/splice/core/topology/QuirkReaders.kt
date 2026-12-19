@@ -40,7 +40,7 @@ public object QuirkReaders {
     private fun supports(quirk: String, provider: ProviderConfig): Boolean =
         provider.dialect in of(quirk) && provider.auth.kind !in excludedAuthKinds(quirk)
 
-    internal fun profileFinding(key: String, provider: ProviderConfig): TopologyFinding? {
+    public fun profileFinding(key: String, provider: ProviderConfig): TopologyFinding? {
         if (provider.quirks.responsesProfile == null) return null
         if (supports(RESPONSES_PROFILE, provider)) return null
         return TopologyFinding(

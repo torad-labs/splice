@@ -10,10 +10,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpDisposition
-import splice.client.mcp.McpSharing
-import splice.client.mcp.McpWhy
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpDisposition
+import splice.core.mcp.McpSharing
+import splice.core.mcp.McpWhy
 import splice.core.util.LogSink
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees

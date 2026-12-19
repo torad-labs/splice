@@ -31,43 +31,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.client.JsonStateReads
 import splice.client.Keys
+import splice.core.mcp.McpRegistration
+import splice.core.mcp.McpSourceKind
 import splice.core.util.LogSink
 import java.nio.file.Path
-
-/** The five structurally different places an MCP server can be declared on this box. */
-public enum class McpSourceKind {
-    GLOBAL, PROJECT, REPO, PLUGIN_MCP_JSON, PLUGIN_INLINE,
-}
-
-/** One server NAME found in one FILE — the unit the census counts (the ledger's "139
- *  registrations" against "28 distinct servers": the same name legitimately repeats across kinds
- *  and files). [scope] is the project directory for PROJECT/REPO, the plugin's own directory for
- *  PLUGIN_*, null for GLOBAL. */
-public data class McpRegistration(
-    val kind: McpSourceKind,
-    val name: String,
-    val sourceFile: Path,
-    val scope: Path?,
-    val entry: JsonObject,
-)
-
-/** What one kind's reader looked at — [rootsScanned] is never empty by construction for a reader
- *  that was WIRED, so an empty one here is the wiring bug the row's mutation test proves: "was
- *  never given anywhere to look", never confused with [filesScanned] finding nothing there (a
- *  legitimate, silent zero — LAW [2026-09-18] EVERY INSTRUMENT DISTINGUISHES PASSED, FAILED AND
- *  DID NOT RUN). */
-public data class McpSourceScan(
-    val kind: McpSourceKind,
-    val rootsScanned: List<Path>,
-    val filesScanned: List<Path>,
-    val registrations: List<McpRegistration>,
-)
-
-/** Reads one kind, once, never cached (matching McpGlobalRead's own tolerant-global-read ethos: an
- *  edit to the operator's files is visible on the next census). */
-public fun interface McpSourceReader {
-    public operator fun invoke(): McpSourceScan
-}
 
 // Shared across the reader files below (ClaudeHomes.kt, McpRepoReader.kt, McpPluginReaders.kt) —
 // internal, not private, and declared ONCE here so no two files can drift on the same name

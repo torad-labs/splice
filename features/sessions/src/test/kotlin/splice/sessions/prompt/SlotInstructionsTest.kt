@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.prompt.SessionAddress
+import splice.core.prompt.SlotPrompt
 import splice.core.util.WallClock
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
@@ -45,7 +47,7 @@ class SlotInstructionsTest {
     fun `a bound builder is told its role, the lead's address, the goal and its instructions`() {
         val store = TeamStore(dir.resolve("teams.json"))
         val id = bound(store)
-        val slots = SlotInstructions(store, SessionAddress { if (it == LEAD) "uds:/run/lead.sock" else null })
+        val slots = TeamSlotInstructions(store, SessionAddress { if (it == LEAD) "uds:/run/lead.sock" else null })
         val builder = slots.forSession(BUILDER)!!
         assertEquals("slot:$id/b1", builder.source)
         for (fact in listOf("atlas", "builder", "uds:/run/lead.sock", "ship v0.4.0", "run the gate")) {
@@ -70,7 +72,7 @@ class SlotInstructionsTest {
         val file = dir.resolve("teams.json")
         Files.writeString(file, Files.readString(file).replace("\"archived\": true", "\"archived\": false"))
         Files.setLastModifiedTime(file, FileTime.fromMillis(Files.getLastModifiedTime(file).toMillis() + 5000))
-        val prompt = SlotInstructions(store).forSession(BUILDER)!!
+        val prompt = TeamSlotInstructions(store).forSession(BUILDER)!!
         assertEquals("slot:$first/b1+slot:$second/b1", prompt.source)
         assertTrue(prompt.text.contains("reach it at session $LEAD."), prompt.text)
         assertTrue(prompt.text.contains("\n\n[splice team \"zephyr\", slot b1]"), prompt.text)
@@ -81,17 +83,17 @@ class SlotInstructionsTest {
     fun `an unbound session, an archived team and a team with no lead say so`() {
         val store = TeamStore(dir.resolve("teams.json"))
         val id = bound(store)
-        assertNull(SlotInstructions(store).forSession("someone-else"))
-        assertNull(SlotInstructions(store).forSession(null))
+        assertNull(TeamSlotInstructions(store).forSession("someone-else"))
+        assertNull(TeamSlotInstructions(store).forSession(null))
         store.upsert(store.team(id)!!.copy(slots = store.team(id)!!.slots.map { it.copy(lead = false) }))
-        assertTrue(SlotInstructions(store).forSession(BUILDER)!!.text.contains("The team has no lead slot."))
+        assertTrue(TeamSlotInstructions(store).forSession(BUILDER)!!.text.contains("The team has no lead slot."))
         store.archive(id)
-        assertNull(SlotInstructions(store).forSession(BUILDER), "an archived team adds nothing")
+        assertNull(TeamSlotInstructions(store).forSession(BUILDER), "an archived team adds nothing")
     }
 
     @Test
     fun `changed is true once per change, never on the first sight or an unchanged turn`() {
-        val slots = SlotInstructions(TeamStore(dir.resolve("teams.json")))
+        val slots = TeamSlotInstructions(TeamStore(dir.resolve("teams.json")))
         val a = SlotPrompt("a", "slot:t/x")
         assertFalse(slots.changed(BUILDER, a), "first sight after a restart is not a change")
         assertFalse(slots.changed(BUILDER, a))

@@ -19,9 +19,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.sources.UsageStoreSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.usage.QuotaSnapshot
@@ -32,6 +29,9 @@ import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.QuotaClocks
 import splice.usage.quota.QuotaPoller
 import splice.usage.quota.QuotaProbe

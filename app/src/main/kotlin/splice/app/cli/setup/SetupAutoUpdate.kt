@@ -4,15 +4,15 @@
 // writes nothing, since an absent auto_update already reads as off.
 package splice.app.cli.setup
 
-import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
 import splice.topology.TopologyStatePaths
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 

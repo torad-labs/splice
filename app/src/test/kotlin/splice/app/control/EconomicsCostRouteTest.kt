@@ -30,9 +30,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.sources.EconomicsStoreSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.model.ModelCatalog
@@ -53,6 +50,9 @@ import splice.head.usage.TurnBytes
 import splice.head.usage.TurnEconomics
 import splice.head.usage.TurnTokens
 import splice.head.usage.TurnTools
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView

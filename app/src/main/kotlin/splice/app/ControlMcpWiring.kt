@@ -12,10 +12,7 @@ import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.McpServiceStartup
 import splice.app.sources.mcp.McpAttached
 import splice.client.mcp.McpHubLive
-import splice.client.mcp.McpInventory
-import splice.client.mcp.McpRootsVerdicts
 import splice.client.mcp.McpServiceRegistry
-import splice.client.mcp.McpSharing
 import splice.control.mcp.APP_MCP_SLICE
 import splice.control.mcp.McpHandshakeBudget
 import splice.control.mcp.McpHost
@@ -25,12 +22,17 @@ import splice.control.mcp.McpRequestBudget
 import splice.control.mcp.McpServerCeiling
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.core.config.Knob
-import splice.core.config.StateDirOrigin
 import splice.core.config.UserHome
 import splice.core.listen.McpHubPort
-import splice.core.mcp.McpToolResultStore
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpInventory
+import splice.core.mcp.McpSharing
 import splice.launch.LaunchSpec
+import splice.storage.config.StateDirOrigin
+import splice.storage.mcp.FileMcpRootsVerdicts
+import splice.storage.mcp.McpToolResultStore
 import splice.upstream.codemode.ProcessDispatchers
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -72,8 +74,9 @@ internal class ControlMcpWiring(
         exclude = mcpHosting.exclude,
         endpointPrefix = "http://127.0.0.1:$controlPort/mcp/",
         bearer = daemon.mcpAccess,
-        rootsBound = McpRootsVerdicts(statePaths.stateDir.resolve("mcp-roots-bound"), log),
+        rootsBound = FileMcpRootsVerdicts(statePaths.stateDir.resolve("mcp-roots-bound"), log),
         shareByDefault = mcpHosting.share,
+        isDirectory = DirectoryProbe { Files.isDirectory(Path.of(it)) },
     )
 
     /** V4-146: one McpGlobalRead instance for both the rewrite pipeline and the census — a second
@@ -85,7 +88,7 @@ internal class ControlMcpWiring(
             home,
             log,
             McpServiceRegistry(home, statePaths.envReader, statePaths),
-            splice.core.mcp.McpUserRegistry(statePaths),
+            splice.storage.mcp.McpUserRegistry(statePaths),
         )
         val inventory = McpInventoryWiring(home, sharing, globalRead, launchSpecs).inventory
         this.inventory = inventory

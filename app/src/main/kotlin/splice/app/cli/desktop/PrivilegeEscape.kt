@@ -16,7 +16,7 @@ package splice.app.cli.desktop
 import splice.app.desktop.setup.PROC_STATUS
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

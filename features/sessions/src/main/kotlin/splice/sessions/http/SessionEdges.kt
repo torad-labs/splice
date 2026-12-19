@@ -3,9 +3,9 @@ package splice.sessions.http
 
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
+import splice.core.session.transcript.SentTexts
 import splice.sessions.activity.MessageEdge
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.SentTexts
 
 /** Each registry session's address, by session id: where a reader reports a stored name's session. */
 internal class Addresses(records: List<SessionRecord>) {

@@ -13,8 +13,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.lane.TerminalKey
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

@@ -17,6 +17,7 @@ import splice.control.mcp.McpReply
 import splice.control.mcp.RPC_INVALID_PARAMS
 import splice.control.mcp.RPC_SERVER_ERROR
 import splice.control.mcp.RpcKind
+import splice.core.mcp.McpServerInput
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
@@ -92,7 +93,7 @@ public class McpCompactHost internal constructor(
 
     private fun resolveHttpTarget(
         name: String,
-        inputs: List<splice.client.mcp.McpServerInput> = global.inputs(),
+        inputs: List<splice.core.mcp.McpServerInput> = global.inputs(),
     ): CompactHttpTarget? {
         val obj = inputs.firstOrNull { it.name == name }?.entry as? JsonObject ?: return null
         return httpUpstream.resolveTarget(name, obj)

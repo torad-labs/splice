@@ -4,7 +4,7 @@
 // per-session copy starts with), and which servers it loads.
 package splice.control.mcp.hub
 
-import splice.client.mcp.McpServerInput
+import splice.core.mcp.McpServerInput
 import java.nio.file.Path
 
 /** Where one launch's Claude Code runs: its working folder, and its whole environment, which Claude Code itself would

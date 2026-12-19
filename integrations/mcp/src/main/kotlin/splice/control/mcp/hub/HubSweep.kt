@@ -1,6 +1,6 @@
 package splice.control.mcp.hub
 
-import splice.client.mcp.McpSharing
+import splice.core.mcp.McpSharing
 
 // why: a newly unbound shared holder gets five minutes for the front and launch state to converge before retirement.
 private const val SHARED_GRACE_MS = 300_000L

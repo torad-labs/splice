@@ -9,7 +9,7 @@ import splice.client.ClaudeLauncherText
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException

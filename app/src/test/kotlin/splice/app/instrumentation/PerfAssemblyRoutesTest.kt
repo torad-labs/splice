@@ -27,13 +27,13 @@ import splice.app.control.perf.MetricsKey
 import splice.app.control.perf.PerfMount
 import splice.app.observability.PerfTelemetry
 import splice.app.sources.PerfSourceFiles
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.PerfWorkBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.PerfWorkBudget
 import splice.usage.alerts.AlertStore
 import java.nio.file.Path
 

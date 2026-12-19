@@ -22,13 +22,6 @@ package splice.app.head
 import splice.app.control.kept.CodeModeLiveStores
 import splice.app.control.kept.NoLiveCodeModeStores
 import splice.core.config.BoolKnobWords
-import splice.core.config.CODE_MODE_DIR
-import splice.core.config.CODE_MODE_STATE_SUFFIX
-import splice.core.config.StatePaths
-import splice.core.storage.DayFileStores
-import splice.core.storage.DayFiles
-import splice.core.storage.DayPurge
-import splice.core.storage.DirectoryEntries
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -36,6 +29,13 @@ import splice.core.util.SafeFailureText
 import splice.head.compaction.FileCompactionRecordings
 import splice.provider.codex.state.kept.CodeModeClosedStore
 import splice.provider.codex.state.kept.CodeModeStoreRemoval
+import splice.storage.DayFileStores
+import splice.storage.DayFiles
+import splice.storage.DayPurge
+import splice.storage.DirectoryEntries
+import splice.storage.config.CODE_MODE_DIR
+import splice.storage.config.CODE_MODE_STATE_SUFFIX
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

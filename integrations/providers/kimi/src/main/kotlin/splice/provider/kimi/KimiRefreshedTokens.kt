@@ -5,15 +5,15 @@
 package splice.provider.kimi
 
 import splice.core.auth.AuthDescription
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.INVALID_GRANT_REASON
-import splice.core.auth.InvalidGrantLatch
 import splice.core.auth.RefreshOutcome
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.credentials.CredentialText
 import splice.upstream.credentials.RenewalPair
 import java.nio.file.Files

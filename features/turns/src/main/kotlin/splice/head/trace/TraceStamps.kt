@@ -15,11 +15,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
-import splice.core.storage.DayLine
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.wire.TraceKinds
+import splice.storage.DayLine
+import splice.storage.memory.HeapText
 import splice.upstream.memory.JvmHeap
 
 /** The fields a trace line is placed by, decoded without building the line's tree: the bodies are

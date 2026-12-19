@@ -22,11 +22,11 @@ public class GatewayProviderRoute(
         pinnedModel = provider.pinnedModel ?: provider.models.firstOrNull()?.id.takeUnless { published }.orEmpty(),
     )
 
-    internal fun staticRefusal(): String? = FirstModelSelection(selection).refusal(provider, published)
+    public fun staticRefusal(): String? = FirstModelSelection(selection).refusal(provider, published)
 
     /** A warning at each declared row this pooled provider never applies: it serves the ids its servers publish, and a
      *  later row naming the same model, tier suffix set aside, decorates them instead ([DeclaredPoolRows]). */
-    internal fun replacedRows(): List<TopologyFinding> = if (published) {
+    public fun replacedRows(): List<TopologyFinding> = if (published) {
         DeclaredPoolRows(provider).replaced.map { row ->
             TopologyFinding("providers.${selection.provider}.models[${row.id}]", REPLACED_ROW)
         }
@@ -35,7 +35,7 @@ public class GatewayProviderRoute(
     }
 
     /** Only authored rows are available before discovery. An empty gateway roster is legal. */
-    internal fun rosterRefusal(): String? = if (published) {
+    public fun rosterRefusal(): String? = if (published) {
         provider.catalogRefusal(selection, publishedOnly = true)
     } else {
         (HeadModels(provider).select(selection, provider.models) as? HeadModels.Roster.Refused)?.detail

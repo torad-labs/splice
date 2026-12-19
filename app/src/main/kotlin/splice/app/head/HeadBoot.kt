@@ -14,12 +14,12 @@ import splice.app.DaemonBoundary
 import splice.app.HeadAssembly
 import splice.app.HeadsStart
 import splice.app.control.ManagedHead
-import splice.core.config.StatePaths
 import splice.core.topology.AuthCompatibility
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
 import splice.core.topology.TopologyMessages
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 
 internal class HeadBoot(
     /** Starts each head once it is assembled. A caller that only assembles hands none. */

@@ -3,10 +3,10 @@ package splice.app.control.peer
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
-import splice.core.install.SeatdOnMachine
 import splice.core.process.ProcessTree
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.install.SeatdOnMachine
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.util.concurrent.FutureTask

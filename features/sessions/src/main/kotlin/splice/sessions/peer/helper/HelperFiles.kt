@@ -7,11 +7,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.registry.PidIdentity
 import splice.sessions.registry.ProcPidIdentity
+import splice.storage.io.SecureFile
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Files

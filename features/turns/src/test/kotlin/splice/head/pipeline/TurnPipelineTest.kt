@@ -35,7 +35,6 @@ import splice.core.turn.TurnOutcome
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
-import splice.core.util.AsyncFileIo
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.anthropic.PassthroughStreamTranslator
 import splice.dialect.anthropic.PassthroughTurnContext
@@ -44,6 +43,7 @@ import splice.head.compact.CompactStatsSummary
 import splice.head.testVoice
 import splice.head.wire.CollectingTerminal
 import splice.head.wire.TurnTerminal
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 
 /** Records the ending and any one-shot text; every other verb is inert for these cases. */

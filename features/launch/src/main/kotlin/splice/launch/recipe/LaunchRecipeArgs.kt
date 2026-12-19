@@ -20,8 +20,8 @@ import splice.client.mcp.HUB_PLUGIN_FLAG
 import splice.client.mcp.MCP_CONFIG_FLAG
 import splice.client.mcp.OWN_MCP_FILE_PREFIX
 import splice.client.mcp.PEER_MCP_SERVER
+import splice.core.process.LaunchMarker
 import splice.core.util.HandledFailures
-import splice.sessions.registry.LaunchMarker
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 

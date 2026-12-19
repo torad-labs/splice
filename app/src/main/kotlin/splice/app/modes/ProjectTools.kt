@@ -12,7 +12,6 @@ import splice.app.mods.run.ModRunner
 import splice.app.mods.run.ModSurface
 import splice.app.mods.ui.ModApp
 import splice.app.mods.ui.ModUiReplies
-import splice.core.config.StatePaths
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.wire.TOOL_NAME_MAX_LENGTH
@@ -26,6 +25,7 @@ import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeTool
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 // why: a project's first turn waits this long for its packages to load, so it is offered their tools.

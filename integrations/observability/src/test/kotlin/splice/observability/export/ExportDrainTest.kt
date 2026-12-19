@@ -10,10 +10,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfTotalsSource
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import java.net.InetSocketAddress
 import java.time.Duration
 import java.util.concurrent.ConcurrentLinkedQueue

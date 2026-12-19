@@ -4,7 +4,7 @@ package splice.head
 import org.junit.jupiter.api.extension.AnnotatedElementContext
 import org.junit.jupiter.api.extension.ExtensionContext
 import org.junit.jupiter.api.io.TempDirDeletionStrategy
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit

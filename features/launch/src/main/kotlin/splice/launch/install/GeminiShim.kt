@@ -3,15 +3,15 @@
 package splice.launch.install
 
 import splice.client.wrap.UNWRAPPED_CLAUDE
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.install.SeatdOnMachine
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
+import splice.storage.install.SeatdOnMachine
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

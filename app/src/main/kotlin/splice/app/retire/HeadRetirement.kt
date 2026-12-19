@@ -22,12 +22,12 @@ import splice.app.desktop.lane.HEAD_LANE
 import splice.app.head.HeadRemovalFacts
 import splice.app.head.WrapperLinks
 import splice.client.HeadFolderLayout
-import splice.core.config.StatePaths
-import splice.core.retired.CommandRetirement
-import splice.core.retired.CommandRetirements
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.SafeFailureText
 import splice.sessions.registry.SessionRecord
+import splice.storage.config.StatePaths
+import splice.storage.retired.CommandRetirement
+import splice.storage.retired.CommandRetirements
 import java.io.IOException
 import java.nio.file.Path
 import java.time.LocalDateTime

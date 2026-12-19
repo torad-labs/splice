@@ -39,15 +39,15 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
 import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 import java.nio.file.Files
 import java.nio.file.Path
 

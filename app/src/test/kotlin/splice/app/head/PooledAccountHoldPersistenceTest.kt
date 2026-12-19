@@ -10,7 +10,6 @@ import splice.app.provider.WiredAccountQuota
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -20,6 +19,7 @@ import splice.core.util.LogSink
 import splice.dialect.chat.ChatQuirks
 import splice.head.usage.QuotaTracker
 import splice.provider.openai.OpenAiChatProvider
+import splice.storage.config.StatePaths
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

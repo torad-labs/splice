@@ -4,9 +4,9 @@ package splice.configuration.topology
 import splice.core.prompt.HeadSystemPrompt
 import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptMode
-import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.topology.TopologyWriter
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files

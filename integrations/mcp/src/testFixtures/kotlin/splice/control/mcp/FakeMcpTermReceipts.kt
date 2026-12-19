@@ -1,6 +1,6 @@
 package splice.control.mcp
 
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.Files

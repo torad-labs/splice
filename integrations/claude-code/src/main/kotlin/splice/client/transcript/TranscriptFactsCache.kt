@@ -8,7 +8,7 @@ import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
-import splice.core.util.FileIdentity
+import splice.storage.io.FileIdentity
 import java.nio.file.Path
 
 // why: every pass walks every transcript, so a cap below the transcripts on disk evicts what the next pass needs and

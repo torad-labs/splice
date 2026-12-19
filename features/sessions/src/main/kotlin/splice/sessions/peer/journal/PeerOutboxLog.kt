@@ -6,7 +6,7 @@ package splice.sessions.peer.journal
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import splice.core.util.HandledFailures
-import splice.core.util.JsonlSink
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path

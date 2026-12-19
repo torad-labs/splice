@@ -1,7 +1,7 @@
 package splice.core.config
 
 import splice.core.perf.HistoryWindowWords
-import splice.core.perf.export.PerfExportValidation
+import splice.core.perf.PerfExportValidation
 import splice.core.wire.NETWORK_PORT_MAX
 
 /** Input validation is distinct from effective normalization: PATCH persists what the user asked for. */
@@ -88,7 +88,7 @@ internal enum class TextRule(val words: List<String>? = null) : KnobRule {
         override fun normalized(text: String): String = text.trimEnd('/')
     },
     PROJECT_FOLDERS {
-        override fun parse(text: String): String? = text.takeIf { it.split(':').all(ProjectFolderCheck::absolute) }
+        override fun parse(text: String): String? = text.takeIf { it.split(':').all(UserHome::rooted) }
     },
     HISTORY_WINDOW {
         override fun parse(text: String): String? = HistoryWindowWords.of(text)?.text

@@ -50,7 +50,6 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
-import splice.core.storage.ActivityDays
 import splice.core.turn.CodeModeDivergenceMarker
 import splice.core.turn.ErrorType
 import splice.core.turn.ReasoningDisplay
@@ -58,7 +57,6 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -79,6 +77,8 @@ import splice.head.wire.SseEmitter
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.StreamWiring
 import splice.head.wire.TurnTerminal
+import splice.storage.ActivityDays
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations

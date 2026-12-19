@@ -7,12 +7,12 @@ import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
-import splice.core.config.StateDirOrigin
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
+import splice.storage.config.StateDirOrigin
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.net.InetSocketAddress

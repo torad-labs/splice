@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.configuration.knobs.ConfigRoutes
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.http.JsonBody
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class SettingsCoverageTest {

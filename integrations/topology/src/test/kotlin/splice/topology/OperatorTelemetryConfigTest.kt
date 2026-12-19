@@ -5,11 +5,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.restartRequiredKnobKeys
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
+import splice.observability.export.TelemetryExportConfig
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class OperatorTelemetryConfigTest {
@@ -38,8 +39,8 @@ class OperatorTelemetryConfigTest {
         ).getConfig()
         assertFalse(config.perfCollectionEnabled)
         assertTrue(config.telemetryPrometheusEnabled)
-        assertEquals(setOf("metrics", "traces", "logs"), config.perfExportConfig().signals)
-        assertEquals("Bearer header-secret", config.perfExportConfig().headers["authorization"])
+        assertEquals(setOf("metrics", "traces", "logs"), TelemetryExportConfig(config).read().signals)
+        assertEquals("Bearer header-secret", TelemetryExportConfig(config).read().headers["authorization"])
         assertTrue(layer.keys.all { it in restartRequiredKnobKeys })
     }
 
@@ -64,13 +65,13 @@ class OperatorTelemetryConfigTest {
     fun `defaults keep collection local and endpoint or signals absence disables OTLP`() {
         val service = ConfigService(StatePaths(baseOverride = directory), envReader = EnvReader { null })
         assertTrue(service.getConfig().perfCollectionEnabled)
-        assertFalse(service.getConfig().perfExportConfig().enabled)
+        assertFalse(TelemetryExportConfig(service.getConfig()).read().enabled)
         assertTrue(service.patch(mapOf("telemetryOtlpSignals" to "", "telemetryOtlpEndpoint" to "")).rejected.isEmpty())
         assertTrue(service.patch(mapOf("telemetryOtlpHeaders" to "[redacted]")).rejected.isNotEmpty())
         val conflict = service.patch(
             mapOf("telemetryOtlpProtocol" to "grpc", "telemetryOtlpEndpoint" to "http://example.test/path"),
         )
         assertEquals(setOf("telemetryOtlpProtocol", "telemetryOtlpEndpoint"), conflict.rejected.keys)
-        assertFalse(service.getConfig().perfExportConfig().enabled)
+        assertFalse(TelemetryExportConfig(service.getConfig()).read().enabled)
     }
 }

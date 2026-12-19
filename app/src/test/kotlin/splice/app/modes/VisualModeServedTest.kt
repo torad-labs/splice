@@ -18,12 +18,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.mode.ModeSetting
 import splice.modes.api.ModeCatalogReader
 import splice.modes.api.ModeRequest
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

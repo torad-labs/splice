@@ -7,7 +7,7 @@ import kotlinx.serialization.json.put
 import splice.core.perf.OutcomeTag
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQueryJson.queryError
 import splice.usage.perf.query.PerfQueryJson.queryJson
 

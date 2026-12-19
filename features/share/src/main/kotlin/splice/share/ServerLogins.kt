@@ -13,10 +13,12 @@ package splice.share
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
-import splice.core.config.StatePaths
+import splice.core.storage.StateFile
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.FileStateFile
+import splice.storage.io.SecureFile
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Files
@@ -179,7 +181,7 @@ public class ServerLogins(
     private fun files(server: String): LoginFiles? {
         val origin = origin(server) ?: return null
         val name = origin.replace("://", "-").replace(Regex("[^A-Za-z0-9.-]"), "_")
-        val record = StateFile(dir.resolve("$name.json"), ServerLoginRecord.serializer())
+        val record = FileStateFile(dir.resolve("$name.json"), ServerLoginRecord.serializer())
         return LoginFiles(record, dir.resolve("$name.key"))
     }
 

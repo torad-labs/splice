@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.DesktopPolicyCatalog
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

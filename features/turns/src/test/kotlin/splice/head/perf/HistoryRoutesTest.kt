@@ -17,11 +17,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.perf.HistoryWindow
 import splice.core.perf.PerfArchiveName
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId

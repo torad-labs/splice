@@ -35,8 +35,6 @@ import splice.app.desktop.record.DesktopRecords
 import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -50,6 +48,8 @@ import splice.head.scripted.HeadlessProvider
 import splice.head.scripted.HeadlessWindows
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeadStatusline

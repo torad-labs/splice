@@ -4,11 +4,11 @@
 package splice.core.topology
 
 /** One static reason a head has no catalog: the key it concerns and what is wrong with it. */
-internal data class HeadCatalogRefusal(val field: String, val detail: String)
+public data class HeadCatalogRefusal(val field: String, val detail: String)
 
-internal object HeadCatalogStatics {
+public object HeadCatalogStatics {
     /** The first static reason [head] can never have a catalog, or null. */
-    fun refusal(head: ServingSelection): HeadCatalogRefusal? = when {
+    public fun refusal(head: ServingSelection): HeadCatalogRefusal? = when {
         head.contextWindow?.let { it <= 0 } == true ->
             HeadCatalogRefusal("context_window", "head context_window must be positive")
         head.discoveryPrefix.isEmpty() ->

@@ -1,7 +1,5 @@
 package splice.lifecycle.seatd
 
-import splice.core.config.InstallPaths
-import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
@@ -9,6 +7,8 @@ import splice.lifecycle.upgrade.JdkUpgradeFetch
 import splice.lifecycle.upgrade.ReleaseLock
 import splice.lifecycle.upgrade.ReleaseOrder
 import splice.lifecycle.upgrade.UpgradeFetch
+import splice.storage.config.InstallPaths
+import splice.storage.install.SeatdOnMachine
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

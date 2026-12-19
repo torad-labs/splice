@@ -16,13 +16,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.app.provider.codex.HeadCodeModeControls
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.util.JsonWire
 import splice.provider.codex.CodexCodeModeBridge
 import splice.provider.codex.diagnostics.CodeModeInterruptControl
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 /** The qualification fixture invokes an actual authenticated HTTP request against the ordinary production route. */

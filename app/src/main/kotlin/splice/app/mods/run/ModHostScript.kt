@@ -1,7 +1,7 @@
 package splice.app.mods.run
 
 import splice.app.mods.install.ModPrivateDir
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Path
 

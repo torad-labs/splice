@@ -24,8 +24,8 @@ import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.client.CLIENT_WALL_HEADER
 import splice.core.client.HOLD_BUDGET_MS
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.NO_HOLD_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget

@@ -21,7 +21,7 @@ package splice.core.topology
 
 private const val MIN_TCP_PORT = 1
 private const val MAX_TCP_PORT = 65535
-internal val validPortRange = MIN_TCP_PORT..MAX_TCP_PORT
+public val validPortRange: IntRange = MIN_TCP_PORT..MAX_TCP_PORT
 
 /** The operator-facing topology diagnostics — pure text over values the caller already holds, which
  *  is why they are a named object rather than members of [Topology]: every call site has the port,

@@ -5,8 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.assembly.OAuthAccountWiring
 import splice.app.provider.assembly.ResponsesTuning
-import splice.core.config.StatePaths
-import splice.core.speed.SessionSpeeds
 import splice.core.speed.SpeedCatalog
 import splice.core.topology.AuthKind
 import splice.core.util.LogSink
@@ -16,6 +14,8 @@ import splice.provider.codex.CodexQuirks
 import splice.provider.codex.auth.CodexAuthProvider
 import splice.provider.codex.auth.CodexOAuthEndpoints
 import splice.provider.codex.speed.CodexSpeed
+import splice.storage.config.StatePaths
+import splice.storage.speed.SessionSpeeds
 
 internal class CodexResponsesArm(
     statePaths: StatePaths,

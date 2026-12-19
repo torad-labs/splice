@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.RefreshAttempt
-import splice.core.config.StatePaths
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

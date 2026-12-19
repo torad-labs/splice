@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     api(project(":integrations-http"))
     // AddModelsVerb takes the prompt toolkit's two prompts; app builds them on its own terminal.
     api(project(":integrations-terminal"))

@@ -22,7 +22,6 @@ import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.launch.LaunchNotices
@@ -30,6 +29,7 @@ import splice.launch.LaunchOutcome
 import splice.launch.LaunchRecipe
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
+import splice.storage.config.StatePaths
 
 // LaunchSpec + LaunchRecipe live in LaunchTypes.kt (concentration, 2026-08-19).
 

@@ -6,9 +6,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperFiles
+import splice.storage.io.SecureFile
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files

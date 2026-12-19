@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.AsyncFileIo
+import splice.core.session.transcript.SentTexts
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.MessageEdge
@@ -25,7 +25,7 @@ import splice.sessions.registry.SessionRoute
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
-import splice.sessions.transcript.SentTexts
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 

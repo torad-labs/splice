@@ -15,8 +15,8 @@ import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfStamp
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.history.PerfEvidenceRead
 import splice.usage.perf.history.PerfEvidenceSource

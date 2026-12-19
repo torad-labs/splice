@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.RunningJar
 import splice.core.util.EnvReader
 import splice.launch.install.InstallShim
+import splice.storage.config.RunningJar
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

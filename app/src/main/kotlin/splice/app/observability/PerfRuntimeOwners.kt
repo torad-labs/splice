@@ -1,6 +1,6 @@
 package splice.app.observability
 
-import splice.core.perf.runtime.PerfRuntimeSource
+import splice.observability.runtime.PerfRuntimeSource
 import java.lang.ref.WeakReference
 
 /** Actual resource instances, including native runtimes opened lazily after startup. */

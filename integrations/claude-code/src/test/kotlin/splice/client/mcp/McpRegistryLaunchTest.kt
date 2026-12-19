@@ -10,10 +10,12 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
+import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.McpImportSource
-import splice.core.mcp.McpRegistryRecord
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.McpSharing
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpRegistryRecord
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -2,7 +2,7 @@
 // splice-mcp-front.service's ExecStart reads it, so `splice init` writes it before the front's socket is ever enabled.
 package splice.app
 
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

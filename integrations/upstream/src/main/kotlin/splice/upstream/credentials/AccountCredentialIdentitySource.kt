@@ -2,10 +2,10 @@
 // so that file stays out of HIGH (V4-21 neighbourhood denom).
 package splice.upstream.credentials
 
-import splice.core.auth.CredentialFileDigest
-import splice.core.auth.CredentialFileIdentity
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.storage.auth.CredentialFileDigest
+import splice.storage.auth.CredentialFileIdentity
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException

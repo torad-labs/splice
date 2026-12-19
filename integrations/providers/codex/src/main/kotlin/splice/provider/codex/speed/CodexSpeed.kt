@@ -19,8 +19,8 @@ package splice.provider.codex.speed
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.speed.SERVICE_TIER
-import splice.core.speed.SessionSpeeds
 import splice.core.speed.SpeedCatalog
+import splice.storage.speed.SessionSpeeds
 import splice.upstream.BuiltTurn
 
 private const val HEADER_ROUTING_HINT = "x-codex-routing-hint"

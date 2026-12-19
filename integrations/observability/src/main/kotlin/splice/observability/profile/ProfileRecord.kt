@@ -9,7 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfileRequest
 import java.util.UUID
 
 internal class ProfileRecord(val request: PerfProfileRequest, val fromMs: Long) {

@@ -25,11 +25,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
-import splice.core.storage.DayFiles
-import splice.core.storage.DayGenerations
-import splice.core.storage.DayLine
-import splice.core.storage.DayLineCursor
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
@@ -38,6 +33,11 @@ import splice.head.trace.body.TraceBodyReaders
 import splice.head.trace.body.TraceBodySelection
 import splice.head.trace.body.TraceChunkDecoder
 import splice.head.trace.body.TracePackFormat
+import splice.storage.DayFiles
+import splice.storage.DayGenerations
+import splice.storage.DayLine
+import splice.storage.DayLineCursor
+import splice.storage.memory.HeapText
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext

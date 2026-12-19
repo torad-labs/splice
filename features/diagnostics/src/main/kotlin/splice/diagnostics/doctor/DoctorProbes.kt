@@ -8,12 +8,12 @@
 package splice.diagnostics.doctor
 
 import splice.client.wrap.WrappedHead
-import splice.core.config.RunningJar
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.storage.config.RunningJar
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import java.nio.file.Paths

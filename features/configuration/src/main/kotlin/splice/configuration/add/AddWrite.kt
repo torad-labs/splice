@@ -2,11 +2,11 @@
 // add and add-model on both surfaces, moved out of AddCommand.save so none of them can write differently.
 package splice.configuration.add
 
-import splice.core.topology.TopologyFileLock
-import splice.core.topology.TopologyFileTarget
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
+import splice.storage.io.TopologyFileTarget
 import java.nio.file.Files
 import java.nio.file.Path
 

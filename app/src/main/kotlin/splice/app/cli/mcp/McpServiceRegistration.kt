@@ -11,7 +11,7 @@ import splice.client.mcp.MCP_SERVICE_PROVENANCE_KEY
 import splice.client.mcp.McpServiceRegistry
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest

@@ -18,7 +18,7 @@ import splice.client.speed.SpeedHook
 import splice.client.speed.SpeedSkills
 import splice.core.speed.Speed
 import splice.core.util.LogSink
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

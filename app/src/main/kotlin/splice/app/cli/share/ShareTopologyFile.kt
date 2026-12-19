@@ -3,16 +3,16 @@
 // said, leaving the file byte-identical).
 package splice.app.cli.share
 
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 
 /** [verb] prefixes every line said on [err] (`splice share`, `splice remote`). */

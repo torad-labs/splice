@@ -43,17 +43,19 @@ private val ADAPTER_BASE = setOf(":core", ":integrations-upstream")
 private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // the domain. Depends on nothing internal, forever.
     ":core" to emptySet(),
+    // the filesystem runtime: config and state files, locks, JSONL sinks and secure writes. Core only.
+    ":integrations-storage" to setOf(":core"),
     // the Claude Code side: isolated client state plus the concrete reader implementing the
     // sessions-owned transcript port. The sessions feature never points back into this adapter.
-    ":integrations-claude-code" to setOf(":core", ":features-sessions"),
-    ":integrations-mcp" to setOf(":core", ":integrations-claude-code", ":integrations-http"),
+    ":integrations-claude-code" to setOf(":core", ":integrations-storage"),
+    ":integrations-mcp" to setOf(":core", ":integrations-http", ":integrations-storage"),
     ":integrations-http" to setOf(":core"),
     // metrics and traces export adapters; implementation dependencies match gradle/module-law.txt.
-    ":integrations-observability" to setOf(":core"),
+    ":integrations-observability" to setOf(":core", ":integrations-storage"),
     // the MCP hub's native binaries (holder, front; Kotlin/Native): no project dependency on either plane.
     ":integrations-mcp-hub" to emptySet(),
     // the splice.toml file on disk: load, first-run starter, structural preflight and digest.
-    ":integrations-topology" to setOf(":core"),
+    ":integrations-topology" to setOf(":core", ":integrations-storage", ":integrations-observability"),
     // the operator-terminal toolkit (menus, spinner, raw mode, the wizard frame): the CLI's terminal
     // adapter, reading keys and drawing on the stream it is handed. Core only, so no daemon module can
     // reach a terminal through it.
@@ -64,9 +66,14 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // a CLI process's client of the local daemon: where it listens (control port, supervisor unit),
     // how to prove the caller (the management key), whether it is up (/health, the bound port), and
     // the loopback calls. The daemon side of those routes is app's; this is only ever the asker.
-    ":integrations-daemon-client" to setOf(":core", ":integrations-topology"),
+    ":integrations-daemon-client" to setOf(":core", ":integrations-topology", ":integrations-storage"),
     // code mode's GraalJS worker pool: the child-JVM runtime behind the upstream-owned CodeModeRuntime port.
-    ":integrations-codemode" to setOf(":core", ":integrations-upstream"),
+    ":integrations-codemode" to setOf(
+        ":core",
+        ":integrations-upstream",
+        ":integrations-storage",
+        ":integrations-observability",
+    ),
     // the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
     // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
     ":integrations-oauth" to setOf(
@@ -77,12 +84,18 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-providers-kimi",
         ":integrations-providers-muse",
         ":integrations-topology",
+        ":integrations-storage",
     ),
     // the provider contract. Speaks the domain and nothing else.
-    ":integrations-upstream" to setOf(":core"),
+    ":integrations-upstream" to setOf(
+        ":core",
+        ":integrations-storage",
+        ":integrations-observability",
+        ":integrations-topology",
+    ),
     // a dialect adapts the contract to one wire format.
     ":integrations-dialects-anthropic" to ADAPTER_BASE,
-    ":integrations-dialects-openai-responses" to ADAPTER_BASE,
+    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage"),
     ":integrations-dialects-openai-chat" to ADAPTER_BASE,
     ":integrations-providers-openai-structured-output" to setOf(":integrations-dialects-openai-responses"),
     // a provider speaks its own dialect(s) — never another provider, never the transport.
@@ -91,19 +104,30 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     ":integrations-providers-codex" to ADAPTER_BASE + setOf(
         ":integrations-dialects-openai-responses",
         ":integrations-providers-openai-structured-output",
+        ":integrations-storage",
     ),
-    ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses",
+    ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses" + setOf(
+        ":integrations-storage",
+    ),
     // Antigravity is read from its own agent, `agy acp`, over stdio: the domain alone.
-    ":integrations-providers-antigravity" to setOf(":core"),
-    ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic",
-    ":integrations-providers-muse" to ADAPTER_BASE,
+    ":integrations-providers-antigravity" to setOf(":core", ":integrations-storage"),
+    ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic" + setOf(
+        ":integrations-storage",
+    ),
+    ":integrations-providers-muse" to ADAPTER_BASE + setOf(":integrations-storage"),
     ":integrations-providers-openai" to ADAPTER_BASE + setOf(
         ":integrations-providers-openai-structured-output",
         ":integrations-dialects-openai-responses",
         ":integrations-dialects-openai-chat",
+        ":integrations-storage",
     ),
     // the transport serves any dialect; it must not know a CONCRETE provider (that is :app's job).
-    ":features-turns" to ADAPTER_BASE + DIALECTS + setOf(":integrations-http", ":features-sessions"),
+    ":features-turns" to ADAPTER_BASE + DIALECTS + setOf(
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-observability",
+    ),
     // the capabilities, their rule and their workers (docs/specs/harness.md, decision 11): the implementation of the
     // port :features-turns owns, so it depends on the turn and never the other way. Its tests also stand on a dialect's
     // own head, and on the Chat provider that is the one dialect no fixture of the turn serves.
@@ -115,17 +139,18 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-http",
         ":integrations-mcp",
         ":integrations-providers-openai",
+        ":integrations-storage",
     ),
     // the session registry and its routes, and `splice sessions`, which names each session's head from
     // splice.toml.
-    ":features-sessions" to setOf(":core", ":integrations-http", ":integrations-topology"),
-    ":features-models" to setOf(":core"),
+    ":features-sessions" to setOf(":core", ":integrations-http", ":integrations-topology", ":integrations-storage"),
+    ":features-models" to setOf(":core", ":integrations-storage"),
     // Head lifecycle, logs, and status own their sequences and use the shared head contract.
     ":features-heads" to setOf(":core"),
     // sign-in, refresh, the account pool and their console routes; the pool is a read model every
     // operator surface renders. Whether a head's credential is configured reads its file path the way
     // splice.toml's loader expands it.
-    ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-topology"),
+    ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-topology", ":integrations-storage"),
     // usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
     // loop ticks on the upstream runtime's Ticker.
     ":features-usage" to setOf(
@@ -134,6 +159,8 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-accounts",
         ":integrations-topology",
         ":integrations-upstream",
+        ":integrations-storage",
+        ":integrations-observability",
     ),
     // the daemon's own lifecycle: the draining restart, the upgrade surface, and `splice upgrade`, which
     // asks the local daemon through its client and repoints the files launch's install layout names.
@@ -142,6 +169,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-daemon-client",
         ":integrations-topology",
         ":features-launch",
+        ":integrations-storage",
     ),
     // the doctor report, the one-prompt playground, and the operator's reads of a running head
     // (`splice wire`, `splice logs`) through the daemon client. `splice doctor` reads every surface it
@@ -155,10 +183,17 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-claude-code",
         ":features-accounts",
         ":features-launch",
+        ":integrations-storage",
     ),
     // launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
     // and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
-    ":features-launch" to setOf(":core", ":integrations-claude-code", ":integrations-http", ":integrations-topology"),
+    ":features-launch" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-topology",
+        ":integrations-storage",
+    ),
     // the daemon's knobs and splice.toml, read and written as data, and `splice add`, which appends a
     // provider and a head to it after the operator signs in and the checks pass.
     ":features-configuration" to setOf(
@@ -169,6 +204,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-oauth",
         ":integrations-daemon-client",
         ":features-accounts",
+        ":integrations-storage",
     ),
     // LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its
     // other machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its
@@ -179,6 +215,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-http",
         ":features-launch",
         ":integrations-upstream",
+        ":integrations-storage",
     ),
     // Server mode (docs/specs/server-mode.md): the listener that answers only keys, on what share already offers a
     // listener. Its tests stand in for a head, whose contract (SharedHead) names features-launch's LaunchSpec. It
@@ -189,6 +226,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-share",
         ":features-launch",
         ":integrations-upstream",
+        ":integrations-storage",
     ),
     // the modes (modes/README.md): the contract and catalog speak core only, and every mode, by one pattern line, reaches
     // core and the contract and nothing else. An exact line wins over the pattern, as in gradle/module-law.txt.

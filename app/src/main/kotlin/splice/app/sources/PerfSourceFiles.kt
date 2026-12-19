@@ -1,13 +1,13 @@
 // NEW: one daemon-owned perf reader per head, shared by turns, economics and budget seeding.
 package splice.app.sources
 
-import splice.core.config.StatePaths
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapObservation
 import splice.core.memory.HeapOwners
 import splice.core.perf.HISTORY_DEFAULT_DAYS
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
+import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import splice.usage.budgets.HeadPerfHistory
 import java.nio.file.Path

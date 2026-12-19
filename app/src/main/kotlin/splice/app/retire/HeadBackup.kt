@@ -14,7 +14,7 @@ import splice.client.ClaudeModelLists
 import splice.client.HeadFolderLayout
 import splice.client.LaidKind
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

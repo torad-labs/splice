@@ -30,8 +30,8 @@ import splice.core.session.SessionPane
 import splice.core.session.SessionPanes
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
-import splice.core.util.SecureFile
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

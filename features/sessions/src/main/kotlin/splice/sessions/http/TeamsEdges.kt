@@ -5,13 +5,13 @@ package splice.sessions.http
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.session.transcript.SentTexts
 import splice.sessions.activity.MessageEdge
 import splice.sessions.activity.NameHolders
 import splice.sessions.activity.RecipientResolution
 import splice.sessions.registry.SessionRecord
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
-import splice.sessions.transcript.SentTexts
 
 /** What ends an address's scheme (`uds:`): a SendMessage `to` without one is a bare name. */
 private const val ADDRESS_SCHEME_END = ':'

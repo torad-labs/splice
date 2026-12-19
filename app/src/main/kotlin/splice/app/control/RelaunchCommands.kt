@@ -23,7 +23,6 @@ package splice.app.control
 
 import splice.app.control.mount.HeadStartCommands
 import splice.client.ClaudeArgv
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoor
@@ -37,6 +36,7 @@ import splice.sessions.http.StartCommand
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 

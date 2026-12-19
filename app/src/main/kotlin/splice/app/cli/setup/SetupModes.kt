@@ -7,19 +7,19 @@
 package splice.app.cli.setup
 
 import splice.app.modes.ModeBoot
-import splice.core.mode.ModeTableEdit
-import splice.core.mode.ModeTableWrite
-import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.modes.api.ModeCaller
 import splice.modes.api.ModeRule
+import splice.topology.ModeTableEdit
+import splice.topology.ModeTableWrite
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
 import splice.topology.TopologyStatePaths
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 

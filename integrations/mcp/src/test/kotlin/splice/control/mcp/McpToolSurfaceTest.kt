@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.client.mcp.MCP_HEAD_HEADER
 import splice.control.mcp.compact.CompactHttpExchange
 import splice.control.mcp.compact.CompactHttpReply
 import splice.control.mcp.compact.McpCompactHost
@@ -27,6 +26,7 @@ import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.client.SESSION_HEADER
+import splice.core.mcp.MCP_HEAD_HEADER
 import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.ToolSurfaceEventSink

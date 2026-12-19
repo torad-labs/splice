@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
-import splice.core.topology.TopologyToml
 import splice.core.util.EnvReader
 import splice.topology.TopologyLoader
+import splice.topology.TopologyToml
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files

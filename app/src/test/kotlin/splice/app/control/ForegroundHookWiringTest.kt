@@ -15,10 +15,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.client.FOREGROUND_OWNER_HEADER
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.util.WallClock
@@ -29,6 +25,10 @@ import splice.sessions.registry.ForegroundTools
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView

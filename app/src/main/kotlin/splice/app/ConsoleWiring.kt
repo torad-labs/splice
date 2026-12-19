@@ -6,12 +6,9 @@ import splice.app.control.ConsolePortsWiring
 import splice.app.control.ControlServer
 import splice.app.daemon.BootedTopology
 import splice.app.sources.mcp.McpSessionsByPid
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.config.StatePaths
 import splice.core.model.HeadDiscoveredModels
-import splice.core.storage.ACTIVITY_DIRECTORY
-import splice.core.storage.RetentionDays
+import splice.core.prompt.SessionAddress
 import splice.core.util.LogSink
 import splice.diagnostics.playground.PlaygroundProbe
 import splice.sessions.activity.ALL_HEADS
@@ -19,9 +16,12 @@ import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.EdgesStored
 import splice.sessions.activity.LiveEdges
 import splice.sessions.activity.NameHolders
-import splice.sessions.prompt.SessionAddress
 import splice.sessions.teams.TEAMS_FILE
 import splice.sessions.teams.TeamStore
+import splice.storage.ACTIVITY_DIRECTORY
+import splice.storage.RetentionDays
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import splice.usage.alerts.ALERTS_FILE
 import splice.usage.alerts.AlertDelivery

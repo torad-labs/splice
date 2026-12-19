@@ -4,15 +4,15 @@ package splice.provider.codex.history.durable
 
 import kotlinx.serialization.json.Json
 import splice.core.memory.HeapCapacityException
-import splice.core.memory.HeapLines
 import splice.core.memory.HeapReservations
-import splice.core.util.JsonlSink
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
 import splice.provider.codex.CodeModeStorageException
 import splice.provider.codex.CodeModeStorageProblem
 import splice.provider.codex.state.CodeModeStateJournal
 import splice.provider.codex.state.CodeModeStateText
+import splice.storage.io.JsonlSink
+import splice.storage.io.SecureFile
+import splice.storage.memory.HeapLines
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path

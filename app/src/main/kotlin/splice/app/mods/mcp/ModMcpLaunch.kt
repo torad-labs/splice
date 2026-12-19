@@ -1,10 +1,10 @@
 package splice.app.mods.mcp
 
 import splice.app.mods.sessions.ModLaunches
-import splice.client.mcp.McpSharing
 import splice.client.mcp.OwnMcpLaunch
 import splice.client.mcp.OwnMcpServers
 import splice.core.client.FOREGROUND_OWNER_ENV
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchService

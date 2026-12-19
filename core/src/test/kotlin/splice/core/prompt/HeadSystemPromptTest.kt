@@ -55,6 +55,7 @@ class HeadSystemPromptTest {
         val resolved = HeadSystemPrompt(
             file = "prompts/standing.md",
             configDir = tmp,
+            readFile = SystemPromptFileRead { Files.readString(it) },
             source = "head:kimi",
         ).resolve()
 
@@ -76,7 +77,12 @@ class HeadSystemPromptTest {
         val missing = tmp.resolve("absent.md")
 
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            HeadSystemPrompt(file = missing.toString(), configDir = tmp, source = "head:codex")
+            HeadSystemPrompt(
+                file = missing.toString(),
+                configDir = tmp,
+                readFile = SystemPromptFileRead { Files.readString(it) },
+                source = "head:codex",
+            )
         }
 
         assertTrue(failure.message?.contains(missing.toString()) == true, failure.message)
@@ -114,7 +120,12 @@ class HeadSystemPromptTest {
         val file = Files.writeString(tmp.resolve("hedges.strip"), "# hedges\n(unclosed\n")
 
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            HeadSystemPrompt(file = file.toString(), mode = SystemPromptMode.STRIP, source = "head:boreal")
+            HeadSystemPrompt(
+                file = file.toString(),
+                mode = SystemPromptMode.STRIP,
+                readFile = SystemPromptFileRead { Files.readString(it) },
+                source = "head:boreal",
+            )
         }
 
         assertTrue(failure.message!!.contains("head:boreal strip pattern is not a regex"), failure.message)
@@ -127,7 +138,12 @@ class HeadSystemPromptTest {
         val file = Files.writeString(tmp.resolve("hedges.strip"), "")
 
         val failure = assertThrows(IllegalArgumentException::class.java) {
-            HeadSystemPrompt(file = file.toString(), mode = SystemPromptMode.STRIP, source = "head:boreal")
+            HeadSystemPrompt(
+                file = file.toString(),
+                mode = SystemPromptMode.STRIP,
+                readFile = SystemPromptFileRead { Files.readString(it) },
+                source = "head:boreal",
+            )
         }
 
         assertTrue(failure.message!!.contains("names no pattern"), failure.message)

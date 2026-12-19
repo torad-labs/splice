@@ -9,7 +9,7 @@ package splice.oauth
 
 import splice.core.config.UserHome
 import splice.core.topology.AuthKind
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.upstream.credentials.AccountLabelPolicy
 import java.nio.file.Files
 import java.nio.file.LinkOption

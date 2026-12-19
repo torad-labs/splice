@@ -16,7 +16,6 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AccountRef
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialExpiry
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.LoginAnswer
@@ -28,6 +27,7 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.core.util.WallClockIso
 import splice.provider.codex.RefreshedTokens
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountCredentialIdentitySource

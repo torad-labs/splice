@@ -6,11 +6,6 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.core.config.ConfigService
-import splice.core.storage.DayFileRemoval
-import splice.core.storage.DayFiles
-import splice.core.storage.DayInventory
-import splice.core.storage.TraceCapacityReason
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
@@ -19,6 +14,11 @@ import splice.head.TurnsHeadLookup
 import splice.head.trace.TraceDirPort
 import splice.head.trace.body.TraceStop
 import splice.http.JsonReply
+import splice.storage.DayFileRemoval
+import splice.storage.DayFiles
+import splice.storage.DayInventory
+import splice.storage.TraceCapacityReason
+import splice.storage.config.ConfigService
 import java.io.IOException
 import java.nio.file.Path
 

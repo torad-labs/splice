@@ -19,7 +19,7 @@ import splice.core.model.ModelRates
 import splice.core.perf.PerfArchiveName
 import splice.core.perf.PerfKeys
 import splice.core.testing.ChangeClock
-import splice.core.util.JsonlSink
+import splice.storage.io.JsonlSink
 import splice.usage.UsageHead
 import splice.usage.UsageHeadSinks
 import splice.usage.UsageHeadStatusline

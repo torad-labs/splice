@@ -5,13 +5,13 @@
 // open heads and CodeModeClosedStore for closed heads instead of walking/unlinking live files directly.
 package splice.app.control.kept
 
-import splice.core.config.CODE_MODE_DIR
-import splice.core.config.CODE_MODE_STATE_SUFFIX
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.provider.codex.state.kept.CodeModeClosedStore
 import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.storage.config.CODE_MODE_DIR
+import splice.storage.config.CODE_MODE_STATE_SUFFIX
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

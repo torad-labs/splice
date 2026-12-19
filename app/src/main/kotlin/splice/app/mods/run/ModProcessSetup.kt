@@ -6,10 +6,10 @@ import splice.app.mods.install.InstalledMod
 import splice.app.mods.install.ModBun
 import splice.app.mods.install.ModBunRuntime
 import splice.app.mods.install.ModPrivateDir
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import java.io.IOException
 
 /** Only the first launch of a hot replacement may overlap its predecessor. */

@@ -8,13 +8,13 @@ package splice.launch.recipe
 import io.ktor.server.application.ApplicationCall
 import splice.client.desktop.GATEWAY_HEADERS
 import splice.core.client.CLIENT_WALL_HEADER
+import splice.core.client.CLIENT_WINDOW_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.client.MOD_PROOF_HEADER
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.client.SPLICE_CLIENT_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.model.CLIENT_WINDOW_HEADER
 import splice.core.util.EnvReader
 import splice.launch.LaunchRecipe
 import java.net.URI

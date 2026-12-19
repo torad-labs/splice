@@ -6,10 +6,10 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.client.transcript.PER_RECORD
 import splice.client.transcript.TranscriptRedaction
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
+import splice.core.session.transcript.TranscriptToolUse
 import splice.core.util.JsonScalars
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
-import splice.sessions.transcript.TranscriptToolUse
 
 /** Projects only one complete captured API message at a time, using the existing credential masking. */
 internal class CapturedMessageReader {

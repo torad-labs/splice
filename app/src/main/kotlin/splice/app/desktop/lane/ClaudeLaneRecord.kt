@@ -6,8 +6,8 @@ package splice.app.desktop.lane
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import splice.app.desktop.record.StateRecords
 import splice.core.util.LogSink
+import splice.storage.io.FileStateRecords
 import java.nio.file.Path
 
 @Serializable
@@ -22,7 +22,7 @@ internal data class ClaudeLaneRecord(
 
 /** The terminal lane's record, in splice's state folder. */
 internal class ClaudeLaneRecords(file: Path, log: LogSink) :
-    StateRecords<ClaudeLaneRecord>(file, ClaudeLaneRecord.serializer(), ClaudeLaneRecord(), "claude", log) {
+    FileStateRecords<ClaudeLaneRecord>(file, ClaudeLaneRecord.serializer(), ClaudeLaneRecord(), "claude", log) {
 
     /** The lane `claude` is on: the one chosen, or with no choice made, its head while [headHere] says there is one
      *  and the door otherwise. */

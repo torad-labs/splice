@@ -30,8 +30,8 @@ import splice.app.auth.claude.ClaudeCredentialProfiles
 import splice.app.auth.claude.ClaudeLoginRead
 import splice.app.sources.PerfRowsFileSource
 import splice.core.auth.CredentialKey
-import splice.core.config.StatePaths
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeadSinks

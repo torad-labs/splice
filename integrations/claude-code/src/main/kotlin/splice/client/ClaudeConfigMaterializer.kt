@@ -38,7 +38,6 @@ import splice.client.login.HookExecProbe
 import splice.client.login.HookInstaller
 import splice.client.login.HookScriptFiles
 import splice.client.login.LoginInterception
-import splice.client.mcp.McpRewrite
 import splice.client.models.ClaudeModelSettings
 import splice.client.resume.ResumeHook
 import splice.client.resume.ResumeHookTarget
@@ -46,6 +45,7 @@ import splice.client.resume.STARTUP_SOURCE
 import splice.client.resume.SessionRegistryLink
 import splice.client.speed.SpeedMaterial
 import splice.client.wrap.ProjectsLink
+import splice.core.mcp.McpRewrite
 import splice.core.model.ServiceTier
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
@@ -53,7 +53,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.FileSystemException
 import java.nio.file.Files

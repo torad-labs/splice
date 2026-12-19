@@ -9,9 +9,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -1,14 +1,14 @@
 package splice.head
 
 import io.ktor.server.application.ApplicationCall
+import splice.core.client.CLIENT_WINDOW_HEADER
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
-import splice.core.model.CLIENT_WINDOW_HEADER
 import splice.core.model.ClientWindow
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelTierSuffix
 import splice.core.model.UsageSizing
 import splice.core.model.WindowUsage
+import splice.storage.model.ClientWindows
 
 /** A request speaks for its divisor; a launch record or a session's older post can only suggest it. */
 internal class ClientWindowWitness(private val posted: ClientWindows? = null) {

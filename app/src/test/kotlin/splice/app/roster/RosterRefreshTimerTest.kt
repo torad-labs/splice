@@ -10,13 +10,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.HeadModelsSource
 import splice.app.provider.ModelRosters
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.models.discovery.Discovery
 import splice.models.list.RosterMiss
+import splice.storage.config.StatePaths
 import splice.upstream.Ticker
 import java.nio.file.Path
 

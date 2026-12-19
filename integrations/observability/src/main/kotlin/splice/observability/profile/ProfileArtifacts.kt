@@ -1,10 +1,10 @@
 package splice.observability.profile
 
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.runtime.PerfProfileArtifact
 import splice.core.util.HandledFailures
-import splice.core.util.PerfWorkBudget
-import splice.core.util.SecureFile
+import splice.observability.runtime.PerfProfileArtifact
+import splice.storage.io.PerfWorkBudget
+import splice.storage.io.SecureFile
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
 import java.nio.file.FileAlreadyExistsException

@@ -6,11 +6,11 @@
 // store that refuses a write (unreadable, locked) ends in the verb's own one-line message.
 package splice.app.cli.auth
 
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 
 private const val MASK_PROMPT = "API key: "
 private const val STDIN_FLAG = "--stdin"

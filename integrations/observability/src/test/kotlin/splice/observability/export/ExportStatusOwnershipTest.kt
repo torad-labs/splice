@@ -9,10 +9,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfTotalsSource
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import java.util.concurrent.atomic.AtomicReference
 
 class ExportStatusOwnershipTest {

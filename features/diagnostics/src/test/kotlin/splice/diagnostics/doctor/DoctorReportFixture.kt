@@ -1,9 +1,9 @@
 package splice.diagnostics.doctor
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.config.StatePaths
 import splice.diagnostics.doctor.report.DoctorJsonReport
 import splice.diagnostics.doctor.report.DoctorRun
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

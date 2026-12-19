@@ -3,8 +3,8 @@ package splice.app.mods.sessions
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.launch.LaunchNotice
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

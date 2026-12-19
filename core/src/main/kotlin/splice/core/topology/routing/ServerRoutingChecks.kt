@@ -18,7 +18,7 @@ import splice.core.topology.TopologyFinding
 import splice.core.topology.toml.TomlKeys
 import splice.core.wire.HttpStatus
 
-internal class ServerRoutingChecks(private val topology: Topology) {
+public class ServerRoutingChecks(private val topology: Topology) {
     private val server = topology.server
 
     /** An HTTP header name: one or more of RFC 9110's token characters. */
@@ -36,7 +36,7 @@ internal class ServerRoutingChecks(private val topology: Topology) {
         .flatMap { (key, head) -> listOf(key, head.claude.command ?: key) }
         .toSet()
 
-    fun findings(): List<TopologyFinding> = client() + aliases()
+    public fun findings(): List<TopologyFinding> = client() + aliases()
 
     private fun client(): List<TopologyFinding> {
         val client = server.client

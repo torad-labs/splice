@@ -3,7 +3,6 @@
 // ceiling. A data class, so detekt's LongParameterList exempts it (campaign claude-head decomposition).
 package splice.app.head
 
-import splice.core.model.ClientWindows
 import splice.head.compact.CompactStats
 import splice.head.perf.PerfStats
 import splice.head.turn.fallback.SessionFallbacks
@@ -11,6 +10,7 @@ import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
+import splice.storage.model.ClientWindows
 import splice.upstream.credentials.AccountPool
 import splice.upstream.retry.ProviderHoldStore
 import splice.upstream.retry.UpstreamCooldowns

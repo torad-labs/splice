@@ -19,9 +19,9 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.config.ConfigRedaction
-import splice.core.config.ConfigService
-import splice.core.topology.TopologyWriterSource
 import splice.http.JsonBody
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriterSource
 
 public class ConfigRoutes(
     private val config: ConfigService,

@@ -8,6 +8,9 @@
 package splice.sessions.transcript
 
 import kotlinx.serialization.json.JsonElement
+import splice.core.session.transcript.ModelMove
+import splice.core.session.transcript.SessionTranscriptViewEnabled
+import splice.core.session.transcript.SessionTranscripts
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Path
 

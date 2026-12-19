@@ -23,10 +23,10 @@ public enum class Speed(
 }
 
 /** The wire's words for a [Speed], read one way. */
-internal object SpeedWords {
+public object SpeedWords {
     /** The speed a backend's `service_tier` names, asked or answered: `priority` and `fast` are Fast, `ultrafast` is
      *  Ultrafast, `default` and `auto` are standard. Null for no tier, or one splice has no word for. */
-    fun served(tier: String?): Speed? = when (tier?.trim()?.lowercase()) {
+    public fun served(tier: String?): Speed? = when (tier?.trim()?.lowercase()) {
         "priority", "fast" -> Speed.FAST
         "ultrafast" -> Speed.ULTRAFAST
         "default", "auto", "standard" -> Speed.STANDARD
@@ -34,5 +34,5 @@ internal object SpeedWords {
     }
 
     /** The speed a perf row or a saved setting names by its [Speed.word], or null. */
-    fun named(word: String?): Speed? = Speed.entries.firstOrNull { it.word == word?.trim()?.lowercase() }
+    public fun named(word: String?): Speed? = Speed.entries.firstOrNull { it.word == word?.trim()?.lowercase() }
 }

@@ -1,9 +1,9 @@
 package splice.control.mcp.hosted
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
 import splice.control.mcp.HostedServerStore
 import splice.control.mcp.McpIdentity
+import splice.core.mcp.McpServerSpec
 
 /** A listing may cross sessions only while its explicitly shared launch tuple still owns this alias. */
 internal class HostedSharedCatalog(private val store: HostedServerStore) {

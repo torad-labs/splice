@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 import java.nio.file.Files
 import java.nio.file.Path

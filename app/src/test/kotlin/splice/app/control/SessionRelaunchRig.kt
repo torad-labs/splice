@@ -26,14 +26,9 @@ import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.InstallPaths
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.head.Head
 import splice.core.head.HeadHealth
-import splice.core.process.LaunchOwners
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.session.SessionPanes
@@ -58,6 +53,11 @@ import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.ConfigService
+import splice.storage.config.InstallPaths
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwners
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView

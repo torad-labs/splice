@@ -5,11 +5,11 @@ package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
 import splice.app.provider.assembly.ResponsesTuning
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.oauth.grok.GrokRefresh
 import splice.provider.grok.GrokProvider
 import splice.provider.grok.GrokQuirks
+import splice.storage.config.StatePaths
 
 internal class GrokResponsesArm(
     probeScope: CoroutineScope,

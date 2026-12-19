@@ -5,11 +5,11 @@
 // otherwise.
 package splice.app.desktop.lane
 
-import splice.core.config.StatePaths
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.diagnostics.doctor.ClaudeLaneReading
+import splice.storage.config.StatePaths
 
 /** Whether [topology] has a head `claude` can go back to: one whose command is `claude`, or a `claude` another machine
  *  serves. */

@@ -13,9 +13,7 @@ import splice.app.control.mount.ConsoleKey
 import splice.app.control.mount.ControlGuard
 import splice.app.provider.ServedTargets
 import splice.configuration.topology.TopologyStale
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
 import splice.core.failure.HeadVoice
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -23,6 +21,8 @@ import splice.core.version.ClientVersionTracker
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.launch.wrap.WrappedClaudeLaunch
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
 import splice.upstream.memory.JvmHeap
 
 internal fun signalsFor(

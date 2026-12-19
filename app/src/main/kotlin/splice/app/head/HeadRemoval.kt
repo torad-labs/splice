@@ -18,17 +18,17 @@ import splice.accounts.order.ACCOUNT_PINS_FILE
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.order.AccountPinStore
 import splice.core.auth.SavedPins
-import splice.core.config.StatePaths
-import splice.core.retired.RetiredHead
-import splice.core.retired.RetiredHeads
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.http.JsonReply
+import splice.storage.config.StatePaths
+import splice.storage.retired.RetiredHead
+import splice.storage.retired.RetiredHeads
+import splice.topology.TopologyWriterSource
 
 // why: the writer's own file-level refusals are filed under the file's name, and this phrase is its drift refusal.
 private const val TOPOLOGY_FILE_KEY = "splice.toml"

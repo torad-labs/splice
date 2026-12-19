@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.HookSettings
 import splice.client.Keys
 import splice.client.login.HookScriptFiles
-import splice.sessions.registry.LaunchMarker
+import splice.core.process.LaunchMarker
 import java.nio.file.Path
 
 /** Older launches saved only the effective settings. The scripts staged in the private door hook directory

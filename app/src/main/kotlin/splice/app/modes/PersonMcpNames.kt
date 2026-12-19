@@ -9,17 +9,17 @@ package splice.app.modes
 
 import kotlinx.serialization.json.JsonObject
 import splice.app.McpGlobalRead
-import splice.app.auth.claude.CLAUDE_JSON
 import splice.app.desktop.setup.DesktopMcpEntries
 import splice.app.desktop.setup.DesktopProfileSync
 import splice.app.desktop.setup.DesktopPrograms
 import splice.app.mcp.McpDesktopSync
 import splice.client.mcp.McpServiceRegistry
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.CLAUDE_JSON_FILE
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
@@ -37,7 +37,7 @@ internal class PersonMcpNames(
     private val services = McpServiceRegistry(home, env, paths)
     private val registry = McpUserRegistry(paths)
     private val read = McpGlobalRead(home, LogSink {}, services, registry)
-    private val files = listOf(home.resolve(CLAUDE_JSON), registry.file)
+    private val files = listOf(home.resolve(CLAUDE_JSON_FILE), registry.file)
     private val desktop = DesktopProfileSync(env, osName, home)
     private val usualDesktop = desktop.sourceAppDataPath()
     private val gateways = McpDesktopSync(home, paths, env, osName)

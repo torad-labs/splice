@@ -7,9 +7,9 @@
 package splice.client.transcript
 
 import splice.client.resume.TRANSCRIPT_SUFFIX
-import splice.core.util.FileIdentity
-import splice.core.util.FileStat
-import splice.sessions.transcript.SentTexts
+import splice.core.session.transcript.SentTexts
+import splice.storage.io.FileIdentity
+import splice.storage.io.FileStat
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

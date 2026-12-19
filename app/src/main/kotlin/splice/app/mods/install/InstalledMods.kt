@@ -8,11 +8,11 @@ import splice.app.mods.ModNames
 import splice.app.mods.ModRuntimeStatus
 import splice.app.mods.PendingMods
 import splice.app.mods.sessions.InstalledModNames
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

@@ -5,8 +5,8 @@ package splice.usage
 
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.core.head.HeldSayings
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
+import splice.storage.model.ClientWindows
 import splice.usage.economics.HeadEconomicsSource
 import splice.usage.perf.HeadPerfSource
 import splice.usage.perf.PerfRowsSource

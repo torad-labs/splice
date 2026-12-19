@@ -9,12 +9,12 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.dialect.responses.CacheKeyStrategy
 import splice.dialect.responses.ResponsesQuirks
 import splice.provider.codex.CodexQuirks
 import splice.provider.grok.GrokQuirks
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Path
 

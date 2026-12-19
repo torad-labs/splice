@@ -6,7 +6,6 @@ package splice.app.control.mount
 
 import splice.accounts.pool.HeadAccountPinSource
 import splice.app.control.ManagedHead
-import splice.core.config.InstallPaths
 import splice.sessions.http.AccountPins
 import splice.sessions.http.SessionArrival
 import splice.sessions.http.SessionHandover
@@ -14,6 +13,7 @@ import splice.sessions.http.StartCommand
 import splice.sessions.http.StartCommands
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
+import splice.storage.config.InstallPaths
 import splice.upstream.Waiter
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit

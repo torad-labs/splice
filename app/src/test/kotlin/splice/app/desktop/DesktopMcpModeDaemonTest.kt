@@ -37,13 +37,13 @@ import splice.app.modes.ModeBoot
 import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

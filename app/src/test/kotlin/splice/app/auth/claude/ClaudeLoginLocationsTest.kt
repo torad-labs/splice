@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeLoginPlaceId
-import splice.core.config.StatePaths
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Path
 

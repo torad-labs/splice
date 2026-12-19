@@ -1,12 +1,12 @@
 // NEW: V4-363 keeps project sessions consistent with durable Sessions history and the git resolver.
 package splice.sessions.http
 
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistorySource
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistorySource
-import splice.sessions.transcript.SessionTranscriptViewEnabled
 
 /** A transcript-only session stays visible after its registration exits; paging is for the UI. */
 public class ProjectSessions(

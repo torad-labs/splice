@@ -5,7 +5,6 @@ import splice.app.desktop.DesktopRosterRefresh
 import splice.app.mods.install.GlobalModFiles
 import splice.app.mods.install.ModFolderPolicy
 import splice.app.mods.sessions.InstalledModNames
-import splice.core.config.StatePaths
 import splice.core.topology.mods.ModJar
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -13,6 +12,7 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeCatalog
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

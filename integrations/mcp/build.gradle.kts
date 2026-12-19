@@ -6,7 +6,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
-    api(project(":integrations-claude-code"))
+    implementation(project(":integrations-storage"))
     api(project(":integrations-http"))
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.coroutines.core)
@@ -14,6 +14,7 @@ dependencies {
         exclude(group = "io.ktor", module = "ktor-client-apache5")
     }
     testImplementation(libs.kotlinx.coroutines.test)
+    testFixturesImplementation(project(":integrations-storage"))
 }
 
 tasks.withType<Test>().configureEach {

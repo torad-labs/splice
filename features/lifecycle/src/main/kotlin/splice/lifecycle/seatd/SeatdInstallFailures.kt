@@ -1,10 +1,10 @@
 package splice.lifecycle.seatd
 
 import splice.core.GATEWAY_VERSION
-import splice.core.install.seatdPipeRepository
 import splice.lifecycle.seatd.SeatdInstaller.Failure
 import splice.lifecycle.seatd.SeatdInstaller.Result.Failed
 import splice.lifecycle.upgrade.RELEASE_SITE
+import splice.storage.install.seatdPipeRepository
 import java.nio.file.Path
 
 internal class SeatdInstallFailures(private val retryCommand: String) {

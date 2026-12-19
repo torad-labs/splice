@@ -125,10 +125,9 @@ internal class ClaudeLoginFactsReader(
     }
 }
 
-// why: the two file names Claude Code itself reads in a config dir. internal, not private: this package's folder
-// store and its auth provider read the same two names, and the const law wants one declaration for them.
+// why: Claude Code's credentials file name in a config dir, read by this package's folder store and auth provider.
+// The config file name, `.claude.json`, is core's CLAUDE_JSON_FILE.
 internal const val CREDENTIALS_JSON = ".credentials.json"
-internal const val CLAUDE_JSON = ".claude.json"
 
 /** splice's own record in a per-account folder: when the account was added, which is the pool's default order.
  *  Claude Code neither writes nor reads it, so it carries nothing of the account itself. */

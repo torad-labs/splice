@@ -9,12 +9,12 @@ package splice.sessions.registry
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.process.LaunchOwners
-import splice.core.process.LaunchProcess
-import splice.core.process.LaunchProcessIdentity
 import splice.core.topology.LaunchDoor
 import splice.core.topology.LaunchDoors
 import splice.core.topology.RemoteConfig
+import splice.storage.process.LaunchOwners
+import splice.storage.process.LaunchProcess
+import splice.storage.process.LaunchProcessIdentity
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant

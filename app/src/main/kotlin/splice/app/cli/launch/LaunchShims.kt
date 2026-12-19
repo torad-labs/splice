@@ -1,9 +1,9 @@
 // NEW: locates Splice's launch shim and checks whether `claude` on PATH resolves to it.
 package splice.app.cli.launch
 
-import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.config.InstallPaths
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files

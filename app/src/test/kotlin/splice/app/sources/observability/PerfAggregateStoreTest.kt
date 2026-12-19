@@ -12,9 +12,9 @@ import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfScope
-import splice.core.util.AsyncFileIo
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelRates
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import splice.usage.economics.EconomicsRead
 import splice.usage.perf.HeadSessionPerfSource
 import java.nio.file.Path

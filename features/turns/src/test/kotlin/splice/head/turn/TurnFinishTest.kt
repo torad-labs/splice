@@ -57,7 +57,6 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.Usage
 import splice.core.turn.UsageOrigin
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
@@ -81,6 +80,7 @@ import splice.head.wire.CollectingTerminal
 import splice.head.wire.ImmediateSseWriter
 import splice.head.wire.TurnTerminal
 import splice.head.wire.UsagePayloadBuilder
+import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn
 import splice.upstream.ClientFrameEmitted
 import splice.upstream.ReanchorPolicy

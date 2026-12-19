@@ -19,11 +19,11 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
 import splice.core.auth.RefreshAttempt
-import splice.core.config.CODE_MODE_DIR
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
+import splice.storage.config.CODE_MODE_DIR
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

@@ -48,8 +48,6 @@ import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.app.roster.HeldBeat
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.Topology
@@ -58,6 +56,8 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.head.GatewayTurn
 import splice.models.roster.DeclaredHeads
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView

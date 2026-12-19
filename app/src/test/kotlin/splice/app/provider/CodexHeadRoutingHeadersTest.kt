@@ -45,8 +45,6 @@ import splice.configuration.add.AddVerb
 import splice.configuration.add.DaemonRestart
 import splice.configuration.add.DaemonUpProbe
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.model.DiscoveredModel
 import splice.core.terminal.TerminalOutput
@@ -63,6 +61,8 @@ import splice.head.scripted.ScriptedProvider
 import splice.head.scripted.Transport
 import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import splice.upstream.transport.UpstreamClient

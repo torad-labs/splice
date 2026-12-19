@@ -30,9 +30,9 @@ import splice.core.perf.WsAttemptTiming
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
-import splice.core.perf.observation.aggregate.PerfAccumulator
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
+import splice.observability.aggregate.PerfAccumulator
 import java.io.IOException
 import java.net.SocketException
 

@@ -19,17 +19,17 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.toml.TomlKeys
 
-internal class GatewayMoveChecks(private val topology: Topology) {
+public class GatewayMoveChecks(private val topology: Topology) {
     private val keys = TomlKeys()
 
     /** Each provider as the gateway serves it today, with what its heads agree on. */
     private val served = HeadFallbacks(topology).providers()
 
     /** What refuses boot: a provider value the gateway cannot serve. */
-    fun findings(): List<TopologyFinding> = providers()
+    public fun findings(): List<TopologyFinding> = providers()
 
     /** What boots and is said: a value a head holds that its provider should hold once the head goes. */
-    fun warnings(): List<TopologyFinding> = topology.heads.flatMap { (key, head) ->
+    public fun warnings(): List<TopologyFinding> = topology.heads.flatMap { (key, head) ->
         topology.providers[head.provider]?.let { provider -> of(key, head, provider) }.orEmpty()
     }
 

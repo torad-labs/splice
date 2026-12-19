@@ -2,7 +2,7 @@
 package splice.launch.recipe
 
 import splice.client.ClaudeTiers
-import splice.core.model.CLIENT_WINDOW_HEADER
+import splice.core.client.CLIENT_WINDOW_HEADER
 import splice.launch.LaunchSpec
 
 internal object LaunchModelEnvironment {

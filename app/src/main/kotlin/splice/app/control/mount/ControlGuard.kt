@@ -23,13 +23,13 @@ import splice.app.control.perf.MetricsKey
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.ForeignHostLog
 import splice.core.auth.LoopbackHost
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.http.ingress.HeapIngress
 import splice.sessions.peer.PeerPrincipal
 import splice.sessions.peer.store.PeerStore
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 
 /** Which scoped bearer a route admits BESIDE the management key, which opens every route but [PEER]'s. One door
  *  per route, so no route can be widened to two scoped keys by a flag pair. */

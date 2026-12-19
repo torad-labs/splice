@@ -5,10 +5,10 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapWeights
-import splice.sessions.transcript.MAX_TRANSCRIPT_PAGE
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
+import splice.core.session.transcript.MAX_TRANSCRIPT_PAGE
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptPage
 
 private const val CAPTURE_PATH = "captured by splice's trace, turn"
 private const val CAPTURE_TOO_LARGE = "captured reply exceeds the transcript page byte limit"

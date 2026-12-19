@@ -38,12 +38,9 @@ import splice.app.sources.PerfRowsFileSource
 import splice.app.sources.PerfSessionAccountIndex
 import splice.app.sources.PerfSourceFiles
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.LAUNCH_PROOF_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.AsyncFileIo
-import splice.core.util.JsonlSink
 import splice.core.util.LogSink
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
@@ -53,6 +50,9 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.storage.config.ConfigService
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.JsonlSink
 import splice.usage.alerts.AlertStore
 import java.nio.file.Files
 import java.nio.file.Path

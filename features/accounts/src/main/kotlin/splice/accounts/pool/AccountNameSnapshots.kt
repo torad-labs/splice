@@ -3,8 +3,8 @@ package splice.accounts.pool
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 
 /** Bounded names projected only when the existing Accounts operation already has its authoritative settled rows. */
 public class AccountNameSnapshots(private val clock: WallClock = WallClock(System::currentTimeMillis)) {

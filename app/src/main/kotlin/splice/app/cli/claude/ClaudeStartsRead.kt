@@ -13,11 +13,11 @@ import splice.app.head.WrapperBinSource
 import splice.app.head.WrapperLinks
 import splice.client.ClaudeModelLists
 import splice.client.ManagedSettings
-import splice.core.config.CLAUDE_FOLDER_SETTINGS
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.config.CLAUDE_FOLDER_SETTINGS
 import java.nio.file.Path
 import java.nio.file.Paths
 

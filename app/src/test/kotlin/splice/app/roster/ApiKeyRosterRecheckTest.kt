@@ -24,11 +24,6 @@ import splice.app.auth.StoredModelCredentials
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.provider.ModelRosters
-import splice.core.config.ConfigService
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig
@@ -41,6 +36,11 @@ import splice.models.list.ModelConfiguration
 import splice.models.list.ModelConfigurationSource
 import splice.models.list.ModelsCommand
 import splice.oauth.StoredCredential
+import splice.storage.config.ConfigService
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
 import java.net.URI
 import java.net.http.HttpClient

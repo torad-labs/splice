@@ -5,9 +5,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.model.ClientModelPolicy
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.storage.model.ClientWindows
 
 class StatuslineScaledRowTest {
     private val grok = ModelCatalog(

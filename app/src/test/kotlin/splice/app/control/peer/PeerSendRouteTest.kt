@@ -36,8 +36,6 @@ import splice.app.peer.PeerMailbox
 import splice.app.peer.PeerPlaces
 import splice.app.peer.PeerSupervisor
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.HeadVoice
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -58,6 +56,8 @@ import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Files

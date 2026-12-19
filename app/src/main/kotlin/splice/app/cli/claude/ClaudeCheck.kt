@@ -6,11 +6,11 @@ package splice.app.cli.claude
 
 import splice.app.cli.desktop.DoorClient
 import splice.app.cli.desktop.UNREADABLE
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.launch.install.InstallLayout
+import splice.storage.config.InstallPaths
 
 internal class ClaudeCheck(
     private val client: DoorClient,

@@ -6,13 +6,13 @@ package splice.provider.antigravity
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.mcp.McpUserRegistry
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

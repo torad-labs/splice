@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.ModelRates
@@ -16,9 +15,10 @@ import splice.core.model.TurnPrice
 import splice.core.perf.PerfArchiveName
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
-import splice.core.util.AsyncFileIo
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant

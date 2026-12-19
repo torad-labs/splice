@@ -16,14 +16,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.GATEWAY_VERSION
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
 import splice.diagnostics.doctor.CheckStatus
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Path
 import java.time.Instant
 

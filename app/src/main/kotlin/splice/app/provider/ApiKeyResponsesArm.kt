@@ -1,13 +1,13 @@
 package splice.app.provider
 
 import splice.app.provider.assembly.ResponsesTuning
-import splice.core.config.StatePaths
 import splice.core.topology.ApiKeyProviderRegistry
 import splice.core.topology.ApiKeyResponsesProfile
 import splice.provider.grok.GrokProvider
 import splice.provider.grok.GrokQuirks
 import splice.provider.openai.OpenAiQuirks
 import splice.provider.openai.OpenAiResponsesProvider
+import splice.storage.config.StatePaths
 
 /** [statePaths] names each head's own directory (V4-334: its reasoning outlives a restart). */
 internal class ApiKeyResponsesArm(statePaths: StatePaths) {

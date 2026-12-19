@@ -28,7 +28,7 @@ import splice.core.config.UserHome
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

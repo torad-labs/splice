@@ -14,10 +14,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.head.ShippedStandingPrompts
 import splice.core.prompt.ParagraphStrip
+import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptLayers
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.Topology
-import splice.core.topology.TopologyFindings
+import splice.topology.TopologyFindings
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
@@ -96,7 +97,10 @@ class ShippedStandingPromptTest {
         Files.writeString(tmp.resolve("gpt.strip"), STRIP)
         val head = topology.heads.getValue(key).let { it.servedOn(topology.providers.getValue(it.provider)) }
         val shipped = ShippedStandingPrompts().forProvider(topology.providers.getValue(head.provider))
-        return SystemPromptLayers(head.systemPromptFor(key, tmp, shipped), strip = head.systemPromptStripFor(key, tmp))
+        return SystemPromptLayers(
+            head.systemPromptFor(key, tmp, shipped),
+            strip = head.systemPromptStripFor(key, tmp, readFile = SystemPromptFileRead { Files.readString(it) }),
+        )
     }
 
     @Test

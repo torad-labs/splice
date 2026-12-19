@@ -3,10 +3,10 @@ package splice.launch.recipe
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import splice.client.desktop.LegacyDoorOverlay
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

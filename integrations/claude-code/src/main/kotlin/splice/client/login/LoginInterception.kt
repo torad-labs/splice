@@ -14,11 +14,11 @@ package splice.client.login
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.wrap.HeadCommandsDir
-import splice.core.config.envNameRegex
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.envNameRegex
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

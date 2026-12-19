@@ -7,7 +7,6 @@ import splice.app.head.HeadStores
 import splice.app.head.UpstreamFactory
 import splice.app.provider.ProviderBuild
 import splice.app.sources.CompactStatsSource
-import splice.core.config.ConfigService
 import splice.core.util.LogSink
 import splice.head.HeadDeps
 import splice.head.TurnsHead
@@ -15,6 +14,7 @@ import splice.head.compact.ShadowClassifier
 import splice.head.compaction.CompactionRecordings
 import splice.head.turn.LiveTurns
 import splice.head.wire.WireTap
+import splice.storage.config.ConfigService
 import splice.upstream.retry.GateObservation
 import splice.upstream.retry.InflightGate
 import splice.upstream.retry.ObservedInflightGate

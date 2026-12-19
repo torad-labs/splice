@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     api(libs.ktor.server.core)
     implementation(libs.kotlinx.serialization.json)
 }

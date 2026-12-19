@@ -636,7 +636,7 @@ internal val headModelSlots = setOf("opus", "sonnet", "haiku", "fable")
 private const val CONTROL_PLANE_OWNER: String = "daemon.controlPort"
 
 /** What a LAN share port collision names as its owner in [Topology.portCollisions]: its own key path. */
-internal const val SHARE_PORT_OWNER: String = "share.port"
+public const val SHARE_PORT_OWNER: String = "share.port"
 
 /** The version the Codex model list is asked as. The version is a claim about the CLIENT; measured 2026-09-22 against
  *  chatgpt.com/backend-api/codex: no version is HTTP 400, `0.1.0` an empty list, `0.200.0` and above all nine models.

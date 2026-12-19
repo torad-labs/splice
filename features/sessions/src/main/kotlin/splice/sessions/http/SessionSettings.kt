@@ -3,7 +3,7 @@
 // answers both without a ConfigService and a switch of its own.
 package splice.sessions.http
 
-import splice.core.config.ConfigService
+import splice.storage.config.ConfigService
 
 public interface SessionSettings {
     /** The global transcript-view switch; off means no reader opens a file. */

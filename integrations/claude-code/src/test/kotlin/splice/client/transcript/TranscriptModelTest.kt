@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptLookup
 import java.nio.file.Path
 
 class TranscriptModelTest {

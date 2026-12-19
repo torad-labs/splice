@@ -43,7 +43,7 @@ public fun interface ProgressLineOn {
 }
 
 /** Typed view over the merged+normalized map. */
-public class SpliceConfig internal constructor(
+public class SpliceConfig(
     private val values: KnobValues,
     private val fresh: FreshConfig,
     private val retainedBytes: Long = ConfigSnapshotSizes.normalized(values.scalars),
@@ -53,9 +53,9 @@ public class SpliceConfig internal constructor(
     public fun current(): SpliceConfig = fresh.read()
 
     /** Reuse immutable values without retaining an unconfigured head in the service's cache. */
-    internal fun following(reader: FreshConfig): SpliceConfig = SpliceConfig(values, reader, retainedBytes)
+    public fun following(reader: FreshConfig): SpliceConfig = SpliceConfig(values, reader, retainedBytes)
 
-    internal fun observeHeap(heap: HeapReservations): HeapObservation =
+    public fun observeHeap(heap: HeapReservations): HeapObservation =
         // Bind the shared normalized map, not a wrapper that following() can outlive.
         HeapOwners.observe(
             values.scalars,
@@ -229,7 +229,7 @@ public class SpliceConfig internal constructor(
     // Colon-separated absolute paths, or from the home as ~/..., spelled as saved; a relative segment is dropped here and named by the boot finding.
     public val projectsFolders: List<String>
         get() = string(Knob.PROJECTS_FOLDERS).orEmpty()
-            .split(':').map { it.trim() }.filter(ProjectFolderCheck::absolute)
+            .split(':').map { it.trim() }.filter(UserHome::rooted)
 
     public val perfCollectionEnabled: Boolean get() = bool(Knob.PERF_COLLECTION_ENABLED)
     public val telemetryPrometheusEnabled: Boolean get() = bool(Knob.TELEMETRY_PROMETHEUS_ENABLED)
@@ -237,8 +237,6 @@ public class SpliceConfig internal constructor(
     public val telemetryOtlpProtocol: String get() = string(Knob.TELEMETRY_OTLP_PROTOCOL).orEmpty()
     public val telemetryOtlpHeaders: String get() = string(Knob.TELEMETRY_OTLP_HEADERS).orEmpty()
     public val telemetryOtlpSignals: String get() = string(Knob.TELEMETRY_OTLP_SIGNALS).orEmpty()
-
-    public fun perfExportConfig(): splice.core.perf.export.PerfExportConfig = TelemetryKnobValue.export(this)
 
     public fun asMap(): Map<String, Any?> = values.scalars
 
@@ -253,6 +251,6 @@ public class SpliceConfig internal constructor(
 }
 
 /** What a [SpliceConfig] reads itself again through: the one service that minted it. */
-internal fun interface FreshConfig {
-    fun read(): SpliceConfig
+public fun interface FreshConfig {
+    public fun read(): SpliceConfig
 }

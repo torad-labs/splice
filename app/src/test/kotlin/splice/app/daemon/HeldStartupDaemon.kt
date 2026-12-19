@@ -9,9 +9,9 @@ import splice.app.Daemon
 import splice.app.DaemonProcess
 import splice.app.DaemonRun
 import splice.app.STOP_DEADLINE_MS
-import splice.core.config.StatePaths
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.io.IOException
 import java.net.InetSocketAddress

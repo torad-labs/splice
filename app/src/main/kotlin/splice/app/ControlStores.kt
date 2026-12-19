@@ -19,7 +19,7 @@ import splice.app.probe.UpstreamPlaygroundProbe
 import splice.app.sources.PerfSourceFiles
 import splice.core.perf.KeptHistory
 import splice.core.topology.ProviderConfig
-import splice.sessions.prompt.SlotInstructions
+import splice.sessions.prompt.TeamSlotInstructions
 import splice.sessions.registry.ForegroundTools
 import splice.upstream.LifecycleScope
 import splice.usage.alerts.AlertCommand
@@ -96,7 +96,7 @@ internal class ControlStores(
     /** V4-134: the daemon's ONE console publisher, which every head reports through. */
     val console = ConsoleEventPublisher(
         ConsoleWiring.activityStores(daemon.statePaths, daemon.config),
-        slots = SlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
+        slots = TeamSlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
         // V4-133 review: the budgets and alerts above, enforced on every head's turns (BudgetWiringPinTest).
         budgets = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log, webhooks),
         // V4-252: a SendMessage name is stored with the session holding it then (ConsoleActivityPublishTest).

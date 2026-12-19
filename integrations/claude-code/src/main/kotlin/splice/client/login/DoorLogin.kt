@@ -12,7 +12,7 @@ package splice.client.login
 import kotlinx.serialization.json.JsonObject
 import splice.client.Keys
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

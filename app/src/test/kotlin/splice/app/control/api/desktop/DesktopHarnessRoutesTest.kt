@@ -48,8 +48,8 @@ import splice.app.control.DesktopRoutes
 import splice.app.desktop.harness.DesktopHarnessFile
 import splice.app.desktop.harness.DesktopHarnesses
 import splice.app.desktop.harness.HarnessTarget
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

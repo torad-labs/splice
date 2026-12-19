@@ -27,11 +27,11 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.mods.ModsMount
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.server.KeyRequest
 import splice.server.ServerKeys
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -7,10 +7,10 @@ import splice.app.auth.claude.ClaudeCredentialProfiles
 import splice.app.auth.claude.ClaudeIdentityRefresh
 import splice.app.auth.claude.ClaudeNativeAuth
 import splice.app.auth.claude.ClaudeNativeQuota
-import splice.core.config.StatePaths
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.LogSink
 import splice.head.usage.CredentialQuotaFiles
+import splice.storage.config.StatePaths
 import splice.upstream.credentials.AccountQuotaSource
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap

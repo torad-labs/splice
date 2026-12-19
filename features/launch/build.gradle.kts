@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     api(project(":integrations-claude-code"))
     api(project(":integrations-http"))
     api(libs.ktor.server.core)

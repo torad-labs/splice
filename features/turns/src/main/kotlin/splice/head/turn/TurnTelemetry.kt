@@ -18,10 +18,8 @@ import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.turn.noRequestUsage
-import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
-import splice.core.util.FileIoTask
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.head.HeadEvents
@@ -43,6 +41,8 @@ import splice.head.usage.ServedWay
 import splice.head.usage.TurnCacheLine
 import splice.head.usage.TurnSpend
 import splice.head.wire.TurnTrace
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.FileIoTask
 
 // V4-122: ERR_SNIPPET lives in splice.core.util now, at the same 200 this declaration carried.
 // It was declared three times — here at 200, in UpstreamClient.kt and WsLogKeys.kt at 160 — for one

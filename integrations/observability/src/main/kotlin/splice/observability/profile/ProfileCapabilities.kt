@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfileRequest
 import java.nio.file.Files
 import java.nio.file.Path
 

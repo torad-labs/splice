@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.HeadModelsSource
 import splice.app.provider.ModelRosters
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelRates
 import splice.core.topology.AuthConfig
@@ -18,6 +17,7 @@ import splice.models.discovery.Discovery
 import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
 import splice.models.list.RosterMiss
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -8,10 +8,10 @@ package splice.app.cli.setup
 import splice.configuration.add.AddProfile
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.DaemonRestart
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.topology.API_KEY_WIRE
 import splice.core.util.EnvReader
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import splice.terminal.ConsolePresence
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.SelectOption

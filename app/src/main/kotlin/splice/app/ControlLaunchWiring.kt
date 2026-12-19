@@ -18,7 +18,6 @@ import splice.client.mcp.McpHubFront
 import splice.client.mcp.McpHubLaunch
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpLaunchPlanner
-import splice.client.mcp.McpSharing
 import splice.client.mcp.OwnMcpLaunch
 import splice.client.mcp.OwnMcpServers
 import splice.client.mcp.PLUGIN_FLAG_PROVEN_VERSION
@@ -33,10 +32,11 @@ import splice.client.resume.originals.CopyingOriginals
 import splice.client.resume.originals.OriginalsCutoff
 import splice.client.resume.originals.TranscriptOriginals
 import splice.client.wrap.WrappedHead
-import splice.core.config.TurnKey
 import splice.core.listen.McpHubPort
+import splice.core.mcp.McpSharing
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
+import splice.storage.config.TurnKey
 import splice.upstream.LifecycleScope
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
@@ -143,7 +143,7 @@ internal class ControlLaunchWiring(
         services: splice.client.mcp.McpServiceRegistry,
         hub: McpHubLive,
     ): McpHubLaunch {
-        val registry = splice.core.mcp.McpUserRegistry(statePaths)
+        val registry = splice.storage.mcp.McpUserRegistry(statePaths)
         return McpHubLaunch(
             McpLaunchPlanner(home, services = services, registry = registry),
             sharing,

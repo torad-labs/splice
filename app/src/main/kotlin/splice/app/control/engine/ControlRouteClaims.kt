@@ -19,15 +19,12 @@ import splice.app.control.api.HeadReadiness
 import splice.app.control.api.HeadSignals
 import splice.app.daemon.BootedTopology
 import splice.app.modes.ModeClaims
-import splice.client.mcp.McpBearer
-import splice.client.mcp.McpSharing
 import splice.configuration.topology.TopologyStale
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.McpHost
 import splice.control.mcp.hub.McpHubOff
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.core.mcp.McpBearer
+import splice.core.mcp.McpSharing
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -35,6 +32,9 @@ import splice.modes.api.ModeCatalog
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 
 /** Build the control plane's route tree without binding or activating any of its request-time services. */
 internal class ControlRouteClaims(private val env: EnvReader) {

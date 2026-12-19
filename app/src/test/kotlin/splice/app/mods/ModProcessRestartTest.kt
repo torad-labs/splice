@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.MgmtKey
+import splice.storage.config.MgmtKey
 import java.nio.file.Path
 
 class ModProcessRestartTest {

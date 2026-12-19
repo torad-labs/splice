@@ -21,6 +21,7 @@ import splice.core.model.ModelEntry
 import splice.core.model.ModelRates
 import splice.core.model.TokenBuckets
 import splice.core.model.TokenCost
+import splice.core.session.transcript.SentTexts
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityStores
 import splice.sessions.query.SessionAccountPlans
@@ -31,7 +32,6 @@ import splice.sessions.query.SessionPerfWindow
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
-import splice.sessions.transcript.SentTexts
 import java.nio.file.Files
 import java.nio.file.Path
 

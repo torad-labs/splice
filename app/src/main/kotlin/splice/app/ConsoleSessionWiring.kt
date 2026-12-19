@@ -2,14 +2,14 @@ package splice.app
 
 import splice.app.sources.mcp.McpSessionRef
 import splice.app.sources.mcp.McpSessionsByPid
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.prompt.SessionAddress
 import splice.sessions.activity.NameHolders
-import splice.sessions.prompt.SessionAddress
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.StatePaths
 
 /** The session registry shared by console address, name-holder and MCP attribution adapters. */
 internal object ConsoleSessionWiring {

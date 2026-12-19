@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.memory.HeapReservations
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayFiles
-import splice.core.storage.RetentionDays
-import splice.core.util.AsyncFileIo
 import splice.core.util.WallClock
+import splice.storage.ActivityDays
+import splice.storage.DayFiles
+import splice.storage.RetentionDays
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.APPEND

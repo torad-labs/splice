@@ -16,8 +16,6 @@ import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.model.ModelRuntimeMetadata
@@ -28,9 +26,11 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.turn.WatchdogBudget
-import splice.core.util.SecureFile
 import splice.models.discovery.Discovery
 import splice.provider.codex.state.lease.CodeModeSessionAlive
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
 

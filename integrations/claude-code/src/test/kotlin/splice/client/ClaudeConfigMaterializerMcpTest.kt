@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpRewrite
-import splice.client.mcp.McpSharing
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpRewrite
+import splice.core.mcp.McpSharing
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText

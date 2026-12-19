@@ -1,7 +1,7 @@
 package splice.usage.perf.history
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRow
 
 public fun interface PerfRowPredicate {

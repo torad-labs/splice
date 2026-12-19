@@ -1,10 +1,10 @@
 package splice.control.mcp.catalog
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpSharing
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.hosted.HostedSharedCatalog
 import splice.control.mcp.hub.McpHubCalls
+import splice.core.mcp.McpSharing
 
 /** Observes current, explicitly shared catalogs while retaining unknown configured names for identity checks. */
 public class McpSearchCatalogs internal constructor(

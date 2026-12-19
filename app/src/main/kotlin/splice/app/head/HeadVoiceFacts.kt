@@ -5,9 +5,9 @@ package splice.app.head
 import splice.core.failure.ProviderVoice
 import splice.core.failure.VoiceFacts
 import splice.core.topology.ApiKeyProviderRegistry
-import splice.core.topology.ERROR_MESSAGES_WHOLE
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
+import splice.topology.ERROR_MESSAGES_WHOLE
 
 /** What a head's lines name besides the head itself: the provider a person acts with (DeepSeek, xAI, Anthropic), by
  *  the family the console colours the head by, and whether its model server runs on this machine. A family no

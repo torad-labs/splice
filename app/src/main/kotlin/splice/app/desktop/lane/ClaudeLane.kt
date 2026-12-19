@@ -16,8 +16,8 @@ import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.StartingModel
 import splice.app.desktop.setup.DesktopAct
-import splice.core.config.FileHeldKey
 import splice.core.wire.HttpStatus
+import splice.storage.config.FileHeldKey
 
 /** Whether splice.toml has a head whose command is `claude`, read at each use. */
 internal fun interface ClaudeHeadHere {

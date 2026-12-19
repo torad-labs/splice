@@ -35,12 +35,12 @@ import splice.core.prompt.SystemPromptMode
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 
 /** What every `extra_headers` value reads as. */
 internal const val MASK = "********"

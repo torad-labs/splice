@@ -13,13 +13,13 @@ import splice.app.head.ProviderHoldFiles
 import splice.client.ClaudeHead
 import splice.client.ClaudeLoginTarget
 import splice.core.auth.CredentialKey
-import splice.core.config.StatePaths
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaJson
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.WallClock
 import splice.head.usage.CredentialQuotaFiles
+import splice.storage.config.StatePaths
 import splice.upstream.retry.ProviderHold
 import java.nio.file.Files
 import java.nio.file.Path

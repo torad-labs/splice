@@ -3,12 +3,12 @@
 package splice.client.transcript
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.session.transcript.KIND_INTERRUPTED
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
+import splice.core.session.transcript.TranscriptSource
+import splice.core.session.transcript.TranscriptToolUse
 import splice.core.util.JsonScalars
-import splice.sessions.transcript.KIND_INTERRUPTED
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
-import splice.sessions.transcript.TranscriptSource
-import splice.sessions.transcript.TranscriptToolUse
 
 /** One tool call the client recorded inside an assistant message. */
 internal data class RecordedCall(val id: String?, val name: String, val input: String)

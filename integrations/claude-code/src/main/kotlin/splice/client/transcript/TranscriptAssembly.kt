@@ -8,13 +8,14 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.sessions.transcript.KIND_TAKEN_BACK
 import splice.sessions.transcript.SKIPPED_SIDECHAIN
 import splice.sessions.transcript.SKIPPED_UNPARSEABLE
 import splice.sessions.transcript.TranscriptMessage
 import splice.sessions.transcript.TranscriptRole
+import java.time.Instant
+import java.time.format.DateTimeParseException
 
 private const val API_ERROR = "API error"
 private const val UNTYPED = "untyped"
@@ -242,13 +243,23 @@ internal class TranscriptRecords {
     private fun joinedTexts(blocks: JsonArray): String =
         blocks.mapNotNull { (it as? JsonObject)?.let { b -> JsonScalars.str(b, "text") } }.joinToString("\n")
 
-    fun timestamp(record: JsonObject): Long? = JsonScalars.str(record, "timestamp")?.let { raw ->
-        // ts is optional in the contract; a record whose timestamp does not parse simply carries none.
-        try {
-            java.time.Instant.parse(raw).toEpochMilli()
-        } catch (failure: java.time.format.DateTimeParseException) {
-            HandledFailures.record("transcript_assembly.parse_timestamp", failure)
-            null
-        }
+    fun timestamp(record: JsonObject): Long? = JsonScalars.str(record, "timestamp")?.let(::parseTimestamp)
+
+    /** ts is optional in the contract; a record whose timestamp does not parse simply carries none. */
+    private fun parseTimestamp(raw: String): Long? = when (val read = readTimestamp(raw)) {
+        is StampRead.Valid -> read.epochMs
+        is StampRead.Unparseable -> null
+    }
+
+    private fun readTimestamp(raw: String): StampRead = try {
+        StampRead.Valid(Instant.parse(raw).toEpochMilli())
+    } catch (failure: DateTimeParseException) {
+        StampRead.Unparseable(failure)
+    }
+
+    private sealed class StampRead {
+        data class Valid(val epochMs: Long) : StampRead()
+
+        data class Unparseable(val failure: DateTimeParseException) : StampRead()
     }
 }

@@ -216,12 +216,22 @@ public class ClaudeConfigMaterializer(
      *  is the only absence signal (class law); any other IO failure fails the guard closed. */
     private fun realOf(path: Path): Path {
         val parent = path.parent ?: return path
-        return try {
-            path.toRealPath()
-        } catch (failure: java.nio.file.NoSuchFileException) {
-            HandledFailures.record("claude_config_materializer.real_path_absent", failure)
-            realOf(parent).resolve(path.fileName)
+        return when (val resolved = resolveReal(path)) {
+            is ResolvedPath.Found -> resolved.path
+            is ResolvedPath.Absent -> realOf(parent).resolve(path.fileName)
         }
+    }
+
+    private fun resolveReal(path: Path): ResolvedPath = try {
+        ResolvedPath.Found(path.toRealPath())
+    } catch (failure: NoSuchFileException) {
+        ResolvedPath.Absent(failure)
+    }
+
+    private sealed class ResolvedPath {
+        data class Found(val path: Path) : ResolvedPath()
+
+        data class Absent(val failure: NoSuchFileException) : ResolvedPath()
     }
 
     private fun globalDir() = home.resolve(Keys.VANILLA_DIR)

@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import splice.sessions.transcript.TranscriptLookup
 import splice.sessions.transcript.TranscriptMessage
 import splice.sessions.transcript.TranscriptPage
@@ -109,6 +110,67 @@ class TranscriptReaderTest {
             page.skipped,
         )
         assertNull(page.next, "the whole file fit in one page")
+    }
+
+    @Test
+    fun `an unparseable line is counted as skipped without a handled failure`() {
+        transcript(home.resolve(".claude"))
+        val before = HandledFailures.totalCount()
+
+        val page = found(TranscriptReader().page(ID, listOf(home.resolve(".claude")), null, 100))
+
+        assertEquals(1, page.skipped["unparseable"])
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
+    @Test
+    fun `a malformed timestamp carries none without a handled failure`() {
+        val root = home.resolve(".claude")
+        transcript(
+            root,
+            listOf(
+                """{"type":"user","timestamp":"not-a-timestamp","message":{"role":"user","content":"hello"}}""",
+                """{"type":"attachment"}""",
+            ),
+        )
+        val before = HandledFailures.totalCount()
+
+        val page = found(TranscriptReader().page(ID, listOf(root), null, 100))
+
+        assertEquals(listOf(TranscriptMessage(0, TranscriptRole.USER, null, "hello")), page.messages)
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
+    @Test
+    fun `malformed seek timestamps leave the seek undated without a handled failure`() {
+        val root = home.resolve(".claude")
+        transcript(
+            root,
+            listOf(
+                """{broken""",
+                """{"type":"user","timestamp":"bad","message":{"role":"user","content":"early"}}""",
+                """{"type":"user","timestamp":"$TS","message":{"role":"user","content":"late"}}""",
+            ),
+        )
+        val before = HandledFailures.totalCount()
+
+        val lookup = TranscriptReader().pageAt(ID, listOf(root), TS_MS - 1, 100, null)
+
+        assertTrue(lookup is TranscriptLookup.Found, lookup.toString())
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
+    @Test
+    fun `a transcript read failure is still recorded as a handled failure`() {
+        val root = home.resolve(".claude")
+        transcript(root)
+        val failing = TranscriptReader { _, _ -> throw java.io.IOException("synthetic read failure") }
+        val before = HandledFailures.totalCount()
+
+        assertNull(failing.title(ID, listOf(root), null))
+
+        assertEquals(before + 1, HandledFailures.totalCount())
+        assertEquals("transcript_reader.read_title", HandledFailures.recent().last().operation)
     }
 
     @Test

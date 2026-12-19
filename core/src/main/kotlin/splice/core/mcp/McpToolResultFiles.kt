@@ -1,6 +1,5 @@
 package splice.core.mcp
 
-import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -48,16 +47,11 @@ internal class McpToolResultFiles(
 
     fun bytes(path: Path): ByteArray? {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
-        val attributes = try {
-            Files.readAttributes(path, "basic:isRegularFile,size", LinkOption.NOFOLLOW_LINKS)
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("mcp_tool_result_files.bytes_absent", failure)
-            return null
+        val attributes = when (val read = readAttributes(path, "basic:isRegularFile,size")) {
+            is ReceiptAttributes.Found -> read.attributes
+            is ReceiptAttributes.Absent -> return null
         }
-        val size = attributes["size"] as? Long ?: Long.MAX_VALUE
-        if (attributes["isRegularFile"] != true || size > limits.maxEntryBytes) {
-            throw IOException("raw MCP receipt is not a bounded regular file")
-        }
+        boundedSize(attributes)
         return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
             input.readNBytes(limits.maxEntryBytes.toInt() + 1).also { bytes ->
                 if (bytes.size > limits.maxEntryBytes) {
@@ -69,17 +63,29 @@ internal class McpToolResultFiles(
         }
     }
 
+    private fun boundedSize(attributes: Map<String, Any>) {
+        val size = attributes["size"] as? Long ?: Long.MAX_VALUE
+        if (attributes["isRegularFile"] != true || size > limits.maxEntryBytes) {
+            throw IOException("raw MCP receipt is not a bounded regular file")
+        }
+    }
+
     /** Refusals invalidate an older receipt even when a caller's new byte limit is smaller than that file. */
     fun present(path: Path): Boolean {
         if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return false
-        return try {
-            val attributes = Files.readAttributes(path, "basic:isRegularFile", LinkOption.NOFOLLOW_LINKS)
-            if (attributes["isRegularFile"] != true) throw IOException("raw MCP receipt is not a regular file")
-            true
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("mcp_tool_result_files.present_absent", failure)
-            false
+        val attributes = when (val read = readAttributes(path, "basic:isRegularFile")) {
+            is ReceiptAttributes.Found -> read.attributes
+            is ReceiptAttributes.Absent -> return false
         }
+        if (attributes["isRegularFile"] != true) throw IOException("raw MCP receipt is not a regular file")
+        return true
+    }
+
+    /** The entry vanished between the existence check and the read: absence is the receipt's normal outcome. */
+    private fun readAttributes(path: Path, names: String): ReceiptAttributes = try {
+        ReceiptAttributes.Found(Files.readAttributes(path, names, LinkOption.NOFOLLOW_LINKS))
+    } catch (failure: NoSuchFileException) {
+        ReceiptAttributes.Absent(failure)
     }
 
     fun publish(path: Path, text: String, atMs: Long) {
@@ -112,6 +118,12 @@ internal class McpToolResultFiles(
     }
 
     private data class Entry(val path: Path, val atMs: Long, val bytes: Long)
+
+    private sealed class ReceiptAttributes {
+        data class Found(val attributes: Map<String, Any>) : ReceiptAttributes()
+
+        data class Absent(val failure: NoSuchFileException) : ReceiptAttributes()
+    }
 
     private fun removeAbandonedWrites() {
         Files.list(directory).use { listed ->

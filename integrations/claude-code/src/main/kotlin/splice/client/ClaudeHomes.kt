@@ -10,7 +10,9 @@ import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.name
@@ -18,13 +20,33 @@ import kotlin.io.path.name
 /** [path]'s real filesystem identity, or itself when that cannot be resolved (missing, denied) —
  *  collapses the operator's SHARED `plugins` symlink (ClaudeConfigKeys.sharedLinkItems: a head may
  *  share it into the global `~/.claude/plugins`) across many `.claude*` roots into the one tree it
- *  actually names, so the census counts a plugin's files once, not once per head that links to it. */
+ *  actually names, so the census counts a plugin's files once, not once per head that links to it.
+ *  A path that is absent (missing worktree, dangling link) resolves to itself quietly; any other
+ *  filesystem failure still records a handled failure. */
 internal class RealPathOrSelf {
-    operator fun invoke(path: Path): Path = Cancellables.runCatchingCancellable {
-        path.toRealPath()
-    }.getOrElse { failure ->
-        HandledFailures.record("claude_homes.real_path", failure)
-        path
+    operator fun invoke(path: Path): Path = when (val resolved = resolve(path)) {
+        is Resolution.Found -> resolved.path
+        is Resolution.Absent -> path
+        is Resolution.Failed -> {
+            HandledFailures.record("claude_homes.real_path", resolved.failure)
+            path
+        }
+    }
+
+    private fun resolve(path: Path): Resolution = try {
+        Resolution.Found(path.toRealPath())
+    } catch (failure: NoSuchFileException) {
+        Resolution.Absent(failure)
+    } catch (failure: IOException) {
+        Resolution.Failed(failure)
+    }
+
+    private sealed class Resolution {
+        data class Found(val path: Path) : Resolution()
+
+        data class Absent(val failure: NoSuchFileException) : Resolution()
+
+        data class Failed(val failure: IOException) : Resolution()
     }
 }
 

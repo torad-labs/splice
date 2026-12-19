@@ -175,7 +175,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       expect(result.text).not.toContain("Next:  splice setup --update");
     }
     const setup = await runQuiet([cli, "setup"], opts);
-    expect(setup.code, setup.text).toBe(0);
+    expect(setup.code, setup.text).toBe(1);
     expect(setup.text).toContain("No provider configured yet");
     expect(setup.text).not.toMatch(/^ +claude-splice *$/m);
     expect(setup.text).not.toContain("Everything checks out.");

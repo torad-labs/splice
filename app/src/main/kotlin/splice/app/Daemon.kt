@@ -485,6 +485,10 @@ public class Daemon(
             headCount = topology.heads.size,
             probes = headProbes,
         ) ?: return closeListeners()
+        // The launch composition above wires Claude's native login places and publishes them into the provider's pool.
+        // Publish the door's catalog and Desktop configuration again so a login usable at boot (Claude Code's own
+        // login) is in the models and Desktop's list from the first read, not only after the next roster beat.
+        desktop.republish()
         // MCP hub step 6: each installed Claude Code version's --plugin-dir-no-mcp verdict, checked in the background.
         controlPlane.pluginFlagChecks.request()
         prices.start()

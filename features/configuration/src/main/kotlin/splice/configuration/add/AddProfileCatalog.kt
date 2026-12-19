@@ -122,7 +122,9 @@ internal class AddProfileCatalog {
                 extra = listOf("""extra_headers = { anthropic-version = "2023-06-01" }"""),
             ),
             head = AddHeadSpec(key = "claude"),
-            labels = AddLabels(summary = "Anthropic, on the Claude accounts you add on splice's accounts page"),
+            labels = AddLabels(
+                summary = "Anthropic, on your Claude Code sign-in or accounts added on splice's accounts page",
+            ),
             policy = AddModelPolicy(clientRoster = true, discoverModels = true),
             models = emptyList(),
         ),

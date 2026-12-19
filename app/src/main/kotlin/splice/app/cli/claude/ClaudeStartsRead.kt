@@ -60,7 +60,11 @@ internal class ClaudeStartsRead(
         val command = JsonScalars.str(fact, "command") ?: return null
         val link = links.own(command)?.takeIf { command != CLAUDE_COMMAND } ?: return null
         val gateway = JsonScalars.str(fact, "gateway") == "true"
-        val why = if (gateway) null else "forwards your own Claude login, which the Splice gateway never carries"
+        val why = if (gateway) {
+            null
+        } else {
+            "forwards your own Claude login directly to its provider, not the Splice gateway"
+        }
         return ClaudeStart(command, OLD_COMMAND, link.toString(), gateway, gateway, why)
     }
 

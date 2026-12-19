@@ -55,7 +55,7 @@ internal class RouteResources(
             liveTurns = liveTurnsFor(ctx.key),
             // Fix 3 (Oct 27): the turn after a sign-in waits for that sign-in's list of this head (ModelRosters).
             models = HeadDeps.CurrentModels { ctx.roster.discovered.awaitCurrent(ctx.key) },
-            // a turn through the door runs on the Claude accounts added to splice, never on the person's own login
+            // a turn through the door runs on the Claude logins splice may use, native read-only or added accounts
             held = AddedClaudeLogins(),
         )
 

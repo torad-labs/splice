@@ -1,16 +1,13 @@
-// NEW: door-default (docs/specs/door-default.md), the ruling of Nov 17, 2026: Claude's models run on the door on
-// the Claude accounts added to splice, and never on the person's own Claude login. The logins a turn through the door
-// may run on, by their labels in a head's pool: the added accounts (ClaudeAccountFolders), and no login of the
-// person's own, neither the sign-in a head forwards nor one read from the person's own Claude folder.
+// NEW: door-default (docs/specs/door-default.md), the ruling of Nov 17, 2026, as amended for read-only reuse of the
+// person's Claude Code login: Claude's models run on the Claude logins splice may use, the accounts added to splice and
+// a native Claude Code login read from the person's own Claude folder without copying, writing or renewing it. Only the
+// caller's own sign-in forwarded by a head is never a door login.
 package splice.app.auth.claude
 
 import splice.head.HeldLogins
 
-/** The logins splice holds itself: every pool login but the caller's own sign-in a head forwards
- *  ([OWN_SIGN_IN_LABEL]) and a login read from one of the person's own Claude folders (a native place). */
+/** The logins a turn through the door may use: every pool login but the caller's own sign-in a head forwards
+ *  ([OWN_SIGN_IN_LABEL]). Native places (`native:...`) are read-only logins splice may use; added accounts are its own. */
 internal class AddedClaudeLogins : HeldLogins {
-    override fun held(label: String): Boolean = label != OWN_SIGN_IN_LABEL && !label.startsWith(NATIVE_PLACE_PREFIX)
+    override fun held(label: String): Boolean = label != OWN_SIGN_IN_LABEL
 }
-
-// The label of a native place's login, before the place's name (ClaudeNativeAccountWiring).
-private const val NATIVE_PLACE_PREFIX = "native:"

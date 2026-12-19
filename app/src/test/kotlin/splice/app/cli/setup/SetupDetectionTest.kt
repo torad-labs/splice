@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.Capabilities
 import splice.app.capability.DesktopFacts
 import splice.app.capability.HarnessFacts
@@ -21,6 +22,7 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.EnvReader
 import splice.terminal.WizardFrame
+import java.nio.file.Files
 import java.nio.file.Path
 
 class SetupDetectionTest {
@@ -71,6 +73,7 @@ class SetupDetectionTest {
             daemon = DaemonUpProbe { false },
             controlPort = ControlPortResolver { 0 },
             look = CapabilityProbe { tools },
+            claudeCode = ClaudeCodeLoginProbe { false },
         ).detect()
         assertEquals(tools, facts.capabilities)
         val said = StringBuilder()
@@ -79,6 +82,53 @@ class SetupDetectionTest {
         assertTrue("agy" in said, said.toString())
         assertTrue("a managed settings file naming another program as processWrapper" in said, said.toString())
         assertFalse("codex" in said, said.toString())
+    }
+
+    @Test
+    fun `a live Claude Code login is found and reported without printing its token`(@TempDir home: Path) {
+        val claude = Files.createDirectories(home.resolve(".claude"))
+        val token = "synthetic-claude-code-token"
+        val future = System.currentTimeMillis() + 3_600_000
+        Files.writeString(
+            claude.resolve(".credentials.json"),
+            """{"claudeAiOauth":{"accessToken":"$token","refreshToken":"synthetic-refresh","expiresAt":$future}}""",
+        )
+        val facts = SetupDetection(
+            env = EnvReader { name -> if (name == "HOME") home.toString() else null },
+            credentials = CredentialPresenceProbe { false },
+            daemon = DaemonUpProbe { false },
+            controlPort = ControlPortResolver { 0 },
+            look = CapabilityProbe { null },
+        ).detect()
+        assertTrue(facts.claudeCodeLogin)
+        val out = StringBuilder()
+        SetupMenu(WizardFrame(out = out), AddProfiles()).printDetected(facts)
+        assertTrue("Claude Code signed in" in out, out.toString())
+        assertFalse(token in out.toString(), "the token must never be printed: $out")
+    }
+
+    @Test
+    fun `an expired, undated, malformed or absent Claude Code login is not found`(@TempDir home: Path) {
+        val claude = Files.createDirectories(home.resolve(".claude"))
+        val credentials = claude.resolve(".credentials.json")
+        val detection = SetupDetection(
+            env = EnvReader { name -> if (name == "HOME") home.toString() else null },
+            credentials = CredentialPresenceProbe { false },
+            daemon = DaemonUpProbe { false },
+            controlPort = ControlPortResolver { 0 },
+            look = CapabilityProbe { null },
+        )
+        assertFalse(detection.detect().claudeCodeLogin, "absent file")
+        val expired = System.currentTimeMillis() - 60_000
+        Files.writeString(
+            credentials,
+            """{"claudeAiOauth":{"accessToken":"synthetic-expired","expiresAt":$expired}}""",
+        )
+        assertFalse(detection.detect().claudeCodeLogin, "expired login")
+        Files.writeString(credentials, """{"claudeAiOauth":{"accessToken":"synthetic-undated"}}""")
+        assertFalse(detection.detect().claudeCodeLogin, "undated login")
+        Files.writeString(credentials, "not json")
+        assertFalse(detection.detect().claudeCodeLogin, "malformed file")
     }
 
     private fun otherWrapper(): WrapperSettings {
@@ -95,6 +145,7 @@ class SetupDetectionTest {
             daemon = DaemonUpProbe { daemonUp },
             controlPort = ControlPortResolver { 0 },
             look = CapabilityProbe { null },
+            claudeCode = ClaudeCodeLoginProbe { false },
         ).detect()
 
     private fun emptyEnv(): EnvReader = EnvReader { null }

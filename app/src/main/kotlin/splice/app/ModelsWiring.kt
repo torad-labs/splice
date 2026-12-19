@@ -5,6 +5,7 @@ package splice.app
 import splice.app.auth.StoredModelCredentials
 import splice.app.auth.claude.AddedLoginHeaders
 import splice.app.provider.local.JdkLocalHttp
+import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
 import splice.core.topology.HeadModel
@@ -53,7 +54,11 @@ internal object ModelsWiring {
         val topology by lazy { TopologyLoader.loadOrMaterialize(path) }
         val credentials = object : ModelCredentialSource by StoredModelCredentials() {
             private val added by lazy {
-                AddedLoginHeaders(TopologyStatePaths(env).of(topology).stateDir, declaredHeads(topology))
+                AddedLoginHeaders(
+                    TopologyStatePaths(env).of(topology).stateDir,
+                    declaredHeads(topology),
+                    nativeConfigDir = UserHome.claudeDir(env),
+                )
             }
 
             override fun heldLogins(key: String): List<HeldLogin> = added.of(BooksKeys(topology).forProvider(key))

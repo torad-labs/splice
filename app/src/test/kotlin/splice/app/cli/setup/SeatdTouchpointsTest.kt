@@ -53,7 +53,10 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         assertOffer()
         assertFalse(Files.exists(target) || Files.exists(state.resolve("seatd.json")))
         said.clear()
-        assertTrue(fresh(installer, confirmPlan = true) { assertTrue(Files.isExecutable(target)) })
+        assertFalse(
+            fresh(installer, confirmPlan = true) { assertTrue(Files.isExecutable(target)) },
+            "a fresh setup that connects no provider reports failure",
+        )
         assertTrue("opted_in" in Files.readString(state.resolve("seatd.json")))
     }
 

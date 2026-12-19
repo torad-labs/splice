@@ -26,8 +26,8 @@ import splice.models.list.RosterMiss.NOT_A_LIST
 import java.time.Instant
 
 // Why a provider that forwards the caller's own Claude login is not asked, before the URL it would have asked.
-private const val NONE_HELD = "this provider forwards your own Claude login, and no Claude account is added to " +
-    "splice to ask with: "
+private const val NONE_HELD = "this provider forwards your own Claude login, and neither that login nor a Claude " +
+    "account added to splice is available to ask with: "
 
 /** One provider's answer, with the URL that produced it so the operator can re-run it by hand, and the one-way
  *  request key ([cacheKey]) so keys sending the exact same request share one kept list on disk. */

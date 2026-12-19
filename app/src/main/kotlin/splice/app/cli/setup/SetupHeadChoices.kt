@@ -7,9 +7,11 @@ import splice.app.AddWiring
 import splice.app.ConsolePrompter
 import splice.configuration.add.AddLiveTurn
 import splice.configuration.add.AddModelChoice
+import splice.configuration.add.AddProfile
 import splice.configuration.add.AddProfiles
 import splice.configuration.add.WINDOW_ATTEMPTS
 import splice.core.head.ConfiguredHeadSelector
+import splice.core.topology.AuthKind
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -36,15 +38,26 @@ internal class SetupHeadChoices(
             val profile = profiles.find(name)
             val offered = profile?.modelChoices.orEmpty()
             val picked = if (offered.isEmpty()) emptyList() else models(name, offered)
-            val live = prompts.frame.confirm("Run one short live turn against '$name' once it is up?", false)
+            val live = liveTurn(name, profile)
             val args = picked.flatMap { listOf("--model", "${it.id}:${it.contextWindow}") }
-            val said = when {
-                picked.isNotEmpty() -> picked.joinToString(", ") { it.id }
-                profile?.ownModels == true -> "Claude Code's own models"
-                else -> "discovered automatically from its API"
-            }
-            HeadChoice(args, live, "$name: $said${if (live) ", then a live turn" else ""}")
+            val said = summary(name, profile, picked, live)
+            HeadChoice(args, live, said)
         }.also { answers = it }
+    }
+
+    /** A provider that forwards the caller's Claude login has no configured selector to check a live turn on. */
+    private fun liveTurn(name: String, profile: AddProfile?): Boolean {
+        if (profile?.provider?.authKind == AuthKind.Client.wire) return false
+        return prompts.frame.confirm("Run one short live turn against '$name' once it is up?", false)
+    }
+
+    private fun summary(name: String, profile: AddProfile?, picked: List<AddModelChoice>, live: Boolean): String {
+        val said = when {
+            picked.isNotEmpty() -> picked.joinToString(", ") { it.id }
+            profile?.ownModels == true -> "Claude Code's own models"
+            else -> "discovered automatically from its API"
+        }
+        return "$name: $said${if (live) ", then a live turn" else ""}"
     }
 
     /** The profile's models ticked by default, then each kept window or a new one. All of them when none is kept. */

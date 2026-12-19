@@ -125,7 +125,15 @@ internal class ControlPlane(
         statePaths,
         log,
         PoolAwareHeadModels(
-            EndpointModels(log = log, added = AddedLoginHeaders(statePaths.stateDir, topology.declaredHeads)),
+            EndpointModels(
+                log = log,
+                added = AddedLoginHeaders(
+                    statePaths.stateDir,
+                    topology.declaredHeads,
+                    nativeConfigDir = (statePaths.rootDir.parent ?: statePaths.rootDir)
+                        .resolve(UserHome.CLAUDE_DIR),
+                ),
+            ),
             poolCatalogRosters,
         ),
     )

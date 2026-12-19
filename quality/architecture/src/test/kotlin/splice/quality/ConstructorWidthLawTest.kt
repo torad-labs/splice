@@ -8,14 +8,11 @@
 // no run of this law rewrites them, so every movement of the ratchet is a line in a diff a human
 // wrote rather than a number a gate quietly re-measured.
 //
-// WHY IT EXISTS. quality/detekt/detekt.yml:38-43 configures LongParameterList with
-// `constructorThreshold: 8` and then turns it off for the two shapes this tree actually uses:
-// `ignoreDefaultParameters: true` (every collaborator bundle defaults its seams) and
-// `ignoreDataClasses: true` (every config and wire type is a data class). So the widest
-// constructors in the tree are billed by NOTHING — detekt reports zero LongParameterList findings
-// on ResponsesQuirks's 23 parameters or TurnDrive's 17. That is not detekt being wrong: a defaulted
-// seam and a data-class field are cheap individually. What the ignores cannot see is the total, and
-// the total is the coupling.
+// WHY IT EXISTS. quality/detekt/detekt.yml:38-45 configures LongParameterList with
+// `constructorThreshold: 8` (`ignoreDefaultParameters: false`, `ignoreDataClasses: false`,
+// `ignoreAnnotated: [Serializable]`). It does not cap subsystem fan-out or distinguish the
+// `@Serializable` config-record budget from general constructors; this ratchet bills both
+// parameters and distinct `splice.*` subsystems across every primary constructor in scope.
 //
 // SCOPE. Every `.kt` under `<module>/src/main` of every module the BUILD declares
 // (KotlinText.kotlinFiles), never a glob. The checker named its module homes by hand in one

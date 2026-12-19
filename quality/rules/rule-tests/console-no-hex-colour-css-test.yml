@@ -1,0 +1,8 @@
+id: console-no-hex-colour-css
+valid:
+  - '.row { color: var(--ink); background: var(--panel); }'
+  - '.row { border-color: transparent; }'
+invalid:
+  - '.row { color: #ff0000; }'
+  - '.row { background: #123; }'
+  - '.row { border-color: #112233aa; }'

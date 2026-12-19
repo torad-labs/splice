@@ -1,6 +1,6 @@
 // NEW: what the control plane needs to manage one head — the :core Head lifecycle handle plus
 // the file-based truth sources (auth/usage/compact) it reads DIRECTLY, so a DOWN head still
-// shows last-known state (the AGENTS.md contract). :daemon-control depends on :core only; :app supplies
+// shows last-known state (the AGENTS.md contract). :app supplies the control plane with
 // the concrete pieces. Config is one shared in-process service (no PATCH fanout — single JVM).
 package splice.app.control
 

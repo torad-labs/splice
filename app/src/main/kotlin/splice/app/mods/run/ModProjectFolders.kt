@@ -1,6 +1,7 @@
 package splice.app.mods.run
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.mods.ModProjects
 import splice.app.mods.install.InstalledMods
@@ -42,11 +43,17 @@ internal class ModProjectFolders(
         projects.active().forEach(::watch)
     }
 
+    /** Whether [root]'s folder watcher has finished at least one scan pass. */
+    fun scanned(root: Path): Boolean = synchronized(folders) { folders[root]?.scanned?.isCompleted == true }
+
     /** Wait, at most [ms], until [root]'s packages have loaded or failed: the first turn there already has them. */
     suspend fun ready(root: Path, ms: Long) {
         val watch = watch(root) ?: return
+        val before = watch.scans.value
+        val needsFreshScan = watch.scanned.isCompleted && watch.serving().isEmpty()
         withTimeoutOrNull(ms) {
             watch.scanned.await()
+            if (needsFreshScan) watch.scans.first { it > before }
             watch.serving().forEach { it.settled.await() }
         }
     }

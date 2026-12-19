@@ -325,6 +325,7 @@ above and in [SECURITY.md](../../.github/SECURITY.md).
 | File | What it holds | Who can read it | How long it stays | Written by |
 | --- | --- | --- | --- | --- |
 | `<state>/mods/mods.json` | The installed mods' declarations from `mod.json`, where each was installed from, the Bun path recorded at install, and whether each is enabled. A linked mod is recorded by its folder's path only | Only you (0600) | Rewritten at install, enable, disable and remove | `InstalledMods.kt` |
+| `<state>/mods/projects.json` | Trusted project folders served by the daemon and their last advertised Desktop MCP server names (no credentials or tool payloads) | Only you (0600) | Updated when a trusted project is served or an active scan changes its Desktop MCP names | `ModProjects.kt` |
 | `<state>/mods/generations/` | Read-only copies of folder mods, global and from trusted projects, and the import boundary file | Only you | A generation retires after accepted calls drain | ModFiles.kt, ModHostScript.kt |
 | `<state>/mods/installed/<name>/` | The copy of an installed mod's files, including any dependencies it vendors | Only you (0700) | Removed by `splice mod remove`, replaced by a reinstall | `ModFiles.kt`, `ModStage.kt` |
 | `<state>/mods/installed/<name>.sha256.json` | Beside the copy, never inside it: the SHA-256 of every file, the file count, the source and the install time. Splice checks the copy against it each time the mod starts | Only you (0600) | Removed with the copy; rewritten by `splice mod enable <name> --accept` | `ModHashes.kt` |

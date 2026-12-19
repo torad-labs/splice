@@ -186,18 +186,18 @@ internal object CodeModeHeap {
         val minimumBytes = inherited.fold(CodeModeWeight.STORED.record(record)) { total, segment ->
             HeapJson.add(total, CodeModeWeight.STORED.segment(segment))
         }
-        if (record.heapBudget == null) record.heapBudget = heap
-        val lease = record.heapLease
+        if (record.live.heapBudget == null) record.live.heapBudget = heap
+        val lease = record.live.heapLease
         if (lease == null) {
-            record.heapLease = HeapOwners.charge(record, heap, minimumBytes, HeapCategory.CODE_MODE)
+            record.live.heapLease = HeapOwners.charge(record, heap, minimumBytes, HeapCategory.CODE_MODE)
         } else if (!lease.resize(maxOf(lease.bytes, minimumBytes))) {
             throw HeapCapacityException()
         }
     }
 
     fun own(record: CodeModeRecordSnapshot, heap: HeapReservations = JvmHeap.budget) {
-        if (record.heapLease == null) {
-            record.heapLease = HeapOwners.charge(record, heap, retained(record), HeapCategory.CODE_MODE)
+        if (record.live.heapLease == null) {
+            record.live.heapLease = HeapOwners.charge(record, heap, retained(record), HeapCategory.CODE_MODE)
         }
     }
 
@@ -212,13 +212,13 @@ internal object CodeModeHeap {
      *  those payloads, its object and its copied maps and lists, are split out of [peak] and refunded with it.
      *  False leaves the snapshot uncharged. */
     fun share(record: CodeModeRecord, snapshot: CodeModeRecordSnapshot, peak: HeapLease): Boolean {
-        val lease = record.heapLease ?: return false
+        val lease = record.live.heapLease ?: return false
         if (!lease.resize(maxOf(lease.bytes, retained(snapshot)))) return false
         val shell = RECORD_METADATA_BYTES + (snapshot.results.size + snapshot.pending.size) * SNAPSHOT_ENTRY_BYTES +
             (snapshot.issued.size + snapshot.nativeSegments.size) * SNAPSHOT_SLOT_BYTES
         HeapOwners.keep(snapshot, peak.split(shell))
-        snapshot.heapLease = lease.share().also { HeapOwners.keep(snapshot, it) }
-        record.heapSnapshots += WeakReference(snapshot)
+        snapshot.live.heapLease = lease.share().also { HeapOwners.keep(snapshot, it) }
+        record.live.heapSnapshots += WeakReference(snapshot)
         return true
     }
 
@@ -226,10 +226,10 @@ internal object CodeModeHeap {
      *  grown by the record's own shell. A record whose shell does not fit takes no charge here, and [own] then
      *  charges it whole. */
     fun adopt(record: CodeModeRecord, saved: CodeModeRecordSnapshot) {
-        val lease = saved.heapLease ?: return
+        val lease = saved.live.heapLease ?: return
         if (!lease.resize(HeapJson.add(lease.bytes, RECORD_METADATA_BYTES))) return
-        record.heapLease = lease.share().also { HeapOwners.keep(record, it) }
-        record.heapSnapshots += WeakReference(saved)
+        record.live.heapLease = lease.share().also { HeapOwners.keep(record, it) }
+        record.live.heapSnapshots += WeakReference(saved)
     }
 
     /** Adopt the returned aggregate and each independently escapable snapshot before closing decode stages. */
@@ -250,8 +250,8 @@ internal object CodeModeHeap {
      *  stays live while a snapshot sharing the charge still holds it: [kept] weighs what each such snapshot holds, and
      *  that snapshot is charged it until it goes. All of it is reserved before any of it is kept. */
     fun grow(record: CodeModeRecord, bytes: Long, kept: CodeModeKeptPayload = CodeModeKeptPayload { 0L }) {
-        if (record.heapLease == null) own(record)
-        val lease = checkNotNull(record.heapLease)
+        if (record.live.heapLease == null) own(record)
+        val lease = checkNotNull(record.live.heapLease)
         val held = holders(record, kept)
         if (!lease.resize(HeapJson.add(lease.bytes, bytes))) {
             held.values.forEach(HeapLease::close)
@@ -265,10 +265,10 @@ internal object CodeModeHeap {
         record: CodeModeRecord,
         kept: CodeModeKeptPayload,
     ): Map<CodeModeRecordSnapshot, HeapLease> {
-        record.heapSnapshots.removeAll { it.get() == null }
-        val heap = record.heapBudget ?: JvmHeap.budget
+        record.live.heapSnapshots.removeAll { it.get() == null }
+        val heap = record.live.heapBudget ?: JvmHeap.budget
         val held = IdentityHashMap<CodeModeRecordSnapshot, HeapLease>()
-        record.heapSnapshots.mapNotNull(WeakReference<CodeModeRecordSnapshot>::get).forEach { snapshot ->
+        record.live.heapSnapshots.mapNotNull(WeakReference<CodeModeRecordSnapshot>::get).forEach { snapshot ->
             val bytes = kept(snapshot)
             if (bytes > 0 && snapshot !in held) {
                 held[snapshot] = heap.reserve(bytes, HeapCategory.CODE_MODE) ?: run {

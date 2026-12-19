@@ -114,8 +114,8 @@ internal class CodeModeSaveHeap(private val heap: HeapReservations) {
         val state = item.conversation
         val records = state?.records ?: item.cells.map(CodeModeSaveSnapshots.Cell::snapshot)
         val sources = IdentityHashMap<CodeModeRecordSnapshot, CodeModeRecord>()
-        item.sources.forEach { sources[it.snapshot] = it.live }
-        records.filter { it.heapLease == null }.forEach { charge(it, sources[it], peak) }
+        item.sources.forEach { sources[it.snapshot] = it.record }
+        records.filter { it.live.heapLease == null }.forEach { charge(it, sources[it], peak) }
         state?.expired.orEmpty().forEach { marker ->
             if (marker.heapLease == null) {
                 marker.heapLease = peak.split(CodeModeHeap.bytes(marker)).also { HeapOwners.keep(marker, it) }
@@ -132,7 +132,7 @@ internal class CodeModeSaveHeap(private val heap: HeapReservations) {
      *  takes its whole charge there. */
     private fun charge(snapshot: CodeModeRecordSnapshot, source: CodeModeRecord?, peak: HeapLease) {
         if (source != null && CodeModeHeap.share(source, snapshot, peak)) return
-        snapshot.heapLease = peak.split(CodeModeHeap.retained(snapshot)).also { HeapOwners.keep(snapshot, it) }
+        snapshot.live.heapLease = peak.split(CodeModeHeap.retained(snapshot)).also { HeapOwners.keep(snapshot, it) }
     }
 
     fun encoding(cells: List<CodeModeRecordSnapshot>, expired: List<CodeModeExpiredSnapshot>): Encoding {

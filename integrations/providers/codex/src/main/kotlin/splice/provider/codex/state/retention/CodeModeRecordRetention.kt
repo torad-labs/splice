@@ -150,7 +150,7 @@ internal class CodeModeRecordRetention(
      *  #247). Once it settled, its usage may wait in the record for the turn that takes its outcome. Otherwise the
      *  lease guards nothing, and keeping its conversation to expiry held it past the bounds for 24 hours (round 14). */
     private fun mayBill(record: CodeModeRecord): Boolean {
-        val lease = record.sourceEnd ?: return false
+        val lease = record.live.sourceEnd ?: return false
         return lease.reading || record.sourceState?.let { it.usage != null && !it.consumed } == true
     }
 
@@ -260,9 +260,9 @@ internal class CodeModeRecordRetention(
         }
     }
 
-    fun bytesOf(record: CodeModeRecord): Long = record.retainedBytes
+    fun bytesOf(record: CodeModeRecord): Long = record.live.retainedBytes
         ?: json.encodeToString(CodeModeRecordSnapshot.serializer(), record.snapshot())
-            .toByteArray(Charsets.UTF_8).size.toLong().also { record.retainedBytes = it }
+            .toByteArray(Charsets.UTF_8).size.toLong().also { record.live.retainedBytes = it }
 }
 
 // why: enough leading characters of a conversation key to tell retention-log lines apart

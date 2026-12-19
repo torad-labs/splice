@@ -98,10 +98,10 @@ internal class CodeModeStreams(
     fun keep(record: CodeModeRecord, round: CodeModeLiveRound, predecessor: CodeModeRecord? = null) {
         predecessor?.let {
             rounds.remove(it.id, round)
-            it.sourceEnd = null
+            it.live.sourceEnd = null
         }
         rounds[record.id] = round
-        record.sourceEnd = CodeModeSourceLease(record.id, round, rounds)
+        record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds)
     }
 
     fun find(record: CodeModeRecord): CodeModeLiveRound? = rounds[record.id]
@@ -130,7 +130,7 @@ internal class CodeModeStreams(
             round.billing.consume(record)
         }
         if (round != null) rounds.remove(record.id, round)
-        record.sourceEnd = null
+        record.live.sourceEnd = null
         round?.switching?.detach()
         return CodeModeBilledOutcome.merge(raw, usage)
     }
@@ -205,8 +205,8 @@ internal class CodeModeStreams(
     }
 
     fun discard(record: CodeModeRecord) {
-        record.sourceEnd?.ended()
-        record.sourceEnd = null
+        record.live.sourceEnd?.ended()
+        record.live.sourceEnd = null
     }
 
     /** Stops every reading round, or with [key] only that conversation's (#525, 2026-11-12: a retiring head lets

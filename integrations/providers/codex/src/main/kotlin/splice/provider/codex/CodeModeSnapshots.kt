@@ -32,6 +32,19 @@ internal data class CodeModeExpiredSnapshot(
     @Transient var heapLease: HeapLease? = null
 }
 
+/** Runtime-only accounting for a durable snapshot: its encoded sizes and the heap charge it shares with the
+ *  live record it was taken from. Never serialized and never part of a snapshot's value equality. */
+internal class CodeModeSnapshotLive {
+    /** Encoded UTF-8 size of the snapshot's serialized form, measured by the store. */
+    @Volatile var retainedBytes: Long? = null
+
+    /** Encoded bytes of each field, so an unchanged field is never re-encoded. */
+    var encodedFieldBytes: Map<String, Long>? = null
+
+    /** The heap lease this snapshot holds a share of. */
+    var heapLease: HeapLease? = null
+}
+
 @Serializable
 internal data class CodeModeRecordSnapshot(
     val id: String,
@@ -56,34 +69,35 @@ internal data class CodeModeRecordSnapshot(
     val nativeSegments: List<CodeModeNativeSegment> = emptyList(),
     val continuity: List<JsonElement> = emptyList(),
     val continuityReplay: List<CodeModeNativeSegment> = emptyList(),
-) {
-    /** Kept outside the already-wide constructor; the store compares it explicitly on save. */
-    var completionError: String? = null
-    var issued: List<CodeModeIssuedStep> = emptyList()
-    var sessionId: String? = null
+    val completionError: String? = null,
+    val issued: List<CodeModeIssuedStep> = emptyList(),
+    val sessionId: String? = null,
 
     /** Optional hashed session/conversation identity; older snapshots remain independent keys. */
-    var conversationId: String? = null
-    var nativeBaseId: String? = null
-    var postedOn: Long? = null
-    var nativeCellId: String? = null
-    var nativeCompleted: Boolean = false
-    var dispatchStarted: Boolean = false
-    var nativeBatch: CodeModeNativeBatch? = null
-    var deliveredOnly: List<JsonElement> = emptyList()
-    var nativeOutput: JsonElement? = null
-    var nativeNotifications: List<JsonElement> = emptyList()
-    var replayAnchors: CodeModeReplayAnchors? = null
-    var sourceState: CodeModeSourceState? = null
+    val conversationId: String? = null,
+    val nativeBaseId: String? = null,
+    val postedOn: Long? = null,
+    val nativeCellId: String? = null,
+    val nativeCompleted: Boolean = false,
+    val dispatchStarted: Boolean = false,
+    val nativeBatch: CodeModeNativeBatch? = null,
+    val deliveredOnly: List<JsonElement> = emptyList(),
+    val nativeOutput: JsonElement? = null,
+    val nativeNotifications: List<JsonElement> = emptyList(),
+    val replayAnchors: CodeModeReplayAnchors? = null,
+    val sourceState: CodeModeSourceState? = null,
 
     /** Verified model items after the sealed exec, before its runtime output. Older journals have none. */
-    var nativeAfterExec: List<JsonElement>? = null
+    val nativeAfterExec: List<JsonElement>? = null,
+) {
+    /** Heap charges and encoded sizes belong to this live snapshot, never to the durable value. */
+    @Transient internal val live: CodeModeSnapshotLive = CodeModeSnapshotLive()
 
-    @Transient var retainedBytes: Long? = null
+    val retainedBytes: Long? get() = live.retainedBytes
 
-    @Transient var encodedFieldBytes: Map<String, Long>? = null
+    val encodedFieldBytes: Map<String, Long>? get() = live.encodedFieldBytes
 
-    @Transient var heapLease: HeapLease? = null
+    val heapLease: HeapLease? get() = live.heapLease
 
     fun restore(): CodeModeRecord = CodeModeRecordRestorer().restore(this)
 }

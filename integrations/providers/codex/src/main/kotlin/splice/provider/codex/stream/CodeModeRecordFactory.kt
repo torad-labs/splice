@@ -60,7 +60,7 @@ internal class CodeModeRecordFactory(private val config: CodeModeBridgeConfig, p
         return record(context, outer, boundary, native, continuity).also {
             it.replayAnchors = boundary.replayAnchors?.copy(client = client)
             it.sessionId = context.turn.sessionId
-            it.subagent = AgentConversationKey.subagent(context.turn.conversationKey)
+            it.live.subagent = AgentConversationKey.subagent(context.turn.conversationKey)
             it.conversationId = CodeModeTurnIdentity().conversationId(context.turn)
             it.nativeBaseId = native.parent?.id
             it.nativeParent = native.parent

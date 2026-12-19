@@ -145,7 +145,7 @@ internal class CodeModeRecordCache(
     private fun idle(key: String, records: List<CodeModeRecord>): Boolean =
         key !in users && records.none { it.conversationId in conversations } && records.isNotEmpty() &&
             records.all { record ->
-                record.phase == CodeModePhase.COMPLETED && record.sourceEnd?.reading != true &&
+                record.phase == CodeModePhase.COMPLETED && record.live.sourceEnd?.reading != true &&
                     record.sourceState?.let { it.usage != null && !it.consumed } != true
             }
 

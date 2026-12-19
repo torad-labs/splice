@@ -10,23 +10,7 @@ import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 
 internal object CodeModeJournalEncoding {
-    fun same(left: CodeModeRecordSnapshot?, right: CodeModeRecordSnapshot?): Boolean =
-        left == right && left?.completionError == right?.completionError &&
-            left?.issued == right?.issued && left?.sessionId == right?.sessionId &&
-            left?.conversationId == right?.conversationId &&
-            left?.nativeBaseId == right?.nativeBaseId && left?.postedOn == right?.postedOn &&
-            left?.replayAnchors == right?.replayAnchors &&
-            sourceSame(left, right)
-
-    private fun sourceSame(left: CodeModeRecordSnapshot?, right: CodeModeRecordSnapshot?): Boolean =
-        left?.sourceState == right?.sourceState && left?.nativeAfterExec == right?.nativeAfterExec &&
-            left?.nativeCellId == right?.nativeCellId && left?.nativeOutput == right?.nativeOutput &&
-            nativeDeliverySame(left, right)
-
-    private fun nativeDeliverySame(left: CodeModeRecordSnapshot?, right: CodeModeRecordSnapshot?): Boolean =
-        left?.deliveredOnly == right?.deliveredOnly && left?.nativeNotifications == right?.nativeNotifications &&
-            left?.nativeCompleted == right?.nativeCompleted && left?.nativeBatch == right?.nativeBatch &&
-            left?.dispatchStarted == right?.dispatchStarted
+    fun same(left: CodeModeRecordSnapshot?, right: CodeModeRecordSnapshot?): Boolean = left == right
 
     fun unchanged(record: CodeModeRecordSnapshot, prior: CodeModeRecordSnapshot?): Boolean =
         same(record, prior) && prior?.encodedFieldBytes != null
@@ -52,8 +36,8 @@ internal object CodeModeJournalEncoding {
             state.records.forEach { record ->
                 val old = before[record.id]
                 if (unchanged(record, old)) {
-                    record.retainedBytes = old?.retainedBytes
-                    record.encodedFieldBytes = old?.encodedFieldBytes
+                    record.live.retainedBytes = old?.retainedBytes
+                    record.live.encodedFieldBytes = old?.encodedFieldBytes
                     return@forEach
                 }
                 val stage: CodeModeSaveHeap.Encoding = capacity.encoding(listOf(record), emptyList())
@@ -122,8 +106,8 @@ internal class CodeModeJournalText(private val json: Json) {
         val changed = next.records.filterNot(unchanged)
         val encoded = changed.map { CodeModeCellEncoding(it, before[it.id], json) }
         next.records.filter(unchanged).forEach {
-            it.retainedBytes = before[it.id]?.retainedBytes
-            it.encodedFieldBytes = before[it.id]?.encodedFieldBytes
+            it.live.retainedBytes = before[it.id]?.retainedBytes
+            it.live.encodedFieldBytes = before[it.id]?.encodedFieldBytes
         }
         val removed = before.keys - next.records.map(CodeModeRecordSnapshot::id).toSet()
         val live = next.records.sumOf { checkNotNull(it.retainedBytes) }

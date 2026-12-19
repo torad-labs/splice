@@ -20,6 +20,47 @@ import java.lang.ref.WeakReference
 internal const val CODE_MODE_ABANDONED: String = "code-mode history no longer places the running script"
 internal const val CODE_MODE_CLIENT_ID_PREFIX: String = "toolu_splice_"
 
+/** Runtime-only state owned by a live record: its cell, borrowers, deferreds, leases, timers and heap charges.
+ *  None of it is persisted; durable fields stay on [CodeModeRecord] and serialize through [CodeModeRecordSnapshot]. */
+internal class CodeModeLiveHandle {
+    /** In-memory snapshot order; a failed save cannot undo a later reserved snapshot. */
+    var saveGeneration: Long = 0
+
+    /** The round's upstream lease and the raw receipts reserved before delivery admits them to the native tail. */
+    var sourceEnd: CodeModeSourceLease? = null
+    val sourceClaims: CodeModeSourceClaims = CodeModeSourceClaims()
+
+    /** Monotonic parked time, nested borrowers, owner evidence and last positive liveness sample. */
+    var cellIdleSince: Long? = null
+    var cellBorrowers: Int = 0
+    var cellLastAliveAt: Long? = null
+    var cellOwner: CodeModeOwnerExit? = null
+
+    /** A subagent's script, not its session's main thread. Its cell is the first live one a full pool takes back: a
+     *  subagent that returned its answer never resumes its parked program. */
+    var subagent: Boolean = false
+
+    /** First runtime advance for the wall-time line. */
+    @Volatile var cellStartedAt: Long? = null
+
+    /** Native admission/dispatch runtimes and the current response's reconstructed batch view. */
+    var nativeRuntime: Boolean = false
+
+    @Volatile var runtimeDispatching: Boolean = false
+    var nativeBatchOwner: CodeModeRecord? = null
+    var nativeBatchMembers: List<CodeModeRecord> = emptyList()
+
+    /** Store-measured encoded size of the live record. */
+    @Volatile var retainedBytes: Long? = null
+    var heapLease: HeapLease? = null
+
+    /** The ledger [heapLease] was charged on, and the snapshots that share it. A payload a mutation takes off the
+     *  record stays live while one of them still holds it, so that snapshot is charged it on this ledger until it
+     *  goes. */
+    var heapBudget: HeapReservations? = null
+    val heapSnapshots: MutableList<WeakReference<CodeModeRecordSnapshot>> = mutableListOf()
+}
+
 internal data class CodeModeRecord(
     val id: String,
     val key: String,
@@ -33,8 +74,9 @@ internal data class CodeModeRecord(
     val results: Map<String, CodeModeResult> get() = accepted.results
     val issued: MutableList<CodeModeIssuedStep> = mutableListOf()
 
-    /** In-memory snapshot order; a failed save cannot undo a later reserved snapshot. */
-    var saveGeneration: Long = 0
+    /** Runtime-only handles; everything here vanishes on restart and is never serialized. */
+    val live: CodeModeLiveHandle = CodeModeLiveHandle()
+
     var sessionId: String? = null
 
     /** Optional hashed session/conversation identity; older snapshots remain independent keys. */
@@ -43,23 +85,6 @@ internal data class CodeModeRecord(
     var replayAnchors: CodeModeReplayAnchors? = null
     var nativeParent: CodeModeRecord? = null
     var sourceState: CodeModeSourceState? = null
-    var sourceEnd: CodeModeSourceLease? = null
-
-    /** Raw receipts reserved on this record's lease before confirmed delivery admits them to its native tail. */
-    val sourceClaims: CodeModeSourceClaims = CodeModeSourceClaims()
-
-    /** Monotonic parked time, nested borrowers, and last positive liveness sample. Never persisted. */
-    var cellIdleSince: Long? = null
-    var cellBorrowers: Int = 0
-    var cellLastAliveAt: Long? = null
-    var cellOwner: CodeModeOwnerExit? = null
-
-    /** A subagent's script, not its session's main thread. Its cell is the first live one a full pool takes back: a
-     *  subagent that returned its answer never resumes its parked program. Never persisted. */
-    var subagent: Boolean = false
-
-    /** First runtime advance for the wall-time line; owned by this record and never persisted. */
-    @Volatile var cellStartedAt: Long? = null
 
     /** The kept upstream post whose response started this script (CodeModeUpstreamLedger), so a script that made
      *  no client call is sent after that post and nowhere else. Persisted with its authoritative ledger identity. */
@@ -69,39 +94,23 @@ internal data class CodeModeRecord(
     var nativeCellId: String? = null
     var nativeCompleted: Boolean = false
     var nativeBatch: CodeModeNativeBatch? = null
-    var nativeBatchOwner: CodeModeRecord? = null
-    var nativeBatchMembers: List<CodeModeRecord> = emptyList()
-
-    /** Transient admission mode: a native capacity refusal proves the source was never dispatched. */
-    var nativeRuntime: Boolean = false
-
-    @Volatile var runtimeDispatching: Boolean = false
     var dispatchStarted: Boolean = false
 
     /** Exact display receipts, distinct from canonical native notification tool outputs. */
     var deliveredOnly: List<JsonElement> = emptyList()
 
-    @Volatile var retainedBytes: Long? = null
-    var heapLease: HeapLease? = null
-
-    /** The ledger [heapLease] was charged on, and the snapshots that share it. A payload a mutation takes off the
-     *  record stays live while one of them still holds it, so that snapshot is charged it on this ledger until it
-     *  goes. */
-    var heapBudget: HeapReservations? = null
-    val heapSnapshots: MutableList<WeakReference<CodeModeRecordSnapshot>> = mutableListOf()
-
     fun stampCellStart(now: Long) {
-        if (cellStartedAt == null) cellStartedAt = now
+        if (live.cellStartedAt == null) live.cellStartedAt = now
     }
 
     /** Hands the round's upstream lease to its ending, once, as the record leaves the head. */
     fun endSource() {
-        CodeModeSourceEnds.defer(sourceEnd)
-        sourceEnd = null
+        CodeModeSourceEnds.defer(live.sourceEnd)
+        live.sourceEnd = null
     }
 
     fun ownerAlive(alive: CodeModeSessionAlive): Boolean? =
-        sessionId?.let(alive::invoke) ?: false.takeIf { cellOwner?.confirmed() == true }
+        sessionId?.let(alive::invoke) ?: false.takeIf { live.cellOwner?.confirmed() == true }
 
     fun visiblePending(): List<CodeModePending> = progress.pending.filter { pending ->
         pending.exposed && !accepted.holds(pending.clientId)

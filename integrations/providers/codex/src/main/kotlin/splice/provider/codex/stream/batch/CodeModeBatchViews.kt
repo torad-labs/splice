@@ -21,7 +21,7 @@ internal class CodeModeBatchViews(private val codec: CodexCodeModeHistoryCodec) 
     }
 
     private fun view(owner: CodeModeRecord): CodeModeRecord {
-        val members = owner.nativeBatchMembers
+        val members = owner.live.nativeBatchMembers
         val packet = checkNotNull(CodeModeBatchHistory.continuity(owner)) +
             checkNotNull(CodeModeBatchHistory.outputs(owner, codec))
         val projected = codec.projection.project(JsonArray(packet))
@@ -47,8 +47,8 @@ internal class CodeModeBatchViews(private val codec: CodexCodeModeHistoryCodec) 
         view.nativeParent = owner.nativeParent
         view.nativeBaseId = owner.nativeBaseId
         view.nativeBatch = owner.nativeBatch
-        view.nativeBatchOwner = owner
-        view.nativeBatchMembers = members
+        view.live.nativeBatchOwner = owner
+        view.live.nativeBatchMembers = members
         return view
     }
 }

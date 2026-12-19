@@ -29,20 +29,20 @@ internal class CodeModeCellRetention(
     /** Resume holds this lease through validation and result application; the runtime may borrow again. */
     fun acquire(record: CodeModeRecord): CodeModeCell? = access.withKey(record.key) {
         cells[record.id]?.takeIf { record.phase == CodeModePhase.ACTIVE }?.also {
-            record.cellBorrowers++
-            record.cellIdleSince = null
-            record.cellOwner = null
+            record.live.cellBorrowers++
+            record.live.cellIdleSince = null
+            record.live.cellOwner = null
             alive(record)
         }
     }
 
     fun release(record: CodeModeRecord) = access.withKey(record.key) {
-        if (record.cellBorrowers > 0) record.cellBorrowers--
-        if (record.cellBorrowers != 0) return@withKey
+        if (record.live.cellBorrowers > 0) record.live.cellBorrowers--
+        if (record.live.cellBorrowers != 0) return@withKey
         if (record.phase != CodeModePhase.ACTIVE) return@withKey
         cells[record.id]?.let {
-            record.cellIdleSince = config.cellLease.clock()
-            record.cellOwner = record.sessionId?.let(config.cellLease.sessionAlive::owner)
+            record.live.cellIdleSince = config.cellLease.clock()
+            record.live.cellOwner = record.sessionId?.let(config.cellLease.sessionAlive::owner)
             alive(record)
         }
     }
@@ -65,7 +65,7 @@ internal class CodeModeCellRetention(
         (if (key == null) records else CodeModeRecordKeys.of(records, key))
             .filter { it.phase == CodeModePhase.ACTIVE && it.id in cells && !running(it) }
             .map { CodeModePressure.tier(it, config.cellLease.sessionAlive) to it }
-            .sortedWith(compareBy({ it.first }, { it.second.cellIdleSince ?: Long.MIN_VALUE }))
+            .sortedWith(compareBy({ it.first }, { it.second.live.cellIdleSince ?: Long.MIN_VALUE }))
 
     /** [pool] is the refusal that made room necessary; the reclaimed program's record carries it, so its client reads
      *  why its paused program is gone and how full the pool was. */
@@ -80,7 +80,7 @@ internal class CodeModeCellRetention(
         record: CodeModeRecord,
         protection: CodeModeCellProtection = CodeModeCellProtection.EXECUTION,
     ): Boolean {
-        val foreground = record.cellBorrowers > 0 || (record.id in cells && record.cellIdleSince == null)
+        val foreground = record.live.cellBorrowers > 0 || (record.id in cells && record.live.cellIdleSince == null)
         return when (protection) {
             CodeModeCellProtection.EXECUTION -> foreground
             CodeModeCellProtection.SESSION_OWNED ->
@@ -98,7 +98,7 @@ internal class CodeModeCellRetention(
                 it.progress.lastDigest != digest && it.id !in continued
         }
         stale.forEach {
-            it.sourceEnd?.claimClient()
+            it.live.sourceEnd?.claimClient()
             park(it, "code-mode parked program was superseded by the client's later history")
         }
         return stale.isNotEmpty()
@@ -107,7 +107,7 @@ internal class CodeModeCellRetention(
     fun logRefusal() = access.monitor.withLock {
         val retained = records.filter { it.phase == CodeModePhase.ACTIVE && it.id in cells }
         val liveness = retained.map { it.ownerAlive(config.cellLease.sessionAlive) }
-        val oldest = retained.mapNotNull { it.cellIdleSince }.minOrNull()
+        val oldest = retained.mapNotNull { it.live.cellIdleSince }.minOrNull()
         val age = oldest?.let { (config.cellLease.clock() - it).coerceAtLeast(0) } ?: 0
         config.log(
             "[code-mode] pool refusal: retained=${retained.size} " +
@@ -120,7 +120,7 @@ internal class CodeModeCellRetention(
     private fun ranked(key: String?, bound: Long): List<Pair<Int, CodeModeRecord>> =
         (if (key == null) records else CodeModeRecordKeys.of(records, key)).mapNotNull { record ->
             rank(record, bound)?.let { it to record }
-        }.sortedWith(compareBy({ it.first }, { it.second.cellIdleSince ?: Long.MIN_VALUE }))
+        }.sortedWith(compareBy({ it.first }, { it.second.live.cellIdleSince ?: Long.MIN_VALUE }))
 
     private fun rank(record: CodeModeRecord, bound: Long): Int? {
         if (record.phase != CodeModePhase.ACTIVE || running(record)) return null
@@ -128,15 +128,15 @@ internal class CodeModeCellRetention(
         if (CodeModeNativeCellLifetime.retained(cells[record.id], owner)) return null
         val liveness = alive(record, owner)
         return when {
-            liveness == false -> if (record.id in cells || record.sourceEnd != null) 0 else null
+            liveness == false -> if (record.id in cells || record.live.sourceEnd != null) 0 else null
             record.id !in cells -> null
             else -> idleRank(record, liveness, bound)
         }
     }
 
     private fun idleRank(record: CodeModeRecord, liveness: Boolean?, bound: Long): Int? {
-        val idle = record.cellIdleSince ?: return null
-        val since = if (liveness == null) maxOf(idle, record.cellLastAliveAt ?: idle) else idle
+        val idle = record.live.cellIdleSince ?: return null
+        val since = if (liveness == null) maxOf(idle, record.live.cellLastAliveAt ?: idle) else idle
         return when {
             config.cellLease.clock() - since < bound -> null
             liveness == null -> 1
@@ -152,7 +152,7 @@ internal class CodeModeCellRetention(
         owner: Boolean? = record.ownerAlive(config.cellLease.sessionAlive),
     ): Boolean? =
         owner?.takeUnless { it && record.sessionId?.let(config.cellLease.sessionIdle::invoke) == true }
-            .also { if (it == true) record.cellLastAliveAt = config.cellLease.clock() }
+            .also { if (it == true) record.live.cellLastAliveAt = config.cellLease.clock() }
 
     private val reasons = listOf(
         "code-mode cell closed after its session ended",
@@ -173,14 +173,14 @@ internal class CodeModeCellRetention(
         check(!running(record)) { "an executing code-mode cell cannot be reclaimed" }
         admissions.remove(record.id)
         record.phase = CodeModePhase.LOST
-        record.cellStartedAt = null
+        record.live.cellStartedAt = null
         CodeModeRecordErrors.replace(record, "$message; source was not rerun")
-        record.sourceEnd?.let { lease ->
+        record.live.sourceEnd?.let { lease ->
             if (reclaim && lease.owed) lease.release() else CodeModeSourceEnds.defer(lease)
         }
-        record.sourceEnd = null
+        record.live.sourceEnd = null
         cells.remove(record.id)?.close()
-        record.cellIdleSince = null
+        record.live.cellIdleSince = null
         val live = CodeModeRecordKeys.of(records, record.key).any { it.phase == CodeModePhase.ACTIVE }
         if (!live) closeSession(record.key)
         config.log(
@@ -224,8 +224,8 @@ internal object CodeModePressure {
         return when {
             registered == false -> CodeModePressureTier.ENDED
             owner == false -> CodeModePressureTier.OWNER_EXITED
-            owner == null && record.cellOwner == null -> CodeModePressureTier.UNKNOWN_OWNER
-            record.subagent -> CodeModePressureTier.SUBAGENT
+            owner == null && record.live.cellOwner == null -> CodeModePressureTier.UNKNOWN_OWNER
+            record.live.subagent -> CodeModePressureTier.SUBAGENT
             else -> CodeModePressureTier.LIVE
         }
     }

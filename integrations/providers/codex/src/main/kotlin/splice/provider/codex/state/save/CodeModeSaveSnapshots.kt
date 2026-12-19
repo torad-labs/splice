@@ -31,7 +31,7 @@ internal class CodeModeSaveSnapshots(
         }
     }
 
-    data class Cell(val live: CodeModeRecord, val snapshot: CodeModeRecordSnapshot)
+    data class Cell(val record: CodeModeRecord, val snapshot: CodeModeRecordSnapshot)
 
     fun prepare(
         key: String,
@@ -74,21 +74,20 @@ internal class CodeModeSaveSnapshots(
         val live = CodeModeRecordKeys.of(records, key)
         val retained = live.map { it.id }.toSet()
         val snapshots = live.map { record ->
-            record.saveGeneration++
+            record.live.saveGeneration++
             Cell(record, CodeModeNativeChain.snapshot(record, retained))
         }
         val nextRecords = snapshots.map { it.snapshot }
-        val roots = snapshots.filter { it.live.nativeBaseId != it.snapshot.nativeBaseId }
+        val roots = snapshots.filter { it.record.nativeBaseId != it.snapshot.nativeBaseId }
         val before = prior?.records.orEmpty().associateBy(CodeModeRecordSnapshot::id)
         nextRecords.forEach { snapshot ->
             val old = before[snapshot.id]
-            if (CodeModeStateJournal.same(snapshot, old)) snapshot.retainedBytes = old?.retainedBytes
+            if (CodeModeStateJournal.same(snapshot, old)) snapshot.live.retainedBytes = old?.retainedBytes
         }
         val markers = expired.filter { it.key == key }
         val next = CodeModePersistedState(records = nextRecords, expired = markers)
             .takeUnless { it.records.isEmpty() && it.expired.isEmpty() }
-        val changed = key in uncertain || next != prior || next?.records?.zip(prior?.records.orEmpty())
-            ?.any { (left, right) -> !CodeModeStateJournal.same(left, right) } == true
+        val changed = key in uncertain || next != prior
         if (!changed) return null
         return delta(key, indexed, next, snapshots, peak)
             ?: Prepared(key, next, peak, nativeRoots = roots, sources = snapshots)
@@ -106,9 +105,9 @@ internal class CodeModeSaveSnapshots(
         if (key in uncertain || next == null) return null
         val sameMetadata = next.expired == prior.expired && next.version == prior.version
         val sameMembers = next.records.map { it.id } == indexed.records.keys.toList() && sameMetadata
-        val unchangedRoots = snapshots.all { it.live.nativeBaseId == it.snapshot.nativeBaseId }
+        val unchangedRoots = snapshots.all { it.record.nativeBaseId == it.snapshot.nativeBaseId }
         val deltaOnly = sameMembers && unchangedRoots
-        val cells = snapshots.filterNot { CodeModeStateJournal.same(it.snapshot, indexed.records[it.live.id]) }
+        val cells = snapshots.filterNot { CodeModeStateJournal.same(it.snapshot, indexed.records[it.record.id]) }
         return if (deltaOnly && cells.isNotEmpty()) {
             Prepared(key, null, peak, cells = cells, sources = snapshots)
         } else {
@@ -134,7 +133,7 @@ internal class CodeModeSaveSnapshots(
     ): Prepared? {
         indexed.dirty[record.id] = record
         val cells = indexed.dirty.values.map { live ->
-            live.saveGeneration++
+            live.live.saveGeneration++
             Cell(live, live.snapshot())
         }.filterNot { CodeModeStateJournal.same(it.snapshot, indexed.records[it.snapshot.id]) }
         if (cells.isEmpty()) {

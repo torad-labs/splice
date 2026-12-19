@@ -24,7 +24,7 @@ internal class CodeModeRuntimeFailures(private val registry: CodexCodeModeRegist
     private val workerRecovery = CodeModeWorkerRecovery(registry)
 
     fun poison(record: CodeModeRecord, message: String): TurnOutcome.Failure {
-        record.cellStartedAt = null
+        record.live.cellStartedAt = null
         registry.lose(record, message)
         return TurnOutcome.Failure(
             cause = FailureCause.Splice.Protocol(ProtocolFault.CODE_MODE_STATE),
@@ -44,7 +44,7 @@ internal class CodeModeRuntimeFailures(private val registry: CodexCodeModeRegist
             "code-mode infrastructure failure ${error.category}/${error.faultClass}; ${lostMessage(record)}",
         )
         is CodeModeSourceInterruptedException -> {
-            record.cellStartedAt = null
+            record.live.cellStartedAt = null
             val message = "upstream code-mode source interrupted; ${lostMessage(record)}"
             registry.lose(record, message)
             error.verdict ?: TurnOutcome.Failure(
@@ -54,7 +54,7 @@ internal class CodeModeRuntimeFailures(private val registry: CodexCodeModeRegist
             )
         }
         is CodeModeWorkerLostException -> {
-            record.cellStartedAt = null
+            record.live.cellStartedAt = null
             workerRecovery.lost(record)
         }
         else -> poison(record, runtimeFailure(error, record))

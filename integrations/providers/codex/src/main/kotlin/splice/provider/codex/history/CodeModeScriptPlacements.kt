@@ -181,14 +181,14 @@ internal object CodeModeScriptDelivery {
         if (!CodeModeBatchLinks.multiple(record)) {
             return scripts.continuity(record) + record.deliveredOnly
         }
-        val owner = checkNotNull(record.nativeBatchOwner)
+        val owner = checkNotNull(record.live.nativeBatchOwner)
         if (record.id != owner.id) return emptyList()
         val model = if (CodeModeBatchHistory.finished(owner) == true) {
             CodeModeContinuityCapture.items(owner.nativeBatch?.items, "", emptyList())
         } else {
             continuity(owner)
         }
-        return model + owner.nativeBatchMembers.flatMap { it.deliveredOnly }
+        return model + owner.live.nativeBatchMembers.flatMap { it.deliveredOnly }
     }
 }
 

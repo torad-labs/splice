@@ -74,23 +74,9 @@ internal object CodeModeNativeChain {
         return if (parent == null || parent.id in retained) {
             state
         } else {
-            state.copy(nativeSegments = replay(record)).also {
-                it.completionError = state.completionError
-                it.issued = state.issued
-                it.sessionId = state.sessionId
-                it.postedOn = state.postedOn
-                it.nativeCellId = state.nativeCellId
-                it.nativeCompleted = state.nativeCompleted
-                it.dispatchStarted = state.dispatchStarted
-                it.nativeBatch = state.nativeBatch
-                it.deliveredOnly = state.deliveredOnly
-                it.nativeOutput = state.nativeOutput
-                it.nativeNotifications = state.nativeNotifications
-                it.conversationId = state.conversationId
-                it.replayAnchors = state.replayAnchors
-                it.sourceState = state.sourceState
-                it.nativeAfterExec = state.nativeAfterExec
-            }
+            // Inheriting the dropped parent's history promotes this record to a root: publishRoot sees the
+            // cleared base id after the checkpoint is forced and drops the live parent link.
+            state.copy(nativeSegments = replay(record), nativeBaseId = null)
         }
     }
 

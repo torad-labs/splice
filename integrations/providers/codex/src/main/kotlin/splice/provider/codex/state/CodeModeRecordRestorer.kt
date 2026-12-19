@@ -38,7 +38,7 @@ internal class CodeModeRecordRestorer {
             record.progress.nativeOutput = saved.nativeOutput
             record.progress.nativeNotifications = saved.nativeNotifications
             record.replayAnchors = saved.replayAnchors
-            record.retainedBytes = saved.retainedBytes
+            record.live.retainedBytes = saved.retainedBytes
             record.sourceState = saved.sourceState
             CodeModeHeap.adopt(record, saved)
         }
@@ -112,22 +112,21 @@ internal object CodeModeRecordSnapshots {
         nativeSegments = record.carry.segments,
         continuity = record.carry.continuity,
         continuityReplay = record.carry.replay,
-    ).also {
-        it.completionError = record.progress.completionError
-        it.issued = record.issued.toList()
-        it.sessionId = record.sessionId
-        it.conversationId = record.conversationId
-        it.nativeBaseId = record.nativeBaseId
-        it.postedOn = record.postedOn
-        it.nativeCellId = record.nativeCellId
-        it.nativeCompleted = record.nativeCompleted
-        it.dispatchStarted = record.dispatchStarted
-        it.nativeBatch = record.nativeBatch
-        it.deliveredOnly = record.deliveredOnly
-        it.nativeOutput = record.progress.nativeOutput
-        it.nativeNotifications = record.progress.nativeNotifications
-        it.replayAnchors = record.replayAnchors
-        it.sourceState = record.sourceState
-        it.nativeAfterExec = record.carry.nativeAfterExec
-    }
+        completionError = record.progress.completionError,
+        issued = record.issued.toList(),
+        sessionId = record.sessionId,
+        conversationId = record.conversationId,
+        nativeBaseId = record.nativeBaseId,
+        postedOn = record.postedOn,
+        nativeCellId = record.nativeCellId,
+        nativeCompleted = record.nativeCompleted,
+        dispatchStarted = record.dispatchStarted,
+        nativeBatch = record.nativeBatch,
+        deliveredOnly = record.deliveredOnly,
+        nativeOutput = record.progress.nativeOutput,
+        nativeNotifications = record.progress.nativeNotifications,
+        replayAnchors = record.replayAnchors,
+        sourceState = record.sourceState,
+        nativeAfterExec = record.carry.nativeAfterExec,
+    )
 }

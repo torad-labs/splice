@@ -70,18 +70,18 @@ internal class CodeModeSavePreparation(
         changedRecord: CodeModeRecord?,
         prepared: CodeModeSaveSnapshots.Prepared?,
     ) {
-        prepared?.nativeRoots.orEmpty().forEach { CodeModeNativeChain.publishRoot(it.live, it.snapshot) }
+        prepared?.nativeRoots.orEmpty().forEach { CodeModeNativeChain.publishRoot(it.record, it.snapshot) }
         val changed = prepared?.cells.orEmpty()
         if (changed.isNotEmpty()) {
-            changed.forEach { it.live.retainedBytes = it.snapshot.retainedBytes }
+            changed.forEach { it.record.live.retainedBytes = it.snapshot.retainedBytes }
             return
         }
         val sizes = cold.committed(key)?.records.orEmpty()
         if (changedRecord != null) {
-            changedRecord.retainedBytes = sizes[changedRecord.id]?.retainedBytes
+            changedRecord.live.retainedBytes = sizes[changedRecord.id]?.retainedBytes
         } else {
             CodeModeRecordKeys.of(records, key).forEach { record ->
-                record.retainedBytes = sizes[record.id]?.retainedBytes
+                record.live.retainedBytes = sizes[record.id]?.retainedBytes
             }
         }
     }

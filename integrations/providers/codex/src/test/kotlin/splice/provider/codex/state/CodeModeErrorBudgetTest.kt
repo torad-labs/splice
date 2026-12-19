@@ -108,7 +108,7 @@ class CodeModeErrorBudgetTest(@param:TempDir private val dir: Path) {
         registry.retainedCells.release(record)
     }
 
-    private fun charge(): Long = checkNotNull(record.heapLease).bytes
+    private fun charge(): Long = checkNotNull(record.live.heapLease).bytes
 }
 
 private class ErrorBudgetCell : CodeModeCell {

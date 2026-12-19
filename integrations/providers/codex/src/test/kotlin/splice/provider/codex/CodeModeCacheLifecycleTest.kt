@@ -151,12 +151,12 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         assertTrue(round.readerSettled)
         val rounds = ConcurrentHashMap<String, CodeModeLiveRound>()
         rounds[record.id] = round
-        record.sourceEnd = CodeModeSourceLease(record.id, round, rounds)
+        record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds)
 
         registry.cache.trim()
 
         assertTrue(rounds.isEmpty(), "the completed upstream round remained retained after its records were cooled")
-        assertNull(record.sourceEnd)
+        assertNull(record.live.sourceEnd)
         assertEquals(listOf("accepted source"), registry.completed("source").map { it.progress.output })
     }
 

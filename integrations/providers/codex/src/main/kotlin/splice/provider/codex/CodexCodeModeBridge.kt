@@ -9,6 +9,8 @@ import splice.provider.codex.history.CodeModeHistorySweep
 import splice.provider.codex.history.CodeModeUpstreamHistory
 import splice.provider.codex.state.CodeModeSessionEnd
 import splice.provider.codex.state.diagnostics.CodeModeNativeRetirement
+import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.provider.codex.state.kept.LiveCodeModeKeptStore
 import splice.provider.codex.state.retention.CodeModeHandover
 import splice.provider.codex.stream.CodeModeRoundInterceptor
 import splice.provider.codex.stream.CodeModeRuntimeRun
@@ -16,7 +18,6 @@ import splice.upstream.RoundInterceptor
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.availability.CodeModeAvailabilityPlan
-import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 
@@ -109,10 +110,8 @@ public class CodexCodeModeBridge(
         historySweep.start()
     }
 
-    /** The files of the conversations this head holds in memory now: their history journals and their records'
-     *  journals, with the lock files beside them. A Settings clear or a history cut leaves these on the disk, since
-     *  removing them under a running head would leave the next save a journal without its earlier revisions. */
-    public fun keptInUse(): Set<Path> = history.kept.inUse() + registry.keptInUse
+    /** Repository-level maintenance surface (census, age-trim, clear) for this live Code Mode head. */
+    public fun keptStore(): CodeModeKeptStore = LiveCodeModeKeptStore(config.state, registry, history, controller.locks)
 
     public fun interceptor(
         turn: Turn,

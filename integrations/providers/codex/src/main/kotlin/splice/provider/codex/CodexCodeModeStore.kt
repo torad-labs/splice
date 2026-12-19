@@ -33,7 +33,6 @@ import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -63,7 +62,7 @@ import splice.provider.codex.state.save.CodeModeSaveSnapshots.Cell as PreparedCe
  * conversation whose file does not read back is dropped alone, with a log line, and never fails the head.
  */
 internal class CodexCodeModeStore(
-    private val location: CodeModeStateLocation,
+    val location: CodeModeStateLocation,
     private val json: Json,
     private val log: LogSink,
     private val freeBytes: StateDiskSpace = StateDiskSpace.Usable,
@@ -108,13 +107,22 @@ internal class CodexCodeModeStore(
     /** Failed keys outlive their last record, so TTL purges keep retrying until disk agrees. */
     val pendingKeys: Set<String> get() = failedKeys.toSet()
 
-    /** The files of every conversation this store holds a snapshot of or restores from its journal, with their lock
-     *  files: what must stay on the disk while this head runs. A conversation with no snapshot has written none. */
-    val keptFiles: Set<Path>
-        get() = (kept.keys + cold.keys).flatMapTo(HashSet()) { key ->
-            listOf(files.path(key), files.lockPath(key), files.olderPath(key), files.olderLockPath(key))
-                .map { it.toAbsolutePath().normalize() }
-        } + files.held.inUse()
+    /** Removes a conversation's durable files and index entries under the caller's key lock and monitor.
+     *  Used by repository-level trim/clear once all records and markers for [key] are gone, even while
+     *  journaling is turned off (so prior disk files are cleared without writing new state). */
+    fun purgeKey(key: String) {
+        if (!files.writes.allows(key) || files.held.holds(files.path(key))) return
+        registryLock?.unlock()
+        try {
+            remove(key)
+            cold.index.remove(key)
+            failedKeys.remove(key)
+            uncertainKeys.remove(key)
+        } finally {
+            registryLock?.lock()
+            needsSave = pendingWrites.get() > 0 || failedKeys.isNotEmpty()
+        }
+    }
 
     /** Terminal disposal may drop hot snapshots only after every write and failed purge settles. While the journal is
      *  off, a write it owes does not hold disposal: nothing is kept then, and the owed marks wait for it to come back. */
@@ -240,7 +248,7 @@ internal class CodexCodeModeStore(
         CodeModeJournalEncoding.measure(conversation, prior, json, heap)
         progress.bytes = maxOf(1L, conversation.records.sumOf { it.retainedBytes ?: 0L })
         val indexed = CodeModeKeptState(conversation.version, conversation, heap)
-        secureDirectory()
+        if (SecureFile.ownerOnlyDirectory(dir) != null) throw CodeModeStorageException.Access()
         progress.attempted = true
         writer.checkpoint(files.path(key), conversation, json, heap)
         published(key, indexed)
@@ -255,7 +263,7 @@ internal class CodexCodeModeStore(
             text?.let(peak::retain)
             progress.bytes = text?.let { CodeModeStateText(it).bytes } ?: indexed.liveBytesWith(cells)
             indexed.prepare(cells)
-            secureDirectory()
+            if (SecureFile.ownerOnlyDirectory(dir) != null) throw CodeModeStorageException.Access()
             progress.attempted = true
             if (text == null) {
                 writer.checkpoint(files.path(item.key), indexed.withCells(cells), json, heap)
@@ -335,11 +343,6 @@ internal class CodexCodeModeStore(
         } catch (failure: IOException) {
             log("[code-mode] ${location.legacyFile.fileName} not removed (${SafeFailureText.render(failure)})")
         }
-    }
-
-    private fun secureDirectory() {
-        val open = SecureFile.ownerOnlyDirectory(dir)
-        if (open != null) throw CodeModeStorageException.Access()
     }
 
     private fun published(key: String, indexed: CodeModeKeptState) {

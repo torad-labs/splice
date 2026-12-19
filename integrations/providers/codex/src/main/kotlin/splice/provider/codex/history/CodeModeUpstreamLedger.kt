@@ -47,7 +47,7 @@ internal class CodeModeUpstreamLedger(
     // The conversations in [entries] whose newest posts were kept while journaling was off, so their journal is behind.
     private val memoryOnly = HashSet<String>()
 
-    private fun lock(key: String): Any = keyLocks[Math.floorMod(key.hashCode(), LEDGER_LOCK_STRIPES)]
+    fun lock(key: String): Any = keyLocks[Math.floorMod(key.hashCode(), LEDGER_LOCK_STRIPES)]
 
     fun entries(key: String): List<CodeModeLedgerEntry> = synchronized(lock(key)) {
         state(key)?.posts.orEmpty()

@@ -15,6 +15,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.StatuslineContext
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
+import splice.app.control.kept.CodeModeLiveStores
 import splice.app.head.books.AssembledRoute
 import splice.app.head.books.BooksQuota
 import splice.app.head.books.ProviderAccountMembership
@@ -45,6 +46,7 @@ import splice.head.turn.fallback.SessionFallbacks
 import splice.head.usage.CredentialQuotaFiles
 import splice.launch.LaunchSpec
 import splice.oauth.AuthHttpClientFactory
+import splice.provider.codex.state.kept.CodeModeKeptStore
 import splice.usage.quota.QuotaPoller
 import splice.usage.quota.QuotaProbes
 
@@ -76,7 +78,13 @@ internal class ManagedHeadFactory(
         SessionFallbacks { session -> sessionFallbacks.of(session) },
     )
     internal var traceStores by providerStores::traceStores
-    private val keptFiles = HeadKeptFiles(statePaths, log)
+    private val keptFiles = HeadKeptFiles(
+        statePaths,
+        log,
+        object : CodeModeLiveStores {
+            override fun open(): Map<String, CodeModeKeptStore> = providerAssembly.codeModeControls.keptStores()
+        },
+    )
 
     /** Pool evidence owns only the daemon lifetime, and is settled after every head has drained. */
     fun closeEvidenceLoads() = quotaSeams.closeEvidenceLoads()

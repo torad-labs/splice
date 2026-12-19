@@ -19,6 +19,7 @@ import splice.provider.codex.state.handover.CodeModeHoldFiles
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeStep
 import java.nio.file.Files
+import java.nio.file.Path
 
 internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     @Test
@@ -140,10 +141,10 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         val next = bridge(QueuedRuntime(ArrayDeque()), retention = CodeModeRetention())
         assertTrue(logLines.any { "1 conversation(s) still held by the retiring daemon" in it }, "$logLines")
         val heldJournal = retiring.registry.files.path(keyOf(convA)).toAbsolutePath().normalize()
-        assertTrue(heldJournal in next.keptInUse())
-
         val idleSent = followUp(next, convB, idleId, "B")
         assertTrue("outer-idle" in idleSent, "idle conversation ran on next while conv-held was still active")
+        next.keptStore().clear()
+        assertHeldAfterClear(next, heldJournal)
 
         var adoptedSent = ""
         val nextRequest = """{"input":[{"role":"developer","content":"s"},{"role":"user","content":"After held."}]}"""
@@ -318,6 +319,14 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
     )
 
     private fun result(id: String, output: String) = splice.upstream.codemode.CodeModeResult(id, output)
+
+    private fun assertHeldAfterClear(next: CodexCodeModeBridge, heldJournal: Path) {
+        assertTrue(next.registry.files.held.holds(heldJournal), "next daemon forgot the held conversation $heldJournal")
+        assertTrue(
+            Files.exists(CodeModeHoldFiles.beside(heldJournal)),
+            "clear removed the hold marker ${CodeModeHoldFiles.beside(heldJournal)}",
+        )
+    }
 
     private fun keyOf(turn: CodexCodeModeBridge.Turn): String =
         splice.provider.codex.state.CodeModeTurnIdentity().turnKey(turn)

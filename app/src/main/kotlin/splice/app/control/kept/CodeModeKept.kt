@@ -1,25 +1,24 @@
-// NEW: Oct 11, 2026 — code mode work as a kept store Settings > Your data counts and clears: each head's conversations
-// under `heads/<key>/code-mode`, and the single per-head file older versions wrote beside the state dir. A head that
-// has left splice.toml is counted too, since its files are still on the disk. A conversation's files are gone once it
-// has sat unused past its head's code-mode ttl (24 hours by default): its records by the registry's sweep, its history
-// journal by the history sweep (Nov 9, 2026; until then nothing removed a journal while code mode was on). This is the
-// count of what waits for that, and the clear before it. The clear leaves the files of conversations a running head
-// holds now ([inUse]): removing them under it would break that conversation at its next restart.
+// NEW: Oct 11, 2026 — code mode work as a kept store Settings > Your data counts and clears: each head's
+// durable store under `heads/<key>/code-mode` and any legacy per-head file beside the state dir, including
+// heads that have left splice.toml.
+// W3-Cleanup: routes census, age-trim, and clear through repository-level CodeModeKeptStore operations for
+// open heads and CodeModeClosedStore for closed heads instead of walking/unlinking live files directly.
 package splice.app.control.kept
 
 import splice.core.config.CODE_MODE_DIR
 import splice.core.config.CODE_MODE_STATE_SUFFIX
 import splice.core.config.StatePaths
-import splice.core.util.AgedFiles
 import splice.core.util.Cancellables
-import splice.core.util.FileStamp
 import splice.core.util.SafeFailureText
+import splice.provider.codex.state.kept.CodeModeClosedStore
+import splice.provider.codex.state.kept.CodeModeKeptStore
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
 internal class CodeModeKept(
     private val paths: StatePaths,
-    private val inUse: CodeModeFilesInUse = CodeModeFilesInUse { emptySet() },
+    private val liveStores: CodeModeLiveStores = NoLiveCodeModeStores(),
 ) : KeptStore {
     override fun held(): StoreHeld {
         val counts = stores().map { it.census() }
@@ -30,21 +29,42 @@ internal class CodeModeKept(
         )
     }
 
-    override fun clear(): String? =
-        Cancellables.runCatchingCancellable {
-            stores(InUseFileStamp(inUse())).forEach { it.deleteBefore(Long.MAX_VALUE) }
-        }.exceptionOrNull()?.let { "code mode work: ${SafeFailureText.render(it)}" }
+    override fun clear(): String? = runAll("code mode work") { it.clear() }
 
-    /** Each head's conversation directory, and each head's older single file, aged by [stamp] when one is given. */
-    private fun stores(stamp: FileStamp? = null): List<AgedFiles> =
-        (conversations() + singles()).map { if (stamp == null) AgedFiles(it) else AgedFiles(it, stamp) }
+    /** Trims durable code-mode state older than [momentMs] across live and closed heads. */
+    fun trimBefore(momentMs: Long): String? = runAll("code_mode") { it.trimBefore(momentMs) }
 
-    private fun conversations(): List<Path> = children(paths.headsDir).map { it.resolve(CODE_MODE_DIR) }
-        .filter { Files.isDirectory(it) }
-
-    private fun singles(): List<Path> = children(paths.stateDir).filter {
-        it.fileName.toString().endsWith(CODE_MODE_STATE_SUFFIX)
+    private inline fun runAll(label: String, action: (CodeModeKeptStore) -> Unit): String? {
+        val listed = Cancellables.runCatchingCancellable { stores() }
+            .getOrElse { return "$label: ${SafeFailureText.render(it)}" }
+        return listed.mapNotNull { store ->
+            Cancellables.runCatchingCancellable { action(store) }.exceptionOrNull()?.let {
+                "$label: ${SafeFailureText.render(it)}"
+            }
+        }.firstOrNull()
     }
+
+    /** Every live open head's repository plus a closed-store handle for each closed head on disk. */
+    private fun stores(): List<CodeModeKeptStore> {
+        val open = liveStores.open()
+        val closedKeys = (headKeysOnDisk() + legacyKeysOnDisk()) - open.keys
+        val closed = closedKeys.sorted().map { key ->
+            CodeModeClosedStore(
+                dir = paths.headsDir.resolve(key).resolve(CODE_MODE_DIR),
+                legacyFile = paths.stateDir.resolve("$key$CODE_MODE_STATE_SUFFIX"),
+            )
+        }
+        return open.values.toList() + closed
+    }
+
+    private fun headKeysOnDisk(): Set<String> = children(paths.headsDir)
+        .filter { Files.exists(it.resolve(CODE_MODE_DIR), NOFOLLOW_LINKS) }
+        .mapTo(HashSet()) { it.fileName.toString() }
+
+    private fun legacyKeysOnDisk(): Set<String> = children(paths.stateDir)
+        .map { it.fileName.toString() }
+        .filter { it.endsWith(CODE_MODE_STATE_SUFFIX) }
+        .mapTo(HashSet()) { it.removeSuffix(CODE_MODE_STATE_SUFFIX) }
 
     private fun children(dir: Path): List<Path> =
         if (Files.isDirectory(dir)) Files.list(dir).use { it.toList() } else emptyList()

@@ -96,11 +96,30 @@ internal class CodeModeHistoryStorage(
         journaled.remove(key)
     }
 
-    /** The files of [keys]' conversations, as a Settings clear must leave them while this head holds them. */
-    fun files(keys: Set<String>): Set<Path> = keys.flatMapTo(HashSet()) { key ->
-        listOf(path(key), paths.legacy(key))
-            .flatMap { listOf(it, paths.lock(it)) }
-            .map { it.toAbsolutePath().normalize() }
+    /** The digest filename prefix for [key]'s history files. */
+    fun digest(key: String): String = paths.digest(key)
+
+    /** True when [key]'s durable history file predates [beforeMs], or always on a full clear. */
+    fun shouldTrim(key: String, beforeMs: Long): Boolean {
+        if (beforeMs == Long.MAX_VALUE) return true
+        val existing = listOf(path(key), paths.legacy(key)).filter { Files.exists(it) }
+        return existing.isNotEmpty() && existing.maxOf { Files.getLastModifiedTime(it).toMillis() } < beforeMs
+    }
+
+    /** Removes [key]'s history journal, legacy copy, and sibling locks, and forgets its journal cursor. */
+    fun removeConversation(key: String) {
+        val targets = listOf(path(key), paths.legacy(key)).flatMap { listOf(it, paths.lock(it)) }
+        targets.forEach { Files.deleteIfExists(it) }
+        journaled.remove(key)
+    }
+
+    /** Trims history files older than [beforeMs] except [heldDigests], throwing if any file could not be removed. */
+    fun trimBefore(beforeMs: Long, heldDigests: Set<String>) {
+        val swept = sweeper.sweep(beforeMs, heldDigests)
+        journaled.keys.removeIf { paths.digest(it) in swept.gone }
+        if (swept.stayed > 0) {
+            throw IOException("could not remove ${swept.stayed} code-mode history file(s)")
+        }
     }
 
     /** Removes the conversation files last written before [beforeMs], except [hot] conversations' (the sweeper says

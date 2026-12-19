@@ -6,7 +6,11 @@ package splice.client.mcp
 import kotlinx.serialization.json.JsonObject
 import splice.client.ClaudeHomes
 import splice.client.Keys
-import splice.core.util.PathProbe
+import splice.core.mcp.McpRegistration
+import splice.core.mcp.McpSourceKind
+import splice.core.mcp.McpSourceReader
+import splice.core.mcp.McpSourceScan
+import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 /** Kind GLOBAL: every home's own top-level `mcpServers` — widened from the one canonical home the

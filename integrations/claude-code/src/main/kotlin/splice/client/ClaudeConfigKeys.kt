@@ -37,7 +37,7 @@ internal object Keys {
     /** The vanilla `~/.claude` dir's name, which core owns (UserHome.CLAUDE_DIR); one alias here keeps this
      *  module's readers on the one spelling without each importing core's config package. */
     const val VANILLA_DIR = UserHome.CLAUDE_DIR
-    const val CLAUDE_JSON = ".claude.json"
+    const val CLAUDE_JSON = splice.core.mcp.CLAUDE_JSON_FILE
     const val SETTINGS_FILE_NAME = "settings.json"
     const val CLAUDE_MD = "CLAUDE.md"
     const val MCPS = "mcps"

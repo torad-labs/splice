@@ -12,7 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.ClaudeModelLists
 import splice.client.Keys
-import splice.sessions.registry.LaunchMarker
+import splice.core.process.LaunchMarker
 
 public class GatewayMode {
     /** What a gateway-mode launch sets: [base] the gateway's address, [key] its key, [model] the selector the

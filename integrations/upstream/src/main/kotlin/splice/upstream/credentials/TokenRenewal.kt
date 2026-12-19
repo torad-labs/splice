@@ -12,10 +12,7 @@ package splice.upstream.credentials
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import splice.core.auth.CredentialFileDigest
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
-import splice.core.auth.InvalidGrantLatch
 import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshOutcome
@@ -24,6 +21,9 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.StateMemory
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileDigest
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.retry.SingleFlight
 import java.nio.file.Files
 import java.nio.file.LinkOption

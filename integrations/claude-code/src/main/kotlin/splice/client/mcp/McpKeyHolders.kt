@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
+import splice.core.mcp.MCP_HEAD_HEADER
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files

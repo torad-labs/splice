@@ -1,7 +1,7 @@
 package splice.provider.codex.history.durable
 
 import splice.core.perf.InputDigest
-import splice.core.util.JSONL_LOCK_SUFFIX
+import splice.storage.io.JSONL_LOCK_SUFFIX
 import java.nio.file.Path
 
 /** Stable history filenames share one identity digest across live and legacy authority. */

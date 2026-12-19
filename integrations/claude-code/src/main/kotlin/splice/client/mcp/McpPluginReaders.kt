@@ -5,6 +5,9 @@ package splice.client.mcp
 
 import splice.client.PluginFileWalk
 import splice.client.PluginRoots
+import splice.core.mcp.McpSourceKind
+import splice.core.mcp.McpSourceReader
+import splice.core.mcp.McpSourceScan
 import java.nio.file.Path
 import kotlin.io.path.name
 

@@ -6,6 +6,7 @@ plugins {
 dependencies {
     // API, not implementation: the public surface names core's Topology, EnvReader and TerminalOutput.
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     // DaemonSettings resolves the control port from splice.toml the way the daemon does.
     implementation(project(":integrations-topology"))
 }

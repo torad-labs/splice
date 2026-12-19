@@ -11,7 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.resume.originals.ForcedTranscriptOriginalCopy
 import splice.client.resume.originals.TranscriptOriginalCopy
 import splice.client.resume.originals.TranscriptOriginals
-import splice.core.config.StatePaths
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

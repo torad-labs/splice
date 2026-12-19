@@ -4,9 +4,9 @@ package splice.provider.codex.history.durable
 
 import kotlinx.serialization.json.Json
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
 import splice.core.util.LogSink
 import splice.provider.codex.stream.CodeModeFunctionOutput
+import splice.storage.memory.HeapText
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path

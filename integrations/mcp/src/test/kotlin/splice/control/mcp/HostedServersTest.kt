@@ -7,8 +7,8 @@ import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import java.io.IOException
 
 /** The registry alone, no child ever launched: a server reserved by an in-flight initialize is never

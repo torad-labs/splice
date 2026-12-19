@@ -3,13 +3,13 @@
 // reads the user's files and changes no launch. McpLaunchPlanner builds it; /api/mcp reports one per launch folder.
 package splice.client.mcp
 
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.mcp.McpServerProvenance
 import java.nio.file.Path
 
 /** What Claude Code assumes when an entry names no transport. */
@@ -23,19 +23,6 @@ public enum class McpPlanScope(public val wire: String) {
     USER("user"),
     PLUGIN("plugin"),
 }
-
-/** Why a launch entry's cwd is fixed for the host rather than derived from a client session. */
-public enum class McpServerProvenance {
-    CLIENT,
-    REGISTERED_SERVICE,
-}
-
-/** An MCP entry plus the source fact the sharing planner needs before it decides how the host starts it. */
-public data class McpServerInput(
-    val name: String,
-    val entry: JsonElement,
-    val provenance: McpServerProvenance = McpServerProvenance.CLIENT,
-)
 
 /** One server Claude Code loads for the folder, under the name its tools carry (`mcp__<name>__<tool>`). [entry]
  *  is the declaration as Claude Code reads it, a plugin's root already filled in. It can hold credentials, so

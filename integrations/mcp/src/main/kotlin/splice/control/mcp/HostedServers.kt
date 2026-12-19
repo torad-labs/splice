@@ -6,10 +6,10 @@
 package splice.control.mcp
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
-import splice.client.mcp.McpSharing
 import splice.control.mcp.hosted.HostedServerLifecycle
 import splice.control.mcp.hosted.HostedSharedCatalog
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock

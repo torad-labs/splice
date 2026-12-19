@@ -18,9 +18,6 @@ package splice.control.mcp
 
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpInventory
-import splice.client.mcp.McpServerInput
-import splice.client.mcp.McpSharing
 import splice.control.mcp.catalog.McpSearchCatalogs
 import splice.control.mcp.compact.McpCompactHost
 import splice.control.mcp.hosted.McpPostHandler
@@ -28,6 +25,9 @@ import splice.control.mcp.hosted.McpSweeper
 import splice.control.mcp.hub.McpHubCalls
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpHost
+import splice.core.mcp.McpInventory
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpSharing
 import splice.core.turn.ActiveToolSurface
 import splice.core.util.LogSink
 

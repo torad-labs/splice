@@ -25,10 +25,10 @@ import splice.codemode.nativehost.trace.NativeStartTiming
 import splice.codemode.nativehost.trace.NativeTraceContext
 import splice.codemode.nativehost.trace.NativeTracing
 import splice.codemode.nativehost.trace.NativeTracingProvider
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
+import splice.observability.runtime.PerfRuntimeSource
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeManual

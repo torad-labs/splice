@@ -11,8 +11,8 @@ import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
-import splice.core.util.FileIdentity
 import splice.core.util.JsonScalars
+import splice.storage.io.FileIdentity
 import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.Path

@@ -20,8 +20,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.ApiKeyFile
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
@@ -33,6 +31,8 @@ import splice.provider.codex.auth.CodexCredentialShape
 import splice.provider.grok.GrokCredentialShape
 import splice.provider.kimi.KimiCredentialShape
 import splice.provider.muse.MuseCredentialShape
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import splice.topology.TopologyLoader
 import splice.upstream.credentials.CredentialShape
 import java.io.IOException

@@ -14,13 +14,13 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptPage
+import splice.core.session.transcript.TranscriptRole
+import splice.core.session.transcript.TranscriptSource
+import splice.core.session.transcript.TranscriptToolUse
 import splice.core.util.HandledFailures
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
-import splice.sessions.transcript.TranscriptRole
-import splice.sessions.transcript.TranscriptSource
-import splice.sessions.transcript.TranscriptToolUse
 import java.nio.file.Files
 import java.nio.file.Path
 

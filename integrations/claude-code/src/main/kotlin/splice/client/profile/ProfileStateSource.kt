@@ -8,7 +8,7 @@ import splice.client.desktop.SettingsRead
 import splice.core.config.UserHome
 import splice.core.topology.LaunchProfileConfig
 import splice.core.topology.profile.PROFILE_STATE_PATH_RULE
-import splice.core.topology.profile.ProfileStatePaths
+import splice.storage.config.ProfileStatePaths
 import java.nio.file.Path
 
 /** Read the seed from the explicit file, the shell's personal Claude directory, or the home fallback. */

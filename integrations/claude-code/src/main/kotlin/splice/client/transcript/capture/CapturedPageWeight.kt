@@ -1,7 +1,7 @@
 package splice.client.transcript.capture
 
 import splice.core.memory.HeapJson
-import splice.sessions.transcript.TranscriptPage
+import splice.core.session.transcript.TranscriptPage
 import java.util.IdentityHashMap
 
 // why: the escaped page retains its shell, message-list backing storage and cursor bookkeeping beyond text payloads.

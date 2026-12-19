@@ -3,10 +3,12 @@ package splice.client.mcp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.core.config.StatePaths
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpServerProvenance
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
+import splice.storage.config.StatePaths
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files

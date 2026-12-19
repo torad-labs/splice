@@ -2,8 +2,8 @@
 // TranscriptHistoryIndex.kt: what is in each folder, which files are trusted, and what each one holds.
 package splice.client.transcript
 
+import splice.core.session.transcript.SessionHistoryRoot
 import splice.core.util.SafeFailureText
-import splice.sessions.transcript.SessionHistoryRoot
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

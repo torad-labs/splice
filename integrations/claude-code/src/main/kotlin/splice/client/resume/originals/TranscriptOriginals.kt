@@ -5,11 +5,11 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import splice.client.resume.ModelMoves
 import splice.client.resume.TRANSCRIPT_SUFFIX
-import splice.core.config.StatePaths
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException

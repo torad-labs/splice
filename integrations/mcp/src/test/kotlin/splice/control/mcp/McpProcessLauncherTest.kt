@@ -5,7 +5,7 @@ package splice.control.mcp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.mcp.McpServerSpec
+import splice.core.mcp.McpServerSpec
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 

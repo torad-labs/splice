@@ -1,9 +1,9 @@
 // NEW: V4-10 timed authentication holds and one-owner recovery probes per pooled account.
 package splice.upstream.credentials
 
-import splice.core.auth.CredentialFileIdentity
 import splice.core.failure.AccountBlock
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.retry.LoginHoldStore
 import splice.upstream.retry.SavedLoginHold
 import java.util.concurrent.atomic.AtomicLong

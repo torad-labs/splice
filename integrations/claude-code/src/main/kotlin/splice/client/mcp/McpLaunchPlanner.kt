@@ -26,8 +26,8 @@ import splice.client.ClaudeFolderGrant
 import splice.client.Keys
 import splice.client.ManagedSettings
 import splice.client.RealPathOrSelf
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path
 
 private const val PLAN_LOCAL_SETTINGS = "settings.local.json"

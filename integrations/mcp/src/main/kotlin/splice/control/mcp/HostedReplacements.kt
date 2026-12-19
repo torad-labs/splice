@@ -3,8 +3,8 @@ package splice.control.mcp
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerSpec
-import splice.client.mcp.McpSharing
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
 
 internal fun interface HostedServerFactory {
     operator fun invoke(spec: McpServerSpec): HostedServer

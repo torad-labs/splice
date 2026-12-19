@@ -1,9 +1,9 @@
 // NEW: Muse mint backoff and inactive-subscription verdicts keyed to credential revisions.
 package splice.provider.muse
 
-import splice.core.auth.CredentialFileIdentity
 import splice.core.failure.FailureCause
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 
 internal data class MuseMintHold(
     val identity: CredentialFileIdentity?,

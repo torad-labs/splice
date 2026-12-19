@@ -10,7 +10,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.upstream.credentials.CredentialText
 import splice.upstream.credentials.RetainedCredentialWrite
 import java.nio.file.Files

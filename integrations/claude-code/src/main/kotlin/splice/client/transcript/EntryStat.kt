@@ -2,7 +2,7 @@
 // is. The history index lists thousands of entries and asks this of each, so it is one system call each.
 package splice.client.transcript
 
-import splice.core.util.FileIdentity
+import splice.storage.io.FileIdentity
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

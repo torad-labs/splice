@@ -9,6 +9,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
+import splice.storage.mcp.FileMcpRootsVerdicts
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -174,7 +178,7 @@ class McpSharingTest {
             endpointPrefix = "http://127.0.0.1:1/mcp/",
             bearer = { "K" },
             isDirectory = DirectoryProbe { false },
-            rootsBound = McpRootsVerdicts(file),
+            rootsBound = FileMcpRootsVerdicts(file),
         )
         val before = started()
         before.rootsAsked(before.plan(global).hosted.getValue("exa"))

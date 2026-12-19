@@ -8,12 +8,12 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.session.transcript.KIND_TAKEN_BACK
+import splice.core.session.transcript.SKIPPED_SIDECHAIN
+import splice.core.session.transcript.SKIPPED_UNPARSEABLE
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
 import splice.core.util.JsonScalars
-import splice.sessions.transcript.KIND_TAKEN_BACK
-import splice.sessions.transcript.SKIPPED_SIDECHAIN
-import splice.sessions.transcript.SKIPPED_UNPARSEABLE
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
 import java.time.Instant
 import java.time.format.DateTimeParseException
 

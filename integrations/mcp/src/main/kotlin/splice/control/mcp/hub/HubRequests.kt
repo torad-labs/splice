@@ -3,10 +3,10 @@ package splice.control.mcp.hub
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.McpSharing
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpHandshakeBudget
 import splice.control.mcp.McpResult
+import splice.core.mcp.McpSharing
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSafe

@@ -9,6 +9,8 @@
 # Policy lives ONLY in the ruleDirs below — never in per-rule Python.
 ruleDirs:
   - quality/rules/kotlin
+  - quality/rules/console
+  - quality/rules/ts
 utilDirs:
   - quality/rules/utils
 testConfigs:

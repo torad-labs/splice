@@ -53,8 +53,8 @@
 :features-turns -> :core :integrations-upstream :integrations-http :features-sessions
 # the capabilities splice.toml declares, their rule and their workers, the Context Getter and the agent's call
 # (docs/specs/harness.md, decision 11). It implements the port :features-turns owns, so it depends on the turn and the
-# turn never on it; :app wires the two. :integrations-mcp is the daemon's side of the MCP hub, never the hub's own program.
-:features-harness -> :core :features-turns :features-sessions :features-launch :integrations-claude-code :integrations-http :integrations-upstream :integrations-mcp
+# turn never on it; :app wires the two.
+:features-harness -> :core :features-turns :features-launch :integrations-claude-code :integrations-upstream
 # the session registry and its routes, and `splice sessions`, which names each session's head from
 # splice.toml.
 :features-sessions -> :core :integrations-http :integrations-topology
@@ -96,5 +96,5 @@
 :modes-* -> :core :modes-api
 :quality-architecture ->
 # :quality-compiler-plugin is a Kotlin-compiler plugin: zero project deps in main (it talks to the compiler,
-# not our modules), wired into every build only via the -Xplugin classpath (see gateway/build.gradle.kts).
+# not our modules), wired into every build only via the -Xplugin classpath (see root build.gradle.kts).
 :quality-compiler-plugin ->

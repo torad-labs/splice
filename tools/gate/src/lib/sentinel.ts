@@ -60,7 +60,7 @@ export interface OpenRun {
  *
  *  ONE SENTINEL PER TREE. A verdict covers the tree it runs in, so [tree] names it: the local gate's build tree, the
  *  pre-push build tree, or a CI runner's checkout. With one sentinel for every tree, a local gate in its own tree made
- *  every push refuse for the gate's whole run (a push behind a gate in .git/splice-prepush/gate), though
+ *  every push refuse for the gate's whole run (a push behind a gate in another build tree), though
  *  the two verdicts read different trees. No [tree] is the shared checkout's own name, kept for the probe. */
 export function sentinelPath(tree?: string): string {
   const override = process.env.SPLICE_GATE_SENTINEL;

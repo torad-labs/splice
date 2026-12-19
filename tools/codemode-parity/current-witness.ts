@@ -47,8 +47,8 @@ export function coreCaseIdentity(input: Record<string, any>): { caseId: string; 
   const { id: _id, ...body } = input, inputSha256 = sha256(JSON.stringify(body));
   return { caseId: `core/${body.operation}/${inputSha256.slice(0, 20)}`, inputSha256,
     productionEntrypoint: ["exec_arguments", "wait_arguments", "tool_search_arguments"].includes(body.operation)
-      ? "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate"
-      : body.operation === "catalog_wait" ? "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate"
+      ? "splice.codemode.probes.CodeModeArgumentsProbe.evaluate"
+      : body.operation === "catalog_wait" ? "splice.codemode.probes.CodeModeCatalogProbe.evaluate"
       : body.operation === "model_metadata" ? "splice.models.discovery.ModelMetadataProbe.evaluate"
       : "splice.upstream.codemode.diagnostics.CodeModeCoreProbe.evaluate" };
 }

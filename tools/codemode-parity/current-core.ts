@@ -168,7 +168,7 @@ export function currentCoreFixtures(): Fixture[] {
   return [...new Map(vectors.map(value => [coreCaseIdentity(value).caseId, { id: coreCaseIdentity(value).caseId, ...value }])).values()];
 }
 
-export async function runCurrentCore(java: string, jar: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<ExecutedVerifier> {
+export async function runCurrentCore(java: string, jar: string, probeRunner: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<ExecutedVerifier> {
   const execution: ExecutedVerifier = { id: "current.tools-and-description", runId, startedAt: new Date().toISOString(), finishedAt: "",
     inventorySha256: inventory.denominatorSha256, sourceRevision: lock.sourceRevision, candidateJarSha256: sha256(await readFile(jar)), nativeHostSha256: lock.nativeHostSha256,
     state: "failed", findings: [], artifacts: [] };
@@ -200,7 +200,7 @@ export async function runCurrentCore(java: string, jar: string, evidence: string
     assertJsonCorpus(fixtures.filter(fixture => fixture.corpus?.startsWith("json-")));
     const input = fixtures.map(value => JSON.stringify(value)).join("\n") + "\n"; await save("input.jsonl", input);
     const reference = await capturedCommand([resolve(directory, "target/debug/splice-current-core-oracle")], directory, input, 180_000);
-    const candidate = await capturedCommand(candidateCommand(java, jar, "--current-core-fixture", runId), directory, input, 180_000);
+    const candidate = await capturedCommand(candidateCommand(java, jar, probeRunner, "--current-core-fixture", runId), directory, input, 180_000);
     await save("reference.json", JSON.stringify(reference, null, 2) + "\n"); await save("candidate.json", JSON.stringify(candidate, null, 2) + "\n");
     assert.equal(reference.exitCode, 0, reference.stderr); assert.equal(candidate.exitCode, 0, candidate.stderr);
     const expected = reference.stdout.trimEnd().split("\n").map(line => parseLosslessJson(line)), actual = candidate.stdout.trimEnd().split("\n").map(line => parseLosslessJson(line));
@@ -219,7 +219,7 @@ export async function runCurrentCore(java: string, jar: string, evidence: string
       const referenceFunctions = expected[index].source_witnesses ?? [], referenceValues = coreValueWitnesses(fixture, expected[index].result, referenceFunctions, inventory, originalSources);
       return referenceFunctions.length || referenceValues.length ? [{ ...coreCaseIdentity(fixture), referenceFunctions, referenceValues, ...witnessArtifacts }] : [];
     });
-    const actualApi = await runCurrentCoreApi(java, jar, evidence, runId, lock, inventory);
+    const actualApi = await runCurrentCoreApi(java, jar, probeRunner, evidence, runId, lock, inventory);
     execution.artifacts.push(...actualApi.artifacts); execution.cases.push(...actualApi.cases); execution.findings.push(...actualApi.findings);
     assert.equal(actualApi.findings.length, 0, "actual-crate API production pairing did not complete");
     assert.equal(sha256(await readFile(jar)), execution.candidateJarSha256, "candidate jar changed during current core execution");

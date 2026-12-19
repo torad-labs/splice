@@ -168,9 +168,9 @@ integrations/oauth/src/main/kotlin/splice/oauth/StoredCredential.kt	1
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/ClaudeMcpFiles.kt	1
 integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthJson.kt	1
 integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexOAuth.kt	1
-integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeBridge.kt	1
-integrations/providers/codex/src/main/kotlin/splice/provider/codex/diagnostics/CodeModeGatewayProbeSupport.kt	1
-integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/CodeModeStateJournal.kt	1
+integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeBridge.kt	1
+integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/diagnostics/CodeModeGatewayProbeSupport.kt	1
+integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/CodeModeStateJournal.kt	1
 integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthProvider.kt	1
 integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokOAuth.kt	1
 integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiOAuth.kt	1

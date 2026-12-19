@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.kept.CodeModeLiveStores
 import splice.app.control.kept.NoLiveCodeModeStores
+import splice.codemode.bridge.state.kept.CodeModeKeptCensus
+import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.core.util.LogSink
-import splice.provider.codex.state.kept.CodeModeKeptCensus
-import splice.provider.codex.state.kept.CodeModeKeptStore
 import splice.storage.config.CODE_MODE_DIR
 import splice.storage.config.CODE_MODE_STATE_SUFFIX
 import splice.storage.config.StatePaths

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertTrue
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.index.WireBlockIndex
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.RoundHandoffs
@@ -15,7 +16,6 @@ import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.provider.codex.CodexCodeModeBridge
 import splice.upstream.RoundResult
 import splice.upstream.sse.WireSink
 import java.util.UUID

@@ -26,6 +26,7 @@ const KEEPS: Readonly<Record<string, string | undefined>> = {
   "core/src/main/kotlin/splice/core/AnyCoreFile.kt": undefined,
   "integrations/upstream/src/main/resources/splice/upstream/codemode/any.js": undefined,
   "integrations/providers/codex/src/main/kotlin/splice/provider/codex/AnyCodexFile.kt": undefined,
+  "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/AnyBridgeFile.kt": undefined,
   "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/AnyDialectFile.kt": undefined,
   "settings.gradle.kts": undefined,
   "build.gradle.kts": undefined,

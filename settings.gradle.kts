@@ -29,6 +29,8 @@ include(
     ":integrations-topology",
     ":integrations-storage",
     ":integrations-codemode",
+    ":integrations-codemode-bridge",
+    ":integrations-codemode-probes",
     ":integrations-observability",
     ":integrations-oauth",
     ":integrations-terminal",
@@ -76,6 +78,10 @@ project(":integrations-topology").projectDir = file("integrations/topology")
 // the filesystem and process-state runtime: config/state files, locks, JSONL sinks, secure writes.
 project(":integrations-storage").projectDir = file("integrations/storage")
 project(":integrations-codemode").projectDir = file("integrations/codemode")
+// the Code Mode execution/interaction boundary, extracted from the Codex provider behind a narrow SPI.
+project(":integrations-codemode-bridge").projectDir = file("integrations/codemode-bridge")
+// the candidate-bound probe/parity runner: an executable harness beside the production fat jar, never inside it.
+project(":integrations-codemode-probes").projectDir = file("integrations/codemode-probes")
 project(":integrations-observability").projectDir = file("integrations/observability")
 project(":integrations-oauth").projectDir = file("integrations/oauth")
 project(":integrations-terminal").projectDir = file("integrations/terminal")

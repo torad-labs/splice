@@ -17,12 +17,12 @@ function body(items: any[]): string[] {
   assert.match(items[0].text, /^Script (?:completed|running with cell ID)/);
   return items.slice(1).filter(item => item.type === "input_text").map(item => item.text);
 }
-export async function runNativeGatewayCases(java: string, jar: string, host: string, evidence: string, runId: string, cases: CaseEvidence[]): Promise<void> {
+export async function runNativeGatewayCases(java: string, jar: string, probeRunner: string, host: string, evidence: string, runId: string, cases: CaseEvidence[]): Promise<void> {
   for (const id of families) {
     const family = cases.find(item => item.id === id)!;
     const directory = resolve(evidence, `${runId}.${id}.native-gateway`);
     await mkdir(directory, { recursive: true });
-    const argv = candidateCommand(java, jar, "--native-gateway-fixture", id, runId, directory, host);
+    const argv = candidateCommand(java, jar, probeRunner, "--native-gateway-fixture", id, runId, directory, host);
     const child = spawn(java, argv.slice(1), { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
     child.stdout.on("data", bytes => { stdout += bytes.toString(); }); child.stderr.on("data", bytes => { stderr += bytes.toString(); });

@@ -1,7 +1,7 @@
 package splice.app.provider.codex
 
+import splice.codemode.bridge.catalog.CodeModeMcpSearchCatalog
 import splice.control.mcp.McpHost
-import splice.provider.codex.catalog.CodeModeMcpSearchCatalog
 
 /** Heads are built before the host; their suppliers observe the host attached before control listeners bind. */
 internal class CodeModeMcpCatalogs {

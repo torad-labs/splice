@@ -216,7 +216,7 @@ async function stateArtifacts(directory: string): Promise<string[]> {
   }
   return paths;
 }
-export async function runGatewayCases(java: string, jar: string, evidence: string, runId: string, cases: CaseEvidence[]): Promise<void> {
+export async function runGatewayCases(java: string, jar: string, probeRunner: string, evidence: string, runId: string, cases: CaseEvidence[]): Promise<void> {
   for (const driver of drivers) {
     const item = cases.find(candidate => candidate.id === driver.id)!;
     item.findings = [];
@@ -225,7 +225,7 @@ export async function runGatewayCases(java: string, jar: string, evidence: strin
     const values: Observation[] = [];
     try {
       for (const phase of driver.phases) {
-        const command = candidateCommand(java, jar, "--gateway-fixture", driver.id, runId, stateDirectory, phase);
+        const command = candidateCommand(java, jar, probeRunner, "--gateway-fixture", driver.id, runId, stateDirectory, phase);
         const started = performance.now();
         const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
         const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);

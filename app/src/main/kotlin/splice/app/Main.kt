@@ -17,8 +17,6 @@ import splice.app.daemon.Launcher
 import splice.app.daemon.LockOutcome
 import splice.app.daemon.SOCKET_WORKER_COMMAND
 import splice.app.daemon.Succession
-import splice.app.diagnostics.CODE_MODE_PARITY_COMMAND
-import splice.app.diagnostics.CodeModeParityProbe
 import splice.app.manager.ManagerHome
 import splice.app.peer.PEER_HOST_COMMAND
 import splice.app.peer.PeerHostRun
@@ -73,7 +71,6 @@ public suspend fun main(args: Array<String>) {
     // any engine exists. One property covers every embeddedServer in the process, head engines AND
     // ControlServer's, which is why this is a process-wide line and not a per-engine flag.
     when (args.firstOrNull()) {
-        CODE_MODE_PARITY_COMMAND -> CodeModeParityProbe.run(args.drop(1).toTypedArray())
         // `splice` typed alone on a terminal is a person asking what it does, and the CLI answers with its start
         // screen. With no terminal the bare run stays the daemon's, for a unit or script that never spelled `daemon`.
         null -> BareSplice().run(args)

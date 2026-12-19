@@ -119,7 +119,7 @@ describe("typed MCP delegation evidence", () => {
   });
 
   test("RPC values require the actual source-resolved envelope and cannot become rejection or fabricated raw output", () => {
-    const proof = JSON.parse(readFileSync(join(import.meta.dir, "../../../integrations/providers/codex/src/test/resources/codemode/mcp-rpc-errors-0.165.json"), "utf8"));
+    const proof = JSON.parse(readFileSync(join(import.meta.dir, "../../../integrations/codemode-bridge/src/test/resources/codemode/mcp-rpc-errors-0.165.json"), "utf8"));
     const vector = proof.vectors[0], call: McpRpcExchange = { name: "echo", arguments: { value: "rpc-error-probe/object" }, error: vector.error };
     const actual = parseMcpTranscript(transcript([call]));
     const callback = { ...(mcpGatewayFields(actual).callbacks as ObjectValue[])[0]!, id: "permission-rpc" };
@@ -137,7 +137,7 @@ describe("typed MCP delegation evidence", () => {
 
   test("the RPC projection binds a complete source script output to its actual originating MCP call", () => {
     const directory = mkdtempSync(join(tmpdir(), "codemode-rpc-source-"));
-    const proof = JSON.parse(readFileSync(join(import.meta.dir, "../../../integrations/providers/codex/src/test/resources/codemode/mcp-rpc-errors-0.165.json"), "utf8")), vector = proof.vectors[0];
+    const proof = JSON.parse(readFileSync(join(import.meta.dir, "../../../integrations/codemode-bridge/src/test/resources/codemode/mcp-rpc-errors-0.165.json"), "utf8")), vector = proof.vectors[0];
     const call: McpRpcExchange = { name: "echo", arguments: { value: "rpc-error-probe/object" }, error: vector.error, sourceContext: { callId: "exec-00000000-0000-0000-0000-000000000000", sessionId: "fixed-session", threadId: "fixed-session", itemId: "item-probe-rpc" } };
     writeFileSync(join(directory, "mcp-peer.jsonl"), transcript([call]));
     const source = { directory, scenario: { mcp: true }, completion: { sessionId: "fixed-session" }, observations: [{ input: [

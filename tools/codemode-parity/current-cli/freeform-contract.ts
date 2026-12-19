@@ -89,7 +89,7 @@ export function sourceFreeformTranscript(source: CliRun): FreeformTranscript {
   const description = manual.description.slice(start, end).trim();
   assert.ok(description.includes("This is a FREEFORM tool") && description.includes("apply_patch(input: string): Promise<unknown>"), "Source changed the freeform input contract");
   const workspace = resolve(source.directory, "workspace"), path = resolve(workspace, freeformFile);
-  assert.equal(realpathSync(path), path, "Freeform source file escaped the disposable workspace");
+  assert.equal(realpathSync(path), resolve(realpathSync(workspace), freeformFile), "Freeform source file escaped the disposable workspace");
   assert.deepEqual(readdirSync(workspace).sort(), [freeformFile], "Freeform source has unbound file effects");
   const bytes = bounded(path, 1024); assert.equal(bytes.toString(), freeformContents, "Actual patch file bytes changed");
   const events = bounded(resolve(source.directory, "native-events.jsonl"), 16 * 1024 * 1024).toString();
@@ -130,7 +130,7 @@ export function compareFreeformBoundary(transcript: FreeformTranscript, candidat
   assert.equal(effect.exit, 0); assert.equal(effect.stdout, transcript.stdout); assert.equal(effect.stderr, transcript.stderr);
   assert.deepEqual(effect.files, [transcript.file], "Freeform candidate file effects differ from the actual source");
   const workspace = resolve(candidateDirectory, "workspace"), path = resolve(workspace, freeformFile);
-  assert.equal(realpathSync(path), path, "Freeform candidate file escaped its own disposable workspace");
+  assert.equal(realpathSync(path), resolve(realpathSync(workspace), freeformFile), "Freeform candidate file escaped its own disposable workspace");
   assert.deepEqual(readdirSync(workspace).sort(), [freeformFile], "Freeform candidate has unbound file effects");
   const bytes = bounded(path, 1024);
   assert.deepEqual({ path: freeformFile, bytes: bytes.length, sha256: digest(bytes), base64: bytes.toString("base64") }, transcript.file, "Reported file effect differs from the actual candidate bytes");

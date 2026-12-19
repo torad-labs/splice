@@ -43,6 +43,8 @@ files:
   - app/src/main/**/*.kt
   - integrations/topology/src/main/**/*.kt
   - integrations/codemode/src/main/**/*.kt
+  - integrations/codemode-bridge/src/main/**/*.kt
+  - integrations/codemode-probes/src/main/**/*.kt
   - integrations/oauth/src/main/**/*.kt
   - integrations/terminal/src/main/**/*.kt
   - integrations/daemon-client/src/main/**/*.kt

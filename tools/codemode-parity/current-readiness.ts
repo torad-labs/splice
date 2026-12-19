@@ -27,7 +27,7 @@ export type CurrentReference = {
 export type CurrentReceipt = {
   schema: 2; claim: "current-complete-CodeMode"; runId: string; startedAt: string; finishedAt: string;
   sourceRevision: string; inventorySha256: string; dispositionsSha256: string; referenceLockSha256: string; harnessSha256: string;
-  reference: { release: string; cli: Identity; nativeHost: Identity }; candidateJar: Identity; candidateNativeHost: Identity;
+  reference: { release: string; cli: Identity; nativeHost: Identity }; candidateJar: Identity; probeRunner: Identity; candidateNativeHost: Identity;
   nativeProvenance: Artifact; regressionFloor: Artifact; executions: ExecutedVerifier[]; installed?: CurrentInstalledIdentity;
   java: string; candidateConformant: boolean; qualified: boolean; seal: string; known_soft_spots: string[];
   compilerBindings?: CompilerScopeIdentity;
@@ -37,7 +37,7 @@ export function sealCurrentReceipt(receipt: CurrentReceipt, key: Uint8Array): st
 }
 export function currentReceiptFindings(receipt: any, expected: {
   sourceRevision: string; inventorySha256: string; dispositionsSha256: string; referenceLockSha256: string; harnessSha256: string;
-  referenceRelease: string; referenceCliSha256: string; nativeHostSha256: string; provenanceSha256: string; now?: number; requireInstalled?: boolean;
+  referenceRelease: string; referenceCliSha256: string; nativeHostSha256: string; provenanceSha256: string; probeRunnerSha256?: string; now?: number; requireInstalled?: boolean;
   compilerBindings?: CompilerScopeIdentity;
 }, key: Uint8Array): string[] {
   if (!receipt || receipt.schema !== 2 || receipt.claim !== "current-complete-CodeMode") return ["historical bounded receipt cannot establish current complete CodeMode parity; current schema-2 execution receipt is required"];
@@ -47,6 +47,8 @@ export function currentReceiptFindings(receipt: any, expected: {
   if (JSON.stringify(receipt.compilerBindings) !== JSON.stringify(expected.compilerBindings)) findings.push("current explicit compiler binding proof or semantic source decisions changed");
   if (receipt.reference?.release !== expected.referenceRelease || receipt.reference?.cli?.sha256 !== expected.referenceCliSha256 || receipt.reference?.nativeHost?.sha256 !== expected.nativeHostSha256) findings.push("current reference version or executable identity drifted");
   if (receipt.candidateNativeHost?.sha256 !== expected.nativeHostSha256) findings.push("candidate native host is not the verified current reference engine");
+  if (!receipt.probeRunner || typeof receipt.probeRunner.path !== "string" || !/^[a-f0-9]{64}$/.test(receipt.probeRunner.sha256 ?? "")) findings.push("current probe runner identity is missing or malformed");
+  else if (expected.probeRunnerSha256 && receipt.probeRunner.sha256 !== expected.probeRunnerSha256) findings.push("current probe runner digest differs");
   if (receipt.nativeProvenance?.sha256 !== expected.provenanceSha256) findings.push("current reference source provenance changed");
   const start = Date.parse(receipt.startedAt), finish = Date.parse(receipt.finishedAt), now = expected.now ?? Date.now();
   if (!Number.isFinite(start) || !Number.isFinite(finish) || finish < start || finish > now + 1000 || start < now - 86_400_000) findings.push("current evidence is stale or has malformed time");
@@ -122,12 +124,14 @@ export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined,
   findings.push(...await coreCorpusFindings(receipt.executions?.find(execution => execution.id === "current.tools-and-description"), receipt.runId));
   findings.push(...await executedCaseWitnessFindings(caseWitnesses.filter(witness => witness.producer === undefined || witness.producer === "core-source") as CoreCaseWitness[], inventory, receipt.runId));
   findings.push(...await apiWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-api-llvm") as ApiCaseWitness[], inventory, receipt.runId, receipt.candidateJar));
-  findings.push(...await sourceCliWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-cli-llvm") as CliSourceCaseWitness[], inventory, receipt.runId, receipt.candidateJar, lock));
+  if (receipt.probeRunner) {
+    findings.push(...await sourceCliWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-cli-llvm") as CliSourceCaseWitness[], inventory, receipt.runId, receipt.candidateJar, lock, receipt.probeRunner));
+    findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, receipt.probeRunner, inventory));
+  }
   findings.push(...await clientWitnessFindings(caseWitnesses.filter(witness => witness.producer === "rust-client-llvm") as ClientCaseWitness[], inventory, receipt.runId, receipt.candidateJar, { execution: receipt.executions?.find(entry => entry.id === "current.rust-client")?.known_soft_spots ?? [], receipt: receipt.known_soft_spots ?? [] }));
-  findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, inventory));
   findings.push(...await evidenceFindings(receipt.nativeProvenance, "native provenance"), ...await evidenceFindings(receipt.regressionFloor, "current regression floor"));
   for (const execution of receipt.executions ?? []) for (const entry of execution.artifacts ?? []) findings.push(...await evidenceFindings(entry, execution.id));
-  for (const [label, entry] of [["candidate jar", receipt.candidateJar], ["candidate native host", receipt.candidateNativeHost]] as const) {
+  for (const [label, entry] of [["candidate jar", receipt.candidateJar], ["probe runner", receipt.probeRunner], ["candidate native host", receipt.candidateNativeHost]] as const) {
     try { if ((await identity(entry.path)).sha256 !== entry.sha256) findings.push(`${label}: artifact changed`); } catch (err) { recordHandledError("parity.readiness.verify-artifact", err); findings.push(`${label}: artifact is unavailable`); }
   }
   try {
@@ -139,7 +143,7 @@ export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined,
     findings.push(...await rawArtifactFindings(floor));
   } catch (error) { findings.push(`current regression floor cannot be verified: ${error instanceof Error ? error.message : String(error)}`); }
   if (phase === "installed") try {
-    const current = await observeCurrentInstallation(options.get("--java") ?? receipt.java, receipt.candidateJar.sha256, lock.nativeHostSha256, randomBytes(16).toString("hex"));
+    const current = await observeCurrentInstallation(options.get("--java") ?? receipt.java, receipt.candidateJar.sha256, lock.nativeHostSha256, randomBytes(16).toString("hex"), receipt.probeRunner);
     findings.push(...listenerFindings(receipt.installed?.listener, current.listener));
     if (receipt.installed?.hostPid !== current.hostPid || receipt.installed?.hostStartTicks !== current.hostStartTicks) findings.push("installed current native process changed");
   } catch (error) { findings.push(error instanceof Error ? error.message : String(error)); }

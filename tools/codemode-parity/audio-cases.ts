@@ -106,7 +106,7 @@ async function prepareCurrentAudioOracle(directory: string, pin: { sourceRevisio
   return build;
 }
 type Sample = { name: string; mime: string; path: string };
-export async function runAudioCases(java: string, jar: string, evidence: string, runId: string, cases: CaseEvidence[], sourceRevision = revision): Promise<void> {
+export async function runAudioCases(java: string, jar: string, probeRunner: string, evidence: string, runId: string, cases: CaseEvidence[], sourceRevision = revision): Promise<void> {
   const family = cases.find(item => item.id === "runtime.output-content")!;
   const directory = resolve(evidence, `${runId}.native-audio`);
   const samples: Sample[] = [];
@@ -147,7 +147,7 @@ export async function runAudioCases(java: string, jar: string, evidence: string,
           content: [{ type: "input_audio", audio_url: urls[index] }] });
       }
     }
-    const candidate = await command(candidateCommand(java, jar, "--format-fixture", runId), inputs.map(input => JSON.stringify(input)).join("\n") + "\n");
+    const candidate = await command(candidateCommand(java, jar, probeRunner, "--format-fixture", runId), inputs.map(input => JSON.stringify(input)).join("\n") + "\n");
     await writeFile(resolve(directory, "comparison.json"), JSON.stringify({ schema: 1, runId, revision: sourceRevision, samples: observations, native, inputs, candidate }, null, 2) + "\n");
     assert.equal(candidate.exitCode, 0, candidate.stderr);
     const rows = candidate.stdout.trim().split("\n").map((line: string) => JSON.parse(line)); assert.equal(rows.length, inputs.length);

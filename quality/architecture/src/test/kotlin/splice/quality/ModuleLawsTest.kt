@@ -75,6 +75,14 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-storage",
         ":integrations-observability",
     ),
+    // code mode's execution/interaction boundary: the domain, upstream and the Responses dialect adapters.
+    ":integrations-codemode-bridge" to ADAPTER_BASE + setOf(
+        ":integrations-dialects-openai-responses",
+        ":integrations-providers-openai-structured-output",
+        ":integrations-storage",
+        // its tests build against the Codex provider's quirk profile, which consumes this bridge.
+        ":integrations-providers-codex",
+    ),
     // the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
     // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
     ":integrations-oauth" to setOf(
@@ -106,6 +114,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-dialects-openai-responses",
         ":integrations-providers-openai-structured-output",
         ":integrations-storage",
+        ":integrations-codemode-bridge",
     ),
     ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses" + setOf(
         ":integrations-storage",
@@ -128,6 +137,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-storage",
         ":integrations-topology",
         ":integrations-observability",
+        ":integrations-codemode-bridge",
     ),
     // the capabilities, their rule and their workers (docs/specs/harness.md, decision 11): the implementation of the
     // port :features-turns owns, so it depends on the turn and never the other way. Its tests also stand on a dialect's
@@ -253,7 +263,8 @@ private fun expandedLaw(law: Map<String, Set<String>>, modules: Set<String>): Ma
 
 /** Exempt from the direction law: :app is the composition root and may wire anything, and the rest are
  *  harnesses rather than product layers — the same set splice.module-law.gradle.kts calls `nonLibrary`. */
-private val UNRESTRICTED_MODULES = setOf(":app", ":quality-architecture", ":quality-compiler-plugin")
+private val UNRESTRICTED_MODULES =
+    setOf(":app", ":integrations-codemode-probes", ":quality-architecture", ":quality-compiler-plugin")
 
 /** V4-91 (audit A rows 3, 10, 11): the two OS escapes :core may not reach for — SPAWNING A
  *  PROCESS and OPENING A NETWORK CONNECTION.

@@ -18432,7 +18432,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#const_item@5147"
         }
       ],
@@ -18450,13 +18450,13 @@
         {
           "caseId": "core/exec_arguments/432a015860702e0b187e",
           "inputSha256": "432a015860702e0b187ed6ce39fc34672119d8f957793b0f5364378eb5bf82f3",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#const_item@525"
         },
         {
           "caseId": "core/exec_arguments/4925ce6d0afaaf6b8776",
           "inputSha256": "4925ce6d0afaaf6b877613f8d1e0d3e8b4619a9ae3dfc692f2713fbe4a3a73ec",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#const_item@525"
         }
       ],
@@ -18510,7 +18510,7 @@
         {
           "caseId": "core/exec_arguments/0374bdfce874d3407491",
           "inputSha256": "0374bdfce874d340749169e141a38bb26b1a654b3db10dda08b5604259308b66",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#const_item@7573"
         }
       ],
@@ -18897,7 +18897,7 @@
         {
           "caseId": "core/exec_arguments/8c9765c3287676fa53ab",
           "inputSha256": "8c9765c3287676fa53abe236ef40be5645c635f7a275dfb662f139e8d0c7aba1",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#field_declaration@8512"
         }
       ],
@@ -18915,7 +18915,7 @@
         {
           "caseId": "core/exec_arguments/37d22d97ef9d30fdb205",
           "inputSha256": "37d22d97ef9d30fdb2050982affe3c6d63986b77b7d41a8ca738908c320f43ee",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#field_declaration@8566"
         }
       ],
@@ -18933,7 +18933,7 @@
         {
           "caseId": "core/exec_arguments/0374bdfce874d3407491",
           "inputSha256": "0374bdfce874d340749169e141a38bb26b1a654b3db10dda08b5604259308b66",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#field_declaration@8669"
         }
       ],
@@ -18951,7 +18951,7 @@
         {
           "caseId": "core/exec_arguments/8c9765c3287676fa53ab",
           "inputSha256": "8c9765c3287676fa53abe236ef40be5645c635f7a275dfb662f139e8d0c7aba1",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#field_declaration@8691"
         }
       ],
@@ -18969,7 +18969,7 @@
         {
           "caseId": "core/exec_arguments/37d22d97ef9d30fdb205",
           "inputSha256": "37d22d97ef9d30fdb2050982affe3c6d63986b77b7d41a8ca738908c320f43ee",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#field_declaration@8727"
         }
       ],
@@ -19023,7 +19023,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#function_item@16084"
         }
       ],
@@ -19176,7 +19176,7 @@
         {
           "caseId": "core/exec_arguments/5808e5add057337030e4",
           "inputSha256": "5808e5add057337030e4672ef454184bc9d1ba04375ce8f67f632c3ee6127fee",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#function_item@8768"
         }
       ],
@@ -19257,7 +19257,7 @@
         {
           "caseId": "core/exec_arguments/8c9765c3287676fa53ab",
           "inputSha256": "8c9765c3287676fa53abe236ef40be5645c635f7a275dfb662f139e8d0c7aba1",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#struct_item@8458"
         }
       ],
@@ -19275,7 +19275,7 @@
         {
           "caseId": "core/exec_arguments/0374bdfce874d3407491",
           "inputSha256": "0374bdfce874d340749169e141a38bb26b1a654b3db10dda08b5604259308b66",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/code-mode-protocol/src/description.rs#struct_item@8635"
         }
       ],
@@ -60006,7 +60006,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@10244"
         }
       ],
@@ -60033,7 +60033,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@11070"
         }
       ],
@@ -60051,7 +60051,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@12264"
         }
       ],
@@ -60069,7 +60069,7 @@
         {
           "caseId": "cli-source/notify",
           "inputSha256": "fc0fbfcdf7215f55c164402bd9444480dcd5493577a189edf473013c01bce357",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@14279"
         }
       ],
@@ -60087,7 +60087,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@15811"
         }
       ],
@@ -60105,7 +60105,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@16665"
         }
       ],
@@ -60123,7 +60123,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@16919"
         }
       ],
@@ -60141,7 +60141,7 @@
         {
           "caseId": "cli-source/notify",
           "inputSha256": "fc0fbfcdf7215f55c164402bd9444480dcd5493577a189edf473013c01bce357",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@17563"
         }
       ],
@@ -60159,7 +60159,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@2092"
         }
       ],
@@ -60177,7 +60177,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@2458"
         }
       ],
@@ -60195,7 +60195,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@3179"
         }
       ],
@@ -60213,7 +60213,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@3477"
         }
       ],
@@ -60240,7 +60240,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@4038"
         }
       ],
@@ -60366,7 +60366,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@1148"
         }
       ],
@@ -60384,7 +60384,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@7199"
         }
       ],
@@ -60402,7 +60402,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@7286"
         }
       ],
@@ -60420,7 +60420,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@7352"
         }
       ],
@@ -60438,7 +60438,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@8151"
         }
       ],
@@ -60456,7 +60456,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@9690"
         }
       ],
@@ -60474,7 +60474,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/execute_handler.rs#function_item@975"
         }
       ],
@@ -60726,7 +60726,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@11998"
         }
       ],
@@ -60744,7 +60744,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@14618"
         }
       ],
@@ -60762,7 +60762,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@14973"
         }
       ],
@@ -60780,7 +60780,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@15217"
         }
       ],
@@ -60798,7 +60798,7 @@
         {
           "caseId": "cli-source/freeform-patch",
           "inputSha256": "c6df12910d862d63cd26f9907269fc9e194bb2a86725cd460b618fc500bd2a9b",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@15702"
         }
       ],
@@ -60816,7 +60816,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@2549"
         }
       ],
@@ -60834,7 +60834,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@3200"
         }
       ],
@@ -60852,7 +60852,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@3919"
         }
       ],
@@ -60888,7 +60888,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@4802"
         }
       ],
@@ -60906,7 +60906,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@5422"
         }
       ],
@@ -60924,7 +60924,7 @@
         {
           "caseId": "cli-source/terminate",
           "inputSha256": "e7ff337122eafd09b2aa248e01f1de1823e620290119430e3e185fdb823f3904",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@5680"
         }
       ],
@@ -60951,7 +60951,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@6439"
         }
       ],
@@ -60969,7 +60969,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@7005"
         }
       ],
@@ -60987,7 +60987,7 @@
         {
           "caseId": "cli-source/mcp",
           "inputSha256": "ba7e77ae2530e3f9f07208b269076c08edb04bc229e165d583f0ae8e68591a6f",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@7298"
         }
       ],
@@ -61005,7 +61005,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@7521"
         }
       ],
@@ -61023,7 +61023,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@7644"
         }
       ],
@@ -61041,7 +61041,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/mod.rs#function_item@8097"
         }
       ],
@@ -61770,7 +61770,7 @@
         {
           "caseId": "core/wait_arguments/c92d4a6d2859ae573f0e",
           "inputSha256": "c92d4a6d2859ae573f0eb02e6546b9ab2dce8d758656665072072f7e186f9e11",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#field_declaration@1034"
         }
       ],
@@ -61788,7 +61788,7 @@
         {
           "caseId": "core/wait_arguments/d00b325f94970d189ff9",
           "inputSha256": "d00b325f94970d189ff941b489c57589dc812ddde544bfbf603e474f781ef8a5",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#field_declaration@1087"
         }
       ],
@@ -61815,7 +61815,7 @@
         {
           "caseId": "core/wait_arguments/0e7a4fbc848fe67c1a38",
           "inputSha256": "0e7a4fbc848fe67c1a382c195bd380939507d2aacc73509373a4425882fea82c",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#field_declaration@914"
         }
       ],
@@ -61833,7 +61833,7 @@
         {
           "caseId": "core/wait_arguments/7d11ca997a7130f7290b",
           "inputSha256": "7d11ca997a7130f7290ba26d2fb24986ab4dab89f7dbc41b718780cc9f349031",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#field_declaration@988"
         }
       ],
@@ -61851,7 +61851,7 @@
         {
           "caseId": "core/wait_arguments/0e7a4fbc848fe67c1a38",
           "inputSha256": "0e7a4fbc848fe67c1a382c195bd380939507d2aacc73509373a4425882fea82c",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@1107"
         }
       ],
@@ -61869,7 +61869,7 @@
         {
           "caseId": "core/wait_arguments/764993e361866f491daf",
           "inputSha256": "764993e361866f491daf76b45efa85eb3dc3c744e946c0e145ddf44fb86c381b",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@1182"
         }
       ],
@@ -61887,7 +61887,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@1517"
         }
       ],
@@ -61905,7 +61905,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@1602"
         }
       ],
@@ -61923,7 +61923,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@1668"
         }
       ],
@@ -61941,7 +61941,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@1890"
         }
       ],
@@ -61959,7 +61959,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@2722"
         }
       ],
@@ -61977,7 +61977,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@8632"
         }
       ],
@@ -61995,7 +61995,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#function_item@9012"
         }
       ],
@@ -62058,7 +62058,7 @@
         {
           "caseId": "core/wait_arguments/0e7a4fbc848fe67c1a38",
           "inputSha256": "0e7a4fbc848fe67c1a382c195bd380939507d2aacc73509373a4425882fea82c",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeArgumentsProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeArgumentsProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_handler.rs#struct_item@888"
         }
       ],
@@ -62076,7 +62076,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/core/src/tools/code_mode/wait_spec.rs#function_item@124"
         }
       ],
@@ -95838,7 +95838,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#enum_item@85423"
         }
       ],
@@ -96630,7 +96630,7 @@
         {
           "caseId": "cli-source/terminate",
           "inputSha256": "e7ff337122eafd09b2aa248e01f1de1823e620290119430e3e185fdb823f3904",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#enum_variant@85461"
         }
       ],
@@ -96648,7 +96648,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#enum_variant@85479"
         }
       ],
@@ -97449,7 +97449,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@40957"
         }
       ],
@@ -97476,7 +97476,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@41354"
         }
       ],
@@ -97503,7 +97503,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@41526"
         }
       ],
@@ -97602,7 +97602,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@43051"
         }
       ],
@@ -97638,7 +97638,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@43429"
         }
       ],
@@ -97692,7 +97692,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@44076"
         }
       ],
@@ -97710,7 +97710,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@44101"
         }
       ],
@@ -97737,7 +97737,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@44249"
         }
       ],
@@ -97773,7 +97773,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@44815"
         }
       ],
@@ -97791,7 +97791,7 @@
         {
           "caseId": "cli-source/notify",
           "inputSha256": "fc0fbfcdf7215f55c164402bd9444480dcd5493577a189edf473013c01bce357",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@44931"
         }
       ],
@@ -97809,7 +97809,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@45059"
         }
       ],
@@ -98313,7 +98313,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#field_declaration@85261"
         }
       ],
@@ -99852,7 +99852,7 @@
         {
           "caseId": "cli-source/terminate",
           "inputSha256": "e7ff337122eafd09b2aa248e01f1de1823e620290119430e3e185fdb823f3904",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#ordered_field_declaration_list@85465"
         }
       ],
@@ -99870,7 +99870,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#ordered_field_declaration_list@85491"
         }
       ],
@@ -99987,7 +99987,7 @@
         {
           "caseId": "cli-source/control",
           "inputSha256": "9f93cf3633eb5deacd4d2729d7c986788d18d91309eb4e3e37e5fcf84edc2634",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run",
+          "productionEntrypoint": "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run",
           "referenceEntrypoint": "codex-rs/protocol/src/models.rs#struct_item@85218"
         }
       ],
@@ -130587,7 +130587,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/json_schema.rs#function_item@873"
         }
       ],
@@ -131199,7 +131199,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/json_schema/types.rs#function_item@3431"
         }
       ],
@@ -131244,7 +131244,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/json_schema/types.rs#function_item@4530"
         }
       ],
@@ -131262,7 +131262,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/json_schema/types.rs#function_item@4662"
         }
       ],
@@ -131289,7 +131289,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/json_schema/types.rs#function_item@4895"
         }
       ],
@@ -131343,7 +131343,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/json_schema/types.rs#function_item@5981"
         }
       ],
@@ -131991,7 +131991,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/responses_api.rs#field_declaration@1003"
         }
       ],
@@ -132009,7 +132009,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/responses_api.rs#field_declaration@1233"
         }
       ],
@@ -132036,7 +132036,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/responses_api.rs#field_declaration@1346"
         }
       ],
@@ -132153,7 +132153,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/responses_api.rs#field_declaration@981"
         }
       ],
@@ -132306,7 +132306,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/responses_api.rs#struct_item@947"
         }
       ],
@@ -134277,7 +134277,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/tool_spec.rs#enum_item@810"
         }
       ],
@@ -134322,7 +134322,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/tool_spec.rs#enum_variant@868"
         }
       ],
@@ -134601,7 +134601,7 @@
         {
           "caseId": "core/api_catalog/b199da40bfe2e342a99c",
           "inputSha256": "b199da40bfe2e342a99c5f118e753f1494e4dd7558912c3686b8b22ce0e88cdc",
-          "productionEntrypoint": "splice.provider.codex.diagnostics.CodeModeCatalogProbe.evaluate",
+          "productionEntrypoint": "splice.codemode.probes.CodeModeCatalogProbe.evaluate",
           "referenceEntrypoint": "codex-rs/tools/src/tool_spec.rs#ordered_field_declaration_list@876"
         }
       ],

@@ -101,7 +101,7 @@ export function dispositionFindings(inventory: CurrentInventory, dispositions: D
       for (const witness of item.witnesses ?? []) {
         const source = /^core\/[a-z_]+\/[a-f0-9]{20}$/.test(witness.caseId) && /^(?:splice\.upstream\.codemode\.diagnostics\.CodeModeCoreProbe|splice\.provider\.codex\.diagnostics\.CodeMode(?:Arguments|Catalog)Probe|splice\.models\.discovery\.ModelMetadataProbe)\.evaluate$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.tools-and-description";
         const client = /^rust-client(?:-fault)?\/(?:[a-z0-9-]+\/)?[a-z0-9-]+$/.test(witness.caseId) && /^(?:splice\.codemode\.nativehost\.NativeConnection\.operation|splice\.codemode\.NativeCodeModeRuntime\.(?:startNativeSession|controlNativeSession|openNativeSession))$/.test(witness.productionEntrypoint) && item.verifiers[0] === "current.rust-client";
-        const gateway = /^cli-source\/[a-z0-9-]+$/.test(witness.caseId) && witness.productionEntrypoint === "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run" && item.verifiers[0] === "current.core-gateway";
+        const gateway = /^cli-source\/[a-z0-9-]+$/.test(witness.caseId) && witness.productionEntrypoint === "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run" && item.verifiers[0] === "current.core-gateway";
         if (witness.referenceEntrypoint !== item.id || !/^[a-f0-9]{64}$/.test(witness.inputSha256) || (!source && !client && !gateway)) findings.push(`misassigned or unknown named source/case witness: ${item.id}`);
         if (!planned(witness)) findings.push(`named source witness has no matching mandatory executable case/input/entrypoint: ${item.id}: ${witness.caseId}`);
       }

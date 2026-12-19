@@ -62,7 +62,7 @@ export function extractTruncationPolicy(source: string): string {
   return "use std::ops::Mul;\n#[derive(Clone, Copy)]\n" + enumeration.slice(0, enumeration.indexOf("\n}") + 2) +
     "\n" + methods + multiply.slice(0, multiply.indexOf("\n}") + 2) + "\n";
 }
-export async function runFormatterCases(java: string, jar: string, evidence: string, runId: string, cases: CaseEvidence[], sourceRevision = revision): Promise<void> {
+export async function runFormatterCases(java: string, jar: string, probeRunner: string, evidence: string, runId: string, cases: CaseEvidence[], sourceRevision = revision): Promise<void> {
   const family = cases.find(item => item.id === "runtime.output-content")!;
   const nativeHostFindings = [...family.findings];
   const directory = resolve(evidence, `${runId}.native-core-formatter`);
@@ -89,7 +89,7 @@ export async function runFormatterCases(java: string, jar: string, evidence: str
     const expected = decode(native.stdout);
     const candidateInputs = vectors.map(vector => ({ kind: "completed", wallMillis: 0, supportsOriginal: true, ...vector }));
     const candidateInput = candidateInputs.map(value => JSON.stringify(value)).join("\n") + "\n";
-    const candidate = await command(candidateCommand(java, jar, "--format-fixture", runId), candidateInput);
+    const candidate = await command(candidateCommand(java, jar, probeRunner, "--format-fixture", runId), candidateInput);
     const path = resolve(directory, "comparison.json");
     await writeFile(path, JSON.stringify({ schema: 1, runId, sourceRevision, binaryToStandaloneLinkage: "unproven",
       sourcePolicy: "Exact upstream algorithms and policy methods; protocol data types only are shimmed. Audio fixture uses invalid-URL byte-count fallback.",

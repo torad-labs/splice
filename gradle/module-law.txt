@@ -1,7 +1,7 @@
 # THE MODULE LAW (P1-GRADLE): the dependency graph as configuration-time enforcement.
 #
 # Each line is `<module> -> <the project dependencies its MAIN configurations may have>`; a module with nothing
-# after the arrow may depend on no project. A module absent from this file is unrestricted (:app). Changing a
+# after the arrow may depend on no project. A module absent from this file is unrestricted (composition roots and test harnesses: :app and :integrations-codemode-probes). Changing a
 # line is changing the architecture: do it deliberately, and say why in the commit.
 # splice.module-law.gradle.kts reads this file to fail the build, and ModuleLawsTest reads it to grade the edges.
 # A line whose module ends in `*` is a pattern: it governs every module whose path starts with what comes before the
@@ -35,6 +35,9 @@
 # code mode's worker runtimes: the bundled native host behind the upstream-owned CodeModeRuntime port, plus the
 # legacy GraalJS reference worker kept for tests and parity qualification.
 :integrations-codemode -> :core :integrations-upstream :integrations-storage :integrations-observability
+# code mode's execution/interaction boundary (branches, cells, callbacks, dispatch, delivery, billing and the
+# Codex Responses bridge). It speaks the domain, upstream and its dialect adapters; never a feature or app.
+:integrations-codemode-bridge -> :core :integrations-upstream :integrations-storage :integrations-dialects-openai-responses :integrations-providers-openai-structured-output
 # Runtime sampling, profiles and export adapters consume framework-free core ports only.
 :integrations-observability -> :core :integrations-storage
 # the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
@@ -47,7 +50,7 @@
 :integrations-providers-openai-structured-output -> :integrations-dialects-openai-responses
 # Anthropic's own answers to a Claude login (an account its owner must act on): a reading only, so core and upstream.
 :integrations-providers-anthropic -> :core :integrations-upstream
-:integrations-providers-codex -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-providers-openai-structured-output :integrations-storage
+:integrations-providers-codex -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-providers-openai-structured-output :integrations-storage :integrations-codemode-bridge
 :integrations-providers-grok -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-storage
 :integrations-providers-antigravity -> :core :integrations-storage
 :integrations-providers-kimi -> :core :integrations-upstream :integrations-dialects-anthropic :integrations-storage

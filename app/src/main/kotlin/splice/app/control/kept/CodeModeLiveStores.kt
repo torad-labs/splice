@@ -3,7 +3,7 @@
 // stores handle census/trim/clear internally and closed-store removal never unlinks an open store.
 package splice.app.control.kept
 
-import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.codemode.bridge.state.kept.CodeModeKeptStore
 
 /** Lookup of currently open Code Mode repositories by head key, read fresh at each operation. */
 internal interface CodeModeLiveStores {

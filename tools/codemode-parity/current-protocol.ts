@@ -94,14 +94,14 @@ export const currentProtocolCases: Array<{ id: string; run(host: RuntimeDriver):
   } },
 ];
 
-export async function runCurrentProtocol(java: string, jar: string, nativeHost: string, reference: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<ExecutedVerifier> {
+export async function runCurrentProtocol(java: string, jar: string, probeRunner: string, nativeHost: string, reference: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<ExecutedVerifier> {
   const result: ExecutedVerifier = { id: "current.native-protocol", runId, startedAt: new Date().toISOString(), finishedAt: "", inventorySha256: inventory.denominatorSha256,
     sourceRevision: lock.sourceRevision, candidateJarSha256: sha256(await readFile(jar)), nativeHostSha256: lock.nativeHostSha256, state: "failed", findings: [], artifacts: [] };
   const directory = resolve(evidence, `${runId}.current-protocol`); await mkdir(directory, { recursive: true });
   for (const test of currentProtocolCases) {
     const outputs: any[] = [];
     for (const side of ["reference", "candidate"] as const) {
-      const host = side === "reference" ? new CurrentGrpcReference(reference) : new NativeReference(java, candidateCommand(java, jar, nativeHost).slice(1));
+      const host = side === "reference" ? new CurrentGrpcReference(reference) : new NativeReference(java, candidateCommand(java, jar, probeRunner, nativeHost).slice(1));
       let observation: any, failure: string | null = null;
       try { observation = await test.run(host); assertTimingEvidence(observation); outputs.push(canonical(observation)); }
       catch (error) { failure = error instanceof Error ? error.message : String(error); result.findings.push(`${test.id} ${side}: ${failure}`); }

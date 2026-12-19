@@ -9,7 +9,7 @@ CatalogMetadata	features/models/src/main/kotlin/splice/models/catalog/CatalogBui
 ChannelReads	integrations/storage/src/main/kotlin/splice/storage/BackwardLines.kt
 ChannelReads	integrations/upstream/src/main/kotlin/splice/upstream/transport/ChannelReads.kt
 CodeModeHeap	integrations/codemode/src/main/kotlin/splice/codemode/CodeModeHeap.kt
-CodeModeHeap	integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/CodeModeHeap.kt
+CodeModeHeap	integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/CodeModeHeap.kt
 CodeModeJson	integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWorkerValues.kt
 CodeModeJson	integrations/upstream/src/main/kotlin/splice/upstream/codemode/json/CodeModeJson.kt
 DaemonHealth	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeDaemon.kt

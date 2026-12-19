@@ -9,6 +9,7 @@ files:
   - integrations/upstream/src/main/**/*.kt
   - integrations/dialects/*/src/main/**/*.kt
   - integrations/providers/*/src/main/**/*.kt
+  - integrations/codemode-bridge/src/main/**/*.kt
   - "build-logic/src/main/**/*.kt"
   - "build-logic/src/main/**/*.kts"
 utils:

@@ -15,7 +15,7 @@ import { parseLosslessJson } from "./current-witness";
 import { apiBatches, apiRustFlags, apiSourceEntries, compareApiRows, observedApiValues, type ApiBuildProof, type ApiCaseWitness, type ApiExtraction } from "./current-core-api-witness";
 import type { ClientProfileProof } from "./current-client-profile";
 
-export async function runCurrentCoreApi(java: string, jar: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<{ cases: ApiCaseWitness[]; artifacts: Artifact[]; findings: string[] }> {
+export async function runCurrentCoreApi(java: string, jar: string, probeRunner: string, evidence: string, runId: string, lock: CurrentReference, inventory: CurrentInventory): Promise<{ cases: ApiCaseWitness[]; artifacts: Artifact[]; findings: string[] }> {
   const result: { cases: ApiCaseWitness[]; artifacts: Artifact[]; findings: string[] } = { cases: [], artifacts: [], findings: [] };
   const directory = resolve(evidence, `${runId}.current-core-api`), driver = resolve(directory, "driver"), source = resolve(directory, "source");
   await mkdir(resolve(driver, "src"), { recursive: true });
@@ -64,7 +64,7 @@ export async function runCurrentCoreApi(java: string, jar: string, evidence: str
       const input = await save(prefix + "jobs.json", JSON.stringify(batch.jobs) + "\n"), profraw = resolve(batchDirectory, "case.profraw");
       const stdin = (side: "reference_input" | "candidate_input") => batch.jobs.map(job => JSON.stringify({ ...job[side], id: job.id })).join("\n") + "\n";
       const sourceRun = await capturedCommand([binary.path], directory, stdin("reference_input"), 180_000, { ...environment, LLVM_PROFILE_FILE: profraw });
-      const candidateRun = await capturedCommand(candidateCommand(java, jar, "--current-core-fixture", runId), directory, stdin("candidate_input"), 180_000);
+      const candidateRun = await capturedCommand(candidateCommand(java, jar, probeRunner, "--current-core-fixture", runId), directory, stdin("candidate_input"), 180_000);
       const reference = await save(prefix + "reference.json", JSON.stringify(sourceRun) + "\n"), candidate = await save(prefix + "candidate.json", JSON.stringify(candidateRun) + "\n");
       assert.equal(sourceRun.exitCode, 0, sourceRun.stderr); assert.equal(candidateRun.exitCode, 0, candidateRun.stderr);
       const expected = sourceRun.stdout.trimEnd().split("\n").map(parseLosslessJson), actual = candidateRun.stdout.trimEnd().split("\n").map(parseLosslessJson); compareApiRows(batch.jobs, expected, actual, runId);

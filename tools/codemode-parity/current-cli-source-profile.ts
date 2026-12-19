@@ -59,7 +59,7 @@ function candidateFileNames(source: CliRun, candidate: any): string[] {
 export function sourceCliPlans() {
   return [...controlScenarios, ...mcpScenarios, freeformScenario, interruptionScenario,
     ...(["direct", "code_mode", "code_mode_only"] as const).map(availabilityScenario), reviewProviderScenario()].map(scenario => ({ caseId: `cli-source/${scenario.id}`, inputSha256: sha256(JSON.stringify(scenario)),
-    productionEntrypoint: "splice.provider.codex.diagnostics.current.CodeModeGatewayScenarioProbe.run", scenario }));
+    productionEntrypoint: "splice.codemode.probes.current.CodeModeGatewayScenarioProbe.run", scenario }));
 }
 export function sourceCliCaseArtifacts(witness: CliSourceCaseWitness): Artifact[] {
   return [witness.input, witness.reference, witness.candidate, witness.build, witness.profile, ...witness.sourceFiles, ...witness.candidateFiles,
@@ -155,7 +155,7 @@ export async function exportSourceProfile(source: CliRun, build: CliSourceBuildP
 }
 
 /** Additional actual-source runs; signed release CLI controls remain mandatory. */
-export async function executeSourceCliWitnesses(options: { java: string; jar: Identity; nativeHost: Identity; lock: CurrentReference; inventory: CurrentInventory; build: Artifact; applyPatchBuild: Artifact; evidence: string; runId: string }): Promise<CliSourceCaseWitness[]> {
+export async function executeSourceCliWitnesses(options: { java: string; jar: Identity; probeRunner: Identity; nativeHost: Identity; lock: CurrentReference; inventory: CurrentInventory; build: Artifact; applyPatchBuild: Artifact; evidence: string; runId: string }): Promise<CliSourceCaseWitness[]> {
   const build: CliSourceBuildProof = JSON.parse((await checked(options.build)).toString()); await assertSourceCliBuild(build, options.inventory);
   const patchProof = JSON.parse((await checked(options.applyPatchBuild)).toString());
   const freeformTool: FreeformTool = { binary: patchProof.binary, proof: options.applyPatchBuild };
@@ -169,7 +169,7 @@ export async function executeSourceCliWitnesses(options: { java: string; jar: Id
     const sourceDirectory = resolve(directory, "reference"), candidateDirectory = resolve(directory, "candidate");
     const source = await runCliScenario({ reference: { cli: { path: build.binary.path, sha256: build.binary.sha256 }, host: options.nativeHost, sourceRevision: build.sourceRevision }, scenario: plan.scenario,
       directory: sourceDirectory, catalog, sourceProfilePattern: resolve(sourceDirectory, "source-profile/%p.profraw"), ...(plan.scenario.applyPatch ? { freeformTool } : {}) });
-    const { candidate } = await compareGatewayScenario({ java: options.java, jar: options.jar, source, directory: candidateDirectory });
+    const { candidate } = await compareGatewayScenario({ java: options.java, jar: options.jar, probeRunner: options.probeRunner, source, directory: candidateDirectory });
     const profile = await exportSourceProfile(source, build, options.inventory, directory);
     const witness: CliSourceCaseWitness = { producer: "core-cli-llvm", caseId: plan.caseId, inputSha256: plan.inputSha256, productionEntrypoint: plan.productionEntrypoint,
       referenceFunctions: profile.functions, referenceValues: [...cliResponseMemberValues(source, candidate, options.inventory), ...cliSearchMemberValues(source, candidate, options.inventory)],
@@ -181,7 +181,7 @@ export async function executeSourceCliWitnesses(options: { java: string; jar: Id
   return witnesses;
 }
 
-export async function sourceCliWitnessFindings(cases: CliSourceCaseWitness[], inventory: CurrentInventory, runId: string, candidateJar: Identity, lock: CurrentReference): Promise<string[]> {
+export async function sourceCliWitnessFindings(cases: CliSourceCaseWitness[], inventory: CurrentInventory, runId: string, candidateJar: Identity, lock: CurrentReference, probeRunner: Identity): Promise<string[]> {
   const findings: string[] = [], seen = new Set<string>(), builds = new Map<string, CliSourceBuildProof>();
   for (const witness of cases) try {
     const plan = sourceCliPlans().find(plan => plan.caseId === witness.caseId); assert.ok(plan, "unrecognized actual-source CLI case");
@@ -248,8 +248,8 @@ export async function sourceCliWitnessFindings(cases: CliSourceCaseWitness[], in
     assert.equal(witness.candidateFiles.length, candidateRawNames.length); for (const name of candidateRawNames) await candidateFile(name);
     assert.equal((await candidateFile("scenario.json")).toString(), sourceGatewayInputBytes(source));
     const candidateLaunch = JSON.parse((await candidateFile("launch.json")).toString()), candidateProcess = JSON.parse((await candidateFile("process.json")).toString());
-    assert.deepEqual(candidateLaunch.jar, candidateJar); assert.equal(sha256(await readFile(candidateJar.path)), candidateJar.sha256); assert.equal(candidateLaunch.nonce, source.nonce);
-    assert.deepEqual(candidateLaunch.argv.slice(1), candidateCommand("java", candidateJar.path, "--native-gateway-fixture", "runtime.current-scenario", source.nonce, candidateDirectory, source.reference.host.path).slice(1));
+    assert.deepEqual(candidateLaunch.jar, candidateJar); assert.deepEqual(candidateLaunch.probeRunner, probeRunner); assert.equal(sha256(await readFile(candidateJar.path)), candidateJar.sha256); assert.equal(candidateLaunch.nonce, source.nonce);
+    assert.deepEqual(candidateLaunch.argv.slice(1), candidateCommand("java", candidateJar.path, probeRunner, "--native-gateway-fixture", "runtime.current-scenario", source.nonce, candidateDirectory, source.reference.host.path).slice(1));
     assert.equal(candidateProcess.exitCode, 0); assert.equal(candidateProcess.failure, undefined); assert.ok(Number.isSafeInteger(candidateProcess.pid) && candidateProcess.pid > 0); assert.equal(candidate.pid, candidateProcess.pid);
     assert.equal(candidate.caseId, "runtime.current-scenario"); assert.equal(candidate.scope, source.scenario.availability ? "production-gateway-unavailable-provider" : "real-native-runtime-through-production-gateway"); assert.ok(candidateOutcomesMatch(source, candidate));
     const stderr = (await candidateFile("stderr.txt")).toString(), launches = stderr.split("\n").flatMap(line => { try { const event = JSON.parse(line); return event.type === "parity/identity" ? [event] : []; } catch (err) { recordHandledError("parity.cli-source-profile.parse-stderr-line", err); return []; } });

@@ -38,6 +38,10 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.codemode.NativeCodeModeRuntime
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.CodexCodeModeWiring
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -49,10 +53,6 @@ import splice.core.util.LogSink
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.headDeps
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.CodexCodeModeWiring
 import splice.provider.codex.CodexProvider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName

@@ -42,7 +42,7 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsSession.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchOutput.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeHistoryCodec.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeHistoryCodec.kt"
     ],
     "COLLISION FIELD_TYPE": [
       "core/src/main/kotlin/splice/core/wire/ErrorEnvelope.kt",
@@ -52,9 +52,9 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSurfaceRecovery.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
       "features/turns/src/main/kotlin/splice/head/wire/CollectingBlocks.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeHistoryCodec.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeTurnBuilder.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeHistoryCodec.kt",
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeTurnBuilder.kt",
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COLLISION HIGH_BUDGET_FLOOR": [
       "integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/PassthroughEffortLadder.kt",
@@ -258,7 +258,7 @@
     "COPY FIELD_DESCRIPTION": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchIndex.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY FIELD_EXECUTION": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsIdentity.kt",
@@ -271,9 +271,9 @@
     ],
     "COPY FIELD_INPUT": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsSession.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeHistoryCodec.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeTurnBuilder.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeHistoryCodec.kt",
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeTurnBuilder.kt",
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY FIELD_LAST_REFRESH": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthDescribe.kt",
@@ -284,11 +284,11 @@
       "integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWire.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY FIELD_OUTPUT": [
       "integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWire.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeHistoryCodec.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeHistoryCodec.kt"
     ],
     "COPY FIELD_PROPERTIES": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchIndex.kt",
@@ -317,8 +317,8 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchOutput.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSurfaceRecovery.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeTurnBuilder.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeTurnBuilder.kt",
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY FULL_PCT": [
       "core/src/main/kotlin/splice/core/usage/UsageWarn.kt",
@@ -634,8 +634,8 @@
       "integrations/dialects/openai-chat/src/main/kotlin/splice/dialect/chat/ChatWireMapper.kt"
     ],
     "COPY TYPE_ADDITIONAL_TOOLS": [
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeTurnBuilder.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeTurnBuilder.kt",
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY TYPE_REASONING": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
@@ -644,19 +644,19 @@
     "COPY TYPE_TOOL_SEARCH": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSurfaceRecovery.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY TYPE_TOOL_SEARCH_CALL": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/stream/ResponsesHarvest.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSurfaceRecovery.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY TYPE_TOOL_SEARCH_OUTPUT": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchOutput.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSurfaceRecovery.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY USER": [
       "features/harness/src/main/kotlin/splice/harness/agent/AgentWire.kt",
@@ -680,11 +680,11 @@
     ],
     "COPY FIELD_PARAMETERS": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ],
     "COPY TYPE_FUNCTION": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
-      "integrations/providers/codex/src/main/kotlin/splice/provider/codex/CodexCodeModeWire.kt"
+      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
     ]
   }
 }

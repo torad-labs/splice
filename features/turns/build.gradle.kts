@@ -33,6 +33,7 @@ dependencies {
     // pending-tool flush is that writer (RoundEndTornGateTest).
     testImplementation(project(":integrations-dialects-openai-chat"))
     testImplementation(project(":integrations-providers-codex"))
+    testImplementation(project(":integrations-codemode-bridge"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.junit.platform.launcher)
     testFixturesApi(platform(libs.junit.bom))

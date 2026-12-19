@@ -2,6 +2,8 @@
 
 The runner records artifact-specific evidence. A prepared command or a successful
 build is not a qualification. The earlier bbe7a874c receipt proves that pair only.
+This runner takes the prior shipped pair from `tools/release/mcp-hub/` as the old
+pair for the changed-byte USR2 check; its `OLD_HASHES` name the a2ddaecc31 pair.
 
 This retained procedure uses a real isolated splice daemon, socket-activated
 native fronts, one native holder, and a stateful stdio counter. It sends no model
@@ -17,16 +19,17 @@ is not a label for the candidate bytes or proof of their build revision. Do not 
 preparation before that handoff.
 
 Requirements: Linux x86_64, bubblewrap, a reachable user systemd manager, Bun, and a Java
-runtime appropriate for the supplied jar. The old pair must be the kept
-bbe7a874c pair. The runner checks both old hashes and every supplied new artifact
-hash before and after copying. It refuses an identical old/new front digest.
+runtime appropriate for the supplied jar. The old pair must be the previously
+shipped pair pinned at a2ddaecc31 (holder `b740a3d2…`, front `db0a6af5…`); the
+runner checks both old hashes and every supplied new artifact hash before and
+after copying. It refuses an identical old/new front digest.
 Use a new receipt directory; the runner refuses to overwrite a previous run.
 
 The command has no bearer argument or credential-bearing address:
 
 ```sh
 bun tools/hub-standin/qualify.ts \
-  --old-pair /path/to/kept/bbe7a874c \
+  --old-pair /path/to/prior-shipped-pair \
   --pair /path/to/kept/candidate \
   --jar /path/to/candidate/splice.jar \
   --java /absolute/path/to/java \

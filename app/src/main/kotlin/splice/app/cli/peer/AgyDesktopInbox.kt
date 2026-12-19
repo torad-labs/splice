@@ -8,11 +8,18 @@ import splice.sessions.peer.store.PeerStore
 internal object AgyDesktopInbox {
     fun find(store: PeerStore, agy: OwnedHarness): ResolvedPeer? {
         val bridge = if (agy.program == DESKTOP_PEER_BRIDGE) agy.process else agy.launcher ?: return null
-        val inboxes = store.nativeInboxes.filter { name ->
-            store.nativeOwners[name] == bridge && store.harnesses[name] == McpHarness.AGY.definition.wire
+        val snap = store.snapshot
+        val inboxes = snap.nativeInboxes.filter { name ->
+            snap.nativeOwners[name] == bridge && snap.harnesses[name] == McpHarness.AGY.definition.wire
         }
         if (inboxes.isEmpty()) return null
-        val peer = inboxes.singleOrNull()?.let(store::get)
-        return ResolvedPeer(peer?.let { OwnedPeer(it.name, it.sessionId, bridge, store) })
+        val peer = inboxes.singleOrNull()?.let { snap.peers[it] }
+        val generation = peer?.let { snap.byKeyHash[it.keySha256]?.generation }
+        val owned = if (peer != null && generation != null) {
+            OwnedPeer(peer.name, peer.sessionId, bridge, store, generation)
+        } else {
+            null
+        }
+        return ResolvedPeer(owned)
     }
 }

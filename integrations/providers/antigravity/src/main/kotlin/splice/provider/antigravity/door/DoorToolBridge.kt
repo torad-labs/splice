@@ -7,6 +7,8 @@ package splice.provider.antigravity.door
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -25,7 +27,6 @@ import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -53,9 +54,21 @@ internal data class BridgedToolResult(
     val isError: Boolean,
 )
 
-/** Listener notified whenever agy invokes a bridged tool over the loopback MCP server. */
-internal fun interface ToolCallListener {
-    operator fun invoke(call: BridgedToolCall)
+/** Prompt-owned delivery queue for bridged MCP tool calls emitted across pause/resume HTTP turns. */
+internal class PromptMailbox {
+    private val channel = Channel<BridgedToolCall>(Channel.UNLIMITED)
+
+    // Guarded by PromptRegistry.stateLock.
+    var open: Boolean = true
+
+    val calls: ReceiveChannel<BridgedToolCall> get() = channel
+
+    fun tryEnqueue(call: BridgedToolCall): Boolean = channel.trySend(call).isSuccess
+
+    fun closeChannel() {
+        open = false
+        channel.close()
+    }
 }
 
 /** Virtual loopback HTTP MCP server for one pooled Desktop Chat `agy acp` session. */
@@ -65,8 +78,7 @@ internal class DoorToolBridge : AutoCloseable {
         .joinToString("") { "%02x".format(it) }
     private val wire = McpBridgeWire("Bearer $tokenHex".toByteArray(StandardCharsets.UTF_8), setOf(CHAT_MCP_SERVER))
     private val toolsRef = AtomicReference<List<AnthropicToolDef>>(emptyList())
-    private val onCallRef = AtomicReference<ToolCallListener?>(null)
-    private val pending = ConcurrentHashMap<String, CompletableFuture<BridgedToolResult>>()
+    private val registry = PromptRegistry()
     private val executor = Executors.newCachedThreadPool { task ->
         Executors.defaultThreadFactory().newThread(task).apply {
             name = "splice-agy-door-mcp"
@@ -91,32 +103,20 @@ internal class DoorToolBridge : AutoCloseable {
     /** True only when [name] is an exact tool registered on this virtual loopback bridge for the active session. */
     fun hasRegisteredTool(name: String): Boolean = name.isNotEmpty() && toolsRef.get().any { it.name == name }
 
-    fun beginTurn(onCall: ToolCallListener) {
-        onCallRef.set(onCall)
-    }
+    /** Opens a new prompt-owned mailbox atomically, closing any previous prompt and cancelling its pending calls. */
+    fun openPrompt(): PromptMailbox? = registry.openPrompt()
 
-    fun endTurn() {
-        onCallRef.set(null)
-    }
+    /** Ends [mailbox] atomically, closing its channel and failing any pending calls owned by it. */
+    fun endPrompt(mailbox: PromptMailbox, reason: String) = registry.endPrompt(mailbox, reason)
 
-    fun matchesAny(results: List<BridgedToolResult>): Boolean =
-        results.any { pending.containsKey(it.toolUseId) }
+    fun matchesAny(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean =
+        registry.matchesAny(mailbox, results)
 
-    fun supplyResults(results: List<BridgedToolResult>): Int {
-        var matched = 0
-        for (result in results) {
-            val future = pending.remove(result.toolUseId) ?: continue
-            if (future.complete(result)) matched += 1
-        }
-        return matched
-    }
+    fun isCallPending(mailbox: PromptMailbox, callId: String): Boolean =
+        registry.isCallPending(mailbox, callId)
 
-    fun cancelPending(reason: String) {
-        val ids = pending.keys.toList()
-        for (id in ids) {
-            pending.remove(id)?.complete(BridgedToolResult(id, reason, isError = true))
-        }
-    }
+    fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int =
+        registry.supplyResults(mailbox, results)
 
     /** ACP `mcpServers` entry pointing agy at this loopback virtual server. */
     fun acpServerSpec(): JsonObject = buildJsonObject {
@@ -134,8 +134,7 @@ internal class DoorToolBridge : AutoCloseable {
     }
 
     override fun close() {
-        endTurn()
-        cancelPending("session closed")
+        if (!registry.close()) return
         server.stop(0)
         executor.shutdownNow()
     }
@@ -182,15 +181,14 @@ internal class DoorToolBridge : AutoCloseable {
             )
         }
         val args = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
-        val listener = onCallRef.get()
-            ?: return DoorToolRpc.result(
+        val id = "toolu_${UUID.randomUUID().toString().replace("-", "").take(TOOL_ID_CHARS)}"
+        val future = CompletableFuture<BridgedToolResult>()
+        if (!registry.registerCall(id, name, JsonWire.string(args), future)) {
+            return DoorToolRpc.result(
                 rpcId,
                 DoorToolRpc.toolContent("No active chat turn to execute tool '$name'", isError = true),
             )
-        val id = "toolu_${UUID.randomUUID().toString().replace("-", "").take(TOOL_ID_CHARS)}"
-        val future = CompletableFuture<BridgedToolResult>()
-        pending[id] = future
-        listener(BridgedToolCall(id, name, JsonWire.string(args)))
+        }
         val result = awaitResult(id, future)
         return DoorToolRpc.result(rpcId, DoorToolRpc.toolContent(result.content, result.isError))
     }
@@ -199,17 +197,131 @@ internal class DoorToolBridge : AutoCloseable {
         future.get(TOOL_WAIT_SECONDS, TimeUnit.SECONDS)
     } catch (failure: InterruptedException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_interrupted", failure)
-        pending.remove(id)
+        registry.removePending(id)
         BridgedToolResult(id, "tool execution interrupted", isError = true)
     } catch (failure: TimeoutException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_timeout", failure)
-        pending.remove(id)
+        registry.removePending(id)
         BridgedToolResult(id, "timed out waiting for client tool result", isError = true)
     } catch (failure: ExecutionException) {
         HandledFailures.record("antigravity.door_tool_bridge.await_execution", failure)
-        pending.remove(id)
+        registry.removePending(id)
         BridgedToolResult(id, "tool execution failed", isError = true)
     }
+}
+
+/** Coordinates atomic prompt-mailbox ownership and pending tool futures under one in-memory monitor. */
+private class PromptRegistry {
+    private val stateLock = Any()
+    private var activePrompt: PromptMailbox? = null
+    private val pending = HashMap<String, PendingCall>()
+    private var closed = false
+
+    fun openPrompt(): PromptMailbox? {
+        val (mailbox, drained) = synchronized(stateLock) {
+            if (closed) {
+                null to emptyList()
+            } else {
+                val previous = activePrompt
+                val oldEntries = if (previous != null) drainPromptLocked(previous) else emptyList()
+                PromptMailbox().also { activePrompt = it } to oldEntries
+            }
+        }
+        failFutures(drained, "replaced by new prompt")
+        return mailbox
+    }
+
+    fun endPrompt(mailbox: PromptMailbox, reason: String) {
+        val drained = synchronized(stateLock) { drainPromptLocked(mailbox) }
+        failFutures(drained, reason)
+    }
+
+    fun registerCall(
+        id: String,
+        name: String,
+        inputJson: String,
+        future: CompletableFuture<BridgedToolResult>,
+    ): Boolean = synchronized(stateLock) {
+        val prompt = activePrompt?.takeIf { it.open }
+        if (closed || prompt == null) return@synchronized false
+        pending[id] = PendingCall(prompt, future)
+        if (!prompt.tryEnqueue(BridgedToolCall(id, name, inputJson))) {
+            pending.remove(id)
+            return@synchronized false
+        }
+        true
+    }
+
+    fun matchesAny(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {
+        results.any { pending[it.toolUseId]?.owner === mailbox }
+    }
+
+    fun isCallPending(mailbox: PromptMailbox, callId: String): Boolean = synchronized(stateLock) {
+        pending[callId]?.owner === mailbox
+    }
+
+    fun supplyResults(mailbox: PromptMailbox, results: List<BridgedToolResult>): Int {
+        val completed = synchronized(stateLock) {
+            buildList {
+                for (result in results) {
+                    val entry = pending[result.toolUseId]
+                    if (entry != null && entry.owner === mailbox) {
+                        pending.remove(result.toolUseId)
+                        add(entry.future to result)
+                    }
+                }
+            }
+        }
+        var matched = 0
+        for ((future, result) in completed) {
+            if (future.complete(result)) matched += 1
+        }
+        return matched
+    }
+
+    fun removePending(id: String) {
+        synchronized(stateLock) { pending.remove(id) }
+    }
+
+    fun close(): Boolean {
+        val drained = synchronized(stateLock) {
+            if (closed) return@synchronized null
+            closed = true
+            activePrompt?.closeChannel()
+            activePrompt = null
+            val entries = pending.entries.map { it.key to it.value.future }
+            pending.clear()
+            entries
+        } ?: return false
+        failFutures(drained, "session closed")
+        return true
+    }
+
+    private fun drainPromptLocked(mailbox: PromptMailbox): List<Pair<String, CompletableFuture<BridgedToolResult>>> {
+        if (activePrompt === mailbox) activePrompt = null
+        mailbox.closeChannel()
+        val drained = mutableListOf<Pair<String, CompletableFuture<BridgedToolResult>>>()
+        val iterator = pending.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.value.owner === mailbox) {
+                drained += entry.key to entry.value.future
+                iterator.remove()
+            }
+        }
+        return drained
+    }
+
+    private fun failFutures(entries: List<Pair<String, CompletableFuture<BridgedToolResult>>>, reason: String) {
+        for ((id, future) in entries) {
+            future.complete(BridgedToolResult(id, reason, isError = true))
+        }
+    }
+
+    private data class PendingCall(
+        val owner: PromptMailbox,
+        val future: CompletableFuture<BridgedToolResult>,
+    )
 }
 
 internal const val CHAT_MCP_SERVER: String = "chat"

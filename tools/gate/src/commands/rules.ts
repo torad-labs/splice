@@ -22,6 +22,7 @@ import { layout } from "../lib/repo.ts";
 import { routingProblems } from "../lib/routing.ts";
 import { mirrorDefinitionProblems, singleSourceProblems } from "../lib/single-source.ts";
 import { hygieneRatchetProblems } from "../lib/hygiene-ratchets.ts";
+import { rawNulProblems } from "../lib/raw-nul.ts";
 import { staticObjectRatchetProblems } from "../lib/static-objects.ts";
 
 export const usage =
@@ -114,5 +115,13 @@ export async function rules(argv: readonly string[]): Promise<number> {
     return 1;
   }
   console.log("hygiene-ratchets: PASS");
+
+  const rawNul = rawNulProblems(repoRoot);
+  if (rawNul.length) {
+    for (const p of rawNul) console.error(`  ✗ raw-nul: ${p}`);
+    console.error("raw-nul: FAIL");
+    return 1;
+  }
+  console.log("raw-nul: PASS");
   return 0;
 }

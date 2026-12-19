@@ -122,6 +122,11 @@ public sealed class Command {
         override suspend fun run(): Int = DoctorWiring.codeModePreflight().check(EnvReader(System::getenv))
     }
 
+    /** Boots this candidate jar in a scratch environment against the person's topology before install.sh makes it live (BootCanary). */
+    public data object CheckBoot : Command() {
+        override suspend fun run(): Int = BootCanary(EnvReader(System::getenv)).check()
+    }
+
     /** The ports this build would listen on, for a socket manager to hold (ListenerInventory). */
     public data object Listeners : Command() {
         override suspend fun run(): Int = ListenerInventory(EnvReader(System::getenv)).print()

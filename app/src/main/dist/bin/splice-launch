@@ -14,7 +14,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-39"
+SPLICE_SHIM_VERSION="shim-40"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -302,7 +302,7 @@ json_string() {
 
 SELF=$0
 HEAD=${SPLICE_HEAD:-${SELF##*/}}
-[ "$HEAD" = "splice-launch" ] && HEAD=claudex
+if [ "${1-}" = daemon ]; then HEAD=splice; elif [ "$HEAD" = "splice-launch" ]; then HEAD=claudex; fi
 
 # Match UserHome: whitespace is not a home. The shim leaves HOME itself alone, since the launched program must see
 # the caller's own environment, and uses SHIM_HOME for its own paths.
@@ -492,6 +492,101 @@ $sd_environment
 EOF
   unset sd_environment sd_line sd_value
 }
+# shim-40: bounded crash-loop rollback and failed-successor protection for the socket-supervised daemon.
+# A daemon that crashes SD_CRASH_LIMIT times within SD_CRASH_WINDOW seconds (a fresh supervisor start follows each
+# exit under systemd) is rolled back to the release named by releases/previous, whose pristine jar and launcher
+# install.sh / splice upgrade already kept. The failed release directory is left in place for diagnosis and the
+# previous link is removed so a second crash loop cannot ping-pong between the two builds. A successor that exits
+# before the older daemon hands over is not a crash of the serving daemon: the older daemon stays up.
+SD_CRASH_LIMIT=3
+SD_CRASH_WINDOW=300
+SD_CRASH_FILE=$STATE_DIR/launcher-crashes
+sd_current_slot() {
+  sd_cs=$(readlink "$LAUNCH_SHARE/releases/current" 2>/dev/null) || sd_cs=""
+  case $sd_cs in
+    '' | . | .. | .* | *[!A-Za-z0-9._+-]*) sd_cs="-" ;;
+  esac
+  printf '%s' "$sd_cs"
+}
+sd_valid_slot() {
+  case $1 in
+    '' | . | .. | .* | *[!A-Za-z0-9._+-]*) return 1 ;;
+  esac
+}
+sd_record_crash() {
+  sd_slot=$(sd_current_slot)
+  mkdir -p "$STATE_DIR" 2>/dev/null || { printf '0'; return 0; }
+  sd_now=$(date +%s)
+  sd_cut=$((sd_now - SD_CRASH_WINDOW))
+  sd_tmp="$STATE_DIR/.launcher-crashes.$$"
+  awk -v cut="$sd_cut" -v slot="$sd_slot" '$1 + 0 >= cut + 0 && $2 == slot { print $1, $2 }' \
+    "$SD_CRASH_FILE" 2>/dev/null > "$sd_tmp" || : > "$sd_tmp"
+  printf '%s %s\n' "$sd_now" "$sd_slot" >> "$sd_tmp"
+  if mv -f "$sd_tmp" "$SD_CRASH_FILE" 2>/dev/null; then :; else rm -f "$sd_tmp"; printf '0'; return 0; fi
+  awk 'NF { n++ } END { print n + 0 }' "$SD_CRASH_FILE"
+}
+sd_rollback() {
+  rb_live_jar=$LAUNCH_SHARE/splice.jar
+  rb_live_shim=$LAUNCH_SHARE/splice-launch
+  rb_rel=$LAUNCH_SHARE/releases
+  [ "$JAR" = "$rb_live_jar" ] || return 1
+  [ -n "${SELF-}" ] && [ "$SELF" -ef "$rb_live_shim" ] || return 1
+  [ -L "$rb_rel/current" ] && [ -L "$rb_rel/previous" ] || return 1
+  rb_current=$(readlink "$rb_rel/current" 2>/dev/null) || return 1
+  rb_previous=$(readlink "$rb_rel/previous" 2>/dev/null) || return 1
+  sd_valid_slot "$rb_current" || return 1
+  sd_valid_slot "$rb_previous" || return 1
+  [ "$rb_current" != "$rb_previous" ] || return 1
+  rb_new_dir=$rb_rel/$rb_previous
+  rb_old_dir=$rb_rel/$rb_current
+  [ -d "$rb_new_dir" ] && [ ! -L "$rb_new_dir" ] || return 1
+  [ -f "$rb_new_dir/splice.jar" ] && [ ! -L "$rb_new_dir/splice.jar" ] || return 1
+  [ -f "$rb_new_dir/splice-launch" ] && [ ! -L "$rb_new_dir/splice-launch" ] || return 1
+  [ -f "$rb_live_shim" ] && [ ! -L "$rb_live_shim" ] || return 1
+  if [ -L "$JAR" ]; then
+    rb_link=$(readlink "$JAR" 2>/dev/null) || return 1
+    case $rb_link in
+      "releases/$rb_current/splice.jar" | "$rb_rel/$rb_current/splice.jar") ;;
+      *) return 1 ;;
+    esac
+  else
+    [ -f "$JAR" ] && cmp -s "$JAR" "$rb_rel/$rb_current/splice.jar" || return 1
+  fi
+  cmp -s "$rb_live_shim" "$rb_rel/$rb_current/splice-launch" || return 1
+  rb_stamp=$$
+  rb_shim_tmp=$rb_live_shim.rollback.$rb_stamp
+  rb_jar_tmp=$rb_live_jar.rollback.$rb_stamp
+  rm -f "$rb_shim_tmp" "$rb_jar_tmp"
+  if ! cp "$rb_new_dir/splice-launch" "$rb_shim_tmp" || ! chmod 0755 "$rb_shim_tmp" ||
+    ! ln -s "releases/$rb_previous/splice.jar" "$rb_jar_tmp"; then
+    rm -f "$rb_shim_tmp" "$rb_jar_tmp"
+    warn "splice: auto-rollback could not stage release '$rb_previous'; the live install was left as it was"
+    return 1
+  fi
+  if ! mv -f "$rb_jar_tmp" "$rb_live_jar" || ! mv -f "$rb_shim_tmp" "$rb_live_shim"; then
+    rm -f "$rb_shim_tmp" "$rb_jar_tmp"
+    warn "splice: auto-rollback to release '$rb_previous' did not finish; check $rb_rel and reinstall"
+    return 1
+  fi
+  if ! ln -sfn "$rb_previous" "$rb_rel/current" ||
+    [ "$(readlink "$rb_rel/current" 2>/dev/null)" != "$rb_previous" ]; then
+    warn "splice: auto-rollback updated the live jar and launcher to '$rb_previous' but not $rb_rel/current; check $rb_rel and reinstall"
+    return 1
+  fi
+  rm -f "$rb_rel/previous" 2>/dev/null || warn "splice: auto-rollback left $rb_rel/previous in place"
+  rm -f "$SD_CRASH_FILE" 2>/dev/null || :
+  warn "splice: release '$rb_current' failed its boot $SD_CRASH_LIMIT times within $SD_CRASH_WINDOW seconds; rolled back the live install to release '$rb_previous'"
+  warn "splice: release '$rb_current' is kept at $rb_old_dir for diagnosis; jar and launcher restored from $rb_new_dir"
+  warn "splice: check: systemctl --user status splice.service; journalctl --user -u splice.service -n 50; when fixed, reinstall or run: splice upgrade --to v<fixed version>"
+  return 0
+}
+sd_reexec_rolled_back() {
+  case ${SELF-} in
+    */splice | splice) exec "$SELF" daemon ;;
+    *) exec "$LAUNCH_SHARE/splice-launch" daemon ;;
+  esac
+}
+
 # Runs from the HUP trap too, where the positional parameters are whatever the interrupted code had: the daemon's
 # java arguments are kept as quoted words and rebuilt here.
 sd_start() {
@@ -523,12 +618,35 @@ supervise_daemon() {
     sd_code=$?
     # A trapped signal ends the wait early, with the daemon still running: wait again, for the newest one.
     if sd_ours "$sd_watched"; then continue; fi
+    sd_older=""
     if [ "$sd_watched" = "$sd_newest" ]; then
-      trap "" HUP TERM INT
-      sd_signal_all
-      wait
-      exit "$sd_code"
+      for sd_pid in $sd_all; do
+        if [ "$sd_pid" != "$sd_watched" ] && sd_ours "$sd_pid"; then sd_older=$sd_pid; fi
+      done
     fi
+    if [ -n "$sd_older" ]; then
+      sd_newest=$sd_older
+      warn "splice: the daemon started beside the serving one exited with status $sd_code; the serving daemon $sd_older was left running"
+      continue
+    fi
+    if [ "$sd_watched" != "$sd_newest" ]; then continue; fi
+    if [ "$sd_code" != 0 ]; then
+      sd_crashes=$(sd_record_crash)
+      case $sd_crashes in '' | *[!0-9]*) sd_crashes=0 ;; esac
+      if [ "$sd_crashes" -ge "$SD_CRASH_LIMIT" ]; then
+        if sd_rollback; then
+          sd_reexec_rolled_back
+        fi
+        warn "splice: the daemon crashed $sd_crashes times within $SD_CRASH_WINDOW seconds; no auto-rollback was applied, systemd will restart it with backoff"
+        rm -f "$SD_CRASH_FILE" 2>/dev/null || :
+      fi
+    else
+      rm -f "$SD_CRASH_FILE" 2>/dev/null || :
+    fi
+    trap "" HUP TERM INT
+    sd_signal_all
+    wait
+    exit "$sd_code"
   done
 }
 

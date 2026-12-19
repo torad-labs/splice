@@ -100,6 +100,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         },
     ),
     "check-code-mode" to CommandRegistration("", CommandFactory.Alone(Command.CheckCodeMode)),
+    "check-boot" to CommandRegistration("", CommandFactory.Alone(Command.CheckBoot)),
     "listeners" to CommandRegistration("", CommandFactory.Alone(Command.Listeners)),
     "capabilities" to CommandRegistration("", CommandFactory.Alone(Command.Capabilities)),
     "shim-version" to CommandRegistration("", CommandFactory.Alone(Command.ShimVersion)),

@@ -980,6 +980,25 @@ elif [ "$CODE_MODE_EXIT" = 0 ] && [ -n "$CODE_MODE_SAID" ]; then
   printf '%s\n' "$CODE_MODE_SAID"
 fi
 
+# The candidate jar boots in isolation before anything live is replaced (safety audit, phase 1): the jar itself runs
+# `check-boot`, which boots this build in a scratch home/state/config on free loopback ports from a sanitized copy of
+# the person's topology, waits for the child's own /health to answer ok, then removes the scratch tree.
+#   exit 3  splice.toml refuses boot (printed findings; the build cannot start).
+#   exit 1  the candidate daemon exited or never became healthy.
+#   exit 0  the candidate booted healthy in isolation.
+#   exit 2  a jar from before this verb cannot say, and installs as it always did.
+BOOT_CHECK_EXIT=0
+BOOT_CHECK_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || BOOT_CHECK_EXIT=$?
+if [ "$BOOT_CHECK_EXIT" != 0 ] && [ "$BOOT_CHECK_EXIT" != 2 ]; then
+  if [ -n "$BOOT_CHECK_SAID" ]; then
+    printf '%s\n' "$BOOT_CHECK_SAID" >&2
+  else
+    echo "splice: the candidate jar failed its isolated boot check (exit $BOOT_CHECK_EXIT)" >&2
+  fi
+  echo "splice: nothing was installed" >&2
+  exit 1
+fi
+
 # 1c. From here to the end of the change this script is the one writer to the install: it holds the lock `splice upgrade`
 #     holds. Taken after the downloads, so a long fetch does not keep an upgrade out, and before the first look at the
 #     live files, which a writer that got in between would change under it.

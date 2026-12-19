@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.util.HandledFailures
 import kotlin.random.Random
 
 private const val RUNS = 400
@@ -113,6 +114,20 @@ private fun words(raw: String): String? = ProviderWordsFilter.of(raw)?.text
 private fun whole(raw: String): String? = ProviderWordsFilter.whole(raw)?.text
 
 class ProviderWordsFilterPropertyTest {
+    @Test
+    fun `ordinary sentences are an expected JSON probe miss, not a handled failure`() {
+        val before = HandledFailures.totalCount()
+        listOf(
+            "Your account has no remaining credit.",
+            "Insufficient balance.",
+            "The model is overloaded right now.",
+        ).forEach { raw ->
+            assertEquals(raw, words(raw), raw)
+            assertEquals(raw, whole(raw), raw)
+        }
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
     @Test
     fun `a body that is JSON as a whole yields no words`() {
         val random = Random(1)

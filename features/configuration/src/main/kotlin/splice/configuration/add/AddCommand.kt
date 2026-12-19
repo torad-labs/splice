@@ -150,7 +150,10 @@ internal class AddCommand(
             return
         }
         if (c.resolved.ownModels) {
-            output.line("  Claude provider saved. Personal Claude logins stay separate. Check models: splice status")
+            output.line(
+                "  Claude provider saved. Uses your Claude Code sign-in from ~/.claude read-only, or accounts added " +
+                    "on splice's accounts page. Check models: splice status",
+            )
             return
         }
         val pick = staticSelector(c)?.let { "/model $CYAN$it$RESET" }
@@ -210,9 +213,10 @@ private const val PROVIDER_WORD = "provider"
  *  `splice setup` tell a person to run. */
 public const val LAUNCH_CLAUDE: String = "splice launch claude"
 
-/** What the add says of a provider whose models run on Claude accounts: the gateway never sends a person's own Claude
- *  login, so it serves the accounts added to splice. */
-private const val CLAUDE_ACCOUNTS = "add a Claude account on splice's accounts page (splice console) to use it"
+/** What the add says of a provider whose models run on Claude logins: the gateway reads Claude Code's own sign-in
+ *  from ~/.claude without copying or renewing it, and also serves the accounts added to splice. */
+private const val CLAUDE_ACCOUNTS =
+    "uses your Claude Code sign-in in ~/.claude read-only, or accounts added on splice's accounts page (splice console)"
 
 /** Plants and rolls back the non-secret placeholder key in keys.toml for a local runtime that takes no operator key. */
 private class LocalKeyPlaceholder(

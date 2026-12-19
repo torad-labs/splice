@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -66,6 +67,19 @@ class SendLedgerBoundaryTest {
         Files.writeString(file, SyntheticTranscript.handOff("toolu_a", "first") + "\n")
         assertEquals(emptyMap<String, String>(), reader.sentTexts(SESSION, listOf(root), emptySet()).texts)
         assertEquals(0L, counter.drain())
+    }
+
+    @Test
+    fun `an absent subagents folder leaves no handled failure`() {
+        Files.createDirectories(file.parent)
+        Files.writeString(file, SyntheticTranscript.handOff("toolu_a", "first") + "\n")
+        val before = HandledFailures.totalCount()
+
+        val texts = TranscriptReader().sentTexts(SESSION, listOf(root), setOf("toolu_missing"))
+
+        assertEquals(emptyMap<String, String>(), texts.texts)
+        assertEquals(setOf("toolu_missing"), texts.missing)
+        assertEquals(before, HandledFailures.totalCount())
     }
 
     @Test

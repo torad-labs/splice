@@ -11,7 +11,7 @@ export const HEAVY = new Set([":app:test", ":features-turns:test", ":features-se
 // to 494 s at six. Each extra worker repeats its own compile, so more workers stop paying once that dominates.
 export const JVM_SHARDS = 6;
 const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":envE2eMatrix", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
-const TOOLING = new Set([":gateTests", ":hookTests", ":releaseTests", ":codeModeQualificationGuards"]);
+const TOOLING = new Set([":gateTests", ":hookTests", ":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */
 export function partitionGraph(

@@ -23,9 +23,10 @@ internal sealed class ProviderLogin {
 
 internal class ProviderLogins(private val added: HeldLogins = AddedClaudeLogins()) {
     /** [auth]'s login, for a turn through the gateway. A provider that forwards the caller's own Claude login
-     *  ([forwardsCaller]) runs the turn on the accounts added to splice, named by [labels] in its pool, and never on the
-     *  person's own login, so with none added it is [ProviderLogin.Missing]. Any other provider runs on the credential
-     *  it holds, and is missing it when [auth] says so; [signIn] is the command that signs it in. */
+     *  ([forwardsCaller]) runs the turn on the logins splice may use, named by [labels] in its pool: the read-only
+     *  native Claude Code login and the accounts added to splice. With none of them it is [ProviderLogin.Missing]. Any
+     *  other provider runs on the credential it holds, and is missing it when [auth] says so; [signIn] is the command
+     *  that signs it in. */
     suspend fun of(
         auth: AuthProvider,
         forwardsCaller: Boolean,
@@ -66,9 +67,9 @@ internal class ProviderLogins(private val added: HeldLogins = AddedClaudeLogins(
     private fun signedIn(auth: AuthDescription): Boolean = auth.canSupply && EXPIRED_FIELD !in auth.fields
 }
 
-// Why a provider that forwards the caller's own Claude login has none while no account is added to it.
-private const val NONE_ADDED = "no Claude account is added to it, and the door never sends your own Claude login; " +
-    "add one on splice's accounts page (`splice console`)"
+// Why a provider that forwards the caller's own Claude login has none while no native login or added account exists.
+private const val NONE_ADDED = "no Claude login is available to it; sign in with Claude Code (`claude`) or " +
+    "add an account on splice's accounts page (`splice console`)"
 
 // The field a login's description carries once its refresh has been refused for good (an invalid grant).
 private const val EXPIRED_FIELD = "refresh_latched"

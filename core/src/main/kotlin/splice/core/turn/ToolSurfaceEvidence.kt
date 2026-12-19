@@ -33,9 +33,10 @@ public data class ActiveToolSurface(
     }
 }
 
-/** Resolve from the authenticated session binding, never the optional Gym correlation proof. */
+/** Resolve from the authenticated session binding, never an optional correlation proof. */
 public interface ToolSurfacePolicyResolver {
     public fun resolve(sessionId: String): ActiveToolSurface?
+    public fun resolve(sessionId: String, launchOwner: String?): ActiveToolSurface? = resolve(sessionId)
     public fun resolveNative(
         sessionId: String,
         launchOwner: String,
@@ -43,4 +44,20 @@ public interface ToolSurfacePolicyResolver {
         person: String,
         command: String,
     ): ActiveToolSurface?
+}
+
+/** Fans tool-surface events out to a policy's own sink and one turn's observer without losing either. */
+public class ToolSurfaceEventTee(
+    private val existing: ToolSurfaceEventSink?,
+    private val turn: ToolSurfaceEventSink?,
+) : ToolSurfaceEventSink {
+    override fun onToolSurfaceApplied(metrics: ToolSurfaceTurnMetrics) {
+        existing?.onToolSurfaceApplied(metrics)
+        if (turn !== existing) turn?.onToolSurfaceApplied(metrics)
+    }
+
+    override fun onDisallowedToolCall(mode: DisallowedToolCallMode) {
+        existing?.onDisallowedToolCall(mode)
+        if (turn !== existing) turn?.onDisallowedToolCall(mode)
+    }
 }

@@ -7,7 +7,7 @@
 // (StartingModel): the `--model` named now, or the one chosen the last time, or the pinned model of the first provider
 // in the picker (a signed-in account's), or the pinned model of the first provider in the door.
 // Decision 9: `door` on a machine whose `claude` still runs on an old head says that Claude's models stop running in
-// `claude` until a Claude account is added to splice.
+// `claude` until a Claude login (Claude Code's own or an added account) is available to the door.
 package splice.app.desktop.lane
 
 import kotlinx.coroutines.sync.Mutex
@@ -82,9 +82,8 @@ internal class ClaudeLane(
         window(lineup)
         val (chosen, why) = chain.of(lineup, canonical)
         val said = if (was == DOOR_LANE) "claude is on the door" else "claude is on the door now"
-        // decision 9: the door sends no Claude login, so a person whose `claude` ran Claude on its head is told the
-        // cost
-        // while no Claude account is added to splice, the one way Claude's models run on the door (Nov 17, 2026)
+        // decision 9: a person whose `claude` ran Claude on its head is told the cost while the door has no Claude
+        // login to serve its models on
         val cost = CLAUDE_LEFT_BEHIND.takeIf { headHere() && lineup.leftOut.any { it.forwardsClientAuth } }
         val moved = listOfNotNull("$said at $door: a new `claude` session runs there", cost, login.laid())
         DesktopAct.Done(moved.joinToString("; "), chosen?.let { "$it ($why)" } ?: why)
@@ -111,8 +110,8 @@ internal class ClaudeLane(
 }
 
 /** What `splice claude door` adds on a machine whose `claude` still runs Claude's models on an old head (decision 9). */
-private const val CLAUDE_LEFT_BEHIND = "Claude's models no longer run in claude, since the door sends no Claude " +
-    "login and no Claude account is added to splice; add one with `splice console`"
+private const val CLAUDE_LEFT_BEHIND = "Claude's models no longer run in claude, since the door has no Claude " +
+    "login to use; sign in with Claude Code (`claude`) or add an account with `splice console`"
 
 /** The window a session declares with no provider in the door: Claude Code's own, until one is there to name it. */
 private const val NO_HEAD_WINDOW = 200_000L

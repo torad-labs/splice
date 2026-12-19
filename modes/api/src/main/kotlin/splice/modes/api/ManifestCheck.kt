@@ -61,7 +61,9 @@ internal class ManifestCheck(private val folder: ModeFolder, private val handler
             faults.report("an mcp mode needs at least one tool or resource; use kind = \"door\" for a hook-only mode")
         }
         val noBehavior = manifest.tools.isEmpty() && hooks.hooks.isEmpty()
-        if (noBehavior && handler?.routes?.isEmpty() == true) {
+        val rawRoutes = handler as? ModeRawRoutes
+        val noRoutes = handler?.routes.isNullOrEmpty() && rawRoutes?.rawRoutes.isNullOrEmpty() != false
+        if (noBehavior && noRoutes) {
             faults.report("mode declares no tools, no hooks and no routes")
         }
     }

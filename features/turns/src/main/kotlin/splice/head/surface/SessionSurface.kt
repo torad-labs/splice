@@ -7,11 +7,10 @@ import splice.core.failure.FailureCause
 import splice.core.parse.AnthropicTurnBody
 import splice.core.parse.lenientJson
 import splice.core.turn.ActiveToolSurface
-import splice.core.turn.DisallowedToolCallMode
-import splice.core.turn.GymRequestObservation
 import splice.core.turn.ToolChanges
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfaceEventSink
+import splice.core.turn.ToolSurfaceEventTee
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.ToolSurfaceRules
 import splice.core.turn.ToolSurfaceTurnMetrics
@@ -23,34 +22,28 @@ import splice.core.wire.UnknownBlock
 import splice.head.RefusedRequest
 import splice.head.turn.Preparation
 
-/** Policy belongs to the session; Gym correlation only decides whether it also gets evidence. */
+/** Policy belongs to the session; a request-level observer, when present, also receives its events. */
 internal class SessionSurface(
     val active: ActiveToolSurface,
     private val metrics: ToolSurfaceTurnMetrics,
 ) {
-    fun reportTo(gym: GymRequestObservation?) {
-        if (gym !== active.events) gym?.onToolSurfaceApplied(metrics)
+    fun reportTo(observer: ToolSurfaceEventSink?) {
+        if (observer !== active.events) observer?.onToolSurfaceApplied(metrics)
     }
 
-    fun observedBy(gym: GymRequestObservation?): ActiveToolSurface {
-        if (gym == null || gym === active.events) return active
-        val existing = active.events ?: return active.copy(events = gym)
-        val combined = object : ToolSurfaceEventSink {
-            override fun onDisallowedToolCall(mode: DisallowedToolCallMode) {
-                existing.onDisallowedToolCall(mode)
-                gym.onDisallowedToolCall(mode)
-            }
-        }
-        return active.copy(events = combined)
+    fun observedBy(observer: ToolSurfaceEventSink?): ActiveToolSurface {
+        if (observer == null || observer === active.events) return active
+        val existing = active.events ?: return active.copy(events = observer)
+        return active.copy(events = ToolSurfaceEventTee(existing, observer))
     }
 }
 
 internal class SessionRequest(private val resolver: ToolSurfacePolicyResolver?) {
     fun shape(body: AnthropicTurnBody, asked: RefusedRequest, header: String?): Shaping {
-        val active = asked.sessionId?.let { resolver?.resolve(it) }
+        val active = asked.sessionId?.let { resolver?.resolve(it, asked.launchOwner) }
         val other = header?.takeUnless { it == asked.sessionId }
         if (other != null) {
-            val bound = active != null || resolver?.resolve(other) != null
+            val bound = active != null || resolver?.resolve(other, asked.launchOwner) != null
             if (bound) return rejected(asked, "Conflicting sessions for a tool-surface policy")
         }
         if (active == null) return Shaping.Accepted(body, null)

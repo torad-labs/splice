@@ -2,8 +2,10 @@
 // model each, made-up prices, a made-up key), the daemon built from this checkout, and calls to its control plane with
 // its own management key.
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { startDaemon as launchDaemon } from "../lib/daemon.ts";
+import { readMgmtKey } from "../lib/state.ts";
 import { homeEnv, LIVE_CONTROL_PORT, writeText, type Home } from "./home.ts";
 
 /** The stand-in's own key (tools/e2e/docker/mock_chat.ts takes only this one), given to the daemon in its env. */
@@ -94,15 +96,19 @@ export class Daemon {
   async start(jar: string, toml: string): Promise<void> {
     copyFileSync(jar, this.h.jar);
     writeText(this.h.config, toml);
-    const fd = openSync(this.h.log, "a");
-    const p = spawn("java", this.java(["daemon"]), { cwd: this.h.root, env: this.env(), stdio: ["ignore", fd, fd], detached: true });
-    p.unref();
-    for (let i = 0; i < 720; i++) {
-      if (p.exitCode !== null) throw new Error(`the daemon exited ${p.exitCode}:\n${this.logTail()}`);
-      if (readFileSync(this.h.log, "utf8").includes("[daemon] up")) return;
-      await Bun.sleep(500);
-    }
-    throw new Error(`the daemon did not come up in 360 s:\n${this.logTail()}`);
+    await launchDaemon({
+      jar: this.h.jar,
+      jvmArgs: ["-Xmx1g", "-Dsplice.noSystemBrowser=1", `-Duser.home=${this.h.root}`],
+      cwd: this.h.root,
+      env: this.env(),
+      detached: true,
+      logFile: this.h.log,
+      logMode: "a",
+      isReady: () => existsSync(this.h.log) && readFileSync(this.h.log, "utf8").includes("[daemon] up"),
+      timeoutMs: 360_000,
+      pollIntervalMs: 500,
+      logTailChars: 3_000,
+    });
   }
 
   logTail(): string {
@@ -111,9 +117,7 @@ export class Daemon {
 
   /** This home's management key: made up by this daemon when it first started, good for this home alone. */
   key(): string {
-    const f = join(this.h.state, "mgmt-key");
-    if (!existsSync(f) || statSync(f).size === 0) throw new Error("the daemon wrote no management key");
-    return readFileSync(f, "utf8").trim();
+    return readMgmtKey(this.h.state);
   }
 
   api(path: string, init: RequestInit = {}): Promise<Response> {

@@ -1,7 +1,8 @@
 // Goal: a test that reads what the page draws (a box, a computed style, a scroll size) measures the element the page has,
 // never one a redraw already replaced, on a page that redraws in bursts and holds still between them.
 import { afterAll, beforeAll, test } from "bun:test";
-import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
+import { launchBrowser } from "../lib/browser.ts";
 import { live } from "./live.ts";
 
 const READS = 300;
@@ -14,7 +15,7 @@ const QUIET_MS = 200;
 let browser: Browser;
 let page: Page;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined });
+  browser = await launchBrowser();
   page = await browser.newPage();
   // a page that redraws the way a console page does when reads land, only far more often: bursts of back-to-back
   // replacements of the measured element's markup, each burst followed by a short quiet spell. A page that never holds

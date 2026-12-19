@@ -5,9 +5,6 @@ FIFO. No event history, replay, network destination, inference-body changes, mod
 Shape decides how to use an event. **Off by default**, also after installation, upgrade, mod enable,
 mod restart and daemon handover. No Splice or seatd session is enrolled by these files.
 
-The separate [Gym request stream](../../docs/specs/gym-requests-v1.md) uses the local management API,
-not this mod or FIFO. It numbers sends per physical request; `request.tagged` keeps turn-wide attempts.
-
 ## Owner workflow (Linux or macOS)
 
 Use a build containing the `request.tagged` host and launcher, a running local daemon, and Bun. As with

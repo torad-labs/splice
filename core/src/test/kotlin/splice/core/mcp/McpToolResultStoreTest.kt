@@ -8,10 +8,13 @@ import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.StatePaths
+import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import java.nio.file.Files
 import java.nio.file.Path
@@ -288,6 +291,27 @@ class McpToolResultStoreTest {
             McpToolResultStore.Read.Refused::class.java,
             McpToolResultStore(paths).read(existing, arguments),
         )
+    }
+
+    @Test
+    fun `a vanished receipt is quiet absence while a non-regular receipt is still refused`() {
+        val files = McpToolResultFiles(temporary.resolve("receipts"), McpToolResultStore.Limits())
+        Files.createDirectories(temporary.resolve("receipts"))
+        val path = files.path(id())
+        Files.writeString(path, "{}")
+        assertTrue(files.present(path))
+        val before = HandledFailures.totalCount()
+
+        Files.delete(path)
+
+        assertNull(files.bytes(path))
+        assertFalse(files.present(path))
+        assertEquals(before, HandledFailures.totalCount())
+
+        Files.createDirectory(path)
+        assertThrows(java.io.IOException::class.java) { files.bytes(path) }
+        assertThrows(java.io.IOException::class.java) { files.present(path) }
+        assertEquals(before, HandledFailures.totalCount())
     }
 
     private fun id(): String = "toolu_splice_${UUID.randomUUID()}"

@@ -4,10 +4,11 @@
 // Deck pages: the old Requests and Usage pages went into Activity, and the striped ghost bars, Settings' job cards and
 // Teams' Read again went with the old pages' own drawing.)
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chromium, type Browser } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
 let release = () => {};
@@ -25,7 +26,7 @@ const server = Bun.serve({
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox"] });
+  browser = await launchBrowser();
 }, 20_000);
 afterAll(async () => {
   release();

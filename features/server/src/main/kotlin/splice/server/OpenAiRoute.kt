@@ -12,7 +12,7 @@ import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
 import splice.server.caller.NativeChatAccess
-import splice.server.caller.NativeGym
+import splice.server.caller.NativeKeys
 import splice.server.caller.TurnIdentity
 import splice.server.client.OpenAiNotice
 import splice.server.ledger.LedgerTurn
@@ -33,7 +33,7 @@ internal class OpenAiRoute(
     private val io: CoroutineDispatcher,
     log: LogSink,
     private val routing: HeadRouting,
-    private val gym: NativeGym? = null,
+    private val nativeKeys: NativeKeys? = null,
     private val access: NativeChatAccess = NativeChatAccess(),
 ) {
     val voice = RefusalVoice(SERVER_ERROR_PREFIX, RefusalShape.OPENAI)
@@ -150,8 +150,10 @@ internal class OpenAiRoute(
         override suspend fun relay(turn: LedgerTurn) {
             val policy = access.resolve(call, asked)
             val chat = parsed ?: readChat() ?: return
-            val observed = gym?.begin(call, asked)?.let { chat.copy(gym = it) } ?: chat
-            if (observed.gym != null) turn.chat = observed
+            val principal = nativeKeys?.begin(call, asked)
+            val lifecycle = principal?.let { access.begin(call, asked, chat.model, it) }
+            val observed = if (lifecycle == null) chat else chat.copy(lifecycle = lifecycle)
+            if (observed.lifecycle != null) turn.chat = observed
             val outgoing = if (policy == null) observed else policy.apply(call, voice, observed) ?: return
             // The ledger still reads the provider's meter and the client's original streaming preference.
             turn.chat = observed
@@ -163,7 +165,7 @@ internal class OpenAiRoute(
                 outgoing.whole,
                 every,
                 routing.streamIdleMs,
-                outgoing.gym,
+                outgoing.lifecycle,
             )
             forward(turn, ask)
         }

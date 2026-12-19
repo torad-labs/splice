@@ -20,9 +20,18 @@ internal fun interface ModeWork<T> {
     fun run(): T
 }
 
+/** One piece of a suspending mode handler: its raw or streamed route answering a request. */
+internal fun interface ModeSuspendWork<T> {
+    suspend fun run(): T
+}
+
 internal object ModeFailure {
     fun <T> run(mode: String, work: ModeWork<T>): ModeRun<T> = Cancellables.runCatchingBestEffort { work.run() }
         .fold({ ModeRun.Done(it) }, { ModeRun.Threw("mode $mode failed: ${named(it)}") })
+
+    suspend fun <T> suspend(mode: String, work: ModeSuspendWork<T>): ModeRun<T> =
+        Cancellables.runCatchingBestEffort { work.run() }
+            .fold({ ModeRun.Done(it) }, { ModeRun.Threw("mode $mode failed: ${named(it)}") })
 
     // ast-grep-ignore: kt-no-reflection-in-production
     private fun named(failure: Throwable): String = failure.javaClass.simpleName.ifEmpty { "an exception" }

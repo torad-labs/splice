@@ -215,7 +215,7 @@ internal class SetupCommand(
             readiness.state == GatewayState.MODELS -> frame.outro(readiness.state.summary)
             else -> frame.outroWarn(readiness.state.summary)
         }
-        return ok
+        return ok && readiness.state != GatewayState.EMPTY
     }
 
     private suspend fun applyDesktopAndAgy(plan: WizardAnswer.Plan, companion: SetupSeatd.Result): Boolean {

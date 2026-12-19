@@ -25,7 +25,7 @@ public fun interface ModelCredentialSource {
     public fun expiresAtMs(provider: ProviderConfig): Long? = null
 
     /** For a provider that forwards the caller's own Claude login: the logins splice holds for head [key] instead,
-     *  the Claude accounts added to it (Nov 17, 2026: the door lists and runs Claude's models on those accounts), in
+     *  Claude Code's own login and the Claude accounts added to it, in
      *  the order they are asked; empty when none is added. */
     public fun heldLogins(key: String): List<HeldLogin> = emptyList()
 }

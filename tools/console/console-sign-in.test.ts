@@ -5,11 +5,12 @@
 // cleared from view and its key is never kept or sent. The daemon's side of the trade (single use, the two-minute
 // lifetime, what the key opens) is ConsoleSignInTest's; this stand-in answers the trade the way the daemon does.
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { chromium, type Browser } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { recordHandledError } from "../gate/src/lib/handled-error.ts";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
 const STORE = "splice-console-access-key";
@@ -47,7 +48,7 @@ const server = Bun.serve({
 const origin = `http://127.0.0.1:${server.port}`;
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox"] });
+  browser = await launchBrowser();
 }, 20_000);
 afterAll(async () => {
   await browser.close();

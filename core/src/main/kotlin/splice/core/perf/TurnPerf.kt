@@ -57,7 +57,7 @@ public class TurnPerf(
     public var observed: ObservedTurn? = null
 
     /** Local, independent of mod subscriptions and of whether perf rows are retained. */
-    public var gym: splice.core.turn.GymRequestObservation? = null
+    public var lifecycle: splice.core.turn.TurnLifecycleObserver? = null
 
     /** What the client has been shown so far: not a counter, so it never reaches the row. */
     public val wire: WireFacts = WireFacts()

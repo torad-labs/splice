@@ -74,8 +74,9 @@ internal class DaemonServer(
         pools.capEach(topology.server.limits.inflightPerUpstream)
     }
 
-    /** Captured before the first bind and shared by all live listener restarts. */
-    internal var gym: splice.app.gym.GymGrants? = null
+    /** Generic mode services captured before the first bind and shared by live listener restarts. */
+    internal var policyResolver: splice.app.modes.ModePolicyResolver? = null
+    internal var lifecycleSource: splice.app.modes.ModeLifecycleSource? = null
 
     override fun mode(): ServerMode? = running
 
@@ -96,7 +97,7 @@ internal class DaemonServer(
         mods: ServerModRoutes? = null,
         adopted: AdoptedBootstrap? = null,
     ) {
-        val captured = ServerAttachments(heads, served, gateway, mods, gym)
+        val captured = ServerAttachments(heads, served, gateway, mods, policyResolver, lifecycleSource)
         attachments = captured
         val address = currentTopology.server.address ?: return
         if (adopted != null) adoptedListener = AdoptedListener(address, adopted)

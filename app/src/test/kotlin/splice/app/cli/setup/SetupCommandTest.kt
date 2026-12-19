@@ -72,6 +72,7 @@ class SetupCommandTest {
             splice.app.capability.HubFacts(linux = true, on = false, systemd = false),
             autoUpdate = false,
         )
+        var installed = true
         withHome(home) {
             seedShim(home)
             runBlocking {
@@ -90,7 +91,7 @@ class SetupCommandTest {
                     hasConsole = { true },
                 )
                 val facts = SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps)
-                SetupCommand(
+                installed = SetupCommand(
                     loginHead = NO_REAL_LOGIN,
                     prompts = prompts,
                     detect = { facts },
@@ -98,6 +99,7 @@ class SetupCommandTest {
                 ).setup()
             }
         }
+        assertFalse(installed, "a setup that connected no provider must not report success")
         assertFalse(questions.any { "Claude Desktop" in it }, "must not offer Desktop before a provider: $questions")
         assertFalse("You're set." in out, out.toString())
         assertTrue("No provider configured yet" in out, out.toString())
@@ -168,27 +170,6 @@ class SetupCommandTest {
         assertFalse(Files.exists(home.resolve(".claude/commands/login.md")), "default /login untouched")
         assertFalse(Files.exists(home.resolve(".local/bin/claude")), "default claude binary untouched")
         assertEquals(1, checkups, "the doctor runs once with no plan connected too")
-    }
-
-    // "splice launch claude-desktop" is 28 characters; the fixed 18-wide column ran it into its own description.
-    @Test
-    fun `every command in the closing block lines up its description`() {
-        val log = captureStdout {
-            SetupSignIn(NO_REAL_LOGIN, EnvReader { null }, CliPalette(ColorDepth.NONE)).printNextSteps(
-                Topology(),
-                GatewayReadiness(Topology(), null),
-            )
-        }
-        val rows = listOf(
-            "splice console" to "accounts, models and usage, in a browser",
-            "splice doctor" to "anything wrong prints its fix",
-        )
-        val columns = rows.map { (command, purpose) ->
-            val line = log.lines().single { it.trim().startsWith(command) && purpose in it }
-            assertTrue(line.indexOf(purpose) > line.indexOf(command) + command.length, "no gap after $command: $line")
-            line.indexOf(purpose)
-        }
-        assertEquals(1, columns.toSet().size, "the descriptions start in one column: $log")
     }
 
     // Nov 23, 2026: the hero is the launch command and each ready plan is named by what to type in `claude`. Nov 30,

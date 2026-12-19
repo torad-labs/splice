@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -32,6 +33,43 @@ class SeatdOnMachineTest(@param:TempDir private val tmp: Path) {
     fun `a machine with no seatd has none, and its launchers are laid for where splice's copy will land`() {
         assertNull(SeatdOnMachine(env).find())
         assertEquals(pinned.resolveSibling("seatd-pipe"), SeatdOnMachine(env).launcherPipe())
+    }
+
+    @Test
+    fun `probing absent home and share paths leaves no handled failure`() {
+        val absentHome = Path.of("/nonexistent-splice-test-home")
+        val absentShare = Path.of("/nonexistent-splice-test-share")
+        val probeEnv = EnvReader { key ->
+            when (key) {
+                "HOME" -> absentHome.toString()
+                "SPLICE_SHARE_DIR" -> absentShare.toString()
+                "SPLICE_BIN_DIR" -> absentHome.resolve(".local/bin").toString()
+                "PATH" -> "/usr/bin"
+                else -> null
+            }
+        }
+        val before = HandledFailures.totalCount()
+
+        assertNull(SeatdOnMachine(probeEnv).find())
+        assertEquals(before, HandledFailures.totalCount())
+    }
+
+    @Test
+    fun `a PATH entry the filesystem cannot spell is still recorded as a handled failure`() {
+        val malformedEnv = EnvReader { key ->
+            when (key) {
+                "HOME" -> home.toString()
+                "SPLICE_SHARE_DIR" -> share.toString()
+                "SPLICE_BIN_DIR" -> bin.toString()
+                "PATH" -> "bad\u0000entry"
+                else -> null
+            }
+        }
+        val before = HandledFailures.totalCount()
+
+        assertNull(SeatdOnMachine(malformedEnv).find())
+        assertEquals(before + 1, HandledFailures.totalCount())
+        assertEquals("seatd_on_machine.path_entry", HandledFailures.recent().last().operation)
     }
 
     @Test

@@ -41,7 +41,7 @@ internal class ControlRouteClaims(private val env: EnvReader) {
     private val quiet = LogSink {}
 
     fun of(catalog: ModeCatalog, paths: StatePaths): List<TopologyFinding> {
-        if (catalog.modes.none { it.handler.routes.isNotEmpty() }) return emptyList()
+        if (catalog.modes.none { it.hasRoutes }) return emptyList()
         val config = ConfigService(paths, envReader = env, log = quiet)
         val daemon = DaemonEnvironment(paths, config, MgmtKey(paths, quiet), quiet)
         val guard = ControlServerParts(daemon, BootedTopology(), env).guard()

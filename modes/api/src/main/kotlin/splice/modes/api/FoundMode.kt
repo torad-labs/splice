@@ -70,4 +70,10 @@ public data class FoundMode(
 
     /** True when this mode declares no tools and no UI resources, acting solely on request lifecycle hooks. */
     val lifecycleOnly: Boolean get() = tools.isEmpty() && resources.isEmpty() && hooks.isNotEmpty()
+
+    /** Raw management routes the handler declares, if it implements ModeRawRoutes. */
+    val rawRoutes: List<ModeRawRoute> get() = (handler as? ModeRawRoutes)?.rawRoutes.orEmpty()
+
+    /** Whether the handler declares any management route, exact or raw. */
+    val hasRoutes: Boolean get() = handler.routes.isNotEmpty() || rawRoutes.isNotEmpty()
 }

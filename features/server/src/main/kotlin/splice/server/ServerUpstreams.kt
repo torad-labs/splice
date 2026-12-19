@@ -105,7 +105,7 @@ public data class ChatAsk(
     val whole: WholeEdit? = null,
     val reading: AnswerReading? = null,
     val model: String? = null,
-    val gym: splice.core.turn.GymRequestObservation? = null,
+    val lifecycle: splice.core.turn.TurnLifecycleObserver? = null,
 )
 
 public class UpstreamApi(

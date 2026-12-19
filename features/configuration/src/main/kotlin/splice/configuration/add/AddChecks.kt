@@ -225,5 +225,6 @@ internal class AddChecks(
         credentials.apiKey(provider, key, env)
 }
 
-/** What the credential check says of a provider whose models run on the Claude accounts added to splice. */
-private const val FORWARDED_LOGIN = "none in splice.toml: the gateway serves the Claude accounts added to splice"
+/** What the credential check says of a provider whose models run on the Claude logins splice may use. */
+private const val FORWARDED_LOGIN =
+    "none in splice.toml: the gateway reads your Claude Code login from ~/.claude and serves accounts added to splice"

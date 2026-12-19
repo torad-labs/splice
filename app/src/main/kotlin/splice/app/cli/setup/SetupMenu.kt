@@ -22,6 +22,7 @@ internal class SetupMenu(private val frame: WizardFrame, private val profiles: A
                 in facts.vendorCli -> bits.add("${kind.signInLabel} signed in to its own app")
             }
         }
+        if (facts.claudeCodeLogin) bits.add("Claude Code signed in")
         if (facts.openRouterKey) bits.add("an OpenRouter key")
         if (facts.daemonUp) bits.add("splice running")
         facts.capabilities?.let { bits.addAll(tools(it)) }

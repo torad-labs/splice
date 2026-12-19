@@ -20,9 +20,9 @@
 // and wherever a body or a stream carries it as a member.
 package splice.upstream.transport
 
+import splice.core.client.LocalLaunchHeaders
 import splice.core.client.MOD_PROOF_HEADER
 import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.turn.GymHeaders
 import java.util.regex.Matcher
 
 /** A JSON member name shaped like a header: words joined by '-'. A name spelled with '_' is a JSON field, not a header
@@ -51,7 +51,7 @@ public object HeaderRedaction {
 
     /** Neither local launch proof can have a credential-like name: the client copies those to its own services. */
     public fun isSecret(name: String): Boolean =
-        GymHeaders.reserved(name) || secretName.containsMatchIn(name) ||
+        LocalLaunchHeaders.privateHeader(name) || secretName.containsMatchIn(name) ||
             name.equals(LAUNCH_PROOF_HEADER, ignoreCase = true) || name.equals(MOD_PROOF_HEADER, ignoreCase = true)
 
     /** The same map, every secret-named value replaced by [REDACTED]. Names and order are kept. */

@@ -296,7 +296,7 @@ public class Daemon(
             console = controlPlane.console,
         ).also {
             it.turnObservers = controlPlane.modTurns
-            it.policyResolver = controlPlane.gymGrants
+            controlPlane.attachModes(it)
             it.credentialAccountNames = controlPlane.credentialAccountNames
             it.sentCredentials = controlPlane.sentCredentials
             it.performance = performance
@@ -365,7 +365,7 @@ public class Daemon(
         statePaths.stateDir,
         topologyDir,
         controlPlane.providerAssembly.upstreamPools,
-    ).also { it.gym = controlPlane.gymGrants }
+    ).also { controlPlane.attachModes(it) }
 
     /** Claude Desktop's Code tab (docs/specs/desktop-door.md): its door on the control port, and `splice desktop`. */
     private val desktop = DaemonDesktop(
@@ -397,7 +397,7 @@ public class Daemon(
         config,
         log,
         enabled = desktop.harnesses.boot(),
-        policies = controlPlane.gymGrants,
+        policies = controlPlane.modePolicies.desktop(),
     )
     private val stopLock = Mutex()
     private var stopped = false
@@ -485,6 +485,10 @@ public class Daemon(
             headCount = topology.heads.size,
             probes = headProbes,
         ) ?: return closeListeners()
+        // The launch composition above wires Claude's native login places and publishes them into the provider's pool.
+        // Publish the door's catalog and Desktop configuration again so a login usable at boot (Claude Code's own
+        // login) is in the models and Desktop's list from the first read, not only after the next roster beat.
+        desktop.republish()
         // MCP hub step 6: each installed Claude Code version's --plugin-dir-no-mcp verdict, checked in the background.
         controlPlane.pluginFlagChecks.request()
         prices.start()

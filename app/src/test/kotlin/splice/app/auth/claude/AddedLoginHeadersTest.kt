@@ -185,6 +185,66 @@ class AddedLoginHeadersTest {
         assertNotEquals(dead, models.presenting(HEAD, forwarding))
     }
 
+    @Test
+    fun `a native Claude Code login is asked first and only read, never copied`(@TempDir tmp: Path) {
+        val state = tmp.resolve("state")
+        val claude = tmp.resolve(".claude")
+        Files.createDirectories(claude)
+        val credentials = claude.resolve(".credentials.json")
+        Files.writeString(
+            credentials,
+            """{"claudeAiOauth":{"accessToken":"native-token","refreshToken":"native-refresh",""" +
+                """"expiresAt":${NOW + 60_000}}}""",
+        )
+        val headers = AddedLoginHeaders(state, now = WallClock { NOW }, nativeConfigDir = claude)
+        assertEquals(listOf("Bearer native-token"), tried(headers))
+        assertFalse(Files.exists(state.resolve("claude-accounts")), "the native login is never copied into splice")
+
+        add(state, "added", "added-token", expiresAt = NOW + 60_000, addedAt = 1)
+        assertEquals(
+            listOf("Bearer native-token", "Bearer added-token"),
+            tried(headers),
+            "the native login is tried before added accounts",
+        )
+        assertEquals(emptyList<String>(), tried(headers, head = "other"), "only claude reads ~/.claude")
+
+        Files.writeString(
+            credentials,
+            """{"claudeAiOauth":{"accessToken":"native-token","refreshToken":"native-refresh",""" +
+                """"expiresAt":${NOW - 1}}}""",
+        )
+        assertEquals(
+            listOf("Bearer added-token"),
+            tried(headers),
+            "an expired native login falls back to added accounts",
+        )
+    }
+
+    @Test
+    fun `the recheck sees a native Claude Code login arrive and expire, and sees no token`(@TempDir tmp: Path) {
+        val state = tmp.resolve("state")
+        val claude = tmp.resolve(".claude")
+        Files.createDirectories(claude)
+        val credentials = claude.resolve(".credentials.json")
+        val headers = AddedLoginHeaders(state, now = WallClock { NOW }, nativeConfigDir = claude)
+        val models = EndpointModels(added = headers)
+        assertNull(models.presenting(HEAD, forwarding), "no login, nothing presented")
+
+        Files.writeString(
+            credentials,
+            """{"claudeAiOauth":{"accessToken":"native-token","expiresAt":${NOW + 60_000}}}""",
+        )
+        val live = checkNotNull(models.presenting(HEAD, forwarding)) { "a native login is a change it sees arrive" }
+        assertFalse("native-token" in live, "what the recheck keeps is never the token")
+        assertEquals(live, models.presenting(HEAD, forwarding))
+
+        Files.writeString(
+            credentials,
+            """{"claudeAiOauth":{"accessToken":"native-token","expiresAt":${NOW - 1}}}""",
+        )
+        assertNotEquals(live, models.presenting(HEAD, forwarding), "the native login expiring is a change")
+    }
+
     /** The probe reports Anthropic's refusal on the login it asked with ([splice.models.list.HeldLogin.refused]). */
     @Test
     fun `a refused account is tried last until it holds another token, and the recheck sees it move both ways`(

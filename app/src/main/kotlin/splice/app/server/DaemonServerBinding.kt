@@ -28,7 +28,8 @@ internal data class ServerAttachments(
     val served: ServedTurnBoard,
     val gateway: TeamGateway?,
     val mods: ServerModRoutes?,
-    val gym: splice.app.gym.GymGrants?,
+    val policyResolver: splice.app.modes.ModePolicyResolver?,
+    val lifecycleSource: splice.app.modes.ModeLifecycleSource?,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */
@@ -52,7 +53,7 @@ internal class DaemonServerBinding(
         val folder = stateDir.resolve(SERVER_STATE)
         val env = EnvReader(System::getenv)
         val io = ProcessDispatchers().io()
-        val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted, attached.gym)
+        val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted)
         ServerBackupStore(
             topology.server.backup,
             folder,
@@ -60,7 +61,8 @@ internal class DaemonServerBinding(
         ).restoreIfEmpty(env)
         return ServerMode(topology.server, folder, io, log, upstreams = upstreams)
             .also { mode ->
-                mode.nativeChat.policyResolver = attached.gym
+                mode.nativeChat.policyResolver = attached.policyResolver
+                mode.nativeChat.lifecycleSource = attached.lifecycleSource
                 mode.open(address, offered, reach, configDir, secret(topology))
             }
     }

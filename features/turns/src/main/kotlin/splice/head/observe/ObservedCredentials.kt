@@ -6,10 +6,9 @@ import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.MOD_PROOF_HEADER
 import splice.core.client.PARENT_AGENT_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.turn.GymHeaders
 import splice.upstream.transport.HeaderRedaction
 
-private val nonCredentials = setOf(SESSION_HEADER, GymHeaders.CLIENT_ATTEMPT, GymHeaders.DECISION)
+private val nonCredentials = setOf(SESSION_HEADER)
 
 /** Match turn credentials against outward metadata without exposing them through the observation port. */
 public class ObservedCredentials internal constructor(headers: Headers) {

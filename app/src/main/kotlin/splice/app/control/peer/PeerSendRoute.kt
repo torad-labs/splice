@@ -20,6 +20,7 @@ import splice.sessions.peer.PeerSender
 import splice.sessions.peer.PeerSubmission
 import splice.sessions.peer.SendOutcome
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.registry.SessionRecord
 
 // why: spec 1.1 and 3.4, the text cap after defusing; the route refuses a longer raw text with 413 before it is built.
@@ -47,19 +48,25 @@ internal class PeerSendRoute(
     }
 
     suspend fun sendAnswer(principal: PeerPrincipal, body: JsonObject?): PeerAnswer {
-        val config = store.get(principal.name) ?: return PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER)
+        val config = store.get(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
         val to = PeerReplies.string(body, "to")?.trim()?.takeIf { it.isNotEmpty() }
         val text = PeerReplies.string(body, "text")
         if (to == null || text == null) {
             return PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"to\": …, \"text\": …}")
         }
-        return textRefusal(text) ?: requested(config, to, text, body)
+        return textRefusal(text) ?: requested(principal, config, to, text, body)
     }
 
     /** The id and pin read, then the id's earlier sends met: a repeat answers the first send again. A send under an
      *  id holds that id's lock from this read to the record of its own send (PR #247's review), so of the sends under
      *  one id that arrive together only the first goes, and each of the others finds it and answers it again. */
-    private suspend fun requested(config: PeerConfig, to: String, text: String, body: JsonObject?): PeerAnswer {
+    private suspend fun requested(
+        principal: PeerPrincipal,
+        config: PeerConfig,
+        to: String,
+        text: String,
+        body: JsonObject?,
+    ): PeerAnswer {
         val request = PeerSendRequests.of(body, text)
         val malformed = request.refusal(body)
         val id = request.id?.takeIf { malformed == null }
@@ -73,7 +80,7 @@ internal class PeerSendRoute(
                     HttpStatusCode.OK,
                     sent(request.id.orEmpty(), prior.name, prior.sessionId, prior.submission, repeat = true),
                 )
-                else -> resolved(config, drivers.resolve(to), Sending(text, request, turn))
+                else -> resolved(principal, drivers.resolve(to), Sending(text, request, turn))
             }
         }
     }
@@ -83,9 +90,13 @@ internal class PeerSendRoute(
         if (id == null) block() else idLocks[(peer to id).hashCode().mod(ID_LOCKS)].withLock(action = block)
 
     /** A target that is not one running session alone on its socket is refused with the resolver's reason. */
-    private suspend fun resolved(config: PeerConfig, resolution: HarnessPeerResolution, sending: Sending): PeerAnswer =
+    private suspend fun resolved(
+        principal: PeerPrincipal,
+        resolution: HarnessPeerResolution,
+        sending: Sending,
+    ): PeerAnswer =
         when (val target = resolution.target) {
-            is PeerTarget.One -> deliver(config, target.record, sending, resolution)
+            is PeerTarget.One -> deliver(principal, target.record, sending, resolution)
             is PeerTarget.None -> PeerReplies.unavailable(HttpStatusCode.NotFound, target.reason)
             is PeerTarget.Ambiguous -> PeerReplies.refuse(HttpStatusCode.Conflict, target.reason)
             is PeerTarget.NotRunning -> PeerReplies.unavailable(HttpStatusCode.Conflict, target.reason)
@@ -102,47 +113,49 @@ internal class PeerSendRoute(
 
     /** Scope, the pin and the id, then rate, then the helper: spec 3.3's order, after the target resolved. */
     private suspend fun deliver(
-        config: PeerConfig,
+        principal: PeerPrincipal,
         target: SessionRecord,
         sending: Sending,
         resolution: HarnessPeerResolution,
     ): PeerAnswer {
-        val seat = resolution.seat
-        val refusal = refusal(config, target, sending, seat)
+        val snap = store.snapshot
+        val config = snap.resolve(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        val refusal = refusal(config, target, sending, resolution.seat, snap)
         if (refusal != null) return refusal
         val wait = rate.take(config.name, limits.of(config.name))
-        if (wait is SendAllowance.Wait) {
-            return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
-        }
-        val sender = sender(config)
-        return if (sender == null) {
-            PeerReplies.unavailable(HttpStatusCode.ServiceUnavailable, HELPER_NOT_RUNNING)
+        return if (wait is SendAllowance.Wait) {
+            PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         } else {
-            val message = HarnessPeerMessage(
-                target = target,
-                text = sending.text,
-                sender = sender,
-                id = sending.request.id,
-                local = resolution.local,
-            )
-            submit(config, sending, message)
+            val sender = sender(config, snap)
+            if (sender == null) {
+                PeerReplies.unavailable(HttpStatusCode.ServiceUnavailable, HELPER_NOT_RUNNING)
+            } else {
+                val message = HarnessPeerMessage(
+                    target = target,
+                    text = sending.text,
+                    sender = sender,
+                    id = sending.request.id,
+                    local = resolution.local,
+                )
+                submit(config, sending, message)
+            }
         }
     }
 
     /** A native-inbox peer's receipts go to its return helper's journal, and its replies to its session's own inbox,
      *  which is the only one its conversation reads. */
-    private suspend fun sender(config: PeerConfig): PeerSender? {
+    private suspend fun sender(config: PeerConfig, snap: PeerSnapshot): PeerSender? {
         val name = config.name
-        return if (name in store.nativeInboxes) {
-            nativeSender(name)
+        return if (name in snap.nativeInboxes) {
+            nativeSender(name, snap)
         } else {
             parts.helpers?.running(name)?.socket?.let { PeerSender(it, name) }
         }
     }
 
-    private suspend fun nativeSender(name: String): PeerSender? {
-        val inbox = drivers.ownerRecord(name)?.process?.messagingSocketPath ?: return null
-        val receipts = if (store.inboxRouting.usesReturnHelper(name)) {
+    private suspend fun nativeSender(name: String, snap: PeerSnapshot): PeerSender? {
+        val inbox = drivers.ownerRecord(name, snap)?.process?.messagingSocketPath ?: return null
+        val receipts = if (store.inboxRouting.usesReturnHelper(snap, name)) {
             receiptSocket(name) ?: if (parts.helpers == null) inbox else null
         } else {
             inbox
@@ -163,9 +176,10 @@ internal class PeerSendRoute(
         target: SessionRecord,
         sending: Sending,
         seat: SeatdSeat? = null,
+        snap: PeerSnapshot = store.snapshot,
     ): PeerAnswer? {
         val moved = PeerSendRequests.targetRefusal(target, sending.request, sending.turn)
-        val targetLabel = target.name?.let(store.labels::get)
+        val targetLabel = target.name?.let(snap.labels::get)
         val aliases = listOfNotNull(
             seat?.seat,
             seat?.hostSession,
@@ -174,7 +188,7 @@ internal class PeerSendRoute(
             targetLabel?.displayName,
         )
         return when {
-            isSelfTarget(config, target, seat) ->
+            isSelfTarget(config, target, seat, snap) ->
                 PeerReplies.refuse(HttpStatusCode.Conflict, "the target is this peer itself")
             !store.mayReach(config, target.name, target.sessionId, aliases) ->
                 PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")
@@ -183,9 +197,14 @@ internal class PeerSendRoute(
         }
     }
 
-    private fun isSelfTarget(config: PeerConfig, target: SessionRecord, seat: SeatdSeat?): Boolean {
-        val ownerPid = store.nativeOwners[config.name]?.pid
-        val callerSeat = store.labels[config.name]?.seat
+    private fun isSelfTarget(
+        config: PeerConfig,
+        target: SessionRecord,
+        seat: SeatdSeat?,
+        snap: PeerSnapshot,
+    ): Boolean {
+        val ownerPid = snap.nativeOwners[config.name]?.pid
+        val callerSeat = snap.labels[config.name]?.seat
         val samePid = ownerPid != null && target.process.pid == ownerPid
         val sameSeat = seat != null && callerSeat != null && seat.seat == callerSeat
         return target.sessionId == config.sessionId || samePid || sameSeat

@@ -93,19 +93,19 @@ internal class PeerCall(
 
     private fun matchesBound(explicit: String, bound: BoundPeer): Boolean {
         if (explicit == bound.name) return true
-        val store = PeerStore(settingsDir())
-        val label = store.labels[bound.name]
-        val config = store.get(bound.name)
+        val snap = PeerStore(settingsDir()).snapshot
+        val label = snap.labels[bound.name]
+        val config = snap.peers[bound.name]
         return explicit == label?.seat || explicit == label?.displayName || explicit == config?.sessionId
     }
 
     private fun resolvePeerName(query: String): String {
-        val store = PeerStore(settingsDir())
-        if (store.get(query) != null) return query
-        val labels = store.labels
-        return store.list().singleOrNull { it.sessionId == query }?.name
-            ?: store.list().singleOrNull { labels[it.name]?.seat == query }?.name
-            ?: store.list().singleOrNull { labels[it.name]?.displayName == query }?.name
+        val snap = PeerStore(settingsDir()).snapshot
+        if (query in snap.peers) return query
+        val peers = snap.peers.values
+        return peers.singleOrNull { it.sessionId == query }?.name
+            ?: peers.singleOrNull { snap.labels[it.name]?.seat == query }?.name
+            ?: peers.singleOrNull { snap.labels[it.name]?.displayName == query }?.name
             ?: query
     }
 

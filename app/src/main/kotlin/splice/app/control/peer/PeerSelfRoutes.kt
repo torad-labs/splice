@@ -28,6 +28,11 @@ internal class PeerSelfRoutes(private val parts: PeerParts) {
 
     /** GET /api/peers/self/inbox?after&limit&kinds. */
     suspend fun inbox(call: ApplicationCall, principal: PeerPrincipal) {
+        val stale = authorized(principal)
+        if (stale != null) {
+            stale.send(call)
+            return
+        }
         val query = inboxQuery(call)
         val mail = parts.mail
         val answer = when {
@@ -53,6 +58,11 @@ internal class PeerSelfRoutes(private val parts: PeerParts) {
 
     /** POST /api/peers/self/inbox/ack {"through": seq}. */
     suspend fun ack(call: ApplicationCall, principal: PeerPrincipal) {
+        val stale = authorized(principal)
+        if (stale != null) {
+            stale.send(call)
+            return
+        }
         val through = JsonScalars.long(jsonBody.parse(call), "through")?.takeIf { it >= 0 }
         val mail = parts.mail
         val answer = when {
@@ -73,6 +83,7 @@ internal class PeerSelfRoutes(private val parts: PeerParts) {
     }
 
     fun status(principal: PeerPrincipal, msgId: String): PeerAnswer {
+        authorized(principal)?.let { return it }
         val mail = parts.mail
         val record = mail?.sent(principal.name, msgId)
         return when {
@@ -81,6 +92,13 @@ internal class PeerSelfRoutes(private val parts: PeerParts) {
             else -> PeerReplies.ok(HttpStatusCode.OK, record)
         }
     }
+
+    private fun authorized(principal: PeerPrincipal): PeerAnswer? =
+        if (parts.store.get(principal) == null) {
+            PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        } else {
+            null
+        }
 
     private fun inboxQuery(call: ApplicationCall): InboxQuery? {
         val query = call.request.queryParameters

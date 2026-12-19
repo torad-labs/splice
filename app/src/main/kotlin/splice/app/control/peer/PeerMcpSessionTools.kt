@@ -12,6 +12,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.sessions.peer.PeerConfig
 import splice.sessions.peer.PeerPrincipal
+import splice.sessions.peer.store.PeerSnapshot
 
 internal class PeerMcpSessionTools(private val parts: PeerParts) {
     private val store = parts.store
@@ -54,7 +55,7 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
     }
 
     private suspend fun executeStop(ready: SessionTarget.Ready): PeerAnswer {
-        if (isSelf(ready.caller, ready)) {
+        if (isSelf(ready.snap, ready.caller, ready)) {
             return PeerReplies.refuse(HttpStatusCode.Conflict, "the target is this peer itself")
         }
         val stopped = ready.bridge.stopSeat(ready.seatName)
@@ -98,31 +99,33 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
         arguments: JsonObject,
         allowStopped: Boolean,
     ): SessionTarget {
-        val caller = store.get(principal.name)
+        val snap = store.snapshot
+        val caller = snap.resolve(principal)
         val to = JsonScalars.str(arguments, "to")?.trim()?.takeIf(String::isNotEmpty)
         val bridge = parts.seatd
         return when {
-            caller == null -> SessionTarget.Denied(PeerReplies.refuse(HttpStatusCode.NotFound, NO_PEER))
+            caller == null -> SessionTarget.Denied(PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized"))
             to == null -> SessionTarget.Denied(
                 PeerReplies.refuse(HttpStatusCode.BadRequest, "argument 'to' is required"),
             )
             bridge == null -> SessionTarget.Denied(
                 PeerReplies.unavailable(HttpStatusCode.ServiceUnavailable, "seatd bridge is not available"),
             )
-            else -> resolveTarget(caller, to, bridge, allowStopped)
+            else -> resolveTarget(snap, caller, to, bridge, allowStopped)
         }
     }
 
     private suspend fun resolveTarget(
+        snap: PeerSnapshot,
         caller: PeerConfig,
         to: String,
         bridge: SeatdPeerBridge,
         allowStopped: Boolean,
     ): SessionTarget {
-        val peer = findPeer(to)
-        val seat = lookupSeat(bridge, to, peer, allowStopped)
-        val seatName = resolveSeatName(to, peer, seat, allowStopped)
-        val aliases = targetAliases(to, peer, seat, seatName)
+        val peer = findPeer(snap, to)
+        val seat = lookupSeat(snap, bridge, to, peer, allowStopped)
+        val seatName = resolveSeatName(snap, to, peer, seat, allowStopped)
+        val aliases = targetAliases(snap, to, peer, seat, seatName)
         val reachable = store.mayReach(caller, peer?.name ?: seatName, peer?.sessionId ?: seat?.hostSession, aliases)
         return when {
             !reachable -> SessionTarget.Denied(
@@ -131,23 +134,30 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
             seatName == null -> SessionTarget.Denied(
                 PeerReplies.unavailable(HttpStatusCode.NotFound, "no seatd seat found for target '$to'"),
             )
-            else -> SessionTarget.Ready(caller, to, bridge, seatName, peer, seat)
+            else -> SessionTarget.Ready(snap, caller, to, bridge, seatName, peer, seat)
         }
     }
 
-    private fun resolveSeatName(to: String, peer: PeerConfig?, seat: SeatdSeat?, allowStopped: Boolean): String? {
-        val labelSeat = peer?.let { store.labels[it.name]?.seat }
+    private fun resolveSeatName(
+        snap: PeerSnapshot,
+        to: String,
+        peer: PeerConfig?,
+        seat: SeatdSeat?,
+        allowStopped: Boolean,
+    ): String? {
+        val labelSeat = peer?.let { snap.labels[it.name]?.seat }
         return seat?.seat ?: labelSeat ?: to.takeIf { allowStopped && peer == null }
     }
 
     private suspend fun lookupSeat(
+        snap: PeerSnapshot,
         bridge: SeatdPeerBridge,
         to: String,
         peer: PeerConfig?,
         allowStopped: Boolean,
     ): SeatdSeat? {
-        val label = peer?.let { store.labels[it.name] }
-        val ownerPid = peer?.let { store.nativeOwners[it.name]?.pid }
+        val label = peer?.let { snap.labels[it.name] }
+        val ownerPid = peer?.let { snap.nativeOwners[it.name]?.pid }
         val seats = bridge.listSeats().orEmpty()
         val live = bridge.matchSeat(seats, to, ownerPid, peer?.sessionId, label?.seat)
         if (live != null || !allowStopped) return live
@@ -155,12 +165,13 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
     }
 
     private fun targetAliases(
+        snap: PeerSnapshot,
         to: String,
         peer: PeerConfig?,
         seat: SeatdSeat?,
         seatName: String?,
     ): List<String> {
-        val label = peer?.let { store.labels[it.name] }
+        val label = peer?.let { snap.labels[it.name] }
         return listOfNotNull(
             seatName,
             seat?.hostSession,
@@ -171,17 +182,17 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
         )
     }
 
-    private fun findPeer(query: String): PeerConfig? {
-        val labels = store.labels
-        return store.get(query)
-            ?: store.list().singleOrNull { it.sessionId == query }
-            ?: store.list().singleOrNull { labels[it.name]?.seat == query }
-            ?: store.list().singleOrNull { labels[it.name]?.displayName == query }
+    private fun findPeer(snap: PeerSnapshot, query: String): PeerConfig? {
+        val peers = snap.peers.values
+        return snap.peers[query]
+            ?: peers.singleOrNull { it.sessionId == query }
+            ?: peers.singleOrNull { snap.labels[it.name]?.seat == query }
+            ?: peers.singleOrNull { snap.labels[it.name]?.displayName == query }
     }
 
-    private fun isSelf(caller: PeerConfig, target: SessionTarget.Ready): Boolean {
-        val callerPid = store.nativeOwners[caller.name]?.pid
-        val callerSeat = store.labels[caller.name]?.seat
+    private fun isSelf(snap: PeerSnapshot, caller: PeerConfig, target: SessionTarget.Ready): Boolean {
+        val callerPid = snap.nativeOwners[caller.name]?.pid
+        val callerSeat = snap.labels[caller.name]?.seat
         val samePeer = target.peer?.name == caller.name
         val samePid = callerPid != null && target.seat?.pid == callerPid
         val sameSeat = callerSeat != null && target.seatName == callerSeat
@@ -190,6 +201,7 @@ internal class PeerMcpSessionTools(private val parts: PeerParts) {
 
     private sealed class SessionTarget {
         data class Ready(
+            val snap: PeerSnapshot,
             val caller: PeerConfig,
             val to: String,
             val bridge: SeatdPeerBridge,

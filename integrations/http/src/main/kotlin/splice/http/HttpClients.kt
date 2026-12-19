@@ -1,0 +1,43 @@
+// Shared factory for bounded non-streaming HTTP clients (JDK and Ktor Java engine).
+//
+// Upstream streaming turns keep their own OkHttp transport (UpstreamTransport) because JDK HttpClient exposes no
+// TCP keepalive socket options; this factory covers small request/response clients (alerts, probes, doctor, CLI)
+// so features do not construct ad-hoc pools with inconsistent timeout or redirect settings.
+package splice.http
+
+import io.ktor.client.engine.java.Java
+import io.ktor.client.plugins.HttpTimeout
+import java.net.http.HttpClient
+import java.time.Duration
+
+// why: ten seconds bounds one outbound request/response round trip for small non-streaming clients (webhooks, probes)
+// so a stalled endpoint never holds caller coroutines open indefinitely.
+private const val DEFAULT_CLIENT_TIMEOUT_MS = 10_000L
+
+/** Constructs bounded JDK and Ktor Java HTTP clients with explicit redirect and timeout defaults. */
+public class HttpClients {
+    /** Builds a JDK [HttpClient] with the given [redirects] policy and optional [connectTimeout]. */
+    public fun jdk(
+        connectTimeout: Duration? = null,
+        redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
+    ): HttpClient {
+        val builder = HttpClient.newBuilder().followRedirects(redirects)
+        if (connectTimeout != null) builder.connectTimeout(connectTimeout)
+        return builder.build()
+    }
+
+    /** Builds a Ktor Java-engine client bounded by connect, request, and socket timeouts. */
+    public fun ktorJava(
+        timeoutMs: Long = DEFAULT_CLIENT_TIMEOUT_MS,
+        connectTimeoutMs: Long = timeoutMs,
+        socketTimeoutMs: Long = timeoutMs,
+        followRedirects: Boolean = true,
+    ): io.ktor.client.HttpClient = io.ktor.client.HttpClient(Java) {
+        this.followRedirects = followRedirects
+        install(HttpTimeout) {
+            connectTimeoutMillis = connectTimeoutMs
+            requestTimeoutMillis = timeoutMs
+            socketTimeoutMillis = socketTimeoutMs
+        }
+    }
+}

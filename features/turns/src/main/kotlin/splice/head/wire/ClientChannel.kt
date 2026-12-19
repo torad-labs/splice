@@ -44,6 +44,7 @@ import splice.head.live.LiveReply
 import splice.head.observe.TurnObserverFrames
 import splice.head.wire.observation.ClientDeliveryObservation
 import splice.head.wire.observation.DeliveredFrame
+import splice.http.SseFraming
 import splice.upstream.Ticker
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -53,10 +54,6 @@ import java.util.concurrent.atomic.AtomicLong
 private const val DELTA_FRAME_PREFIX = "event: content_block_delta"
 private const val START_FRAME_PREFIX = "event: message_start"
 private const val PING_FRAME_PREFIX = "event: ping"
-
-// SSE comment keepalive: pure transport, invisible to SSE parsers (spec: lines starting
-// with ':' are comments) — exists ONLY so a dead client fails a write promptly.
-private const val SSE_KEEPALIVE_COMMENT = ": ping\n\n"
 
 // The heartbeat: a REAL `ping` event on a wire that has been silent this many ticks (30 s at the
 // 2 s tick). The comment above never reaches Claude Code's parser; a ping event does, and its
@@ -440,8 +437,8 @@ internal class ClientChannel(
                     } else {
                         writeMutex.withLock {
                             val started = delivery.elapsedMs()
-                            writer.write(SSE_KEEPALIVE_COMMENT)
-                            delivery.keepalive(SSE_KEEPALIVE_COMMENT, started)
+                            writer.write(SseFraming.PING_COMMENT)
+                            delivery.keepalive(SseFraming.PING_COMMENT, started)
                         }
                     }
                 }.exceptionOrNull()

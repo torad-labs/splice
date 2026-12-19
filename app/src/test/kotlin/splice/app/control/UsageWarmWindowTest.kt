@@ -137,8 +137,11 @@ class UsageWarmWindowTest {
             ticker = Ticker { false },
             log = LogSink { logged += it },
         )
-        private val routes = PerfRoutes(UsageHeadLookup { name -> heads.filter { it.key == name } }, WallClock { NOW })
-            .apply { preparation = warmup }
+        private val routes = PerfRoutes(
+            UsageHeadLookup { name -> heads.filter { it.key == name } },
+            WallClock { NOW },
+            preparation = warmup,
+        )
 
         /** Starts the warm as the daemon's start does, waits until the reads it started have finished, then runs
          *  [checks]. */

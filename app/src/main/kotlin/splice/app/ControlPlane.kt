@@ -272,6 +272,7 @@ internal class ControlPlane(
 
     internal fun cancelProbes() {
         probeScope.cancel()
+        stores.webhooks.close()
     }
 
     /** The sockets a manager handed the daemon, assigned by Daemon before [start] (see [AdoptedServing]). The
@@ -347,6 +348,7 @@ internal class ControlPlane(
                 mcpServices = mcpServices,
                 clientVersions = clientVersions,
             ),
+            webhooks = stores.webhooks,
         )
         ModMcpLaunch(ownMcp, modLaunches, sharing, statePaths.stateDir, log).bind(launcher)
         wireConsolePorts(srv)

@@ -71,7 +71,6 @@ features/configuration/src/main/kotlin/splice/configuration/add/AddChecks.kt	1
 features/configuration/src/main/kotlin/splice/configuration/add/AddCredentialFile.kt	1
 features/configuration/src/main/kotlin/splice/configuration/knobs/HeadOverrideWrite.kt	1
 features/configuration/src/main/kotlin/splice/configuration/topology/TopologyRoutes.kt	1
-features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/AccountPools.kt	1
 features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorJsonReport.kt	1
 features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/SafeNames.kt	1
 features/diagnostics/src/main/kotlin/splice/diagnostics/playground/PlaygroundRoute.kt	1
@@ -127,8 +126,6 @@ features/turns/src/main/kotlin/splice/head/usage/RateLimitFile.kt	1
 features/turns/src/main/kotlin/splice/head/usage/UsageRingFile.kt	1
 features/turns/src/main/kotlin/splice/head/wire/CaptureRoutes.kt	1
 features/turns/src/main/kotlin/splice/head/wire/DeltaPacer.kt	1
-features/usage/src/main/kotlin/splice/usage/alerts/AlertDelivery.kt	1
-features/usage/src/main/kotlin/splice/usage/alerts/AlertRoutes.kt	1
 features/usage/src/main/kotlin/splice/usage/alerts/AlertStore.kt	1
 features/usage/src/main/kotlin/splice/usage/budgets/BudgetRoutes.kt	1
 features/usage/src/main/kotlin/splice/usage/budgets/BudgetStore.kt	1

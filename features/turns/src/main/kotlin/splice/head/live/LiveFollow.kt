@@ -9,10 +9,7 @@ import kotlinx.coroutines.channels.ReceiveChannel
  *  so joining never fills it by itself. */
 internal const val FOLLOWER_QUEUE_EVENTS = 4096
 
-/** The comment a quiet live stream gets, once [LIVE_PING_AFTER_MS] have passed with nothing written to it. */
-internal const val LIVE_PING: String = ": ping\n\n"
-
-/** How long a live stream stays quiet before it gets [LIVE_PING]. */
+/** How long a live stream stays quiet before it gets a keepalive ping comment. */
 internal const val LIVE_PING_AFTER_MS: Long = 15_000L
 
 /** What a follower whose queue overflowed asks of its writer: stop, and end the response without draining. */

@@ -17,9 +17,13 @@ import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.usage.USAGE_READ_PENDING_HEADER
+import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeads
+import splice.usage.UsageReadPreparation
 import splice.usage.economics.EconomicsPayloads
+import splice.usage.perf.HeadAccountNames
+import splice.usage.perf.NoProjectTags
 import splice.usage.perf.PerfRoutes
 import splice.usage.perf.RecordedAccounts
 import splice.usage.perf.RequestProjects
@@ -33,31 +37,40 @@ internal class UsageReadRoutes(
     private val log: LogSink? = null,
     /** What MCP servers cost this machine now and shared (docs/specs/mcp-hub.md step 5); null answers no route. */
     private val mcp: McpMemory? = null,
+    private val projects: RequestProjects = RequestProjects { NoProjectTags },
+    accounts: RecordedAccounts = RecordedAccounts { HeadAccountNames { null } },
 ) {
     private val economics = EconomicsPayloads(heads, lookup = lookup)
-    private val perf = PerfRoutes(lookup)
+
+    @Volatile
+    private var warmup: UsageReadPreparation? = null
+
+    private val preparationView = object : UsageReadPreparation {
+        override fun economicsReady(head: UsageHead): Boolean = warmup?.economicsReady(head) ?: true
+        override fun requestsReady(head: UsageHead, sinceMs: Long): Boolean =
+            warmup?.requestsReady(head, sinceMs) ?: true
+        override fun requestsPending(heads: List<UsageHead>, sinceMs: Long): Set<String> =
+            warmup?.requestsPending(heads, sinceMs).orEmpty()
+    }
+
+    private val perf = PerfRoutes(
+        lookup,
+        preparation = preparationView,
+        projects = projects,
+        accounts = accounts,
+    )
     internal var performance: splice.app.control.perf.PerfMount? = null
-
-    /** Which project each request row belongs to, set once the sessions wiring exists. */
-    fun tagProjects(tags: RequestProjects) {
-        perf.projects = tags
-    }
-
-    /** How each request row's recorded account reads (labels only), set once the accounts roster exists. */
-    fun nameAccounts(names: RecordedAccounts) {
-        perf.accounts = names
-    }
 
     /** Only a running application warms the read caches; registering routes alone does not. */
     fun prepare(app: Application) {
-        val warmup = UsageReadWarmup(app, heads, io, log = log)
-        perf.preparation = warmup
+        val created = UsageReadWarmup(app, heads, io, log = log)
+        warmup = created
         app.monitor.subscribe(ApplicationStarted) {
-            warmup.start()
+            created.start()
             // the first project snapshot decodes every transcript head once; build it now, not on the first read
             app.launch(io) {
                 HandledFailures.recordResult(
-                    Cancellables.runCatchingBestEffort { perf.projects() },
+                    Cancellables.runCatchingBestEffort { projects() },
                     "control.usage_read_routes.warm_project_tags",
                     log ?: LogSink(DaemonLog::write),
                 )
@@ -92,7 +105,7 @@ internal class UsageReadRoutes(
             guard.guarded(call) {
                 val result = withContext(io) {
                     if (call.request.headers[USAGE_READ_PENDING_HEADER] == "1") {
-                        economics.economicsJson(perf.preparation)
+                        economics.economicsJson(warmup)
                     } else {
                         economics.economicsJson()
                     }

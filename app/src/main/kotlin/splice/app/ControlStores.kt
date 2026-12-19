@@ -24,6 +24,7 @@ import splice.sessions.registry.ForegroundTools
 import splice.upstream.LifecycleScope
 import splice.usage.alerts.AlertCommand
 import splice.usage.alerts.AlertDelivery
+import splice.usage.alerts.WebhookClient
 
 internal class ControlStores(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
@@ -36,6 +37,9 @@ internal class ControlStores(
     /** V4-133 (FEATURES.md §5/§6): the daemon's ONE budget and alert-settings stores. */
     val budgets = ConsoleWiring.budgetStore(daemon.statePaths)
     val alerts = ConsoleWiring.alertStore(daemon.statePaths)
+
+    /** One shared webhook transport reused across budget/login alert deliveries and `/api/alerts/test`. */
+    val webhooks = WebhookClient()
 
     // The window a person set on Settings > Your data, read at every use so shortening it needs no
     // restart: this one reader is what every head's perf, archive and economics store asks.
@@ -84,7 +88,7 @@ internal class ControlStores(
     fun loginAlerting(srv: ControlServer, booted: BootedTopology): LoginAlerting = LoginAlerting(
         srv.accountRoster(),
         AlertCommand(booted.alertCommand),
-        AlertDelivery(alerts, daemon.log, probeScope),
+        AlertDelivery(alerts, daemon.log, probeScope, webhooks),
         daemon.statePaths.stateDir.resolve(LOGIN_ALERTS_FILE),
         daemon.log,
     )
@@ -94,7 +98,7 @@ internal class ControlStores(
         ConsoleWiring.activityStores(daemon.statePaths, daemon.config),
         slots = SlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
         // V4-133 review: the budgets and alerts above, enforced on every head's turns (BudgetWiringPinTest).
-        budgets = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log),
+        budgets = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log, webhooks),
         // V4-252: a SendMessage name is stored with the session holding it then (ConsoleActivityPublishTest).
         names = ConsoleWiring.nameHolders(daemon.statePaths),
         // 2026-10-19: the tools a session is inside, read from the wire, feed the registry's heard-from time.

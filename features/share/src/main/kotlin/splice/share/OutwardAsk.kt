@@ -8,6 +8,7 @@
 // wherever the request stands by then, behind a stream it has already opened to keep its client alive included.
 package splice.share
 
+import splice.core.turn.TurnLifecycleObserver
 import java.net.URI
 import kotlin.time.Duration
 
@@ -24,7 +25,7 @@ public data class OutwardAsk(
     val whole: WholeEdit? = null,
     val keepalive: Duration? = null,
     val streamIdleMs: Long = 0L,
-    val lifecycle: splice.core.turn.TurnLifecycleObserver? = null,
+    val lifecycle: TurnLifecycleObserver? = null,
 )
 
 /** What a request to a server that is no head of this machine carries: of the caller's own headers the ones named

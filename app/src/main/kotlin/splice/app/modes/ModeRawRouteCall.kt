@@ -46,6 +46,8 @@ internal class ModeRawRouteCall(
     private val store: ModeStore,
     private val host: ModeHost,
 ) {
+    private val paths = ModeRoutePaths()
+
     suspend fun answer(call: RoutingCall) {
         val request = when (val read = read(call)) {
             is RawBody.TooLarge -> {
@@ -74,7 +76,7 @@ internal class ModeRawRouteCall(
     }
 
     private suspend fun read(call: ApplicationCall): RawBody {
-        val params = ModeRoutePaths.params(route.path, call.request.path())
+        val params = paths.params(route.path, call.request.path())
             ?: return RawBody.Read(ReadRequest(emptyMap(), null))
         val channel = call.request.receiveChannel()
         val out = ByteArrayOutputStream()

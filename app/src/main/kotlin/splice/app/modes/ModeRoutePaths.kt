@@ -1,7 +1,7 @@
 // NEW: path-pattern matching for mode raw routes; `{name}` segments capture one non-empty segment.
 package splice.app.modes
 
-internal object ModeRoutePaths {
+internal class ModeRoutePaths {
     /** The captured parameters when [pattern] matches [path], else null. */
     fun params(pattern: String, path: String): Map<String, String>? {
         val expected = pattern.split('/').filter(String::isNotEmpty)

@@ -59,7 +59,6 @@ import splice.app.modes.ModeBoot
 import splice.app.modes.ModeHooks
 import splice.app.modes.ModeServerRoutes
 import splice.app.modes.ModeTools
-import splice.app.modes.ModeWiring
 import splice.app.modes.ProjectTools
 import splice.app.probe.LocalWindowRefresh
 import splice.app.provider.AntigravityJoin
@@ -297,7 +296,7 @@ public class Daemon(
             console = controlPlane.console,
         ).also {
             it.turnObservers = controlPlane.modTurns
-            ModeWiring.factory(it, controlPlane)
+            controlPlane.attachModes(it)
             it.credentialAccountNames = controlPlane.credentialAccountNames
             it.sentCredentials = controlPlane.sentCredentials
             it.performance = performance
@@ -366,7 +365,7 @@ public class Daemon(
         statePaths.stateDir,
         topologyDir,
         controlPlane.providerAssembly.upstreamPools,
-    ).also { ModeWiring.server(it, controlPlane) }
+    ).also { controlPlane.attachModes(it) }
 
     /** Claude Desktop's Code tab (docs/specs/desktop-door.md): its door on the control port, and `splice desktop`. */
     private val desktop = DaemonDesktop(

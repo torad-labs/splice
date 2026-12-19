@@ -45,6 +45,8 @@ import splice.core.turn.ASKED_MODEL_HEADER
 import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.turn.SERVED_TURN_HEADER
 import splice.core.turn.TURN_DOOR_HEADER
+import splice.core.turn.TurnLifecycleObserver
+import splice.core.turn.TurnTransport
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -125,7 +127,7 @@ public class ShareRelay(
         request: HttpRequest,
         held: HeldAnswer,
         who: String,
-        lifecycle: splice.core.turn.TurnLifecycleObserver?,
+        lifecycle: TurnLifecycleObserver?,
     ): Result<HttpResponse<AnswerBody>> {
         if (lifecycle == null) return send(request, held, who)
         val started = kotlin.time.TimeSource.Monotonic.markNow()
@@ -133,8 +135,8 @@ public class ShareRelay(
         try {
             return send(request, held, who).also { status = it.getOrNull()?.statusCode() }
         } finally {
-            lifecycle?.upstream(
-                splice.core.turn.UpstreamTransport.HTTP,
+            lifecycle.upstream(
+                TurnTransport.HTTP,
                 status,
                 started.elapsedNow().inWholeMilliseconds,
             )

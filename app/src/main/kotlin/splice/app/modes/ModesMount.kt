@@ -34,6 +34,8 @@ private const val MODES_NOT_LOADED = "this daemon has not loaded its modes"
 
 /** [ports] is read at call time: ControlPlane assigns [ConsolePorts.modes] after construction. */
 internal class ModesMount(private val ports: ConsolePorts, private val guard: ControlGuard) {
+    private val paths = ModeRoutePaths()
+
     fun register(route: Route) {
         route.get("/api/modes") {
             guard.guarded(call) { withModes(call) { ControlReplies.respond(call, ModeRows(it).all().toString()) } }
@@ -107,7 +109,7 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
         return null
     }
 
-    private fun matches(pattern: String, path: String): Boolean = ModeRoutePaths.params(pattern, path) != null
+    private fun matches(pattern: String, path: String): Boolean = paths.params(pattern, path) != null
 
     private sealed class ModeHandler {
         class Exact(val served: ModeRouteCall) : ModeHandler()

@@ -3,13 +3,13 @@
 package splice.app.modes
 
 import splice.app.control.ConsolePorts
+import splice.core.turn.NativePrincipal
 import splice.modes.api.ModeHost
 import splice.modes.api.ModeLaunchInfo
 import splice.modes.api.ModeNativeKeyVerdict
 import splice.modes.api.ModeNativePrincipal
 import splice.server.caller.NativeKeyVerdict
 import splice.server.caller.NativeKeys
-import splice.server.caller.NativePrincipal
 
 internal class ModeHostServices(private val ports: ConsolePorts) : ModeHost {
     private val keys: NativeKeys? get() = ports.serverMode?.mode()?.nativeKeys

@@ -12,7 +12,7 @@ import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleOutcome
 import splice.core.turn.TurnLifecycleSource
 import splice.core.turn.TurnLifecycleStart
-import splice.core.turn.UpstreamTransport
+import splice.core.turn.TurnTransport
 import splice.core.util.LogSink
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeCaller
@@ -99,8 +99,8 @@ internal class ModeLifecycleSource(
 
     private class Fanout(private val listeners: List<ModeListener>, private val log: LogSink) :
         TurnLifecycleObserver {
-        override fun upstream(transport: UpstreamTransport, status: Int?, elapsedMs: Long) {
-            val mode = if (transport == UpstreamTransport.WS) ModeTransport.WS else ModeTransport.HTTP
+        override fun upstream(transport: TurnTransport, status: Int?, elapsedMs: Long) {
+            val mode = if (transport == TurnTransport.WS) ModeTransport.WS else ModeTransport.HTTP
             val attempt = ModeUpstreamAttempt(mode, status, elapsedMs)
             listeners.forEach { each(it.mode) { it.listener.attempt(attempt) } }
         }

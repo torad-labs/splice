@@ -29,13 +29,13 @@ public data class TurnLifecycleStart(
 /** A capability for one admitted physical request. */
 public interface TurnLifecycleObserver : ToolSurfaceEventSink {
     /** One upstream transport attempt ended, including failed attempts and failover. */
-    public fun upstream(transport: UpstreamTransport, status: Int?, elapsedMs: Long)
+    public fun upstream(transport: TurnTransport, status: Int?, elapsedMs: Long)
 
     /** The turn settled. [usage] is null when usage was not fully measured. */
     public fun completed(outcome: TurnLifecycleOutcome, usage: ObservedUsage?)
 }
 
-public enum class UpstreamTransport { HTTP, WS }
+public enum class TurnTransport { HTTP, WS }
 public enum class TurnLifecycleOutcome { OK, STOPPED, ERROR, EMPTY }
 
 /** Admission-time offer port. Return null when no observer wants this request; never wait or do I/O here. */

@@ -23,7 +23,7 @@ public class UpstreamAttemptTiming(private val perf: TurnPerf) {
     public var httpStatus: Int? = null
 
     public fun finish(outcome: String) {
-        perf.lifecycle?.upstream(splice.core.turn.UpstreamTransport.HTTP, httpStatus, perf.elapsedMs() - began)
+        perf.lifecycle?.upstream(splice.core.turn.TurnTransport.HTTP, httpStatus, perf.elapsedMs() - began)
         perf.upstream.beforeFinish(attempt)
         observations?.finish(outcome)
     }

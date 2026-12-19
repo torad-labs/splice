@@ -24,7 +24,7 @@ import splice.core.turn.ToolSurfaceTurnMetrics
 import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleOutcome
 import splice.core.turn.TurnLifecycleSource
-import splice.core.turn.UpstreamTransport
+import splice.core.turn.TurnTransport
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.server.chat.CHAT_CHOICES
@@ -303,7 +303,7 @@ internal class OpenAiToolSurfaceTest {
             denied.add(mode)
         }
 
-        override fun upstream(transport: UpstreamTransport, status: Int?, elapsedMs: Long) {
+        override fun upstream(transport: TurnTransport, status: Int?, elapsedMs: Long) {
             sent = applied
         }
 

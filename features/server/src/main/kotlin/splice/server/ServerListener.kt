@@ -32,7 +32,7 @@ internal class ServerListener(
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
 
     /** Whether this listener serves on an inherited socket handed over by a socket manager (#885). */
-    val keys: NativeKeys get() = requests.keys
+    val nativeKeys: NativeKeys get() = requests.nativeKeys
     val isAdopted: Boolean get() = adopted != null
 
     /** Opens the listener on [address], `[server] listen` as boot read it. */

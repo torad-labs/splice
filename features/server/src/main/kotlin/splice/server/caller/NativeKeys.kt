@@ -2,6 +2,7 @@ package splice.server.caller
 
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
+import splice.core.turn.NativePrincipal
 import splice.server.HeadCommand
 import splice.server.KeyVerdict
 import splice.server.OpenAiRoute
@@ -13,8 +14,6 @@ import splice.server.routing.ServerTargets
 import java.time.Clock
 
 /** The public, non-secret key identifier is its unique prefix, never the key or its hash. */
-public data class NativePrincipal(val keyId: String, val person: String, val command: String)
-
 /** Management preflight returns public binding fields or a fixed reason, never the credential. */
 public sealed class NativeKeyVerdict {
     public data class Eligible(val keyId: String, val person: String, val command: String) : NativeKeyVerdict()

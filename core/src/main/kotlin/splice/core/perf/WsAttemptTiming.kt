@@ -31,7 +31,7 @@ public class WsAttemptTiming(private val perf: TurnPerf, private val recordLegac
     }
 
     public fun finish(outcome: String) {
-        generation?.upstream(splice.core.turn.UpstreamTransport.WS, null, perf.elapsedMs() - attemptStartedAt)
+        generation?.upstream(splice.core.turn.TurnTransport.WS, null, perf.elapsedMs() - attemptStartedAt)
         if (recordLegacy) perf.upstream.beforeFinish(attempt)
         observations?.finish(outcome)
     }

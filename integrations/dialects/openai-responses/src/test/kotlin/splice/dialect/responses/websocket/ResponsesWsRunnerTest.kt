@@ -285,7 +285,7 @@ class ResponsesWsPrefillRunnerTest {
             val perf = TurnPerf { 1L }
             val observed = mutableListOf<String>()
             perf.lifecycle = object : splice.core.turn.TurnLifecycleObserver {
-                override fun upstream(transport: splice.core.turn.UpstreamTransport, status: Int?, elapsedMs: Long) {
+                override fun upstream(transport: splice.core.turn.TurnTransport, status: Int?, elapsedMs: Long) {
                     observed += "$transport:$status"
                 }
 

@@ -73,6 +73,7 @@ internal class TurnLedger(
     private val scope = LifecycleScope(io)
     private val job = scope.coroutineContext.job
     private val rows = LedgerRows(parts)
+    private val chatLifecycle = ChatTurnLifecycle()
 
     // Every turn from its arrival until its row is written; a person's next turn waits on those of theirs answered.
     private val pending = ConcurrentHashMap.newKeySet<LedgerTurn>()
@@ -123,7 +124,7 @@ internal class TurnLedger(
      *  The status is the one the answer was given under, which a stream opened before it no longer says. */
     fun ended(call: ApplicationCall, turn: LedgerTurn) {
         val status = AnsweredStatus.of(call) ?: HttpStatus.OK
-        turn.chat?.lifecycle?.let { ChatTurnLifecycle.complete(it, turn, status) }
+        turn.chat?.lifecycle?.let { chatLifecycle.complete(it, turn, status) }
         val durationMs = turn.since(parts.clock.millis())
         val row = scope.launch(start = CoroutineStart.LAZY) {
             val served = turn.served?.let { word(turn.id, it) }

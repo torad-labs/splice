@@ -188,6 +188,14 @@ internal class ControlPlane(
     internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
     private val ports = splice.app.control.ConsolePorts()
     private val modeHost = splice.app.modes.ModeHostServices(ports)
+    internal fun attachModes(factory: splice.app.head.HeadServerFactory) {
+        factory.modePolicies = modePolicies
+        factory.lifecycleSource = modeLifecycle
+    }
+    internal fun attachModes(server: splice.app.server.DaemonServer) {
+        server.policyResolver = modePolicies
+        server.lifecycleSource = modeLifecycle
+    }
     internal val modePolicies = splice.app.modes.ModePolicyResolver(splice.app.modes.ModesNow { modes }, log = log)
     internal val modeLifecycle = splice.app.modes.ModeLifecycleSource(
         splice.app.modes.ModesNow {

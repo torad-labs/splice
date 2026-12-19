@@ -182,6 +182,7 @@ internal class TurnPreparation(
     private val others: OtherHeads? = null,
 ) {
     private val sessions = SessionRequest(deps.seams.session.policyResolver)
+    private val lifecycleAdmission = TurnLifecycleAdmission()
     private val clientWindow = ClientWindowWitness(deps.stores.clientWindows)
     private val compactClassifier = CompactClassifier()
     private val activityLabel = ActivityLabel()
@@ -232,7 +233,7 @@ internal class TurnPreparation(
         )
         // The request names its session in metadata.user_id; the header carries the same id and stands in when the body
         // does not (verified on Claude Code 2.1.257, spec 7 identification).
-        TurnLifecycleAdmission.parsed(call, parsed.sessionId)
+        lifecycleAdmission.parsed(call, parsed.sessionId)
         val asked = RefusedRequest(
             parsed.typed.model,
             parsed.sessionId ?: headerSession,

@@ -14,13 +14,14 @@ import splice.core.turn.TurnLifecycleSource
 import splice.core.turn.TurnLifecycleStart
 import splice.head.GatewayTurns
 
-internal object TurnLifecycleAdmission {
+private val lifecycleBodySession = AttributeKey<String>("splice.lifecycle.body-session")
+
+internal class TurnLifecycleAdmission {
     private val loopback = setOf("127.0.0.1", "::1", "0:0:0:0:0:0:0:1")
-    private val bodySession = AttributeKey<String>("splice.lifecycle.body-session")
 
     /** Record the session the parsed request body named; absent when the body named none. */
     fun parsed(call: ApplicationCall, session: String?) {
-        if (session != null) call.attributes.put(bodySession, session)
+        if (session != null) call.attributes.put(lifecycleBodySession, session)
     }
 
     fun begin(
@@ -31,7 +32,7 @@ internal object TurnLifecycleAdmission {
         sessionId: String?,
     ): TurnLifecycleObserver? {
         val gateway = GatewayTurns.of(call) ?: return null
-        val body = call.attributes.getOrNull(bodySession)
+        val body = call.attributes.getOrNull(lifecycleBodySession)
         val eligible = gateway.door == TERMINAL_DOOR && gateway.listener.servedTurn == null &&
             local(call) && body != null && sessionId == body
         if (!eligible) return null

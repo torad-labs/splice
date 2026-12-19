@@ -91,7 +91,7 @@ public class ServerMode(
 
     @Volatile
     private var listener: ServerListener? = null
-    public val nativeKeys: NativeKeys? get() = listener?.keys
+    public val nativeKeys: NativeKeys? get() = listener?.nativeKeys
     public val nativeChat: NativeChatAccess = NativeChatAccess()
 
     private var transfersOwnership = false

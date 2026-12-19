@@ -279,3 +279,163 @@ non-null authenticated caller. See the [external JAR guide](../plugin/skills/spl
   `ModRequest` names who is asking (`caller`: person, team, admin) and never their key, and carries the method, the
   path after the mode's name, a few headers, the query and the body; the answer is a `ModResponse` (status, content
   type, body), or null for a path the mode does not have. See docs/specs/server-mode.md, "Mode routes".
+
+### Raw and streamed management routes
+
+A mode that implements `ModeRawRoutes` adds `rawRoutes: List<ModeRawRoute>`. Each route is mounted on the
+control port under its exact path behind the management key, like `ModeRoute`, but is written for request
+bodies, headers, parameters and streams that the JSON-only `ModeRoute` cannot express:
+
+```kotlin
+data class ModeRawRoute(
+    val method: String,
+    val path: String,
+    val maxRequestBytes: Int = 1_048_576,
+    val handler: ModeRawRouteHandler,
+)
+fun interface ModeRawRouteHandler {
+    suspend fun handle(request: ModeRawRequest): ModeRawResponse
+}
+```
+
+- A `{name}` segment in `path` matches one non-empty path segment and appears in `ModeRawRequest.params`.
+  The path claim is checked at boot against splice's own routes and every other mode's routes, parameterized
+  and raw routes included, like any `ModeRoute`.
+- `ModeRawRequest` carries `method`, the exact request `path`, path `params`, `query` (the first value of
+  each name), `headers` (all values except `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and
+  `X-Api-Key`, compared case-insensitively), the exact `body` bytes (`null` when empty), and
+  `context: ModeRawContext(store, host)`. `request.store` and `request.host` forward to the context.
+- A body larger than `maxRequestBytes` is refused with `413` and `{"error":"request body too large"}`. A
+  handler may be `suspend`; an exception it throws is answered with `500` and `{"error":"mode <name> failed:
+  <exception class>"}`.
+- `ModeRawResponse` is one of:
+  - `Json(status, body: JsonElement, headers = emptyMap())` — JSON body;
+  - `Bytes(status, bytes, contentType = "application/json", headers = emptyMap())` — exact bytes;
+  - `Stream(status, contentType = "application/x-ndjson", stream: ModeStream, headers = emptyMap())` — status
+    and headers flush before `stream.pump(sink, disconnect)` writes anything. `ModeStreamSink.write(bytes)`
+    writes and flushes, `flush()` flushes, `close()` ends the body, and `disconnect.await()` suspends until the
+    client hangs up. A write after the client leaves fails and ends the pump. Headers set on any variant are
+    applied before the body starts.
+
+### Host services
+
+`ModeHost`, reached as `request.host` from a raw route, answers only public facts about the running daemon;
+it never stores or returns a credential:
+
+```kotlin
+interface ModeHost {
+    suspend fun verifyNativeKey(secret: String, command: String): ModeNativeKeyVerdict
+    val nativeChatAvailable: Boolean
+    suspend fun allowedNative(principal: ModeNativePrincipal): Boolean
+    fun launch(owner: String): ModeLaunchInfo?
+}
+```
+
+- `verifyNativeKey(secret, command)` checks a candidate server key and command without recording use or
+  retiring older keys on its device. It returns `ModeNativeKeyVerdict.Eligible(keyId, person, command)` or
+  `Refused(reason)` with a fixed reason: `invalid_or_inactive_key`, `non_ordinary_key`,
+  `admin_key_forbidden`, `command_unavailable`, or `server_unavailable` when server mode is not running.
+  `keyId` is the key's public prefix, never the key or its hash.
+- `nativeChatAvailable` is true while this daemon has a live native chat server listener.
+- `allowedNative(principal)` rechecks an existing ordinary, non-admin principal and its command live, without
+  presenting its credential.
+- `launch(owner)` returns the launch splice knows for `owner` with current liveness and mod opt-out
+  (`ModeLaunchInfo(owner, pid, alive, modsOff, modsOffNames)`, with `suppresses(mode)`), or `null` if
+  unknown.
+
+### Launch claims
+
+A mode that implements `ModeLaunchClaims` may associate a door launch with its own proof token:
+
+```kotlin
+interface ModeLaunchClaims {
+    fun claimLaunch(request: ModeLaunchRequest): String? = null
+}
+data class ModeLaunchRequest(
+    val launch: ModeLaunchInfo,
+    val cwd: String?,
+    val existingProof: String?,
+    val store: ModeStore,
+)
+```
+
+When splice composes the proof for a launch created on this daemon's own door, it asks modes that are on for
+every head, in catalog order, whose handler implements `ModeLaunchClaims`. `request.launch` is the launch's
+current `ModeLaunchInfo`; `cwd`, `existingProof` and the mode's `store` are supplied alongside. Returning a
+string replaces the proof carried in the launch's local header; returning `null` leaves it unchanged. A mode
+that throws is logged and leaves the proof as it was. The request also exposes `owner`, `pid`, `modsOff`,
+`modsOffNames`, `alive` and `suppresses(mode)` as shorthands for the launch fields.
+
+### Turn observation
+
+A mode that implements `ModeTurnObserver` sees every admitted physical request for which it is on, start to
+settle, without touching credentials or doing I/O on the turn path:
+
+```kotlin
+interface ModeTurnObserver {
+    fun begin(request: ModeTurnRequest): ModeTurnListener? = null
+}
+```
+
+- `begin` is called once per admitted request with `ModeTurnRequest(identity, headers, native, launch, store)`.
+  `identity` is `ModeTurnIdentity(sessionId, launchOwner, head, caller, model, kind)`; `kind` is
+  `ModeTurnKind.MESSAGES` (door turns, including Claude Desktop) or `ModeTurnKind.NATIVE_CHAT` (server-mode
+  OpenAI/chat routes). `headers` holds every request-local `x-splice-*` header and Claude Code's
+  `x-claude-code-session-id`, `x-claude-code-agent-id` and `x-claude-code-parent-agent-id`; `native` is the
+  authenticated `ModeNativePrincipal(keyId, person, command)` for a local native chat request; `launch` is
+  the current `ModeLaunchInfo` for `launchOwner` when known; `store` is the mode's own store. The request's
+  identity fields are also forwarded as `sessionId`, `launchOwner`, `head`, `caller`, `model` and `kind`.
+- Returning `null` declines the request. Returning a `ModeTurnListener` receives:
+  - `attempt(ModeUpstreamAttempt(transport, status, elapsedMs))` for each upstream physical attempt as it
+    ends, including failed connects and each failover attempt; `transport` is `ModeTransport.HTTP` or
+    `ModeTransport.WS`, and `status` is null when no HTTP response was received.
+  - `settle(ModeTurnSettle(outcome, usage))` once the turn settles; `outcome` is `ModeTurnOutcome.OK`,
+    `STOPPED`, `ERROR` or `EMPTY`. `usage` is `ModeUsage(input, output, cacheRead, cacheCreation)` with
+    input inclusive of cache reads and writes, or null when usage was not fully measured.
+  - `onToolSurfaceApplied(metrics)` and `onDisallowedToolCall(mode)` when the turn's tool-surface policy
+    shaped declarations or observed a disallowed tool call (see below).
+- `begin` and every listener callback must return promptly and must not do I/O. A mode that throws is logged
+  and does not disturb the turn or other observing modes.
+
+The daemon feeds these facts from `TurnLifecycleSource` in `core`; the low-level port is internal to splice
+and an external mode implements `ModeTurnObserver`.
+
+### Tool surface policy
+
+A mode that implements `ModeToolSurfaceProvider` binds a `ToolSurfacePolicy` to sessions, launch owners,
+native principals or MCP requests:
+
+```kotlin
+interface ModeToolSurfaceProvider {
+    fun toolSurface(request: ModeSurfaceRequest): ModeToolSurface? = null
+}
+data class ModeSurfaceRequest(
+    val sessionId: String?,
+    val launchOwner: String?,
+    val head: String?,
+    val caller: ModeCaller?,
+    val mcpServer: String?,
+    val native: ModeNativePrincipal?,
+    val store: ModeStore,
+)
+data class ModeToolSurface(
+    val policy: ToolSurfacePolicy,
+    val events: ToolSurfaceEventSink? = null,
+)
+```
+
+`splice` asks providers of modes on for the request's head and caller, in catalog order, and uses the first
+non-null `ModeToolSurface`. `toolSurface` must be cheap and must not do I/O; throwing is logged and treated as
+no policy. The request carries what splice knows: `sessionId`, `launchOwner`, `head`, `caller`, `mcpServer`
+(name of the MCP server for an MCP listing or call), `native` (the authenticated principal for a native chat
+request) and the mode's `store`.
+
+`ToolSurfacePolicy`'s fields are `allow_tools` (null means unrestricted; an explicit empty list denies every
+tool), `deny_tools` (default empty), `strip_disallowed_from_request` (default true),
+`max_tool_result_bytes`, `compact_tool_results` (default false), and `disallowed_call_mode` (`REFUSE` or
+`RETURN_TOOL_ERROR`). Tool names match against both the bare name and the `mcp__<server>__<tool>` form.
+Splice enforces the returned policy generically: it strips disallowed declarations from requests, refuses
+the turn or returns a tool error for a disallowed call according to `disallowed_call_mode`, and filters MCP
+tool listings and calls by `isMcpToolAllowed(server, tool)`. `events` receives `onToolSurfaceApplied` with
+the policy digest and declared/kept tool counts and `onDisallowedToolCall` when a call is denied; the same
+events also reach any `ModeTurnObserver` listening to that turn.

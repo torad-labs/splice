@@ -40,6 +40,7 @@ internal class HeadAdmission(
 ) {
     private val keyAccounts = KeyAccount(preparation.provider.auth, deps.quotaBundle)
     private val observer = TurnObserverAdmission(deps.seams.reports.observers, preparation.provider.key, deps.log)
+    private val lifecycleAdmission = TurnLifecycleAdmission()
 
     private val refusals =
         preparation.provider.let { PreDriveRefusals(deps, admission, responses, driver, it.loginCommand, it.key) }
@@ -162,7 +163,7 @@ internal class HeadAdmission(
         deps.seams.events.turnStarted(meta.scope.sessionId)
         observer.begin(call, admitted.perf, meta)
         admitted.perf.lifecycle = deps.seams.session.lifecycleSource?.let { source ->
-            TurnLifecycleAdmission.begin(
+            lifecycleAdmission.begin(
                 call,
                 source,
                 deps.seams.session.modeHead,

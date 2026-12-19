@@ -17,8 +17,6 @@ app/src/main/kotlin/splice/app/capability/CodexHookCommands.kt::CodexHookCommand
 app/src/main/kotlin/splice/app/cli/AdminSupport.kt::AdminSupport
 app/src/main/kotlin/splice/app/cli/desktop/DesktopOnRecovery.kt::DefaultDesktopHooks
 app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsTypes.kt::ManagedSettingsOs
-app/src/main/kotlin/splice/app/cli/gym/GymPolicyOptions.kt::GymPolicyOptions
-app/src/main/kotlin/splice/app/cli/gym/GymSuperviseArgs.kt::GymSuperviseArgs
 app/src/main/kotlin/splice/app/cli/hook/StreamDevice.kt::StdinKind
 app/src/main/kotlin/splice/app/cli/launch/LaunchOutput.kt::LaunchOutput
 app/src/main/kotlin/splice/app/cli/launch/LaunchSupport.kt::DefaultLaunchDependencies
@@ -81,10 +79,6 @@ app/src/main/kotlin/splice/app/diagnostics/CodeModeParityProbe.kt::CodeModeParit
 app/src/main/kotlin/splice/app/diagnostics/CodeModeParityStarts.kt::CodeModeParityStarts
 app/src/main/kotlin/splice/app/diagnostics/CodeModeParityText.kt::CodeModeParityText
 app/src/main/kotlin/splice/app/diagnostics/CodeModeProbeControlServer.kt::CodeModeProbeControlServer
-app/src/main/kotlin/splice/app/gym/GymEnrollment.kt::Reader
-app/src/main/kotlin/splice/app/gym/GymLauncher.kt::Capture
-app/src/main/kotlin/splice/app/gym/protocol/HandoffWire.kt::HandoffWire
-app/src/main/kotlin/splice/app/gym/supervisor/GymSupervisorEnv.kt::GymSupervisorEnv
 app/src/main/kotlin/splice/app/head/GatewayAccounts.kt::GatewayAccounts
 app/src/main/kotlin/splice/app/modes/ModDownload.kt::ModDownload
 app/src/main/kotlin/splice/app/modes/ModJarClassLoader.kt::ModJarEntries
@@ -261,7 +255,6 @@ core/src/main/kotlin/splice/core/topology/desktop/DesktopConfig.kt::DesktopToml
 core/src/main/kotlin/splice/core/topology/gateway/GatewaySelectorPrefixes.kt::GatewaySelectorPrefixes
 core/src/main/kotlin/splice/core/topology/identity/ServerOwnerIds.kt::ServerOwnerIds
 core/src/main/kotlin/splice/core/topology/telemetry/OperatorTelemetryRules.kt::OperatorTelemetryRules
-core/src/main/kotlin/splice/core/turn/GymEvidence.kt::GymHeaders
 core/src/main/kotlin/splice/core/turn/McpQualifiedName.kt::McpQualifiedName
 core/src/main/kotlin/splice/core/turn/PickedText.kt::ModelTextPicker
 core/src/main/kotlin/splice/core/turn/ReasoningDisplay.kt::ReasoningDisplayParser
@@ -327,8 +320,6 @@ features/launch/src/main/kotlin/splice/launch/recipe/LaunchModelEnvironment.kt::
 features/launch/src/main/kotlin/splice/launch/recipe/LaunchRecipeArgs.kt::LaunchRecipeArgs
 features/launch/src/main/kotlin/splice/launch/recipe/LaunchRecipeLines.kt::LaunchRecipeLines
 features/launch/src/main/kotlin/splice/launch/recipe/LaunchTelemetry.kt::LaunchTelemetry
-features/lifecycle/src/main/kotlin/splice/lifecycle/gym/GymPosixNative.kt::GymPosixNative
-features/lifecycle/src/main/kotlin/splice/lifecycle/gym/GymPosixNative.kt::GymPosixSupport
 features/lifecycle/src/main/kotlin/splice/lifecycle/release/ReleaseDirectories.kt::ReleaseDirectories
 features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdExchange.kt::SeatdExchange
 features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdPin.kt::SeatdPins
@@ -351,7 +342,6 @@ features/server/src/main/kotlin/splice/server/export/SigV4.kt::Paths
 features/server/src/main/kotlin/splice/server/keys/KeyImport.kt::KeyImportReader
 features/server/src/main/kotlin/splice/server/keys/ServiceGrant.kt::ServiceGrantReader
 features/server/src/main/kotlin/splice/server/keys/ServiceGrant.kt::ServiceTarget
-features/server/src/main/kotlin/splice/server/ledger/GymChatEnd.kt::GymChatEnd
 features/server/src/main/kotlin/splice/server/ledger/RowOutcome.kt::RowOutcome
 features/server/src/main/kotlin/splice/server/ledger/UsageTables.kt::UsageTables
 features/server/src/main/kotlin/splice/server/routing/DelegatedTurnRoute.kt::ServerTurnPaths
@@ -396,9 +386,7 @@ features/turns/src/main/kotlin/splice/head/hold/TurnWaitsAtHead.kt::ClientWallHe
 features/turns/src/main/kotlin/splice/head/hold/resources/HeldCauseTimes.kt::HeldCauseTimes
 features/turns/src/main/kotlin/splice/head/live/FrameEvents.kt::FrameEvents
 features/turns/src/main/kotlin/splice/head/live/LiveWire.kt::LiveWire
-features/turns/src/main/kotlin/splice/head/observe/GymDoorAdmission.kt::GymDoor
 features/turns/src/main/kotlin/splice/head/observe/TurnObserverFrames.kt::TurnObserverFrames
-features/turns/src/main/kotlin/splice/head/perf/GymTurnEnd.kt::GymTurnEnd
 features/turns/src/main/kotlin/splice/head/perf/PerfStats.kt::TransportTimings
 features/turns/src/main/kotlin/splice/head/perf/RequestEvidenceProof.kt::RequestEvidenceProofFormat
 features/turns/src/main/kotlin/splice/head/perf/RequestEvidenceRetention.kt::RequestEvidenceFormat
@@ -554,7 +542,6 @@ integrations/daemon-client/src/main/kotlin/splice/daemonclient/Unanswered.kt::Un
 integrations/daemon-client/src/main/kotlin/splice/daemonclient/health/DaemonAuthReading.kt::DaemonAuthReading
 integrations/daemon-client/src/main/kotlin/splice/daemonclient/health/DaemonHealthReading.kt::DaemonHealthReading
 integrations/daemon-client/src/main/kotlin/splice/daemonclient/http/DaemonConnection.kt::DaemonConnection
-integrations/daemon-client/src/main/kotlin/splice/daemonclient/http/GymControlResponse.kt::GymControlWire
 integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/MfjsSanitizer.kt::MfjsSanitizer
 integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/UpstreamVocabulary.kt::UpstreamVocabulary
 integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/failure/AnthropicStopReasons.kt::AnthropicStopReasons

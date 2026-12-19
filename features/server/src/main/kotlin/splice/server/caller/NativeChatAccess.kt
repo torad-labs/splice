@@ -3,6 +3,7 @@ package splice.server.caller
 import io.ktor.server.application.ApplicationCall
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
+import splice.core.turn.NativePrincipal
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.TurnLifecycleIdentity
 import splice.core.turn.TurnLifecycleKind
@@ -52,7 +53,7 @@ public class NativeChatAccess {
             ),
             kind = TurnLifecycleKind.NATIVE_CHAT,
             headers = headers,
-            native = splice.core.turn.NativePrincipal(principal.keyId, principal.person, principal.command),
+            native = principal,
         )
         return source.begin(start)
     }

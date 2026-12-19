@@ -8,7 +8,7 @@ import splice.core.turn.ObservedUsage
 import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleOutcome
 
-internal object TurnLifecycleEnd {
+internal class TurnLifecycleEnd {
     private val empty = setOf(OutcomeTag.EMPTY_MESSAGE.wire, OutcomeTag.EMPTY_MODEL.wire, OutcomeTag.EMPTY_COMPACT.wire)
 
     fun complete(request: TurnLifecycleObserver, tag: String, counts: Map<String, Long>) {

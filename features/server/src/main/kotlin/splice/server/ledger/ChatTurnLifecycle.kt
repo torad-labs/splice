@@ -4,7 +4,7 @@ import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleOutcome
 
 /** Called after WatchedRelay has settled the client, before the asynchronous ledger write. */
-internal object ChatTurnLifecycle {
+internal class ChatTurnLifecycle {
     fun complete(request: TurnLifecycleObserver, turn: LedgerTurn, status: Int) {
         val chat = turn.chat
         val read = chat?.reading

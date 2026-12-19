@@ -400,7 +400,7 @@ permission rules are unchanged. Background workers, alternate config roots, filt
 | `code_mode` | bool | splice's Code Mode bridge on the ChatGPT sign-in Responses shape, where it is on by default; refused on any other shape. |
 | `code_mode_workers` | integer | Native Code Mode host budget; default 6. |
 | `code_mode_timeout_ms` | integer | Retired; setting it is refused. |
-| `code_mode_heap` | integer | Heap per Code Mode host JVM, MiB; default 512. |
+| `code_mode_heap` | integer | Heap reservation per Code Mode cell, MiB; default 512. |
 | `code_mode_memory_mb` | integer | Positive reservation budget for all hosts and engines, MiB; default 24,576. |
 | `code_mode_models` | string array | Also run native Code Mode for these upstream IDs (context suffix ignored); must list at least one nonblank ID when present. |
 | `zstd_request_body` | bool | Zstd-compress upstream request bodies; off when unset. |

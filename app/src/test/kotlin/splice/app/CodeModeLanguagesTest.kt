@@ -1,6 +1,5 @@
-// NEW: LAYOUT-01 — the regex arm of the code-mode suite, kept in :app because only the fat jar can lose
-// a Truffle language registration. codeModePackagedTest reruns it beside :integrations-codemode's
-// CodeModeRuntimeTest and CodeModeBridgeRuntimeTest, each with the shipped jar as the worker classpath.
+// NEW: LAYOUT-01 — the regex arm of the legacy GraalJS code-mode suite. It lives in :app and runs against the
+// non-shipping reference jar in codeModeReferenceTest, beside :integrations-codemode's runtime tests.
 package splice.app
 
 import kotlinx.coroutines.runBlocking

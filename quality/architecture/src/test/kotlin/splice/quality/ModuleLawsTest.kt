@@ -65,7 +65,8 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // how to prove the caller (the management key), whether it is up (/health, the bound port), and
     // the loopback calls. The daemon side of those routes is app's; this is only ever the asker.
     ":integrations-daemon-client" to setOf(":core", ":integrations-topology"),
-    // code mode's GraalJS worker pool: the child-JVM runtime behind the upstream-owned CodeModeRuntime port.
+    // code mode's worker runtimes: the bundled native host behind the upstream-owned CodeModeRuntime port, plus the
+    // legacy GraalJS reference worker kept for tests and parity qualification.
     ":integrations-codemode" to setOf(":core", ":integrations-upstream"),
     // the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
     // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.

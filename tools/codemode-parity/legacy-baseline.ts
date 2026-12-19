@@ -5,6 +5,9 @@ import { explicitYieldSource } from "./programs";
 export async function observeLegacyBaseline(java: string, jar: string): Promise<{
   response: any; transcript: Array<{ at: number; direction: string; frame: any }>; stderr: string[];
 }> {
+  // jar is the frozen pre-removal splice.jar (reference-lock.json pins its SHA-256): it still carries the legacy
+  // GraalJS worker this case reproduces. The production candidate jar must not; current qualification builds the
+  // reference worker separately for tests and keeps this frozen baseline for the historical failing comparison.
   const started = performance.now();
   const child = spawn(java, ["-Xmx512m", "-cp", jar, "splice.codemode.CodeModeWorker", "host"], { stdio: "pipe" });
   let bytes = Buffer.alloc(0), failure: Error | undefined;

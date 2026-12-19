@@ -29,8 +29,8 @@
 // marks `full`. Inside the selected modules, each unit suite is narrowed to the test classes the diff reaches
 // (test-impact.ts). On a single feature push to the canonical repository, dependent-only narrowed unit suites may be
 // left to required PR CI (deferredUnits); the hook still compiles them and reports SENT rather than PASS.
-// :app:codeModePackagedTest, which reruns the code-mode suites against the fat jar, runs only when the
-// push can change what the worker loads (packaged-worker.ts), and a jar leg runs only when its own inputs match.
+// :app:codeModePackagedTest, which checks the packaged code mode in the fat jar, runs only when the
+// push can change what the packaged jar carries for code mode (packaged-worker.ts), and a jar leg runs only when its own inputs match.
 // Pushes of one branch queue in the push lane (push-lane.ts): only the newest queued push is judged, an older one whose commit it
 // carried is told so and sends nothing, and when the newest fails the next older one is judged.
 //

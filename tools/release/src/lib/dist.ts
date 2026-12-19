@@ -17,7 +17,7 @@ import { join } from "node:path";
 export const SUMS = "sha256sums.txt";
 
 /**
- * What every build that makes a release is given. The fat jar then carries the code-mode isolate library of all four
+ * What every build that makes a release is given. The fat jar then carries the pinned native code-mode host of all four
  * platforms (integrations/codemode/build.gradle.kts), where a developer's own build carries only the host's, and
  * `:app:stageRelease` refuses a jar that lacks any. A release built by hand passes it too.
  */

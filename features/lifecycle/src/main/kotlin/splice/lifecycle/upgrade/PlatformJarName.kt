@@ -1,6 +1,6 @@
-// NEW: Nov 12, 2026: a release lists one jar per platform beside splice.jar, the jar that holds the code-mode isolate of
-// all four (about 476 MB to a platform's 210 MB). This is the name a platform's own jar is published under, as
-// install.sh spells it (platform_jar there) and as the build cuts it (PlatformJar in build-logic).
+// NEW: Nov 12, 2026: a release lists one jar per platform beside splice.jar, the jar that holds all four platforms'
+// native code-mode hosts. This is the name a platform's own jar is published under, as install.sh spells it
+// (platform_jar there) and as the build cuts it (PlatformJar in build-logic).
 package splice.lifecycle.upgrade
 
 /** The name a release gives the jar of the machine this process runs on, from the JVM's own words for its system and

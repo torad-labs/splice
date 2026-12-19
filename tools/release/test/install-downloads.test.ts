@@ -3,8 +3,8 @@
 // release from splice.torad.ai/download, never from github.com.
 // A default install takes the newest stable from /latest, a pinned SPLICE_VERSION takes that version's own folder,
 // and a prebuilt jar with no launcher beside it fetches the launcher of its own release from that release's folder.
-// A release that lists a jar for the machine's platform is installed from that jar (about 210 MB where splice.jar,
-// which holds all four platforms, is about 476 MB); the sums are read first, since they say which jars a release has.
+// A release that lists a jar for the machine's platform is installed from that jar (it carries only that platform's
+// native code-mode host where splice.jar carries all four); the sums are read first, since they say which jars a release has.
 //
 // The network is faked the way `release accept` fakes it: a `curl` that serves the release's files by name and logs
 // every URL, so the URLs are the assertion. The release is synthetic, as in install-provenance.test.ts.

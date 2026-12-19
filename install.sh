@@ -596,7 +596,7 @@ undo_publication() {
 
 
 # platform_jar — the name a release gives this platform's own jar: splice-linux-amd64.jar, splice-linux-aarch64.jar or
-# splice-darwin-aarch64.jar. Prints nothing where no code-mode isolate is published for the platform (an Intel Mac),
+# splice-darwin-aarch64.jar. Prints nothing where no native code-mode host is published for the platform (an Intel Mac),
 # which then takes splice.jar, the jar of all four.
 platform_jar() {
   local system machine
@@ -881,9 +881,9 @@ obtain_jar() {
     SUMS_URL="${RELEASE_BASE}/sha256sums.txt"
     SUMS_TMP="$(mktemp)"
     download "$SUMS_URL" "$SUMS_TMP"
-    # ONE JAR PER PLATFORM (Nov 12, 2026). splice.jar holds the code-mode isolate of all four platforms, about 476 MB;
-    # a release also lists each platform's own jar, about 210 MB. This platform's is taken when the release lists it. A
-    # release before that, and a platform with no jar of its own, take splice.jar as every install did.
+    # ONE JAR PER PLATFORM (Nov 12, 2026). splice.jar holds the pinned native code-mode host of all four platforms;
+    # a release also lists each platform's own jar with only that host. This platform's is taken when the release lists it.
+    # A release before that, and a platform with no jar of its own, take splice.jar as every install did.
     JAR_ASSET="splice.jar"
     PLATFORM_JAR="$(platform_jar)"
     if [ -n "$PLATFORM_JAR" ] && grep -Eq "[[:space:]]${PLATFORM_JAR//./\\.}\$" "$SUMS_TMP"; then

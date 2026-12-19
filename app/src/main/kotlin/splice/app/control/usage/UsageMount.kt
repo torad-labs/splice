@@ -31,8 +31,11 @@ import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap
 import splice.usage.alerts.AlertRoutes
 import splice.usage.alerts.AlertSource
+import splice.usage.alerts.WebhookClient
 import splice.usage.budgets.BudgetRoutes
 import splice.usage.budgets.BudgetSource
+import splice.usage.perf.HeadAccountNames
+import splice.usage.perf.NoProjectTags
 import splice.usage.perf.PerfPayloads
 import splice.usage.perf.RecordedAccounts
 import splice.usage.perf.RequestProjects
@@ -51,6 +54,9 @@ internal class UsageMount(
     private val guard: ControlGuard,
     /** The daemon log, where the startup scan says when each command's history is ready. */
     log: LogSink? = null,
+    projects: RequestProjects = RequestProjects { NoProjectTags },
+    accounts: RecordedAccounts = RecordedAccounts { HeadAccountNames { null } },
+    webhooks: WebhookClient,
 ) {
     // usage-gateway-turns: the readers read the providers the gateway serves, never the heads (UsageHeadAdapter).
     private val books = UsageHeadAdapter.consoleBooks(ports)
@@ -84,6 +90,8 @@ internal class UsageMount(
                 ConsoleWiring.sessionsByPid(config.statePaths),
             ),
         ),
+        projects = projects,
+        accounts = accounts,
     ).also { it.performance = performance }
 
     // Settings > Your data's one window, with its own wiring: see HistoryWiring.
@@ -92,12 +100,7 @@ internal class UsageMount(
     // V4-133 (FEATURES.md §5/§6): read at CALL time through the same BudgetSource/AlertSource
     // discipline every other console port keeps — see ConsolePorts.
     private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup, usageHeads)
-    private val alertRoutes = AlertRoutes(AlertSource { ports.alerts })
-
-    /** Which project each request row belongs to, set once the sessions wiring exists. */
-    fun tagProjects(tags: RequestProjects) = usageReads.tagProjects(tags)
-
-    fun nameAccounts(names: RecordedAccounts) = usageReads.nameAccounts(names)
+    private val alertRoutes = AlertRoutes(AlertSource { ports.alerts }, webhooks)
 
     fun prepare(app: Application) = usageReads.prepare(app)
 

@@ -49,7 +49,7 @@ class AlertRoutesTest {
         val store = AlertStore(tmp.resolve("alerts.json"))
         store.replace(AlertSettings(webhookUrl = url))
         val client = HttpClient(Java) { install(HttpTimeout) { requestTimeoutMillis = TIMEOUT_MS } }
-        val reply = client.use { runBlocking { AlertRoutes({ store }, it).test() } }
+        val reply = WebhookClient(client).use { runBlocking { AlertRoutes({ store }, it).test() } }
         assertEquals(HttpStatusCode.BadGateway, reply.status, reply.body)
         return reply.body
     }

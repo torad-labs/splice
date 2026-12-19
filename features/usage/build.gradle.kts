@@ -10,7 +10,7 @@ dependencies {
     // the quota poller's loop ticks on the runtime's Ticker seam (QuotaPoller's public constructor names it).
     api(project(":integrations-upstream"))
     api(libs.ktor.client.core)
-    implementation(libs.ktor.client.java)
+    testImplementation(libs.ktor.client.java)
     // `splice perf` lists splice.toml's heads, read-only, never materialized.
     implementation(project(":integrations-topology"))
     implementation(libs.kotlinx.serialization.json)

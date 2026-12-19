@@ -77,7 +77,8 @@ class RosterAccountReadsTest {
     private val routes = PerfRoutes(
         UsageHeadLookup { name -> if (name == HEAD) listOf(head) else emptyList() },
         WallClock { 10_000 },
-    ).apply { accounts = RosterAccountNames(roster, logins = { places }) }
+        accounts = RosterAccountNames(roster, logins = { places }),
+    )
 
     @Test
     fun `thousands of rows on three logins read their labels, and a signed-out one shows no email`() =

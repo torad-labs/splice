@@ -26,6 +26,7 @@ import splice.upstream.memory.JvmHeap
 import splice.usage.alerts.ALERTS_FILE
 import splice.usage.alerts.AlertDelivery
 import splice.usage.alerts.AlertStore
+import splice.usage.alerts.WebhookClient
 import splice.usage.budgets.BUDGETS_FILE
 import splice.usage.budgets.BudgetEnforcement
 import splice.usage.budgets.BudgetStore
@@ -118,9 +119,10 @@ internal object ConsoleWiring {
         alerts: AlertStore,
         scope: CoroutineScope,
         log: LogSink,
+        webhooks: WebhookClient = WebhookClient(),
     ): BudgetEnforcement = BudgetEnforcement(
         budgets,
-        AlertDelivery(alerts, log, scope),
+        AlertDelivery(alerts, log, scope, webhooks),
         history,
         log,
         seed = splice.usage.budgets.BudgetSeedRuntime(scope),

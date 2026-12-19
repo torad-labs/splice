@@ -44,20 +44,14 @@ public sealed class AccountPoolsRead {
         public val pools: Map<String, HeadAccountPoolView>,
         public val nativeLogins: List<NativeLoginHealth> = emptyList(),
         public val lastRefusals: Map<String, ProviderAnswer> = emptyMap(),
-    ) : AccountPoolsRead() {
         /** Account-keyed observations stay with the roster instead of becoming a head's verdict. */
-        public var accountRefusals: Map<String, Map<String, ProviderAnswer>> = emptyMap()
-            internal set
-
+        public val accountRefusals: Map<String, Map<String, ProviderAnswer>> = emptyMap(),
         /** Per head, each login's name as Accounts shows it (its display_name), by its pool label. */
-        public var accountNames: Map<String, Map<String, String>> = emptyMap()
-            internal set
-
+        public val accountNames: Map<String, Map<String, String>> = emptyMap(),
         /** Per head, the account each login is a login of (the roster's ref for it), by its pool label. Two logins
          *  of one account carry the same one. A login whose credential proved no account has none. */
-        public var accountRefs: Map<String, Map<String, String>> = emptyMap()
-            internal set
-    }
+        public val accountRefs: Map<String, Map<String, String>> = emptyMap(),
+    ) : AccountPoolsRead()
 
     public data class Unread(public val reason: String, public val fix: String?) : AccountPoolsRead()
 }

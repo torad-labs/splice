@@ -4,7 +4,6 @@
 // credential, raw account id, e-mail or path, and this reader keeps only the fields it names.
 package splice.diagnostics.doctor.accounts
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -19,6 +18,7 @@ import splice.accounts.pool.HeadAccountSwitchView
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeadAccountWindow
 import splice.accounts.pool.HeadNextTarget
+import splice.core.json.SpliceJson
 import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaJson
 import splice.core.util.Cancellables
@@ -32,6 +32,7 @@ import splice.daemonclient.MgmtKeyRead
 import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.FIX_LOGS
 import splice.diagnostics.doctor.FIX_RESTART
+import splice.http.HttpClients
 import splice.upstream.credentials.AccountLabelPolicy
 import splice.upstream.credentials.AccountSwitchReason
 import java.net.URI
@@ -55,9 +56,10 @@ public fun interface AccountPoolRead {
     public operator fun invoke(port: Int, env: EnvReader): AccountPoolsRead
 }
 
-public class JdkAccountPoolRead : AccountPoolRead {
+public class JdkAccountPoolRead(
+    private val client: HttpClient = HttpClients().jdk(),
+) : AccountPoolRead {
     private val projection = AccountRosterProjection()
-    private val client = HttpClient.newHttpClient()
 
     override fun invoke(port: Int, env: EnvReader): AccountPoolsRead = when (val key = MgmtKeyFile().read(env)) {
         is MgmtKeyRead.Present -> ask(port, key.key)
@@ -95,8 +97,6 @@ public class JdkAccountPoolRead : AccountPoolRead {
 
 /** The per-head account_pool metadata under /api/accounts head_pools, also read by legacy synthetic fixtures. */
 internal class AccountPoolProjection {
-    private val json = Json { ignoreUnknownKeys = true }
-
     // SignInPlanner's portable wrapper shape: these keys become text and bare login arguments.
     private val headKey = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
 
@@ -117,7 +117,7 @@ internal class AccountPoolProjection {
             }
 
     fun parse(body: String): Map<String, HeadAccountPoolView> =
-        json.parseToJsonElement(body).jsonObject.mapNotNull { (head, value) ->
+        SpliceJson.ignoreUnknown.parseToJsonElement(body).jsonObject.mapNotNull { (head, value) ->
             if (!headKey.matches(head)) return@mapNotNull null
             ((value as? JsonObject)?.get("account_pool") as? JsonObject)?.let { pool -> head to view(pool) }
         }.toMap()

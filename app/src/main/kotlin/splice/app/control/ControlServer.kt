@@ -70,6 +70,9 @@ import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.DaemonSuccessor
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.sessions.registry.SessionSource
+import splice.usage.alerts.WebhookClient
+import splice.usage.perf.NoProjectTags
+import splice.usage.perf.RequestProjects
 
 /** What a control server reports about its heads: the /health body and the per-head signals (a silent runtime, a
  *  quota reset, a full window) the heads route and the doctor read. */
@@ -96,6 +99,8 @@ internal class ControlServer(
     /** The runtime collaborators the mounts share: launch, shutdown, the session registry, shared MCP
      *  hosting (null keeps the control plane exactly as before) and the client version tracker. */
     private val runtime: ControlRuntime = ControlRuntime(),
+    /** Shared webhook client owned by [ControlPlane]; null lets standalone server instances own and close one. */
+    webhooks: WebhookClient? = null,
 ) {
     // Views over [runtime], never copies: a stored copy would fix the value at construction.
     private val launchService: LaunchService? get() = runtime.launchService
@@ -142,7 +147,6 @@ internal class ControlServer(
     // Nov 19, 2026: `splice claude retire`, `restore` and `check` (head-catalog), beside the removal.
     private val retirement = RetirementMount(HeadRetirementAssembly(config, ports, runtime, heads, log).build(), guard)
     private val configuration = ConfigurationMount(config, readings.health.staleness(), ports, guard, removal)
-    private val usage = UsageMount(heads, resolver, config, clientVersions, ports, guard, log)
     private val accounts = AccountsMount(heads, resolver, ports, guard, log, config.statePaths.stateDir, add.restart)
     private val turns = TurnsMount(heads, resolver, config, ports, guard)
     private val trace = TraceMount(resolver, config, ports, guard)
@@ -153,16 +157,22 @@ internal class ControlServer(
     private val sessionMount = SessionsMount(sessions, sessionWiring, heads, config, guard, ports, launchService)
     private val teams = TeamsMount(sessionWiring, sessions, heads, ports, guard)
     private val projects = ProjectsMount(sessionWiring, sessions, config, ports, guard)
+    private val ownedWebhooks: WebhookClient? = if (webhooks == null) WebhookClient() else null
+    private val usage = UsageMount(
+        heads,
+        resolver,
+        config,
+        clientVersions,
+        ports,
+        guard,
+        log,
+        projects = projects.requestTags ?: RequestProjects { NoProjectTags },
+        accounts = accounts.recordedNames(),
+        webhooks = webhooks ?: requireNotNull(ownedWebhooks),
+    )
 
     // Oct 15, 2026: the splice manager the composer opens, started and moved through the same drive (ManagerMount).
     private val managerMount = ManagerMount(sessionWiring, sessions, heads, resolver, config, guard, usage.lines)
-
-    // Every request row names its project through the one resolver the session rows use.
-    init {
-        projects.requestTags?.let(usage::tagProjects)
-        // Requests and Usage name a login by the label Accounts shows, never by the email a row recorded.
-        usage.nameAccounts(accounts.recordedNames())
-    }
 
     // V4-230: the daemon's doctor reads these three answers in process; over loopback, from inside the
     // request it was serving, it read its own /health as "stopped" in 3 page loads of 6.
@@ -349,5 +359,6 @@ internal class ControlServer(
         if (resourcesStopped) return
         resourcesStopped = true
         resources.forEach { it.stop() }
+        ownedWebhooks?.close()
     }
 }

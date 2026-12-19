@@ -16,50 +16,22 @@
 // family. `desktop: true` therefore reaches the operator through nothing but the head's log line.
 package splice.usage.alerts
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
-import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.usage.budgets.BudgetAlert
-import java.net.URI
-
-// why: an alert waits for one network round trip to an operator-chosen endpoint, never longer —
-// a dead endpoint must not pile up coroutines behind a day's worth of warnings.
-private const val DELIVERY_TIMEOUT_MS = 10_000L
-
-/** The webhook body, the same shape as the route's test send. */
-@Serializable
-private data class WebhookText(val text: String)
 
 public class AlertDelivery(
     private val source: AlertStore,
     private val log: LogSink,
     /** The owner's scope (ControlPlane's probe scope), cancelled when the daemon stops. */
     private val scope: CoroutineScope,
-    private val client: HttpClient = HttpClient(Java) {
-        install(HttpTimeout) {
-            connectTimeoutMillis = DELIVERY_TIMEOUT_MS
-            requestTimeoutMillis = DELIVERY_TIMEOUT_MS
-            socketTimeoutMillis = DELIVERY_TIMEOUT_MS
-        }
-    },
+    private val webhook: WebhookClient = WebhookClient(),
 ) : BudgetAlert {
-    private val json = Json { encodeDefaults = true }
-
     override fun budgetReached(head: String, text: String) {
         val url = source.settings().webhookUrl ?: return
         scope.launch { post(head, url, text) }
@@ -95,22 +67,17 @@ public class AlertDelivery(
     }
 
     private suspend fun post(head: String, url: String, text: String, category: String = "budget"): Boolean =
-        Cancellables.runCatchingCancellable {
-            client.post(url) {
-                contentType(ContentType.Application.Json)
-                setBody(json.encodeToString(WebhookText.serializer(), WebhookText(text)))
-            }
-        }.fold(
-            onSuccess = { response ->
-                if (!response.status.isSuccess()) {
-                    val status = response.status.value.toString()
+        webhook.postText(url, text).fold(
+            onSuccess = { status ->
+                if (!status.isSuccess()) {
+                    val code = status.value.toString()
                     log(
                         "[${LogSafe.str(
                             head,
-                        )}][${LogSafe.str(category)}] webhook alert answered HTTP ${LogSafe.str(status)}\n",
+                        )}][${LogSafe.str(category)}] webhook alert answered HTTP ${LogSafe.str(code)}\n",
                     )
                 }
-                response.status.isSuccess()
+                status.isSuccess()
             },
             onFailure = { failure ->
                 log(
@@ -121,21 +88,3 @@ public class AlertDelivery(
             },
         )
 }
-
-/** A failed webhook POST said without its message (V4-295): Ktor's timeouts put the whole URL in theirs
- *  ('Request timeout has expired [url=…'), and a webhook often carries its secret in the path (AlertStore's
- *  validate). The failure's class names what failed; the host is all of the URL that is said. Shared with
- *  AlertRoutes.test, so the console's answer and the head's log line cannot drift apart. */
-internal class WebhookFailure(private val url: String) {
-    fun of(failure: Throwable): String = "${failure::class.simpleName ?: "an unnamed failure"} reaching ${host()}"
-
-    private fun host(): String = Cancellables.runCatchingCancellable { URI.create(url).host }.fold(
-        onSuccess = { it ?: UNNAMED_HOST },
-        onFailure = { failure ->
-            HandledFailures.record("webhook_failure.parse_host", failure)
-            UNNAMED_HOST
-        },
-    )
-}
-
-private const val UNNAMED_HOST = "a host the URL does not name"

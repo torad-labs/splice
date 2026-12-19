@@ -49,7 +49,11 @@ class PerfWebhookDeliveryTest {
                 PerfWorkBudget.release(configured)
                 val alerts = AlertStore(tmp.resolve("alerts.json"))
                 alerts.replace(AlertSettings(webhookUrl = "https://example.invalid/hook"))
-                PerfWebhookDelivery(AlertDelivery(alerts, { }, this, client), this, objectives).use { delivery ->
+                PerfWebhookDelivery(
+                    AlertDelivery(alerts, { }, this, WebhookClient(client)),
+                    this,
+                    objectives,
+                ).use { delivery ->
                     val queued = JsonObject(event(true) + ("settings_revision" to JsonPrimitive(revision)))
                     assertTrue(delivery.enqueue(queued))
                     val changed = objectives.update(
@@ -79,7 +83,7 @@ class PerfWebhookDeliveryTest {
             store.replace(AlertSettings(desktop = true, webhookUrl = "https://example.invalid/private-secret"))
             val logs = mutableListOf<String>()
             PerfWebhookDelivery(
-                AlertDelivery(store, { line -> logs.add(line) }, this, client),
+                AlertDelivery(store, { line -> logs.add(line) }, this, WebhookClient(client)),
                 this,
             ).use { delivery ->
                 assertFalse(delivery.enqueue(event(false)))

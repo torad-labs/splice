@@ -32,6 +32,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
+import splice.http.SseFraming
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import kotlin.time.Duration
@@ -86,7 +87,7 @@ internal class QuietWire(private val out: ByteWriteChannel, every: Duration?, pr
 
     /** One keepalive now. */
     suspend fun keepalive() {
-        out.writeStringUtf8(KEEPALIVE)
+        out.writeStringUtf8(SseFraming.KEEPALIVE_COMMENT)
         out.flush()
     }
 
@@ -130,7 +131,7 @@ internal class QuietWire(private val out: ByteWriteChannel, every: Duration?, pr
      *  Whatever the head left half written is dropped: no reader could have acted on it. */
     suspend fun error(event: String) {
         held = ByteArray(0)
-        out.writeStringUtf8("$event\n\n")
+        out.writeStringUtf8("$event${SseFraming.FRAME_SUFFIX}")
         out.flush()
     }
 }
@@ -145,9 +146,6 @@ internal class StreamedBodies {
         false
     }
 }
-
-// An SSE comment and the blank line after it. The word is for a person reading the wire; no reader acts on it.
-private const val KEEPALIVE = ": keepalive\n\n"
 
 // The byte of `\n`, which ends an SSE line.
 internal const val LINE_FEED: Byte = 10

@@ -12,17 +12,17 @@ import splice.client.desktop.DoorPickerRow
 import splice.client.login.DoorLogin
 import splice.client.resume.AuthHeaderFile
 import splice.client.resume.ResumeHookTarget
-import splice.core.config.HeadConfigDirs
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.config.UserHome
-import splice.core.mcp.McpUserRegistry
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.launch.recipe.ClaudeDoor
 import splice.launch.recipe.DoorLaunchSpec
 import splice.launch.recipe.GatewayAt
 import splice.launch.recipe.ProfileLaunch
+import splice.storage.config.HeadConfigDirs
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
+import splice.storage.mcp.McpUserRegistry
 import splice.upstream.codemode.ProcessDispatchers
 
 internal class TerminalDoor(

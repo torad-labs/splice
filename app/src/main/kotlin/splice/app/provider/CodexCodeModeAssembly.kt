@@ -15,10 +15,6 @@ import splice.codemode.DEFAULT_HEAP_MB
 import splice.codemode.DEFAULT_MAX_WORKERS
 import splice.codemode.DEFAULT_POOL_MEMORY_MB
 import splice.codemode.host.PoolLimits
-import splice.core.config.CODE_MODE_DIR
-import splice.core.config.CODE_MODE_STATE_SUFFIX
-import splice.core.config.StatePaths
-import splice.core.mcp.McpToolResultStore
 import splice.core.util.Cancellables
 import splice.core.util.HeadScopedLogs
 import splice.core.util.LogSink
@@ -37,6 +33,10 @@ import splice.provider.codex.catalog.CodeModeModelMetadata
 import splice.provider.codex.state.lease.CodeModeCellLease
 import splice.provider.codex.state.lease.CodeModeSessionAlive
 import splice.provider.codex.state.lease.CodeModeSessionIdle
+import splice.storage.config.CODE_MODE_DIR
+import splice.storage.config.CODE_MODE_STATE_SUFFIX
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpToolResultStore
 import java.util.concurrent.ConcurrentHashMap
 
 internal class CodexCodeModeAssembly(

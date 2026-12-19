@@ -12,7 +12,6 @@ import kotlinx.serialization.json.buildJsonObject
 import splice.app.cli.peer.PEER_NAME_ENV
 import splice.app.cli.peer.PeerMcpLaunch
 import splice.client.mcp.PEER_MCP_SERVER
-import splice.core.config.KeyStorePath
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessDefinition
 import splice.core.harness.HarnessPeerProtocol
@@ -23,6 +22,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
+import splice.storage.config.KeyStorePath
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader

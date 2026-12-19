@@ -15,12 +15,12 @@ import splice.app.desktop.lane.CLAUDE_ERROR_PREFIX
 import splice.app.desktop.lane.TerminalKey
 import splice.configuration.add.AddLiveResult
 import splice.configuration.add.AddLiveTurn
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
+import splice.storage.config.StatePaths
 
 /** [daemon] answers whether a daemon serves the control port, starting one when none does. The provider's own words
  *  stay out of the result, which may carry account details; a refusal the gateway words itself is said whole. */

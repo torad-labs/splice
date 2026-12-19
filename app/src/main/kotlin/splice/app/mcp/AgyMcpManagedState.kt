@@ -10,10 +10,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

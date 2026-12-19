@@ -8,8 +8,8 @@ import splice.app.mods.install.InstalledMods
 import splice.app.mods.install.ModFolderSource
 import splice.app.mods.install.ModProject
 import splice.app.mods.install.ProjectModFiles
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 // why: each served project polls its folder; bound the scanners one daemon runs.

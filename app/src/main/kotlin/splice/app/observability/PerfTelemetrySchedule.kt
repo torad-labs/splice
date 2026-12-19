@@ -9,7 +9,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.core.config.ConfigService
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
@@ -17,7 +16,8 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkPhase
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.config.ConfigService
 import splice.upstream.codemode.ProcessTicker
 import splice.upstream.retry.InflightGate
 import java.io.IOException

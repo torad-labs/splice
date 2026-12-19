@@ -50,6 +50,7 @@ val codeModeRuntimeTests: Configuration = configurations.create("codeModeRuntime
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-mcp"))
     implementation(project(":integrations-topology"))

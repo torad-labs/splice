@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.EndedProcesses
-import splice.core.util.SecureFile
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerRegistryFiles
@@ -22,6 +21,7 @@ import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardWatchEventKinds

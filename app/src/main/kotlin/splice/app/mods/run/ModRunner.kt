@@ -17,10 +17,10 @@ import splice.app.mods.handover.ModHandoverBatch
 import splice.app.mods.install.InstalledMod
 import splice.app.mods.install.InstalledMods
 import splice.app.mods.install.ModFolderSource
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers

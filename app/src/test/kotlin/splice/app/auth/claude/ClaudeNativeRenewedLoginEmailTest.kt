@@ -29,8 +29,8 @@ import splice.client.ClaudeHead
 import splice.client.ClaudeLoginTarget
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
-import splice.core.config.StatePaths
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

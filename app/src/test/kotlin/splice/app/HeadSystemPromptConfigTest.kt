@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptMode
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -76,7 +77,11 @@ class HeadSystemPromptConfigTest {
             """.trimIndent(),
         ).getValue("claudex")
 
-        val resolved = head.systemPromptFor("claudex", tmp).resolve()
+        val resolved = head.systemPromptFor(
+            "claudex",
+            tmp,
+            readFile = SystemPromptFileRead { Files.readString(it) },
+        ).resolve()
 
         assertEquals("Retain every path.", resolved?.text)
         assertTrue(resolved?.source?.endsWith("file:${tmp.resolve("standing.md")}") == true, resolved?.source)

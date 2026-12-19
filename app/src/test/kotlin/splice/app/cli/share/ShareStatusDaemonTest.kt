@@ -20,7 +20,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.topology.SHARE_NODE_TOKEN
@@ -28,6 +27,7 @@ import splice.core.util.EnvReader
 import splice.head.awaitListening
 import splice.share.ShareReach
 import splice.share.SharedDoorLaunch
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.URI
 import java.net.http.HttpClient

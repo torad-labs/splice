@@ -16,8 +16,6 @@ import splice.core.server.ModAnswer
 import splice.core.server.ModCaller
 import splice.core.server.ModRequest
 import splice.core.server.ModResponse
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
 import splice.modes.api.FoundMode
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
@@ -27,6 +25,8 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 

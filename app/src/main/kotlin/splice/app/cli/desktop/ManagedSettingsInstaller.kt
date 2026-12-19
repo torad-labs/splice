@@ -19,7 +19,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Files

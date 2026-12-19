@@ -7,13 +7,9 @@ import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.head.SessionFallbackStore
 import splice.app.sources.mcp.McpAttached
-import splice.client.mcp.McpInventory
-import splice.client.mcp.McpSharing
 import splice.configuration.add.AddConsole
-import splice.core.compaction.CompactionInstructions
-import splice.core.config.KeyStore
-import splice.core.config.StatePaths
-import splice.core.topology.TopologyWriter
+import splice.core.mcp.McpInventory
+import splice.core.mcp.McpSharing
 import splice.core.usage.QuotaReadFailureSource
 import splice.diagnostics.doctor.DoctorFixes
 import splice.diagnostics.doctor.DoctorReport
@@ -24,6 +20,10 @@ import splice.models.roster.DeclaredHeads
 import splice.sessions.activity.ActivityStores
 import splice.sessions.http.SessionDriver
 import splice.sessions.teams.TeamStore
+import splice.storage.compaction.CompactionInstructions
+import splice.storage.config.KeyStore
+import splice.storage.config.StatePaths
+import splice.topology.TopologyWriter
 import splice.usage.alerts.AlertStore
 import splice.usage.budgets.BudgetEnforcement
 import splice.usage.budgets.BudgetStore

@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ConsolePorts
 import splice.client.transcript.TranscriptReader
-import splice.core.util.AsyncFileIo
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.sessions.http.SessionRowFacts
@@ -17,6 +16,7 @@ import splice.sessions.http.SessionsRoutes
 import splice.sessions.registry.HeadlessSessionSource
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID

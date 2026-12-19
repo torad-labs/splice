@@ -7,13 +7,13 @@
 // no session can do for the shell or the service it runs under.
 package splice.app.cli
 
-import splice.core.config.SavedSettings
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.GatewayMove
-import splice.core.topology.TopologyFileLock
 import splice.core.topology.TopologyFinding
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.config.SavedSettings
+import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.nio.file.Files
 import java.nio.file.Path
 

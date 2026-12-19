@@ -12,8 +12,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.setup.DesktopAct
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
 import splice.core.wire.HttpStatus
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

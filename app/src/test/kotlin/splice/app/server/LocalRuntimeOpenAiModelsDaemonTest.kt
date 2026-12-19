@@ -22,11 +22,11 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.cli.server.ServerCommand
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.net.URI

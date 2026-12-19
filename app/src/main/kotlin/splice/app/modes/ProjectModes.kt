@@ -4,10 +4,10 @@ import splice.app.control.engine.ControlRouteClaims
 import splice.app.mods.ModProjects
 import splice.app.mods.install.ModProject
 import splice.app.mods.install.ProjectModFiles
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeCatalog
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 

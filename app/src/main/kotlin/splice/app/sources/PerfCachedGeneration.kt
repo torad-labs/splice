@@ -5,9 +5,9 @@ import splice.app.sources.dense.PerfCachedEntry
 import splice.app.sources.dense.PerfEntryFactory
 import splice.app.sources.dense.PerfGenerationRef
 import splice.core.util.HandledFailures
-import splice.core.util.JsonlAppendProof
-import splice.core.util.JsonlAppendReceipt
-import splice.core.util.JsonlFileVersion
+import splice.storage.io.JsonlAppendProof
+import splice.storage.io.JsonlAppendReceipt
+import splice.storage.io.JsonlFileVersion
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.Path

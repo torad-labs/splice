@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.client.mcp.OwnMcpServers
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
 import splice.modes.api.ModeCaller
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

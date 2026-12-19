@@ -24,7 +24,6 @@ import splice.app.desktop.catalog.ModelDiscovery
 import splice.app.seatd.SeatdAdvice
 import splice.client.desktop.GatewayDiscovery
 import splice.core.client.SESSION_HEADER
-import splice.core.speed.SessionSpeeds
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
@@ -34,6 +33,7 @@ import splice.http.JsonReply
 import splice.provider.antigravity.door.DoorAgyGuard
 import splice.share.CappedBodies
 import splice.share.RefusalVoice
+import splice.storage.speed.SessionSpeeds
 
 internal class DesktopDoor(
     private val callers: List<DoorCaller>,

@@ -24,11 +24,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import splice.app.Daemon
 import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.head.awaitListening
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

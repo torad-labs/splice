@@ -10,10 +10,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import splice.client.profile.LaunchProfileBuild
 import splice.client.profile.ProfileBuilt
-import splice.core.mcp.McpUserRegistry
 import splice.core.topology.LaunchProfileConfig
 import splice.launch.recipe.DoorLaunchSpec
 import splice.launch.recipe.ProfileLaunch
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 

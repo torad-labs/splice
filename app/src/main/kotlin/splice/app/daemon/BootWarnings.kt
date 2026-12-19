@@ -5,9 +5,9 @@
 // daemon lock (SavedSettingsPrune): splice's own file never keeps its daemon from starting.
 package splice.app.daemon
 
-import splice.core.config.StatePaths
 import splice.core.topology.TopologyFinding
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import splice.topology.SavedSettingsPrune
 
 internal class BootWarnings(private val log: LogSink) {

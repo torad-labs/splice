@@ -20,11 +20,11 @@ import splice.app.control.mount.McpMount
 import splice.app.modes.DaemonModes
 import splice.app.modes.PersonMcpNames
 import splice.app.mods.RunnerTestRig
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.MCP_CALLER_HEADER
-import splice.client.mcp.McpSharing
 import splice.control.mcp.McpHost
-import splice.core.config.MgmtKey
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.MCP_CALLER_HEADER
+import splice.core.mcp.McpSharing
+import splice.storage.config.MgmtKey
 import java.nio.file.Files
 import java.nio.file.Path
 

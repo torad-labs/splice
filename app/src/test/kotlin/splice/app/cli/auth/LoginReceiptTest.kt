@@ -11,10 +11,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.LoginFailure
 import splice.app.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.oauth.SignInPersistence
 import splice.oauth.codex.LoginCodex
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64

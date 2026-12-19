@@ -19,8 +19,6 @@ import splice.app.control.mount.ControlGuard
 import splice.configuration.topology.TopologyStale
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
 import splice.core.failure.HeadVoice
 import splice.core.head.Head
 import splice.core.head.HeadHealth
@@ -30,6 +28,8 @@ import splice.head.admission.AdmissionErrorBody
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.http.ingress.HeapIngress
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
 import splice.upstream.memory.JvmHeap
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView

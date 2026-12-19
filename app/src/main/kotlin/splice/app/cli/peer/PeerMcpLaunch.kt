@@ -9,8 +9,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.mcp.MCP_CONFIG_FLAG
 import splice.client.mcp.PEER_MCP_SERVER
-import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
 
 /** The launch carries a command and args only. The command proves its own parent at run time. */
 internal class PeerMcpLaunch(env: EnvReader) {

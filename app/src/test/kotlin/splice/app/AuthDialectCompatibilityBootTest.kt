@@ -24,10 +24,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.RefreshAttempt
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.core.util.HandledFailures
 import splice.head.awaitListening
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Path

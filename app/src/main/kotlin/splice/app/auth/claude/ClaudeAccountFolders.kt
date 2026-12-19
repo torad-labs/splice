@@ -18,12 +18,13 @@
 package splice.app.auth.claude
 
 import splice.accounts.claude.ClaudeAccountIdentity
+import splice.core.mcp.CLAUDE_JSON_FILE
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.SecureFile
 import splice.upstream.credentials.AccountLabelPolicy
 import java.nio.file.Files
 import java.nio.file.Path
@@ -288,8 +289,8 @@ internal class ClaudeAccountFolders(
         val displayName = facts.displayName(directory.resolve(RECORD_FILE))
         SecureFile.writeAtomic0600(directory.resolve(RECORD_FILE), ClaudeAccountRecord(addedAt, displayName).wire())
         SecureFile.writeAtomic0600(
-            directory.resolve(CLAUDE_JSON),
-            Files.readString(pending.directory.resolve(CLAUDE_JSON)),
+            directory.resolve(CLAUDE_JSON_FILE),
+            Files.readString(pending.directory.resolve(CLAUDE_JSON_FILE)),
         )
         SecureFile.writeAtomic0600(
             directory.resolve(CREDENTIALS_JSON),

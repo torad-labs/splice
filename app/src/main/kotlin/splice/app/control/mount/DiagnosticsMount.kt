@@ -12,7 +12,6 @@ import splice.app.control.PlaygroundHeadAdapter
 import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadResolver
 import splice.app.control.gateway.GatewaySnapshot
-import splice.core.config.ConfigService
 import splice.core.util.LogSink
 import splice.daemonclient.DaemonProbe
 import splice.diagnostics.doctor.DaemonAnswers
@@ -20,6 +19,7 @@ import splice.diagnostics.doctor.DaemonAnswersSource
 import splice.diagnostics.doctor.DoctorRoute
 import splice.diagnostics.playground.PlaygroundRoute
 import splice.diagnostics.playground.PlaygroundSource
+import splice.storage.config.ConfigService
 
 /** The daemon's own answers for its doctor, read in process (V4-230): the health payload, the heads roster,
  *  the auth body, each head's trace setting and tier gaps, the account roster, and the gateway's lineup. The reads

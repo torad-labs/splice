@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.client.mcp.McpServiceNames
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path

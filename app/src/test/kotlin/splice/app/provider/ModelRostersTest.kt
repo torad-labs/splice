@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.HeadModelsSource
 import splice.app.roster.HeldBeat
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -23,6 +22,7 @@ import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.models.discovery.Discovery
 import splice.models.list.RosterMiss
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicLong

@@ -14,15 +14,15 @@ import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.McpSyncReport
 import splice.client.mcp.McpServiceRegistry
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpRegistryNames
-import splice.core.mcp.McpUserRegistry
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path
 import java.time.Instant
 

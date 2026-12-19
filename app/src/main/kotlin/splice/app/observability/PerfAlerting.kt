@@ -2,7 +2,7 @@ package splice.app.observability
 
 import kotlinx.coroutines.CoroutineScope
 import splice.core.util.LogSink
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.alerts.AlertDelivery
 import splice.usage.alerts.AlertStore
 import splice.usage.alerts.PerfWebhookDelivery

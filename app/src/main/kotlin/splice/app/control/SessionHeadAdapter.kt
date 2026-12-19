@@ -2,13 +2,13 @@
 package splice.app.control
 
 import splice.core.config.UserHome
-import splice.core.retired.RetiredHeads
+import splice.core.session.transcript.SessionHistoryRoot
 import splice.sessions.query.SessionAccountPlans
 import splice.sessions.query.SessionHead
 import splice.sessions.query.SessionPerfRow
 import splice.sessions.query.SessionPerfSource
 import splice.sessions.query.SessionPerfWindow
-import splice.sessions.transcript.SessionHistoryRoot
+import splice.storage.retired.RetiredHeads
 import java.nio.file.Path
 
 internal object SessionHeadAdapter {

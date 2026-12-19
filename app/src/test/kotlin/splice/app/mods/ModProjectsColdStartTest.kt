@@ -14,9 +14,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpHost
 import splice.control.mcp.inprocess.InProcessMcpServer
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

@@ -30,11 +30,11 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
 import splice.diagnostics.playground.PlaygroundHead
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import java.nio.file.Path

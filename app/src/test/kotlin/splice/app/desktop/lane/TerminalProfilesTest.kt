@@ -15,11 +15,11 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
 import splice.core.topology.LaunchProfileConfig
 import splice.launch.recipe.DoorLaunchSpec
 import splice.launch.recipe.ProfileLaunch
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.readText

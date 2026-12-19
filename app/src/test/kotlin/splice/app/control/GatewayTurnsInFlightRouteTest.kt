@@ -24,13 +24,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.GateHealth
 import splice.core.head.GatePhase
 import splice.core.head.GateSlot
 import splice.core.head.TurnRouteLifetime
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 /** A provider route the gateway serves, running one compaction, on a provider that stops whole at a restart. */

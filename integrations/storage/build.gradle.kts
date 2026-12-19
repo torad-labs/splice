@@ -1,3 +1,4 @@
+// Filesystem and concurrency runtime split out of :core (config/state files, locks, JSONL and secure writes).
 plugins {
     id("splice.kotlin-common")
     id("splice.module-law")

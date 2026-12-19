@@ -32,14 +32,14 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
-import splice.client.mcp.DirectoryProbe
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpSharing
 import splice.control.mcp.FakeMcpServer
 import splice.control.mcp.McpHost
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class McpServerRowsRouteTest {

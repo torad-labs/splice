@@ -21,13 +21,13 @@ import splice.app.desktop.setup.SideBySideUi
 import splice.app.desktop.setup.TerminalClaudeFallback
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

@@ -41,12 +41,12 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.record.DesktopKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files

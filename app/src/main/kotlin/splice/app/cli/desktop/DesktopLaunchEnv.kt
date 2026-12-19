@@ -16,8 +16,6 @@ import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.setup.CLAUDE_SPLICE_DESKTOP_ENV
 import splice.client.desktop.GATEWAY_PROMPT_CACHE_TTL
 import splice.client.desktop.PROMPT_CACHE_TTL_1H
-import splice.core.config.STATE_DIR_ENV
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
@@ -25,8 +23,10 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
+import splice.storage.config.STATE_DIR_ENV
+import splice.storage.config.StatePaths
+import splice.storage.io.PathProbe
 import splice.topology.TopologyLoader
 import java.net.URI
 import java.net.URISyntaxException

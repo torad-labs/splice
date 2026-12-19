@@ -17,8 +17,8 @@ import splice.app.observability.PerfTelemetry
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
-import splice.core.util.PerfWorkPhase
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.io.PerfWorkBudget
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 

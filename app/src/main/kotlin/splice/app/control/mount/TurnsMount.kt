@@ -15,14 +15,14 @@ import splice.app.control.TurnsHeadAdapter
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.api.HeadResolver
 import splice.app.control.codemode.CodeModeInterruptRoute
-import splice.core.config.ConfigService
-import splice.core.topology.TopologyWriterSource
 import splice.head.compact.CompactPayloads
 import splice.head.compaction.CompactionInstructionsRoute
 import splice.head.turn.LiveGateSource
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource
 import splice.head.wire.CaptureRoutes
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriterSource
 
 /** Reads [ConsolePorts.compaction] and [ConsolePorts.topology] at CALL time: ControlPlane assigns them
  *  after the server is constructed, so a route that captured the value would capture null forever. */

@@ -9,10 +9,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.SignInPlanner
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.config.StatePaths
 import splice.core.config.restartRequiredKnobKeys
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds

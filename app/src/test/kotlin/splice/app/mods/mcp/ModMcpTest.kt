@@ -29,7 +29,6 @@ import splice.app.modes.DaemonModes
 import splice.app.mods.MOD_MANIFEST_PATH
 import splice.app.mods.sessions.ModLaunches
 import splice.core.client.FOREGROUND_OWNER_ENV
-import splice.core.config.MgmtKey
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.launch.LaunchRecipe
@@ -43,6 +42,7 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeTool
+import splice.storage.config.MgmtKey
 import java.nio.file.Files
 import java.nio.file.Path
 

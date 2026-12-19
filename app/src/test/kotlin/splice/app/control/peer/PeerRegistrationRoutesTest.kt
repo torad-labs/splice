@@ -35,8 +35,6 @@ import splice.app.control.mount.ControlGuard
 import splice.app.peer.PeerMailbox
 import splice.app.peer.codex.CodexStandInAppServer
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.HeadVoice
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -53,6 +51,8 @@ import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Files
 import java.nio.file.Path

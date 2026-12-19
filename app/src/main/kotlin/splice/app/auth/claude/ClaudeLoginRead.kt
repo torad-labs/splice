@@ -19,11 +19,11 @@ import splice.accounts.claude.ClaudeLoginStanding
 import splice.app.head.ProviderHoldFiles
 import splice.core.auth.AccountRef
 import splice.core.auth.CredentialKey
-import splice.core.config.StatePaths
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.head.usage.CredentialQuotaFiles
+import splice.storage.config.StatePaths
 
 /** Resolves a saved display name only against the same credential snapshot that supplied identity and windows. */
 internal fun interface ClaudeLoginNames {

@@ -12,20 +12,20 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.config.StatePaths
 import splice.core.topology.Topology
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.head.wire.CaptureRoutes
 import splice.head.wire.TraceSwitch
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 import java.nio.file.Files
 import java.nio.file.Path
 

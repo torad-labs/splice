@@ -4,14 +4,14 @@ package splice.app.sources.mcp
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpCensusReport
-import splice.client.mcp.McpDispositioned
-import splice.client.mcp.McpPlan
-import splice.client.mcp.McpRegistration
-import splice.client.mcp.McpShareClass
-import splice.client.mcp.McpSharing
-import splice.client.mcp.McpSourceKind
-import splice.client.mcp.McpWhy
+import splice.core.mcp.McpCensusReport
+import splice.core.mcp.McpDispositioned
+import splice.core.mcp.McpPlan
+import splice.core.mcp.McpRegistration
+import splice.core.mcp.McpShareClass
+import splice.core.mcp.McpSharing
+import splice.core.mcp.McpSourceKind
+import splice.core.mcp.McpWhy
 import splice.core.util.JsonScalars
 
 // why: a `${VAR}` Claude Code expands before it starts the server, so its text is never on the running command line.

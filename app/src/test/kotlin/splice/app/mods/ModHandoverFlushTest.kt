@@ -40,11 +40,11 @@ import splice.app.mods.handover.ModHandover
 import splice.app.mods.handover.ModHandoverBatch
 import splice.app.mods.handover.ModHandoverStarts
 import splice.app.mods.run.ModEvent
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
 import splice.core.testing.TestPorts
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

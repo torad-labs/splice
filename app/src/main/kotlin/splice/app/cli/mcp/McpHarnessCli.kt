@@ -17,13 +17,13 @@ import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
 import splice.client.mcp.McpServiceRegistry
-import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
-import splice.core.mcp.McpUserRegistry
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Path

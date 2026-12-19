@@ -16,11 +16,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.HelperSetup
 import splice.sessions.peer.helper.PeerSockets
+import splice.storage.io.SecureFile
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter

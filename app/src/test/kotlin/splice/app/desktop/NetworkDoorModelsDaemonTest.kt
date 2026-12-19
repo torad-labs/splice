@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
@@ -30,6 +29,7 @@ import splice.head.awaitListening
 import splice.models.discovery.Discovery
 import splice.models.discovery.ModelDiscovery
 import splice.models.list.ModelCredentialSource
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.URI
 import java.net.http.HttpClient

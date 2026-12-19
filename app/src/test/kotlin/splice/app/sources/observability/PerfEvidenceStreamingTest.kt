@@ -16,13 +16,13 @@ import splice.core.perf.observation.PerfObjectiveSet
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfStamp
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.history.PerfObservationConsumer

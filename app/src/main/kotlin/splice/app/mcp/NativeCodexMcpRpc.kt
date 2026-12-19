@@ -5,7 +5,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.nio.file.Path

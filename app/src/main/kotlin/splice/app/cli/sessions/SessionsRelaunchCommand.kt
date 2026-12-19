@@ -18,7 +18,6 @@ package splice.app.cli.sessions
 import kotlinx.serialization.json.Json
 import splice.app.cli.AdminSupport
 import splice.client.mcp.McpKeyHolders
-import splice.core.config.RetiredKeys
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -33,6 +32,7 @@ import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
+import splice.storage.config.RetiredKeys
 import splice.topology.TopologyStatePaths
 import java.net.URLEncoder
 

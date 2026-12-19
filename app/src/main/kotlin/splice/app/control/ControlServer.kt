@@ -62,7 +62,6 @@ import splice.app.peer.PeersWiring
 import splice.app.provider.ServedTargets
 import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
-import splice.core.config.ConfigService
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.diagnostics.logs.LogFileSource
@@ -70,6 +69,7 @@ import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.DaemonSuccessor
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.sessions.registry.SessionSource
+import splice.storage.config.ConfigService
 import splice.usage.alerts.WebhookClient
 import splice.usage.perf.NoProjectTags
 import splice.usage.perf.RequestProjects

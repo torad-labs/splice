@@ -11,8 +11,6 @@ import kotlinx.coroutines.sync.withLock
 import splice.app.control.ManagedHead
 import splice.app.control.ServerLifecycleOutcome
 import splice.app.control.ServerModeSource
-import splice.core.config.ConfigService
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.server.UpstreamStateReading
@@ -22,9 +20,12 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
+import splice.observability.export.TelemetryExportConfig
 import splice.observability.served.ServedMetricsExport
 import splice.server.ServerMode
 import splice.server.TeamGateway
+import splice.storage.config.ConfigService
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 internal class DaemonServer(
@@ -194,7 +195,7 @@ internal class DaemonServer(
                 directories = directoryPolls.also { list -> list.forEach { it.open() } }
                 running = mode
                 down = ""
-                metricsExport = ServedMetricsExport(config.getConfig().perfExportConfig(), mode.metrics, log)
+                metricsExport = ServedMetricsExport(TelemetryExportConfig(config.getConfig()).read(), mode.metrics, log)
                 null
             },
             onFailure = { failure ->

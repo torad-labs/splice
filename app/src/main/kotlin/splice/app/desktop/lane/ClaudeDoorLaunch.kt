@@ -17,13 +17,13 @@ import splice.client.desktop.DoorPickerRow
 import splice.client.desktop.DoorSession
 import splice.client.login.DoorLogin
 import splice.client.resume.ResumeHookTarget
+import splice.core.process.LaunchMarker
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.launch.recipe.DoorLaunchSpec
 import splice.launch.recipe.GatewayAt
-import splice.sessions.registry.LaunchMarker
 import java.util.Locale
 
 internal class ClaudeDoorLaunch(

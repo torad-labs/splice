@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test
 import splice.app.control.perf.PerfHttpWork
 import splice.app.observability.PerfCleanup
 import splice.core.util.LogSink
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 

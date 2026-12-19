@@ -6,11 +6,11 @@ import splice.app.desktop.DOOR_PATH
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.core.client.FOREGROUND_OWNER_ENV
 import splice.core.client.ForegroundToolActivity
-import splice.core.config.StatePaths
 import splice.launch.recipe.LaunchProof
 import splice.launch.resume.SessionStarts
 import splice.sessions.registry.SessionSource
 import splice.sessions.teams.TeamRuleBinding
+import splice.storage.config.StatePaths
 
 internal class LaunchSessions(val source: SessionSource?, private val ports: ConsolePorts, val statePaths: StatePaths) {
     /** Only this daemon's own door can receive a grant. Remote recipes and browser keys get no proof. */

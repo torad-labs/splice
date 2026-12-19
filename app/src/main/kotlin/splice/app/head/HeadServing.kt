@@ -7,7 +7,6 @@ import splice.app.probe.PlaygroundProviders
 import splice.app.provider.ProviderBuild
 import splice.app.provider.Wired
 import splice.core.auth.ClientAuthProvider
-import splice.core.compaction.SessionProject
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.topology.Dialect
@@ -19,6 +18,7 @@ import splice.head.HeadModels
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
 import splice.provider.openai.ApiKeyAuthProvider
+import splice.storage.compaction.SessionProject
 import java.nio.file.Path
 
 /** A route's credential and the books it spends from. Forwarding is a property of the wired

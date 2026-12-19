@@ -6,13 +6,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.perf.KeptHistory
-import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
 import splice.launch.ModsOff
 import splice.sessions.registry.SEEN_SESSIONS_DIR
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

@@ -9,10 +9,10 @@ import splice.app.cli.peer.PeerExit
 import splice.app.mods.MOD_CATALOG_PATH
 import splice.app.mods.ModNames
 import splice.app.mods.install.ModBun
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path

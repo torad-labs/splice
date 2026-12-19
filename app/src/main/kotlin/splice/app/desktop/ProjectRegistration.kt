@@ -6,11 +6,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.client.ClaudeFolderGrant
 import splice.client.mcp.ClaudeCodeVersionsDir
 import splice.client.wrap.UNWRAPPED_CLAUDE
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.sessions.peer.codex.NativeProcess
+import splice.storage.config.StatePaths
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

@@ -2,11 +2,11 @@
 // turns adapter, not part of the removal, so it reads the retired list on its own.
 package splice.app.head
 
-import splice.core.retired.RetiredHeads
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.storage.retired.RetiredHeads
 
 /** The turns routes' head lookup, extended with the commands removed from Models: their trace files stay in place, so a
  *  removed command's requests open and its prompts and answers search, as they did while it ran. */

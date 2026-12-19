@@ -37,7 +37,6 @@ import splice.app.auth.HeadModelsSource
 import splice.app.logStamp
 import splice.app.models.EndpointMisses
 import splice.app.models.RosterRefreshSchedule
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
 import splice.core.model.HeadDiscoveredModels
@@ -52,6 +51,7 @@ import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
 import splice.models.list.AskRound
 import splice.models.list.RosterMiss
+import splice.storage.config.StatePaths
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessElapsedNow

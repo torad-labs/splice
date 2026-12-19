@@ -5,10 +5,10 @@ package splice.app.capability
 
 import splice.app.desktop.setup.DesktopMode
 import splice.app.seatd.SeatdAdvice
-import splice.core.install.SeatdOnMachine
 import splice.core.mcp.McpHarness
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
+import splice.storage.install.SeatdOnMachine
 
 internal class CapabilityTools(private val facts: Capabilities) {
     fun readings(): List<ToolReading> =

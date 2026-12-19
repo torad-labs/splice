@@ -9,9 +9,7 @@ import splice.app.cli.status.LocalRuntimeReach
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.local.LocalProbeInputs
-import splice.core.config.ConfigService
 import splice.core.config.PROVIDER_LAYER_PREFIX
-import splice.core.config.StatePaths
 import splice.core.model.LiveWindows
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
@@ -21,6 +19,8 @@ import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.topology.gateway.HeadFallbacks
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.nio.file.Path

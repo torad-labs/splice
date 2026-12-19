@@ -11,10 +11,7 @@
 package splice.app
 
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.client.mcp.McpBearer
 import splice.client.mcp.McpLaunchPlanner
-import splice.client.mcp.McpServerInput
-import splice.client.mcp.McpSharing
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.McpHandshakeBudget
 import splice.control.mcp.hub.McpHub
@@ -27,7 +24,9 @@ import splice.control.mcp.hub.McpLaunchPlace
 import splice.control.mcp.hub.McpLaunchPlaces
 import splice.control.mcp.hub.McpLaunchServers
 import splice.core.config.UserHome
-import splice.core.process.LaunchOwners
+import splice.core.mcp.McpBearer
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
@@ -36,6 +35,7 @@ import splice.core.util.SafeFailureText
 import splice.launch.install.InstallLayout
 import splice.sessions.registry.DarwinPs
 import splice.sessions.registry.ProcessEnvironment
+import splice.storage.process.LaunchOwners
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -57,9 +57,9 @@ internal class McpHubWiring(
         UserHome.dir(),
         services = splice.client.mcp.McpServiceRegistry(
             UserHome.dir(),
-            paths = splice.core.config.StatePaths(baseOverride = stateDir),
+            paths = splice.storage.config.StatePaths(baseOverride = stateDir),
         ),
-        registry = splice.core.mcp.McpUserRegistry(splice.core.config.StatePaths(baseOverride = stateDir)),
+        registry = splice.storage.mcp.McpUserRegistry(splice.storage.config.StatePaths(baseOverride = stateDir)),
     )
     private val darwin = DarwinPs()
 

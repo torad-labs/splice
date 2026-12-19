@@ -1,7 +1,7 @@
 package splice.app.sources.observability
 
 import kotlinx.serialization.Serializable
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Scalar probes only: query diagnostics never feed the observer or trigger an export. */
 public class PerfSourceCosts {

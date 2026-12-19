@@ -12,7 +12,7 @@ import splice.client.desktop.DESKTOP_SETTINGS_FILE
 import splice.client.desktop.DesktopSettingsRead
 import splice.client.desktop.SettingsRead
 import splice.core.config.UserHome
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission

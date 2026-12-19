@@ -13,7 +13,6 @@ import splice.app.control.api.HeadResolver
 import splice.app.manager.ManagerHome
 import splice.client.CLAUDE_PROJECTS_DIRECTORY
 import splice.client.resume.TRANSCRIPT_SUFFIX
-import splice.core.config.ConfigService
 import splice.core.session.SessionLines
 import splice.sessions.http.TranscriptRoots
 import splice.sessions.manager.ManagerDrive
@@ -21,6 +20,7 @@ import splice.sessions.manager.ManagerPointerStore
 import splice.sessions.manager.ManagerSession
 import splice.sessions.manager.ManagerTranscripts
 import splice.sessions.registry.SessionSource
+import splice.storage.config.ConfigService
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter

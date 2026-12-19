@@ -17,7 +17,6 @@ import splice.app.Daemon
 import splice.app.DaemonProcess
 import splice.app.cli.CONFIG_REFUSED_EXIT
 import splice.app.cli.ConfigPreflight
-import splice.core.config.RunningJar
 import splice.core.server.ModAnswer
 import splice.core.server.ModCaller
 import splice.core.server.ModRequest
@@ -35,6 +34,7 @@ import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeRoute
+import splice.storage.config.RunningJar
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.URI

@@ -7,8 +7,8 @@
 package splice.app.desktop.record
 
 import splice.client.desktop.DESKTOP_KEY_PREFIX
-import splice.core.config.FileHeldKey
 import splice.core.util.LogSink
+import splice.storage.config.FileHeldKey
 import java.nio.file.Path
 
 internal class DesktopKey(file: Path, log: LogSink) {

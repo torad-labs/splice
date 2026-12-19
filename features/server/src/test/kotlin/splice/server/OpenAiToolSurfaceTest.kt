@@ -16,18 +16,17 @@ import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
-import splice.core.turn.GymHeaders
-import splice.core.turn.GymOutcome
-import splice.core.turn.GymRequestObservation
-import splice.core.turn.GymTransport
+import splice.core.turn.NativePrincipal
 import splice.core.turn.ObservedUsage
 import splice.core.turn.ToolSurfacePolicy
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.turn.ToolSurfaceTurnMetrics
+import splice.core.turn.TurnLifecycleObserver
+import splice.core.turn.TurnLifecycleOutcome
+import splice.core.turn.TurnLifecycleSource
+import splice.core.turn.UpstreamTransport
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import splice.server.caller.GymPrincipal
-import splice.server.caller.NativeGymAdmission
 import splice.server.chat.CHAT_CHOICES
 import splice.server.chat.CHAT_FUNCTION_CALL
 import splice.server.chat.FINISH_REASON
@@ -45,8 +44,8 @@ internal class OpenAiToolSurfaceTest {
     private val box = ScriptedBox("provider")
     private val binding = Binding()
     private val evidence = Evidence()
-    private val session = listOf(LocalLaunchHeaders.GYM_SESSION to "session", LAUNCH_OWNER_HEADER to "owner")
-    private val correlated = session + (GymHeaders.PROOF to "valid")
+    private val session = listOf(LocalLaunchHeaders.SESSION to "session", LAUNCH_OWNER_HEADER to "owner")
+    private val correlated = session + ("x-splice-private" to "valid")
     private lateinit var rig: OpenAiRig
     private lateinit var key: String
 
@@ -58,9 +57,10 @@ internal class OpenAiToolSurfaceTest {
         rig = OpenAiRig(state, upstreams)
         rig.mode.nativeChat.policyResolver = binding
         key = rig.keyFor(PERSON)
-        binding.principal = GymPrincipal(key.substringBeforeLast('_'), PERSON, "claude-team")
-        checkNotNull(rig.mode.nativeGym).admission = NativeGymAdmission { call, _ ->
-            evidence.takeIf { call.request.headers[GymHeaders.PROOF] == "valid" }
+        binding.principal = NativePrincipal(key.substringBeforeLast('_'), PERSON, "claude-team")
+        rig.mode.nativeChat.lifecycleSource = TurnLifecycleSource { start ->
+            val marked = start.headers["x-splice-private"]?.firstOrNull() == "valid"
+            evidence.takeIf { marked && start.native == binding.principal }
         }
     }
 
@@ -93,8 +93,8 @@ internal class OpenAiToolSurfaceTest {
     }
 
     @Test
-    fun `missing and invalid Gym proofs disable evidence but never the session policy`() {
-        for (headers in listOf(session, session + (GymHeaders.PROOF to "bad"))) {
+    fun `missing and invalid correlation headers disable observation but never the session policy`() {
+        for (headers in listOf(session, session + ("x-splice-private" to "bad"))) {
             val response = rig.chat(key, REQUEST, extra = headers)
             assertEquals(HttpStatus.OK, response.statusCode())
             val body = box.asked.last().body
@@ -104,7 +104,7 @@ internal class OpenAiToolSurfaceTest {
     }
 
     @Test
-    fun `a forced disallowed choice is a local OpenAI 400 even without Gym proof`() {
+    fun `a forced disallowed choice is a local OpenAI 400 without observation proof`() {
         val forced = """{$TOOLS,"tool_choice":{"type":"function","function":{"name":"erase"}}}"""
         val answer = rig.chat(key, forced, extra = session)
         assertEquals(HttpStatus.BAD_REQUEST, answer.statusCode())
@@ -268,7 +268,7 @@ internal class OpenAiToolSurfaceTest {
         """data: {"choices":[{"index":0,"delta":{"tool_calls":[$tool]}}]}"""
 
     private class Binding : ToolSurfacePolicyResolver {
-        @Volatile var principal: GymPrincipal? = null
+        @Volatile var principal: NativePrincipal? = null
 
         @Volatile var mode = DisallowedToolCallMode.REFUSE
 
@@ -281,14 +281,14 @@ internal class OpenAiToolSurfaceTest {
             person: String,
             command: String,
         ): ActiveToolSurface? {
-            if (principal != GymPrincipal(keyId, person, command)) return null
+            if (principal != NativePrincipal(keyId, person, command)) return null
             if (sessionId != "session" || launchOwner != "owner") return null
             val policy = ToolSurfacePolicy(listOf("read"), compactToolResults = true, disallowedCallMode = mode)
             return ActiveToolSurface(policy, "digest")
         }
     }
 
-    private class Evidence : GymRequestObservation {
+    private class Evidence : TurnLifecycleObserver {
         @Volatile var applied: ToolSurfaceTurnMetrics? = null
 
         @Volatile var sent: ToolSurfaceTurnMetrics? = null
@@ -303,10 +303,10 @@ internal class OpenAiToolSurfaceTest {
             denied.add(mode)
         }
 
-        override fun upstream(transport: GymTransport, status: Int?, elapsedMs: Long) {
+        override fun upstream(transport: UpstreamTransport, status: Int?, elapsedMs: Long) {
             sent = applied
         }
 
-        override fun completed(outcome: GymOutcome, usage: ObservedUsage?) = Unit
+        override fun completed(outcome: TurnLifecycleOutcome, usage: ObservedUsage?) = Unit
     }
 }

@@ -38,6 +38,8 @@ import io.ktor.server.request.httpMethod
 import io.ktor.server.request.uri
 import kotlinx.coroutines.CompletableDeferred
 import splice.core.client.AGENT_HEADER
+import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LocalLaunchHeaders
 import splice.core.client.SESSION_HEADER
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
@@ -70,6 +72,7 @@ import splice.head.UpstreamHeaders
 import splice.head.compact.CompactClassifier
 import splice.head.compaction.CompactionReplay
 import splice.head.compaction.HeldReply
+import splice.head.observe.TurnLifecycleAdmission
 import splice.head.port.HarnessRequests
 import splice.head.port.HarnessShape
 import splice.head.surface.SessionRequest
@@ -229,8 +232,14 @@ internal class TurnPreparation(
         )
         // The request names its session in metadata.user_id; the header carries the same id and stands in when the body
         // does not (verified on Claude Code 2.1.257, spec 7 identification).
-        splice.head.observe.GymDoor.parsed(call, parsed.sessionId)
-        val asked = RefusedRequest(parsed.typed.model, parsed.sessionId ?: headerSession, parsed.typed.stream, inbound)
+        TurnLifecycleAdmission.parsed(call, parsed.sessionId)
+        val asked = RefusedRequest(
+            parsed.typed.model,
+            parsed.sessionId ?: headerSession,
+            parsed.typed.stream,
+            inbound,
+            launchOwner = call.request.headers[LAUNCH_OWNER_HEADER]?.takeIf(String::isNotBlank),
+        )
         val shape = Cancellables.runCatchingBestEffort {
             sessions.shape(parsed, asked, headerSession)
         }.getOrElse { return asked.unprepared(it) }
@@ -326,7 +335,7 @@ internal class TurnPreparation(
         method = call.request.httpMethod.value,
         path = call.request.uri,
         headers = HeaderRedaction.redact(
-            call.request.headers.entries().filterNot { splice.core.turn.GymHeaders.reserved(it.key) }
+            call.request.headers.entries().filterNot { LocalLaunchHeaders.privateHeader(it.key) }
                 .associate { (k, v) -> k to v.joinToString() },
         ),
         body = body,

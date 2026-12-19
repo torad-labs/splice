@@ -16,6 +16,7 @@ import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.hold.ClientWallHeader
 import splice.head.hold.ResendLedger
+import splice.head.observe.TurnLifecycleAdmission
 import splice.head.observe.TurnObserverAdmission
 import splice.head.turn.Preparation
 import splice.head.turn.SESSION_TAG_CHARS
@@ -160,8 +161,16 @@ internal class HeadAdmission(
         // (PreDriveRefusals.refusePrepared).
         deps.seams.events.turnStarted(meta.scope.sessionId)
         observer.begin(call, admitted.perf, meta)
-        admitted.perf.gym = splice.head.observe.GymDoor.begin(call, meta.scope.sessionId)
-        prepared.reply.surface?.reportTo(admitted.perf.gym)
+        admitted.perf.lifecycle = deps.seams.session.lifecycleSource?.let { source ->
+            TurnLifecycleAdmission.begin(
+                call,
+                source,
+                deps.seams.session.modeHead,
+                meta.route.originalModel,
+                meta.scope.sessionId,
+            )
+        }
+        prepared.reply.surface?.reportTo(admitted.perf.lifecycle)
         // V4-174: the trace begins HERE, before the two local refusals, because a refused turn is a
         // request the head received and answered — a trace that skipped it would show a client
         // retrying for no visible reason. Null for every head whose trace is off.
@@ -257,7 +266,7 @@ internal class HeadAdmission(
         val otherLogin = hasOtherLogin(meta.route.relay.door)
         val request = admission.compactionPreflight.requestFacts(meta, prepared.hasPriorExchange, otherLogin)
         val voice = resends.voiceOf(driver.voice, meta.scope, request)
-        val surface = prepared.reply.surface?.observedBy(admitted.perf.gym)
+        val surface = prepared.reply.surface?.observedBy(admitted.perf.lifecycle)
         val inputs = TurnInputs(
             prepared.built,
             TurnSlot(

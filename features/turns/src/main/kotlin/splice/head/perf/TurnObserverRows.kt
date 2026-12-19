@@ -8,7 +8,7 @@ import splice.core.turn.ObservedUsage
 /** Publish only local rows, not the console replay of rows imported from a predecessor. */
 internal object TurnObserverRows {
     fun complete(perf: TurnPerf, outcome: String, snapshot: PerfSnapshot, stopReason: String? = null) {
-        perf.gym?.let { GymTurnEnd.complete(it, outcome, snapshot.counters) }
+        perf.lifecycle?.let { TurnLifecycleEnd.complete(it, outcome, snapshot.counters) }
         val observed = perf.observed ?: return
         val counts = snapshot.counters
         observed.completed(

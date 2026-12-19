@@ -154,7 +154,7 @@ class McpToolSurfaceTest : McpHostFixture() {
             setBody(MCP_HOST_LIST)
         }
         assertTrue(HIDDEN in raw.bodyAsText())
-        for ((path, headerName) in listOf("mcp" to SESSION_HEADER, "compact" to LocalLaunchHeaders.GYM_SESSION)) {
+        for ((path, headerName) in listOf("mcp" to SESSION_HEADER, "compact" to LocalLaunchHeaders.SESSION)) {
             val listed = client.post("/$path/$SERVER") {
                 header(headerName, "bound")
                 header(LAUNCH_OWNER_HEADER, "owner")

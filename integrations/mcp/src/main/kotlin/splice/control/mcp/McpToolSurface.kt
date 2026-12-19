@@ -23,9 +23,22 @@ internal const val RPC_INVALID_PARAMS = -32602
 public fun interface McpPolicyLookup {
     public fun resolve(sessionId: String?, launchOwner: String?, head: String?): ActiveToolSurface?
 
-    public fun forRequest(headers: Headers, peerSession: String? = null): ActiveToolSurface? {
-        val sessions = listOfNotNull(peerSession, headers[LocalLaunchHeaders.GYM_SESSION], headers[SESSION_HEADER])
-        return sessions.firstNotNullOfOrNull { resolve(it, headers[LAUNCH_OWNER_HEADER], headers[MCP_HEAD_HEADER]) }
+    public fun resolve(
+        sessionId: String?,
+        launchOwner: String?,
+        head: String?,
+        server: String?,
+    ): ActiveToolSurface? = resolve(sessionId, launchOwner, head)
+
+    public fun forRequest(
+        headers: Headers,
+        peerSession: String? = null,
+        server: String? = null,
+    ): ActiveToolSurface? {
+        val sessions = listOfNotNull(peerSession, headers[LocalLaunchHeaders.SESSION], headers[SESSION_HEADER])
+        return sessions.firstNotNullOfOrNull {
+            resolve(it, headers[LAUNCH_OWNER_HEADER], headers[MCP_HEAD_HEADER], server)
+        }
     }
 }
 

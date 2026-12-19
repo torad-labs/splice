@@ -187,8 +187,23 @@ internal class ControlPlane(
     internal val personMcpNames = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)
     internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
     private val ports = splice.app.control.ConsolePorts()
-    internal val gymGrants get() = ports.gym
-    private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp, gymGrants.mcp)
+    private val modeHost = splice.app.modes.ModeHostServices(ports)
+    internal val modePolicies = splice.app.modes.ModePolicyResolver(splice.app.modes.ModesNow { modes }, log = log)
+    internal val modeLifecycle = splice.app.modes.ModeLifecycleSource(
+        splice.app.modes.ModesNow {
+            modes
+        },
+        splice.app.modes.ModeLaunchLookup(modeHost::launch),
+        log,
+    )
+    internal val modeLaunchClaims = splice.app.modes.ModeLaunchClaimer(splice.app.modes.ModesNow { modes }, log)
+    private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp, modePolicies)
+
+    init {
+        ports.modePolicies = modePolicies
+        ports.modeLifecycle = modeLifecycle
+        ports.modeLaunchClaims = modeLaunchClaims
+    }
     private val health = ControlHealth(topology, clientVersions, mcp)
 
     internal val modSessions = stores.modSessions

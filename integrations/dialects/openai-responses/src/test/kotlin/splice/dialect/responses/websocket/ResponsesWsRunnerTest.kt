@@ -281,16 +281,18 @@ class ResponsesWsPrefillRunnerTest {
             val body = """{"model":"ordinary","instructions":"guide","tools":[
                 {"type":"function","name":"lookup","parameters":{"type":"object"},"strict":false}],
                 "input":[{"role":"user","content":"task"}]}"""
-            val headers = mapOf("X-SpLiCe-GyM-Future" to "private-sentinel")
+            val headers = mapOf("X-SpLiCe-Private-Future" to "private-sentinel")
             val perf = TurnPerf { 1L }
             val observed = mutableListOf<String>()
-            perf.gym = object : splice.core.turn.GymRequestObservation {
-                override fun upstream(transport: splice.core.turn.GymTransport, status: Int?, elapsedMs: Long) {
+            perf.lifecycle = object : splice.core.turn.TurnLifecycleObserver {
+                override fun upstream(transport: splice.core.turn.UpstreamTransport, status: Int?, elapsedMs: Long) {
                     observed += "$transport:$status"
                 }
 
-                override fun completed(outcome: splice.core.turn.GymOutcome, usage: splice.core.turn.ObservedUsage?) =
-                    Unit
+                override fun completed(
+                    outcome: splice.core.turn.TurnLifecycleOutcome,
+                    usage: splice.core.turn.ObservedUsage?,
+                ) = Unit
             }
             val ask = rig.runner.attempt(body, meta(), headers, Credentials.Bearer("tok", "acct"), perf)
             requireNotNull(ask).events.toList()

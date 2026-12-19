@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.turn.DisallowedToolCallMode
-import splice.core.turn.GymHeaders
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.ToolSurfaceEventSink
 import splice.core.turn.ToolSurfacePolicy
@@ -51,7 +50,7 @@ class SessionToolSurfaceTest {
     }
 
     @Test
-    fun `only enrolled sessions are shaped even without correlation or with bad proof`(@TempDir tmp: Path) = runTest {
+    fun `only bound sessions are shaped even with an unrelated private header`(@TempDir tmp: Path) = runTest {
         withScriptedHeads(tmp, sessions = sessions()) {
             val client = anthropic().client
             val extra = json(
@@ -61,7 +60,7 @@ class SessionToolSurfaceTest {
             val request = ClientRequest(extra = extra, session = SESSION)
             provider.script(reply { anthropicAnswer("ok") }, reply { anthropicAnswer("ok") })
             client.send(request.copy(session = "ordinary"))
-            client.send(request.copy(headers = mapOf(GymHeaders.PROOF to "invalid")))
+            client.send(request.copy(headers = mapOf("x-splice-private" to "invalid")))
             val plain = json(provider.requests.first().body)
             val gated = json(provider.requests.last().body)
             assertEquals(extra["tools"], plain["tools"])

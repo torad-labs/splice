@@ -51,7 +51,10 @@ import java.nio.file.Path
  *  A DEFAULT INSTANCE IS NOT AVAILABLE for any of these: the one time one was, a fresh event bus here meant the
  *  route streamed a daemon that looked quiet forever while every head reported to a different bus. */
 public class ConsolePorts {
-    internal val gym = splice.app.gym.GymGrants(this)
+    /** Generic mode services wired by ControlPlane before the control server is built. */
+    internal var modePolicies: splice.app.modes.ModePolicyResolver? = null
+    internal var modeLifecycle: splice.app.modes.ModeLifecycleSource? = null
+    internal var modeLaunchClaims: splice.app.modes.ModeLaunchClaimer? = null
 
     /** The daemon's one performance owner; absent wiring returns a named unavailable response. */
     internal var performance: splice.app.observability.PerfTelemetry? = null

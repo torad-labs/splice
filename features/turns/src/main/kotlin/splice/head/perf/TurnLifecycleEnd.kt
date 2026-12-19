@@ -1,0 +1,37 @@
+package splice.head.perf
+
+import splice.core.model.TurnBill
+import splice.core.perf.OutcomeTag
+import splice.core.perf.OutcomeTags
+import splice.core.perf.PerfKeys
+import splice.core.turn.ObservedUsage
+import splice.core.turn.TurnLifecycleObserver
+import splice.core.turn.TurnLifecycleOutcome
+
+internal object TurnLifecycleEnd {
+    private val empty = setOf(OutcomeTag.EMPTY_MESSAGE.wire, OutcomeTag.EMPTY_MODEL.wire, OutcomeTag.EMPTY_COMPACT.wire)
+
+    fun complete(request: TurnLifecycleObserver, tag: String, counts: Map<String, Long>) {
+        val outcome = when {
+            tag == OutcomeTag.OK.wire -> TurnLifecycleOutcome.OK
+            tag in empty -> TurnLifecycleOutcome.EMPTY
+            OutcomeTags.isStopped(tag) -> TurnLifecycleOutcome.STOPPED
+            else -> TurnLifecycleOutcome.ERROR
+        }
+        request.completed(outcome, usage(counts))
+    }
+
+    /** The stamp covers all contributing rounds; TurnBill already includes absorbed output exactly once. */
+    private fun usage(row: Map<String, Long>): ObservedUsage? {
+        val required = listOf(
+            PerfKeys.USAGE_OBSERVED_INPUT,
+            PerfKeys.USAGE_OBSERVED_OUTPUT,
+            PerfKeys.USAGE_OBSERVED_CACHE_READ,
+        )
+        if (!TurnBill.fullyReported(row) || required.any { row[it] != 1L }) return null
+        val bill = TurnBill.total(row)
+        val inclusive = (row[PerfKeys.IN_TOKENS] ?: 0L) + (row[PerfKeys.ABSORBED_IN_TOKENS] ?: 0L)
+        if (bill.requestInput != inclusive || bill.output != row[PerfKeys.OUT_TOKENS]) return null
+        return ObservedUsage(bill.requestInput, bill.output, bill.cacheRead, bill.cacheWrite)
+    }
+}

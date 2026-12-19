@@ -21,6 +21,7 @@ import splice.core.server.ServedTurns
 import splice.core.session.ActivityAction
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.ToolSurfacePolicyResolver
+import splice.core.turn.TurnLifecycleSource
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
@@ -317,6 +318,10 @@ public data class HeadDeps(
          *  none) calls nothing and places nothing. */
         val harness: TurnHarness? = null,
         val policyResolver: ToolSurfacePolicyResolver? = null,
+        /** Generic per-request lifecycle observation for modes; null observes nothing. */
+        val lifecycleSource: TurnLifecycleSource? = null,
+        /** The mode-facing head name, derived from the provider key. */
+        val modeHead: String = "",
     )
 
     /** What an operator sets, never what a turn produces — which is what makes it policy rather than state. Most of

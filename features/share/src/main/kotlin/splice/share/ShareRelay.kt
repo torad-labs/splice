@@ -112,7 +112,7 @@ public class ShareRelay(
         var server = way.next()
         while (server != null) {
             val request = request(call, server.target, ask.body, own) { it in ask.headers.carried }
-            val sent = outwardSend(request, held, server.name, ask.gym)
+            val sent = outwardSend(request, held, server.name, ask.lifecycle)
             val failure = sent.exceptionOrNull() ?: return Sent.Answered(sent.getOrThrow(), server.name)
             if (!failures.neverConnected(failure)) return Sent.Silent(silent(server.name))
             server = way.next()
@@ -125,15 +125,19 @@ public class ShareRelay(
         request: HttpRequest,
         held: HeldAnswer,
         who: String,
-        gym: splice.core.turn.GymRequestObservation?,
+        lifecycle: splice.core.turn.TurnLifecycleObserver?,
     ): Result<HttpResponse<AnswerBody>> {
-        if (gym == null) return send(request, held, who)
+        if (lifecycle == null) return send(request, held, who)
         val started = kotlin.time.TimeSource.Monotonic.markNow()
         var status: Int? = null
         try {
             return send(request, held, who).also { status = it.getOrNull()?.statusCode() }
         } finally {
-            gym.upstream(splice.core.turn.GymTransport.HTTP, status, started.elapsedNow().inWholeMilliseconds)
+            lifecycle?.upstream(
+                splice.core.turn.UpstreamTransport.HTTP,
+                status,
+                started.elapsedNow().inWholeMilliseconds,
+            )
         }
     }
 

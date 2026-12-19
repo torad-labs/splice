@@ -15,7 +15,7 @@ import splice.core.topology.ServerConfig
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.http.listen.HttpListenerThreads
-import splice.server.caller.NativeGym
+import splice.server.caller.NativeKeys
 import splice.server.load.ServerLoad
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit
@@ -32,7 +32,7 @@ internal class ServerListener(
     private var engine: EmbeddedServer<NettyApplicationEngine, NettyApplicationEngine.Configuration>? = null
 
     /** Whether this listener serves on an inherited socket handed over by a socket manager (#885). */
-    val gym: NativeGym get() = requests.gym
+    val keys: NativeKeys get() = requests.keys
     val isAdopted: Boolean get() = adopted != null
 
     /** Opens the listener on [address], `[server] listen` as boot read it. */

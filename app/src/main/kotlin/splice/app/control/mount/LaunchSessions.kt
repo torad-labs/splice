@@ -18,9 +18,10 @@ internal class LaunchSessions(val source: SessionSource?, private val ports: Con
         val door = "http://127.0.0.1:${call.request.local.localPort}$DOOR_PATH"
         if (recipe.env[GATEWAY_BASE_URL] != door || !guard.managementOwner(call)) return@LaunchProof null
         val owner = recipe.env[FOREGROUND_OWNER_ENV] ?: return@LaunchProof null
-        val launch = ports.modLaunches?.stored(owner)?.launch ?: return@LaunchProof null
+        val stored = ports.modLaunches?.stored(owner) ?: return@LaunchProof null
+        val launch = stored.launch
         val tagged = ports.modRunner?.events?.tags?.claim(launch)
-        ports.gym.claim(launch, tagged) ?: tagged
+        ports.modeLaunchClaims?.claim(launch, tagged, stored.isAlive()) ?: tagged
     }
 
     val activity: ForegroundToolActivity = ForegroundToolActivity { call -> ports.turns.foreground?.record(call) }

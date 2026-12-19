@@ -187,7 +187,10 @@ internal class ControlServer(
         guard.peers?.let { store ->
             // Claude Code's registry and the outbox sit under the home this daemon was selected with, the same one
             // the store the guard admits from was read with (ControlServerParts).
-            PeersWiring(config.statePaths.envReader, ports.gym.mcp).mount(store, source, guard, log) { peerServices }
+            PeersWiring(
+                config.statePaths.envReader,
+                ports.modePolicies,
+            ).mount(store, source, guard, log) { peerServices }
         }
     }
 
@@ -238,7 +241,6 @@ internal class ControlServer(
         ControlMount(diagnostics::register),
         ControlMount(models::register),
         ControlMount(launch::register),
-        ControlMount(splice.app.gym.GymMount(ports.gym, guard)::register),
     ) + standalone.rows +
         listOf(ControlMount(desktop::register), ControlMount(retirement::register), ControlMount(console::register)) +
         listOfNotNull(peers?.let { ControlMount(it::register) }, mcp)
@@ -346,7 +348,6 @@ internal class ControlServer(
     private fun stopResources() {
         if (resourcesStopped) return
         resourcesStopped = true
-        ports.gym.stop()
         resources.forEach { it.stop() }
     }
 }

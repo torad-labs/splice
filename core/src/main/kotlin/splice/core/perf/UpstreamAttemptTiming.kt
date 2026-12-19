@@ -19,11 +19,11 @@ public class UpstreamAttemptTiming(private val perf: TurnPerf) {
     private var readReturnedAt: Long? = null
     public val attempt: Long = perf.upstream.begin(observations).also { perf.observed?.attempted(it, "http") }
 
-    private val began = if (perf.gym != null) perf.elapsedMs() else 0L
+    private val began = if (perf.lifecycle != null) perf.elapsedMs() else 0L
     public var httpStatus: Int? = null
 
     public fun finish(outcome: String) {
-        perf.gym?.upstream(splice.core.turn.GymTransport.HTTP, httpStatus, perf.elapsedMs() - began)
+        perf.lifecycle?.upstream(splice.core.turn.UpstreamTransport.HTTP, httpStatus, perf.elapsedMs() - began)
         perf.upstream.beforeFinish(attempt)
         observations?.finish(outcome)
     }

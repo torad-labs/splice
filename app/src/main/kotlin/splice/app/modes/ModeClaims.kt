@@ -1,7 +1,7 @@
 // NEW: the paths the modes' routes claim (modes/README.md, "The contract"), checked when the control plane's routing is
 // built, against splice's own routes as that routing holds them, never a list kept beside it: two modes declaring one
 // method and path, or a mode declaring a path one of splice's own routes answers, refuses the daemon, every claim at
-// once, each finding naming the mode and the path.
+// once, each finding naming the mode and the path. Raw routes and `{name}` segments take part the same way.
 package splice.app.modes
 
 import io.ktor.server.routing.HttpMethodRouteSelector
@@ -17,16 +17,33 @@ internal class ModeClaims(private val own: RoutingNode) {
         val splice = routes()
         val claimed = HashMap<String, String>()
         return modes.flatMap { mode ->
-            mode.handler.routes.mapNotNull { route ->
+            val declared = mode.handler.routes.map { RouteClaim(it.method, it.path) } +
+                mode.rawRoutes.map { RouteClaim(it.method, it.path) }
+            declared.mapNotNull { route ->
                 val method = route.method.uppercase()
+                val segments = route.segments()
                 val claim = "$method ${route.path}"
-                val segments = route.path.split('/').filter(String::isNotEmpty)
                 val said = when {
                     splice.any { it.answers(method, segments) } -> "$claim is splice's own"
-                    else -> claimed.putIfAbsent(claim, mode.name)?.let { first -> "$claim is also mode $first's" }
+                    else -> claimed.putIfAbsent(route.key(method), mode.name)
+                        ?.let { first -> "$claim is also mode $first's" }
                 }
                 said?.let { TopologyFinding("mode ${mode.name}", it, origin = TopologyFinding.Origin.Mode(mode.name)) }
             }
+        }
+    }
+
+    /** One declared route: its method, its path, and its segments, null where a segment is a `{parameter}`. */
+    private data class RouteClaim(val method: String, val path: String) {
+        fun segments(): List<String?> = path.split('/').filter(String::isNotEmpty).map { segment ->
+            if (parameter(segment)) null else segment
+        }
+
+        fun key(method: String): String = "$method " + segments().joinToString("/") { it ?: "*" }
+
+        private fun parameter(segment: String): Boolean {
+            if (segment.length <= 2) return false
+            return segment.startsWith('{') && segment.endsWith('}')
         }
     }
 
@@ -52,7 +69,14 @@ internal class ModeClaims(private val own: RoutingNode) {
 
     /** One of splice's own routes: its method, and its segments, null for a parameter. */
     private data class OwnRoute(val method: String, val segments: List<String?>) {
-        fun answers(method: String, path: List<String>): Boolean = method == this.method &&
-            path.size == segments.size && segments.zip(path).all { (own, asked) -> own == null || own == asked }
+        fun answers(method: String, path: List<String?>): Boolean {
+            if (method != this.method || path.size != segments.size) return false
+            return segments.zip(path).all { (own, asked) -> matches(own, asked) }
+        }
+
+        private fun matches(own: String?, asked: String?): Boolean {
+            if (own == null) return true
+            return asked == null || own == asked
+        }
     }
 }

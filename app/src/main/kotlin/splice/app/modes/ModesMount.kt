@@ -21,12 +21,14 @@ import splice.app.control.ConsolePorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlReplies
+import splice.app.control.mount.Door
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
 import splice.http.JsonReply
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeKind
+import splice.modes.api.ModeStore
 
 private const val MODES_NOT_LOADED = "this daemon has not loaded its modes"
 
@@ -48,6 +50,7 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
         if (claims.isNotEmpty()) throw TopologyRefusal(claims)
         // Keep Ktor's selectors (including parameterized visual feeds and pages) for permanent routes.
         val folder = modes.folder
+        val host = ModeHostServices(ports)
         modes.catalog.modes.filterNot { folder?.discovered(it) == true }.forEach { mode ->
             mode.handler.routes.forEach { declared ->
                 val served = ModeRouteCall(mode.name, declared, modes.store(mode.name))
@@ -55,44 +58,60 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
                     handle { guard.guarded(call) { served.answer(call) } }
                 }
             }
+            mode.rawRoutes.forEach { declared ->
+                val served = ModeRawRouteCall(mode.name, declared, modes.store(mode.name), host)
+                route.route(declared.path, HttpMethod.parse(declared.method.uppercase())) {
+                    handle { guard.guarded(call, Door.MANAGEMENT_KEY) { served.answer(call) } }
+                }
+            }
         }
-        if (folder != null || modes.projectModes != null) dynamic(route, modes, folder)
+        if (folder != null || modes.projectModes != null) dynamic(route, modes, folder, host)
     }
 
     /** Folder archives' routes: the operator's first, then each served project's. A project route never takes a path
      *  splice, a pinned mode or the operator's folder already answers. */
-    private fun dynamic(route: Route, modes: DaemonModes, folder: FolderModes?) {
+    private fun dynamic(route: Route, modes: DaemonModes, folder: FolderModes?, host: ModeHostServices) {
         // A last-resort match, not a Ktor mutation on each reload. Select one immutable generation per call.
         route.route("/api/{modePath...}") {
             handle {
                 val path = call.request.path()
                 val method = call.request.httpMethod.value
-                fun declared(mode: FoundMode) =
-                    mode.handler.routes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
                 val discovered = folder?.let { it.catalog.modes.filter(it::discovered) }.orEmpty()
                 val global = discovered.firstNotNullOfOrNull { mode ->
-                    declared(mode)?.let { ModeRouteCall(mode.name, it, modes.store(mode.name)) }
+                    declared(mode, modes.store(mode.name), path, method, host)
                 }
                 val jars = modes.projectModes
                 val served = global ?: jars?.served()?.firstNotNullOfOrNull { (root, mode) ->
-                    declared(mode)?.let { ModeRouteCall(mode.name, it, modes.store(jars.store(root, mode))) }
+                    declared(mode, modes.store(jars.store(root, mode)), path, method, host)
                 }
-                if (served == null) {
-                    call.respond(HttpStatusCode.NotFound)
-                } else {
-                    guard.guarded(call) { served.answer(call) }
+                when (served) {
+                    null -> call.respond(HttpStatusCode.NotFound)
+                    is ModeHandler.Exact -> guard.guarded(call) { served.served.answer(call) }
+                    is ModeHandler.Raw -> guard.guarded(call, Door.MANAGEMENT_KEY) { served.served.answer(call) }
                 }
             }
         }
     }
 
-    private fun matches(pattern: String, path: String): Boolean {
-        if ('{' !in pattern) return pattern == path
-        val expected = pattern.split('/')
-        val actual = path.split('/')
-        return expected.size == actual.size && expected.zip(actual).all { (part, value) ->
-            part == value || (part.startsWith('{') && part.endsWith('}') && value.isNotEmpty())
-        }
+    private fun declared(
+        mode: FoundMode,
+        store: ModeStore,
+        path: String,
+        method: String,
+        host: ModeHostServices,
+    ): ModeHandler? {
+        val exact = mode.handler.routes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
+        if (exact != null) return ModeHandler.Exact(ModeRouteCall(mode.name, exact, store))
+        val raw = mode.rawRoutes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
+        if (raw != null) return ModeHandler.Raw(ModeRawRouteCall(mode.name, raw, store, host))
+        return null
+    }
+
+    private fun matches(pattern: String, path: String): Boolean = ModeRoutePaths.params(pattern, path) != null
+
+    private sealed class ModeHandler {
+        class Exact(val served: ModeRouteCall) : ModeHandler()
+        class Raw(val served: ModeRawRouteCall) : ModeHandler()
     }
 
     /** PUT /api/modes/<name>: the switch written, and the mode's row as it is after it. */

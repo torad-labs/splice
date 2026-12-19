@@ -6,9 +6,6 @@ Extend what every session can do without touching the client: **modes** give the
 
 [What is what](#what-is-what) · [Modes](#modes) · [Install an external mode](#install-an-external-mode) · [Turning a mode on and off](#turning-a-mode-on-and-off) · [Door hooks](#door-hooks) · [Modes that ship](#modes-that-ship) · [TypeScript mods](#typescript-mods) · [Capabilities](#capabilities) · [Code mode for ChatGPT](#code-mode-for-chatgpt) · [Logs and failures](#logs-storage-and-how-failures-are-reported)
 
-[Gym request evidence](../specs/gym-requests-v1.md) is a separate, opt-in management stream for
-bound local turns. A mod, label or manifest cannot enable it. It does not change `requesttags`.
-
 **Adding a local extension?** See [folder discovery, project extensions and rollback](../../plugin/skills/splice-mods/SKILL.md)
 or run `splice plugin show splice-mods`. The table and installation commands below describe built-ins and
 managed installations; a folder package does not require an install record or a TOML pin.

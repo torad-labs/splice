@@ -35,7 +35,7 @@ public class McpRoutes(
     public suspend fun post(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
         val headers = call.request.headers
-        val policy = policyResolver?.forRequest(headers)
+        val policy = policyResolver?.forRequest(headers, server = name)
         val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER], policy)
         val body = try {
             document(call, name, entry)
@@ -122,7 +122,7 @@ public class McpRoutes(
     public suspend fun compactPost(call: ApplicationCall) {
         val name = call.parameters["name"].orEmpty()
         val headers = call.request.headers
-        val policy = policyResolver?.forRequest(headers)
+        val policy = policyResolver?.forRequest(headers, server = name)
         val entry = McpEntryNames(headers[MCP_HEAD_HEADER], headers[MCP_CALLER_HEADER], policy)
         val body = try {
             document(call, name, entry)

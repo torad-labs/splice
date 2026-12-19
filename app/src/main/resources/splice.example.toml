@@ -1185,8 +1185,6 @@ context_window = 1000000
 #                           its caller's PATH. This is ambient context, not a config knob.
 #   PATH and no_proxy / NO_PROXY are read from the ambient environment (the two proxy spellings are
 #                               separate variables and both are honoured)
-#   Gym supervision passes only PATH, HOME, TMPDIR, LANG, LC_ALL, LC_CTYPE, TZ and TERM to the child
-#                           from the environment, and sets both no_proxy and NO_PROXY for loopback.
 #   TERM / NO_COLOR / COLORTERM are read from the ambient environment to pick the CLI's colour
 #                           depth: NO_COLOR at any value, the empty string included, turns colour
 #                           off (no-color.org); a dumb or empty TERM is no colour; a 256color TERM

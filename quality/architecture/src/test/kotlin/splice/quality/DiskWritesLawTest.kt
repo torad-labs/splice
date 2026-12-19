@@ -75,16 +75,6 @@ internal object DiskWrites {
     val SHIPPED: Rules = Rules(
         helpers = listOf(
             Helper(
-                "features/lifecycle/src/main/kotlin/splice/lifecycle/gym/GymPosixBridge.kt",
-                Regex("""\.\s*openPrivateEvidenceFile\s*\("""),
-                "Gym's native exclusive create in a private directory at the operator's chosen path",
-            ),
-            Helper(
-                "features/lifecycle/src/main/kotlin/splice/lifecycle/gym/GymEvidenceFile.kt",
-                Regex("""\.\s*writeLine\s*\("""),
-                "one validated Gym evidence record written through the native descriptor",
-            ),
-            Helper(
                 "core/src/main/kotlin/splice/core/util/SecureFile.kt",
                 Regex("""\b(writeAtomic0600|writeAtomic|createNew0600)\s*\("""),
                 "the owner-only writes: the atomic replace every credential and state file goes through, the same " +
@@ -468,9 +458,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Nov 12, 2026: which notices about a command's last login were already sent, owner-only, in the login-alerts
     // disk page row.
     "app/src/main/kotlin/splice/app/LoginAlerting.kt" to mapOf("writeAtomic0600(" to 1),
-    "features/lifecycle/src/main/kotlin/splice/lifecycle/gym/GymPosixNative.kt" to mapOf("createNew0600(" to 1),
-    "app/src/main/kotlin/splice/app/gym/supervisor/GymSupervisor.kt" to mapOf(".openPrivateEvidenceFile(" to 1),
-    "app/src/main/kotlin/splice/app/gym/supervisor/GymRunIo.kt" to mapOf(".writeLine(" to 1),
     // Nov 12, 2026: the price table as the project's main branch last served it, owner-only, in the
     // published-rates.tsv disk page row.
     "features/lifecycle/src/main/kotlin/splice/lifecycle/prices/PriceRefresh.kt" to mapOf("writeAtomic0600(" to 1),

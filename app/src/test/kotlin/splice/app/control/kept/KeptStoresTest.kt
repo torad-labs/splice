@@ -4,6 +4,7 @@
 package splice.app.control.kept
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -14,8 +15,12 @@ import splice.core.config.CODE_MODE_DIR
 import splice.core.config.CODE_MODE_STATE_SUFFIX
 import splice.core.config.REASONING_DIR
 import splice.core.config.StatePaths
+import splice.provider.codex.state.kept.CodeModeKeptCensus
+import splice.provider.codex.state.kept.CodeModeKeptStore
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
 
 class KeptStoresTest {
@@ -46,17 +51,72 @@ class KeptStoresTest {
     }
 
     @Test
-    fun `clearing code mode work leaves the journals a running head holds`(@TempDir tmp: Path) {
+    fun `live open code mode stores handle census, clear, and trim via repository without external unlinking`(
+        @TempDir tmp: Path,
+    ) {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
-        val history = paths.headsDir.resolve("claudex").resolve(CODE_MODE_DIR).resolve("history")
-        val live = write(history.resolve("live.jsonl"), "12345", 2_000)
-        val idle = write(history.resolve("idle.jsonl"), "123", 2_000)
-        val store = CodeModeKept(paths) { setOf(live.toAbsolutePath().normalize()) }
+        val liveDir = paths.headsDir.resolve("claudex").resolve(CODE_MODE_DIR)
+        val liveDb = write(liveDir.resolve("code-mode.db"), "12345", 1_000)
+        val liveWal = write(liveDir.resolve("code-mode.db-wal"), "123", 1_000)
+        val closedOld = write(paths.headsDir.resolve("gone").resolve(CODE_MODE_DIR).resolve("old.json"), "12", 1_000)
+        val trimmedAt = mutableListOf<Long>()
+        var cleared = false
+        val liveRepo = object : CodeModeKeptStore {
+            override fun census(): CodeModeKeptCensus = CodeModeKeptCensus(files = 2, bytes = 8, oldestMs = 1_000)
+            override fun trimBefore(beforeMs: Long) {
+                trimmedAt += beforeMs
+            }
 
-        assertNull(store.clear())
-        assertTrue(Files.exists(live), "a journal its head still appends to must survive the clear")
-        assertTrue(Files.notExists(idle))
-        assertEquals(StoreHeld(files = 1, bytes = 5, oldestMs = 2_000), store.held())
+            override fun clear() {
+                cleared = true
+            }
+        }
+        val liveLookup = object : CodeModeLiveStores {
+            override fun open(): Map<String, CodeModeKeptStore> = mapOf("claudex" to liveRepo)
+        }
+
+        val kept = CodeModeKept(paths, liveLookup)
+        assertEquals(StoreHeld(files = 3, bytes = 10, oldestMs = 1_000), kept.held())
+
+        val history = KeptHistoryStores(paths, liveLookup)
+        assertNull(history.trimBefore(5_000))
+        assertEquals(listOf(5_000L), trimmedAt, "live head trim routes through repository")
+        assertTrue(Files.exists(liveDb) && Files.exists(liveWal), "live DB and WAL are never unlinked externally")
+        assertTrue(Files.notExists(closedOld), "closed head's old file is still trimmed")
+
+        assertNull(kept.clear())
+        assertTrue(cleared, "live head clear routes through repository")
+        assertTrue(Files.exists(liveDb) && Files.exists(liveWal), "clear delegates to live repository without unlink")
+    }
+
+    @Test
+    fun `closed-store trim keeps SQLite DB and WAL sidecars atomic and spares handover-held conversations`(
+        @TempDir tmp: Path,
+    ) {
+        val paths = StatePaths(baseOverride = tmp.resolve("state"))
+        val dir = paths.headsDir.resolve("offline").resolve(CODE_MODE_DIR)
+        val db = write(dir.resolve("code-mode.db"), "db", 1_000)
+        val wal = write(dir.resolve("code-mode.db-wal"), "wal", 9_000)
+        val shm = write(dir.resolve("code-mode.db-shm"), "shm", 1_000)
+        val digest = "c".repeat(64)
+        val heldJournal = write(dir.resolve("$digest.jsonl"), "held", 1_000)
+        val hold = dir.resolve("$digest.held")
+        val stores = KeptHistoryStores(paths)
+
+        FileChannel.open(hold, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+            val lock = checkNotNull(channel.tryLock())
+            try {
+                assertNull(stores.trimBefore(5_000))
+                assertTrue(Files.exists(db) && Files.exists(wal) && Files.exists(shm), "newer WAL keeps whole DB unit")
+                assertTrue(Files.exists(heldJournal), "active .held lock spares held conversation")
+
+                assertNull(CodeModeKept(paths).clear())
+                assertFalse(Files.exists(db) || Files.exists(wal) || Files.exists(shm), "clear removes closed DB unit")
+                assertTrue(Files.exists(heldJournal), "clear still spares actively held conversation")
+            } finally {
+                lock.release()
+            }
+        }
     }
 
     @Test

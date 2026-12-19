@@ -19,8 +19,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
-import splice.app.control.kept.CodeModeFilesInUse
 import splice.app.control.kept.CodeModeKept
+import splice.app.control.kept.CodeModeLiveStores
 import splice.app.control.kept.CompactionSummariesKept
 import splice.app.control.kept.StoreKeptRoutes
 import splice.app.control.kept.TranscriptCopiesKept
@@ -39,6 +39,7 @@ import splice.head.perf.HistoryWindowStore
 import splice.head.perf.TurnKeptRoutes
 import splice.head.usage.EconomicsStore
 import splice.http.JsonReply
+import splice.provider.codex.state.kept.CodeModeKeptStore
 import splice.sessions.activity.SparedEdges
 
 /** Settings > Your data's history row: what is held, what a shorter window would delete, and the
@@ -75,10 +76,13 @@ internal class HistoryWiring(
         (managed.sources.perf as? PerfStatsSource)?.sessionTotals?.let { key to it }
     }.toMap()
 
-    private fun kept(): KeptHistoryStores? = ports.turnStatistics?.let { KeptHistoryStores(it, codeModeInUse) }
+    private fun kept(): KeptHistoryStores? = ports.turnStatistics?.let { KeptHistoryStores(it, liveCodeMode) }
 
-    /** The code-mode files the running heads hold now, read at each cut or clear (InUseFileStamp says why). */
-    private val codeModeInUse = CodeModeFilesInUse { ports.turns.codeMode?.inUse().orEmpty() }
+    /** Open Code Mode repositories by head key, read at each census, cut, or clear. */
+    private val liveCodeMode = object : CodeModeLiveStores {
+        override fun open(): Map<String, CodeModeKeptStore> =
+            ports.turns.codeMode?.keptStores().orEmpty()
+    }
 
     private fun economics(): List<EconomicsStore> =
         heads.values.mapNotNull { (it.sources.economics as? EconomicsStoreSource)?.store }
@@ -157,7 +161,7 @@ internal class HistoryWiring(
             mapOf(
                 "transcript_copies" to TranscriptCopiesKept(state),
                 "compaction_summaries" to CompactionSummariesKept(state),
-                "code_mode" to CodeModeKept(state, codeModeInUse),
+                "code_mode" to CodeModeKept(state, liveCodeMode),
             ),
         )
     }

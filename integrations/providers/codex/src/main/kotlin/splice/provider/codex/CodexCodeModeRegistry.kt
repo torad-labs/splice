@@ -27,6 +27,7 @@ import splice.provider.codex.state.CodeModeSourceEnds
 import splice.provider.codex.state.CodeModeStartupAdmissions
 import splice.provider.codex.state.CodeModeTurnStart
 import splice.provider.codex.state.collection.CodeModeRecordList
+import splice.provider.codex.state.kept.CodeModeRegistryTrimmer
 import splice.provider.codex.state.query.CodeModeQueryPreparation
 import splice.provider.codex.state.query.CodeModeRecordQueries
 import splice.provider.codex.state.query.CodeModeResultOwners
@@ -166,8 +167,9 @@ internal class CodexCodeModeRegistry(
 
     fun recordsFor(key: String): List<CodeModeRecord> = queries.recordsFor(key)
 
-    /** The record journals of every conversation this registry holds or restores from the disk, with their locks. */
-    val keptInUse: Set<java.nio.file.Path> get() = store.keptFiles
+    /** Conversation-aware repository trimmer for Settings clear and history-window cuts. */
+    val trimmer: CodeModeRegistryTrimmer =
+        CodeModeRegistryTrimmer(access, sweepRecords, store, sweeper, cache, cells, endSession)
 
     fun completed(key: String, conversationId: String? = null): List<CodeModeRecord> =
         cache.withConversation(key, conversationId) { queries.completed(key, conversationId) }

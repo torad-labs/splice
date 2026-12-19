@@ -5,6 +5,7 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
+import splice.provider.codex.CodeModeExpiredSnapshot
 import splice.provider.codex.CodeModePersistedState
 import splice.provider.codex.CodeModeRecord
 import splice.provider.codex.CodeModeRecordSnapshot
@@ -66,6 +67,18 @@ internal class CodeModeKeptState(
     /** Full materialization is for load, deletion compaction and missing-file recovery only. */
     fun snapshot(): CodeModePersistedState =
         CodeModePersistedState(version, records.values.toList(), expired)
+
+    /** Newest durable activity timestamp across kept records and expiry markers, or null when empty. */
+    fun newestActivityAt(): Long? = listOfNotNull(
+        byId.values.maxOfOrNull(CodeModeRecordSnapshot::updatedAt),
+        expired.maxOfOrNull(CodeModeExpiredSnapshot::expiredAt),
+    ).maxOrNull()
+
+    /** True when every durable record and expiry marker in this state predates [beforeMs]. */
+    fun allActivityBefore(beforeMs: Long): Boolean {
+        val newest = newestActivityAt()
+        return newest != null && newest < beforeMs
+    }
 
     fun withCells(cells: List<CodeModeRecordSnapshot>): CodeModePersistedState {
         val next = LinkedHashMap(records)

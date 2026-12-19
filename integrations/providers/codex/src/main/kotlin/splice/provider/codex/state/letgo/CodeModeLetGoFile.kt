@@ -69,7 +69,7 @@ internal class CodeModeLetGoFile(private val dir: Path, private val json: Json, 
     fun write(conversations: List<CodeModeLetGo>) {
         try {
             SecureFile.writeAtomic0600(
-                dir.resolve(LET_GO_FILE),
+                dir.resolve(CODE_MODE_LET_GO_FILE),
                 json.encodeToString(Told.serializer(), Told(LET_GO_VERSION, conversations)),
             )
         } catch (failure: IOException) {
@@ -91,7 +91,7 @@ internal class CodeModeLetGoFile(private val dir: Path, private val json: Json, 
     }
 
     private fun read(): List<CodeModeLetGo> {
-        val file = dir.resolve(LET_GO_FILE)
+        val file = dir.resolve(CODE_MODE_LET_GO_FILE)
         val why = try {
             if (Files.notExists(file)) return emptyList()
             val told = json.decodeFromString(Told.serializer(), Files.readString(file))
@@ -108,7 +108,7 @@ internal class CodeModeLetGoFile(private val dir: Path, private val json: Json, 
 }
 
 // why: every other file of the folder is named by a conversation's hash, so this name is never one of them.
-private const val LET_GO_FILE = "let-go.json"
+internal const val CODE_MODE_LET_GO_FILE: String = "let-go.json"
 
 // why: a list written in another shape is not read, and its conversations are read from their journals.
 private const val LET_GO_VERSION = 1

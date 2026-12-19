@@ -56,6 +56,9 @@ internal class CodeModeTurnLocks {
     /** True while no other drive of [conversation] is queued or running. */
     fun alone(conversation: String): Boolean = synchronized(monitor) { (drives[conversation] ?: 0) <= 1 }
 
+    /** Conversations with a turn currently queued or running on this head. */
+    fun active(): Set<String> = synchronized(monitor) { drives.keys.toSet() }
+
     /** #525 (2026-11-12): the head retires. Returns the conversations with a drive queued or running; from here a
      *  conversation with none is refused ([acquire]), and [ended] is told of each one as its last drive ends, on the
      *  thread that ends it, cancelled or not. */

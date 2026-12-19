@@ -25,6 +25,7 @@ internal class CodeModeColdRecords(
     private val unsettled: List<Set<String>> = emptyList(),
 ) {
     private val entries = ConcurrentHashMap<String, CodeModeColdEntry>()
+    val index: ConcurrentHashMap<String, CodeModeColdEntry> get() = entries
     val keys: Set<String> get() = entries.keys.toSet()
     val retained: Boolean get() = entries.isNotEmpty()
 

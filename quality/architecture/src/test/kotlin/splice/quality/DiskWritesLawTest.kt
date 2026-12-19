@@ -490,7 +490,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The splice.toml save lock documented in the splice.toml disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/io/TopologyFileAccess.kt" to mapOf("FileChannel.open(" to 1),
     "integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt" to mapOf("writeAtomic0600(" to 2),
-    "features/configuration/src/main/kotlin/splice/configuration/add/AddWrite.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/onboarding/src/main/kotlin/splice/onboarding/AddWrite.kt" to mapOf("writeAtomic0600(" to 1),
     "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DoctorProbeWrite.kt" to mapOf(
         "Files.createTempFile(" to 1,
     ),
@@ -619,9 +619,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "features/turns/src/main/kotlin/splice/head/compaction/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
     // A thread's capability record (Nov 17, 2026), in the disk page's `heads/<head>/capabilities/` row.
-    "features/harness/src/main/kotlin/splice/harness/ThreadRecords.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt" to mapOf("writeAtomic0600(" to 1),
     // A session's calls of a capability's tool (Nov 17, 2026), in the disk page's `capabilities/agent-calls/` row.
-    "features/harness/src/main/kotlin/splice/harness/AgentRecords.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/harness/src/main/kotlin/splice/harness/threads/AgentRecords.kt" to mapOf("writeAtomic0600(" to 1),
     // The history-window cut rewrites the straddling generation in place: a 0600 sibling, the kept rows copied into
     // it, then one atomic move over the original. Three calls, one rewrite.
     // Oct 10, 2026: the row-exact cut over a day store. createNew0600 makes the `.cut` sibling,

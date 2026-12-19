@@ -38,12 +38,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
-import splice.configuration.add.AddLogin
-import splice.configuration.add.AddPorts
-import splice.configuration.add.AddPrompter
-import splice.configuration.add.AddVerb
-import splice.configuration.add.DaemonRestart
-import splice.configuration.add.DaemonUpProbe
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.model.DiscoveredModel
@@ -61,6 +55,12 @@ import splice.head.scripted.ScriptedProvider
 import splice.head.scripted.Transport
 import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
+import splice.onboarding.AddLogin
+import splice.onboarding.AddPorts
+import splice.onboarding.AddPrompter
+import splice.onboarding.AddVerb
+import splice.onboarding.DaemonRestart
+import splice.onboarding.DaemonUpProbe
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader

@@ -67,8 +67,8 @@ features/accounts/src/main/kotlin/splice/accounts/keys/KeyLedger.kt	1
 features/accounts/src/main/kotlin/splice/accounts/order/AccountOrderStore.kt	1
 features/accounts/src/main/kotlin/splice/accounts/order/AccountPinStore.kt	1
 features/accounts/src/main/kotlin/splice/accounts/pool/AccountNameStore.kt	1
-features/configuration/src/main/kotlin/splice/configuration/add/AddChecks.kt	1
-features/configuration/src/main/kotlin/splice/configuration/add/AddCredentialFile.kt	1
+features/onboarding/src/main/kotlin/splice/onboarding/AddChecks.kt	1
+features/onboarding/src/main/kotlin/splice/onboarding/AddCredentialFile.kt	1
 features/configuration/src/main/kotlin/splice/configuration/knobs/HeadOverrideWrite.kt	1
 features/configuration/src/main/kotlin/splice/configuration/topology/TopologyRoutes.kt	1
 features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorJsonReport.kt	1

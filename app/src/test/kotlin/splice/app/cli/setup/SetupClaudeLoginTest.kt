@@ -16,13 +16,13 @@ import splice.app.desktop.setup.DesktopMode
 import splice.app.seatd.SeatdAdvice
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
-import splice.configuration.add.DaemonRestart
-import splice.configuration.add.DaemonUpProbe
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.onboarding.DaemonRestart
+import splice.onboarding.DaemonUpProbe
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner

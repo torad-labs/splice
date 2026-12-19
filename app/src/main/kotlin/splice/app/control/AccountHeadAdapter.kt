@@ -17,8 +17,8 @@ import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginRestart
 import splice.app.auth.PRIMARY_LABEL
 import splice.app.control.api.HeadResolver
-import splice.configuration.add.AddDaemonRestart
-import splice.configuration.add.AddRestartTaken
+import splice.onboarding.AddDaemonRestart
+import splice.onboarding.AddRestartTaken
 
 /** [daemon] is the daemon's own restart, or null where there is none to take (a test's route, a probe). */
 internal class AccountHeadAdapter(private val daemon: AddDaemonRestart? = null) {

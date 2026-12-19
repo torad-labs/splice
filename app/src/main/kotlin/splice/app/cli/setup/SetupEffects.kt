@@ -6,14 +6,14 @@ import splice.app.AddWiring
 import splice.app.LifecycleWiring
 import splice.app.cli.desktop.DesktopCommand
 import splice.client.ManagedSettings
-import splice.configuration.add.AddDoctor
-import splice.configuration.add.AddProfiles
-import splice.configuration.add.DaemonRestart
 import splice.core.util.EnvReader
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.onboarding.AddDoctor
+import splice.onboarding.AddProfiles
+import splice.onboarding.DaemonRestart
 
 /** `splice desktop on`, as `setup --update` runs it: true when Desktop was put on splice. */
 internal fun interface DesktopOn {

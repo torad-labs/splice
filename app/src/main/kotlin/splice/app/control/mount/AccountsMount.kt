@@ -8,10 +8,10 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
+import splice.accounts.AccountEditRoutes
 import splice.accounts.claude.ClaudeLoginKeys
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.accounts.claude.ClaudeLoginRoutes
-import splice.accounts.edit.AccountEditRoutes
 import splice.accounts.keys.KeyRoutes
 import splice.accounts.keys.KeyStoreSource
 import splice.accounts.order.AccountOrderRoute
@@ -34,12 +34,12 @@ import splice.app.control.RosterAccountNames
 import splice.app.control.api.AccountsAvailabilityBuilder
 import splice.app.control.api.HeadResolver
 import splice.app.observability.PerfAccountNames
-import splice.configuration.add.AddDaemonRestart
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.usage.QuotaReadFailureSource
 import splice.core.util.LogSink
 import splice.oauth.OAuthPrimaryAccount
+import splice.onboarding.AddDaemonRestart
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NamedAccount
 import java.nio.file.Path

@@ -11,9 +11,6 @@ import splice.app.cli.AdminSupport
 import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.desktop.setup.DesktopMode
-import splice.configuration.add.AddProfiles
-import splice.configuration.add.DaemonUpProbe
-import splice.configuration.add.LAUNCH_CLAUDE
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
@@ -27,6 +24,9 @@ import splice.daemonclient.gateway.LoopbackGateway
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallLayout
 import splice.launch.install.InstallResult
+import splice.onboarding.AddProfiles
+import splice.onboarding.DaemonUpProbe
+import splice.onboarding.LAUNCH_CLAUDE
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

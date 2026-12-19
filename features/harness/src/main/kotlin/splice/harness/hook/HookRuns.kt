@@ -12,12 +12,12 @@ import splice.core.capability.CapabilityWorker
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.harness.HttpWorker
-import splice.harness.McpToolCall
-import splice.harness.McpWorker
-import splice.harness.WorkerEnd
-import splice.harness.WorkerProgress
 import splice.harness.agent.AgentSession
+import splice.harness.workers.HttpWorker
+import splice.harness.workers.McpToolCall
+import splice.harness.workers.McpWorker
+import splice.harness.workers.WorkerEnd
+import splice.harness.workers.WorkerProgress
 import java.nio.file.Path
 
 /** What one moment's hooks came to: each hook with its answer, in order, and the mode and reason of the first refusal. */

@@ -1,0 +1,107 @@
+[
+  {
+    "name": "codex",
+    "base_url": "https://chatgpt.com/backend-api/codex",
+    "dialect": "openai-responses",
+    "auth_kind": "chatgpt-oauth",
+    "head_key": "codex",
+    "summary": "ChatGPT subscription over the Responses API (browser sign-in)",
+    "discover_models": true
+  },
+  {
+    "name": "grok",
+    "base_url": "https://api.x.ai/v1",
+    "dialect": "openai-responses",
+    "auth_kind": "grok-oauth",
+    "head_key": "grok",
+    "summary": "xAI SuperGrok subscription over the Responses API (browser sign-in)",
+    "extra": [
+      "discovery = { exclude = [\"grok-imagine-*\"] }"
+    ],
+    "discover_models": true
+  },
+  {
+    "name": "kimi",
+    "base_url": "https://api.kimi.com/coding",
+    "dialect": "anthropic-passthrough",
+    "auth_kind": "kimi-oauth",
+    "head_key": "kimi",
+    "summary": "Moonshot Kimi subscription over the Anthropic wire (device sign-in)",
+    "discover_models": true
+  },
+  {
+    "name": "muse",
+    "base_url": "https://api.meta.ai/v1",
+    "dialect": "openai-responses",
+    "auth_kind": "muse-oauth",
+    "head_key": "muse",
+    "summary": "Meta Muse subscription over the Responses wire (device sign-in)",
+    "extra": [
+      "discovery = { exclude = [\"sam-*\", \"muse-voice-*\", \"muse-image-*\"] }"
+    ],
+    "discover_models": true
+  },
+  {
+    "name": "deepseek",
+    "base_url": "https://api.deepseek.com/anthropic",
+    "dialect": "anthropic-passthrough",
+    "auth_kind": "api-key",
+    "head_key": "deepseek",
+    "summary": "DeepSeek over its Anthropic-format endpoint (API key)",
+    "extra": [
+      "# DeepSeek list their models at the API root, not under the /anthropic base this dials.",
+      "models_url = \"https://api.deepseek.com/models\"",
+      "[providers.{key}.quirks]",
+      "# Only the blocks DeepSeek's compatibility table marks Supported.",
+      "block_allowlist = [\"text\", \"tool_reference\", \"image\", \"document\", \"server_tool_use\", \"tool_use\", \"tool_result\", \"web_search_tool_result\", \"thinking\"]",
+      "# cache_control is ignored upstream, so sending it is pure wire weight.",
+      "strip_cache_control = true",
+      "# A truncated stream is resumed by re-POSTing with the partial answer appended.",
+      "reanchor_prefill = true"
+    ],
+    "discover_models": true
+  },
+  {
+    "name": "openrouter",
+    "base_url": "https://openrouter.ai/api/v1",
+    "dialect": "openai-chat",
+    "auth_kind": "api-key",
+    "head_key": "openrouter",
+    "summary": "OpenRouter API-key route (many vendors, one key)",
+    "extra": [
+      "discovery = { exclude = [\"*:batch\", \"*:free\"] }"
+    ],
+    "discover_models": true
+  },
+  {
+    "name": "claude",
+    "base_url": "https://api.anthropic.com",
+    "dialect": "anthropic-passthrough",
+    "auth_kind": "client",
+    "head_key": "claude",
+    "summary": "Anthropic, on your Claude Code sign-in or accounts added on splice's accounts page",
+    "extra": [
+      "extra_headers = { anthropic-version = \"2023-06-01\" }"
+    ],
+    "client_roster": true,
+    "discover_models": true
+  },
+  {
+    "name": "local",
+    "base_url": null,
+    "dialect": "openai-chat",
+    "auth_kind": "api-key",
+    "head_key": "",
+    "summary": "a local OpenAI-compatible model endpoint (no API key)",
+    "requires_key": false,
+    "list_authoritative": false
+  },
+  {
+    "name": "api-key",
+    "base_url": null,
+    "dialect": "openai-chat",
+    "auth_kind": "api-key",
+    "head_key": "",
+    "summary": "any OpenAI-compatible chat endpoint with an API key (OpenRouter, Fireworks)"
+  }
+]

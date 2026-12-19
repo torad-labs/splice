@@ -55,7 +55,7 @@ Launcher	app/src/main/kotlin/splice/app/daemon/Succession.kt
 LimitWindow	core/src/main/kotlin/splice/core/failure/ProviderFacts.kt
 LimitWindow	features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/LoginNotices.kt
 ListedModels	core/src/main/kotlin/splice/core/model/DiscoveredModel.kt
-ListedModels	features/configuration/src/main/kotlin/splice/configuration/add/AddCheck.kt
+ListedModels	features/onboarding/src/main/kotlin/splice/onboarding/AddCheck.kt
 ModeHooks	app/src/main/kotlin/splice/app/modes/ModeHooks.kt
 ModeHooks	modes/api/src/main/kotlin/splice/modes/api/ModeHooks.kt
 ModeRows	app/src/main/kotlin/splice/app/cli/setup/SetupModes.kt
@@ -73,7 +73,7 @@ ProjectRegistration	integrations/storage/src/main/kotlin/splice/storage/compacti
 QuotaWindowView	core/src/main/kotlin/splice/core/usage/QuotaView.kt
 QuotaWindowView	features/accounts/src/main/kotlin/splice/accounts/pool/JoinedQuota.kt
 RecordChange	core/src/main/kotlin/splice/core/storage/StateRecords.kt
-RecordChange	features/harness/src/main/kotlin/splice/harness/ThreadRecords.kt
+RecordChange	features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt
 Refusal	features/server/src/main/kotlin/splice/server/TurnAdmission.kt
 Refusal	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt
 Refusals	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt

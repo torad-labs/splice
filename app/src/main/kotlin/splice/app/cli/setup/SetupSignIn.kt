@@ -15,7 +15,6 @@ package splice.app.cli.setup
 
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.CliSignIn
-import splice.configuration.add.LAUNCH_CLAUDE
 import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
@@ -27,6 +26,7 @@ import splice.core.util.EnvReader
 import splice.daemonclient.gateway.GatewayReadiness
 import splice.daemonclient.gateway.GatewayState
 import splice.lifecycle.prices.PRICE_REFRESH_HOST
+import splice.onboarding.LAUNCH_CLAUDE
 import splice.terminal.ConsoleConfirm
 
 /** [loginHead] is SetupCommand's own sign-in seam, passed through so tests keep constructing one

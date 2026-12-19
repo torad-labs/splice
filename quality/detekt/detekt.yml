@@ -2,7 +2,9 @@
 # Torad Kotlin Detekt Configuration
 # Install: copy to project root as detekt.yml
 # Builds on detekt defaults; warnings fail the build (warningsAsErrors).
-# Thresholds follow "no monsters" stance — keep code small and simple.
+# Structural ceilings are idiomatic Kotlin values (Wave 1-B, 2026-12-19): they still name monsters
+# without pushing collaborators into new packages or mutable late-wired vars. The architectural
+# coupling invariant lives in ConstructorWidthLawTest (domain constructors span at most 6 subsystems).
 
 build:
   maxIssues: 0
@@ -31,26 +33,28 @@ complexity:
     threshold: 10
   LargeClass:
     active: true
-    threshold: 400
+    threshold: 600
   LongMethod:
     active: true
-    threshold: 50
+    threshold: 80
   LongParameterList:
     active: true
     functionThreshold: 6
     constructorThreshold: 8
-    ignoreDefaultParameters: false
+    # 2026-12-19 (Wave 1-B): a defaulted parameter is an optional seam, not a required collaborator;
+    # the coupling that matters is measured by ConstructorWidthLawTest's subsystem width.
+    ignoreDefaultParameters: true
     ignoreDataClasses: false
     # 2026-10-09: the one exception to no-ignores. @Serializable classes mirror an outside format field by field
     # (splice.toml, saved state, the Claude and OpenAI wire bodies), so grouping their fields would change the format.
     ignoreAnnotated: [Serializable]
   TooManyFunctions:
     active: true
-    thresholdInFiles: 15
-    thresholdInClasses: 15
-    thresholdInInterfaces: 15
-    thresholdInObjects: 15
-    thresholdInEnums: 15
+    thresholdInFiles: 25
+    thresholdInClasses: 25
+    thresholdInInterfaces: 25
+    thresholdInObjects: 25
+    thresholdInEnums: 25
     ignoreDeprecated: true
     ignoreOverridden: false
   NestedBlockDepth:
@@ -108,7 +112,7 @@ style:
     excludeCommentStatements: true
   ReturnCount:
     active: true
-    max: 3
+    max: 5
   ThrowsCount:
     active: true
     max: 2

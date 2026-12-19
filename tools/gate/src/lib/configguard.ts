@@ -8,9 +8,10 @@
 //   3. every ast-grep rule document a blocking error (structure-derived, see ruledocs.ts);
 //   4. the Dependabot Kotlin ignore block scoped to the toolchain, not kotlinx (dependabot.ts —
 //      in-process since PR 6; it was checks/config/dependabot-kotlin-scope.ts run as a subprocess).
-//      The fifth guard, the concentration leg's routing, retired with the checker it routed:
-//      ConcentrationLawTest runs inside :quality-architecture:test, which gateOfRecord carries as a
-//      Gradle task rather than a ladder row (restructure PR 6).
+//      The fifth guard, the concentration leg's routing, retired with the checker it routed (restructure
+//      PR 6), and ConcentrationLawTest was retired in Wave 1-B (2026-12-19). The remaining architecture
+//      laws run inside :quality-architecture:test, which gateOfRecord carries as a Gradle task rather
+//      than a ladder row.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { dependabotScopeProblems } from "./dependabot.ts";

@@ -1,32 +1,31 @@
-// NEW: V4-93 — a primary constructor's WIDTH is billed, because detekt does not bill it
-// (ported from checks/constructor-width.ts, restructure PR 6).
+// V4-93 — a domain class's primary constructor is billed for the SUBSYSTEMS it names.
 //
-// CLASS. A RATCHET over a recorded baseline, not a threshold. Sixteen constructors are already over
-// a width, so `12 or bust` cannot be the gate leg without finishing the fix row first; what IS
-// enforceable is the DIRECTION. The recorded numbers live in
+// CLASS. A RATCHET over a recorded baseline, not a threshold. A constructor's parameter count is a
+// style metric detekt owns (quality/detekt/detekt.yml LongParameterList ignores defaulted parameters
+// and skips @Serializable records that mirror an outside format field by field). What neither detekt
+// nor a parameter count sees is coupling: a constructor that names types from seven distinct
+// splice.* packages has to know seven parts of the system at once. The recorded numbers live in
 // quality/architecture/src/test/resources/constructor-width-baseline.json and are edited BY HAND —
 // no run of this law rewrites them, so every movement of the ratchet is a line in a diff a human
 // wrote rather than a number a gate quietly re-measured.
 //
-// WHY IT EXISTS. quality/detekt/detekt.yml:38-45 configures LongParameterList with
-// `constructorThreshold: 8` (`ignoreDefaultParameters: false`, `ignoreDataClasses: false`,
-// `ignoreAnnotated: [Serializable]`). It does not cap subsystem fan-out or distinguish the
-// `@Serializable` config-record budget from general constructors; this ratchet bills both
-// parameters and distinct `splice.*` subsystems across every primary constructor in scope.
-//
 // SCOPE. Every `.kt` under `<module>/src/main` of every module the BUILD declares
-// (KotlinText.kotlinFiles), never a glob. The checker named its module homes by hand in one
-// SRC_GLOBS line; the map is the same 744 files, proven file-for-file at the port.
+// (KotlinText.kotlinFiles), except composition roots and wiring/mount roots: `Daemon`,
+// `ControlPlane`, `ControlServer`, `LaunchService`, `HeadServerFactory`, `ManagedHeadFactory`,
+// `DaemonProcess`, and classes whose names end in `Wiring`, `Mount`, `Mounts` or `Assembly`.
+// Wiring collaborators together is what those classes are for; billing their width drove them into
+// mutable `var`s assigned after construction, where the compiler cannot check them. Domain classes
+// keep the subsystem invariant.
 //
 // DENOMINATOR, FROM THE SOURCE (§24), never a hand list. Every `class` declaration whose NAME is
 // followed — before any newline — by the primary-constructor paren: top-level and nested, every
 // modifier spelling (`data`, `value`, `sealed`, `inner`, `annotation`, `expect`, `actual`,
 // `private`), with optional type parameters, leading annotations and an explicit `constructor`
-// keyword. 986 today. A class added tomorrow is in scope with no edit to this file. The paren must
-// follow the class NAME, never merely appear on the line: `class X : Super(a, b)` is a supertype
-// call, and admitting it would bill a class for arguments it passes rather than parameters it
-// takes. Two guards refuse a vacuous pass: a parse yielding zero constructors FAILS, and a class
-// whose constructor text cannot be walked FAILS by name.
+// keyword. A class added tomorrow is in scope with no edit to this file. The paren must follow the
+// class NAME, never merely appear on the line: `class X : Super(a, b)` is a supertype call, and
+// admitting it would bill a class for arguments it passes rather than parameters it takes. Two
+// guards refuse a vacuous pass: a parse yielding zero constructors FAILS, and a class whose
+// constructor text cannot be walked FAILS by name.
 //
 // PARSE. The paren walk is comment- and string-aware (KotlinText.balancedSpan) because KDoc is
 // interleaved BETWEEN parameters all over this tree, and a naive walk either stops at the first `)`
@@ -37,29 +36,18 @@
 // constructors against tree-sitter's own grammar, and undercounting is the direction that hides an
 // offender.
 //
-// THREE WIDTHS, because they fail differently.
-//   PARAMETERS  — more than 12. A constructor this wide has no call site a reader can check. Data
-//                 classes are IN SCOPE here, deliberately, against detekt's ignore.
-//   SUBSYSTEMS  — more than 6 distinct `splice.*` packages named by the parameter TYPES, resolved
-//                 through the file's own single-type import lines. The architectural half: how many
-//                 parts of the system one constructor has to know at once.
-//   CONFIG KEYS — more than 32, and ONLY for a config record: a @Serializable class whose every
-//                 parameter is a defaulted `val` and which names no subsystem. Its parameters are
-//                 TOML keys, not collaborators, so grading them at 12 would count a config surface
-//                 as a dependency list. The budget's job is to catch a dumping ground, not to cap a
-//                 vendor surface. All three clauses are required: deleting the annotation puts the
-//                 class back on the ordinary widths, which is what keeps this an exemption rather
-//                 than a hole.
+// ONE WIDTH. SUBSYSTEMS — more than 6 distinct `splice.*` packages named by the parameter TYPES,
+// resolved through the file's own single-type import lines. The architectural half: how many parts
+// of the system one domain constructor has to know at once.
 //
-// VIOLATIONS. GROWTH — a constructor over a width that nothing records. WIDENED — a recorded one
-// that grew past its entry; without it a baseline is a licence. A shrink passes: an entry recorded
-// above the measurement, or naming a class that is gone, is progress and fails nothing.
+// VIOLATIONS. GROWTH — a domain constructor over the subsystem width that nothing records. WIDENED —
+// a recorded one that grew past its entry; without it a baseline is a licence. A shrink passes: an
+// entry recorded above the measurement, or naming a class that is gone, is progress and fails
+// nothing.
 //
 // NOT CAUGHT. SECONDARY constructors and factory functions — only the PRIMARY constructor is
-// measured (detekt's functionThreshold 6 does bill plain functions, so the hole is narrow). A
-// BUNDLE ONE LEVEL DOWN — replacing 25 parameters with one `HeadDeps` moves the count without
-// moving the knowledge. A TYPE NAMED BY AN ALIAS OR A STAR IMPORT resolves to no subsystem and is
-// simply not counted; no splice package is star-imported in production today.
+// measured. A TYPE NAMED BY AN ALIAS OR A STAR IMPORT resolves to no subsystem and is simply not
+// counted; no splice package is star-imported in production today.
 package splice.quality
 
 import kotlinx.serialization.json.Json
@@ -74,13 +62,27 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 internal object ConstructorWidth {
-    const val MAX_PARAMS = 12
     const val MAX_SUBSYSTEMS = 6
-    const val MAX_CONFIG_KEYS = 32
 
     /** The baseline's name on the test classpath, and the path a violation tells a human to edit. */
     const val BASELINE_RESOURCE = "constructor-width-baseline.json"
     const val BASELINE_PATH = "quality/architecture/src/test/resources/$BASELINE_RESOURCE"
+
+    /** Composition roots and wiring/mount roots assemble the system; their constructor width is the
+     *  composition itself, never a domain coupling. */
+    private val COMPOSITION_ROOT_NAMES = setOf(
+        "Daemon",
+        "ControlPlane",
+        "ControlServer",
+        "LaunchService",
+        "HeadServerFactory",
+        "ManagedHeadFactory",
+        "DaemonProcess",
+    )
+    private val WIRING_ROOT_SUFFIXES = listOf("Wiring", "Mount", "Mounts", "Assembly")
+
+    fun isCompositionRoot(name: String): Boolean =
+        name in COMPOSITION_ROOT_NAMES || WIRING_ROOT_SUFFIXES.any { name.endsWith(it) }
 
     private val CLASS_DECL = Regex(
         "^[ \\t]*(?:(?:public|internal|private|protected|sealed|data|abstract|open|value|enum|inner|" +
@@ -90,28 +92,18 @@ internal object ConstructorWidth {
         RegexOption.MULTILINE,
     )
 
-    // The same shape as checks/concentration.ts's SPLICE_IMPORT, so `subsystem` means one thing in
-    // this repo: the `splice.<pkg>` a single-type import line resolves to.
     private val SPLICE_IMPORT = Regex("^import (splice\\.[A-Za-z0-9_.]+)\\.([A-Za-z0-9_]+)\\s*$", RegexOption.MULTILINE)
     private val TYPE_NAME = Regex("\\b([A-Z][A-Za-z0-9_]*)\\b")
 
     /** An ISO date, whole — Java's `$` would also match before a trailing newline, so `matches`. */
     private val RECORDED = Regex("\\d{4}-\\d{2}-\\d{2}")
 
-    // A parameter that is a `val` WITH a default, annotations allowed in front. `[^=]*` is the type,
-    // so the `=` it must reach is the default's, never an `=` inside a type expression.
-    private val DEFAULTED_VAL = Regex(
-        "^\\s*(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\\([^)\\n]*\\))?\\s*)*val\\s+[A-Za-z_][A-Za-z0-9_]*\\s*:[^=]*=",
-    )
-
     /** One measured primary constructor. */
     data class Ctor(
         val name: String,
         val rel: String,
         val line: Int,
-        val params: Int,
         val subsystems: List<String>,
-        val configRecord: Boolean,
     ) {
         /** Baseline identity: the class name plus its file. `Success` and `Nested` repeat often
          *  enough in this tree that the name alone is not an identity, and the file is what makes a
@@ -119,38 +111,27 @@ internal object ConstructorWidth {
         val id: String get() = "$rel $name"
 
         /** Why this constructor is over, in the words the baseline's remedy quotes back. */
-        fun over(): List<String> {
-            // A CONFIG RECORD is measured against the config budget ALONE — it cannot reach the
-            // other two by construction, because naming no subsystem is part of its definition.
-            if (configRecord) {
-                return if (params > MAX_CONFIG_KEYS) {
-                    listOf(
-                        "$params config keys (max $MAX_CONFIG_KEYS)",
-                    )
-                } else {
-                    emptyList()
-                }
-            }
-            val reasons = mutableListOf<String>()
-            if (params > MAX_PARAMS) reasons += "$params parameters (max $MAX_PARAMS)"
+        fun over(): List<String> =
             if (subsystems.size > MAX_SUBSYSTEMS) {
-                reasons += "${subsystems.size} subsystems (max $MAX_SUBSYSTEMS): ${subsystems.joinToString(", ")}"
+                listOf(
+                    "${subsystems.size} subsystems (max $MAX_SUBSYSTEMS): ${subsystems.joinToString(", ")}",
+                )
+            } else {
+                emptyList()
             }
-            return reasons
-        }
     }
 
     /** What one file, or the whole tree, measured — and what made the measurement untrustworthy. */
     data class Census(val constructors: List<Ctor>, val problems: List<String>)
 
-    /** One class declaration's coordinates, so the measurement is not a six-parameter call. */
+    /** One class declaration's coordinates, so the measurement is not a five-parameter call. */
     data class Site(val rel: String, val text: String, val at: Int, val line: Int, val name: String)
 
-    /** The numbers one baseline entry records. */
-    data class Entry(val params: Int, val subsystems: Int)
+    /** The number one baseline entry records. */
+    data class Entry(val subsystems: Int)
 
     /** The recorded ratchet. A null entry is one the file spells wrongly: it is a problem already,
-     *  and its widths are not compared, exactly as the checker skipped an unreadable entry. */
+     *  and its width is not compared, exactly as the checker skipped an unreadable entry. */
     data class Baseline(val recorded: String, val offenders: Map<String, Entry?>, val problems: List<String>)
 
     /** Bracket and type-argument depth for [splitParams]. Angles are read Kotlin's way: see PARSE. */
@@ -214,21 +195,7 @@ internal object ConstructorWidth {
         return parts.map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    /** A CONFIG RECORD — the shape [MAX_CONFIG_KEYS] governs. All three clauses are required, and
-     *  each is doing work: @Serializable says the class is a wire or config SURFACE; every
-     *  parameter a defaulted `val` says every field is a key the config may omit (one required
-     *  parameter means a required COLLABORATOR, and `var` is state rather than a key); no subsystem
-     *  says it wires nothing. */
-    private fun isConfigRecord(text: String, classStart: Int, params: List<String>, subsystems: List<String>): Boolean {
-        if (subsystems.isNotEmpty() || params.isEmpty()) return false
-        if (!params.all { DEFAULTED_VAL.containsMatchIn(it) }) return false
-        val above = text.substring(0, classStart).trimEnd('\n').split("\n")
-        return above.asReversed()
-            .takeWhile { it.trim().startsWith("@") }
-            .any { it.trim().startsWith("@Serializable") }
-    }
-
-    /** One declaration's width, or null when the parens hold no parameter at all (`class X()`). */
+    /** One declaration's subsystem width, or null when the parens hold no parameter at all (`class X()`). */
     private fun measured(site: Site, body: String, imports: Map<String, String>): Ctor? {
         val params = splitParams(body)
         if (params.isEmpty()) return null
@@ -237,24 +204,19 @@ internal object ConstructorWidth {
             .mapNotNull { imports[it] }
             .distinct()
             .sorted()
-        return Ctor(
-            site.name,
-            site.rel,
-            site.line,
-            params.size,
-            subsystems,
-            isConfigRecord(site.text, site.at, params, subsystems),
-        )
+        return Ctor(site.name, site.rel, site.line, subsystems)
     }
 
-    /** Every primary constructor in one file, and the declarations whose parens do not close. */
+    /** Every domain primary constructor in one file, and the declarations whose parens do not close. */
     fun measureFile(rel: String, text: String): Census {
         val imports = SPLICE_IMPORT.findAll(text).associate { it.groupValues[2] to it.groupValues[1] }
         val found = mutableListOf<Ctor>()
         val problems = mutableListOf<String>()
         for (match in CLASS_DECL.findAll(text)) {
             val at = match.range.first
-            val site = Site(rel, text, at, KotlinText.lineOf(text, at), match.groupValues[1])
+            val name = match.groupValues[1]
+            if (isCompositionRoot(name)) continue
+            val site = Site(rel, text, at, KotlinText.lineOf(text, at), name)
             val span = KotlinText.balancedSpan(text, at + match.value.length - 1, '(', ')')
             if (span == null) {
                 problems += "$rel:${site.line}: ${site.name}'s primary constructor could not be walked — " +
@@ -277,16 +239,16 @@ internal object ConstructorWidth {
             problems += measured.problems
         }
         if (constructors.isEmpty()) {
-            problems += "parsed 0 primary constructors under the project map's src/main trees — refusing to " +
+            problems += "parsed 0 domain primary constructors under the project map's src/main trees — refusing to " +
                 "pass vacuously, because a green over an empty denominator is what this wall exists to prevent"
         }
         return Census(constructors, problems)
     }
 
-    /** Widest first, then most subsystems, then by identity — the order the report prints. */
+    /** Widest first, then by identity — the order the report prints. */
     fun offendersOf(constructors: List<Ctor>): List<Ctor> = constructors
         .filter { it.over().isNotEmpty() }
-        .sortedWith(compareByDescending<Ctor> { it.params }.thenByDescending { it.subsystems.size }.thenBy { it.id })
+        .sortedWith(compareByDescending<Ctor> { it.subsystems.size }.thenBy { it.id })
 
     /** The baseline document, or the reason it cannot be graded against. */
     private fun parsed(text: String?): Pair<JsonObject?, String?> {
@@ -301,12 +263,11 @@ internal object ConstructorWidth {
         }
     }
 
-    /** `{ "params": <int>, "subsystems": <int> }`, or null when the entry records no numbers. */
+    /** `{ "subsystems": <int> }`, or null when the entry records no number. */
     private fun entryOf(element: JsonElement): Entry? {
         val fields = element as? JsonObject ?: return null
-        val params = (fields["params"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
         val subsystems = (fields["subsystems"] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toIntOrNull()
-        return if (params == null || subsystems == null) null else Entry(params, subsystems)
+        return if (subsystems == null) null else Entry(subsystems)
     }
 
     fun readBaseline(text: String?): Baseline {
@@ -327,30 +288,27 @@ internal object ConstructorWidth {
         for ((key, value) in offenders) {
             val entry = entryOf(value)
             if (entry == null) {
-                problems += "$BASELINE_PATH: entry ${KotlinText.pyRepr(key)} must carry integer `params` and " +
-                    "`subsystems` — an entry with no measured numbers records nothing and can neither grow nor shrink"
+                problems += "$BASELINE_PATH: entry ${KotlinText.pyRepr(key)} must carry an integer `subsystems` — " +
+                    "an entry with no measured number records nothing and can neither grow nor shrink"
             }
             entries[key] = entry
         }
         return Baseline(recorded, entries, problems)
     }
 
-    /** A constructor over a width that nothing records. */
+    /** A constructor over the subsystem width that nothing records. */
     private fun growth(offender: Ctor): String =
-        "GROWTH: ${offender.rel}:${offender.line} ${offender.name} is over a constructor width and nothing " +
-            "records it — ${offender.over().joinToString("; ")}. detekt cannot see this " +
-            "(quality/detekt/detekt.yml:38-43 ignores data classes and defaulted parameters), which is why this " +
-            "wall exists. Take the bundle apart, or add `${KotlinText.pyRepr(offender.id)}: { \"params\": " +
-            "${offender.params}, \"subsystems\": ${offender.subsystems.size} }` to $BASELINE_PATH by hand — a " +
-            "diff saying the tree got wider."
+        "GROWTH: ${offender.rel}:${offender.line} ${offender.name} spans more subsystems than the domain width " +
+            "and nothing records it — ${offender.over().joinToString("; ")}. Take the coupling apart, or add " +
+            "`${KotlinText.pyRepr(offender.id)}: { \"subsystems\": ${offender.subsystems.size} }` to " +
+            "$BASELINE_PATH by hand — a diff saying the tree got more coupled."
 
     /** A recorded offender that grew past its entry: WIDER is a regression. Narrower passes. */
     private fun moved(offender: Ctor, was: Entry): String? {
-        val grew = offender.params > was.params || offender.subsystems.size > was.subsystems
-        if (!grew) return null
+        if (offender.subsystems.size <= was.subsystems) return null
         return "WIDENED: ${offender.rel}:${offender.line} ${offender.name} grew past its recorded width — " +
-            "params ${was.params} -> ${offender.params}, subsystems ${was.subsystems} -> " +
-            "${offender.subsystems.size}. A recorded offender is DEBT, not permission to keep adding parameters."
+            "subsystems ${was.subsystems} -> ${offender.subsystems.size}. A recorded offender is DEBT, not " +
+            "permission to keep adding dependencies."
     }
 
     /** The GATE: growth and widening over [baseline]. */
@@ -379,7 +337,7 @@ class ConstructorWidthLawTest {
     private val map = ProjectMap.fromSystemProperties()
 
     @Test
-    fun `every primary constructor's width is at or under its recorded ratchet - V4-93`() {
+    fun `every domain constructor's subsystem width is at or under its recorded ratchet - V4-93`() {
         val files = KotlinText.kotlinFiles(map)
         assertTrue(files.size > 10) {
             "the map yielded ${files.size} production file(s) — the walk is broken, and a law that reads no " +
@@ -387,7 +345,7 @@ class ConstructorWidthLawTest {
         }
         val census = ConstructorWidth.collect(files, map.root)
         assertTrue(census.constructors.size > 200) {
-            "measured ${census.constructors.size} primary constructor(s) — the parse has lost the tree."
+            "measured ${census.constructors.size} domain primary constructor(s) — the parse has lost the tree."
         }
         val problems = ConstructorWidth.ratchet(census, ConstructorWidth.readBaseline(ConstructorWidth.baselineText()))
         assertTrue(problems.isEmpty()) {
@@ -400,7 +358,7 @@ class ConstructorWidthLawTest {
      *  denominator is taken a SECOND time from the Kotlin compiler frontend this module already
      *  depends on, and a vacuous agreement at zero is refused. `measured` drops a match whose
      *  parameter list is empty, so the AST side counts classes with a NON-EMPTY primary constructor
-     *  — the same subset, taken a different way. */
+     *  — the same subset, taken a different way, with the same composition roots left out. */
     @Test
     fun `the text census equals Konsist's independent AST census - V4-93`() {
         val ast = map.modules
@@ -408,7 +366,10 @@ class ConstructorWidthLawTest {
             .sumOf { module ->
                 LawScopes.main(map, module)
                     .classes(includeNested = true)
-                    .count { it.primaryConstructor?.parameters?.isNotEmpty() == true }
+                    .count { declaration ->
+                        declaration.primaryConstructor?.parameters?.isNotEmpty() == true &&
+                            !ConstructorWidth.isCompositionRoot(declaration.name)
+                    }
             }
         assertTrue(ast > 0) { "the AST census found ZERO primary constructors — refusing a vacuous agreement" }
         assertEquals(
@@ -437,15 +398,12 @@ class ConstructorWidthLawTest {
     }
 
     @Test
-    fun `the widths themselves are the boundary, and a bare class is out of the denominator - V4-93`(
+    fun `the subsystem width is the boundary, and a bare class is out of the denominator - V4-93`(
         @TempDir root: File,
     ) {
         with(Tree(root)) {
-            write(
-                "Fixture.kt" to params(ConstructorWidth.MAX_PARAMS),
-                "Wide.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS),
-            )
-            assertEquals(emptyList<String>(), ratchet(baseline()), "12 parameters and 6 subsystems are AT the limit")
+            write("Wide.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS))
+            assertEquals(emptyList<String>(), ratchet(baseline()), "6 subsystems are AT the limit")
 
             // THE BORING CASE: one constructor, one parameter, and the count must come out at one.
             write("Fixture.kt" to "package splice.selftest\n\npublic class SelftestOne(val p0: Int)\n")
@@ -464,24 +422,17 @@ class ConstructorWidthLawTest {
     }
 
     @Test
-    fun `the law can actually fail - growth past either width - V4-93`(@TempDir root: File) {
+    fun `the law can actually fail - growth past the subsystem width - V4-93`(@TempDir root: File) {
         with(Tree(root)) {
-            // The mutation this row requires, in the exact shape detekt ignores: a data class whose
-            // every parameter is defaulted, one parameter over.
-            write("Fixture.kt" to params(ConstructorWidth.MAX_PARAMS + 1))
-            var hits = ratchet(baseline())
-            assertHit(hits, "GROWTH", "SelftestData13") { "a 13-parameter defaulted DATA class must be RED by name" }
-            assertEquals(ConstructorWidth.MAX_PARAMS + 1, census().constructors.single().params, "the count is exact")
-
             write("Wide.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS + 1))
-            hits = ratchet(baseline())
+            val hits = ratchet(baseline())
             assertHit(hits, "GROWTH", "SelftestWide7", "subsystems (max 6)") { "7 subsystems must be RED by name" }
+            assertEquals(ConstructorWidth.MAX_SUBSYSTEMS + 1, census().constructors.single().subsystems.size, "exact")
 
             // ...and the same tree with the offender RECORDED at its measured width holds.
-            write("Fixture.kt" to params(ConstructorWidth.MAX_PARAMS + 1))
             assertEquals(
                 emptyList<String>(),
-                ratchet(baseline("\"$FIXTURE_REL SelftestData13\": { \"params\": 13, \"subsystems\": 0 }")),
+                ratchet(baseline("\"$WIDE_REL SelftestWide7\": { \"subsystems\": 7 }")),
                 "a RECORDED offender at its measured width is not growth",
             )
         }
@@ -490,24 +441,24 @@ class ConstructorWidthLawTest {
     @Test
     fun `the law can actually fail - a recorded offender that moved - V4-93`(@TempDir root: File) {
         with(Tree(root)) {
-            write("Fixture.kt" to params(ConstructorWidth.MAX_PARAMS + 5))
+            write("Wide.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS + 3))
             assertHit(
-                ratchet(baseline("\"$FIXTURE_REL SelftestData17\": { \"params\": 13, \"subsystems\": 0 }")),
+                ratchet(baseline("\"$WIDE_REL SelftestWide9\": { \"subsystems\": 7 }")),
                 "WIDENED",
-                "SelftestData17",
+                "SelftestWide9",
             ) { "a recorded offender that grew past its entry must be RED" }
 
             // A SHRINK passes: an entry above the measurement, or naming a class that is gone, is progress.
-            write("Fixture.kt" to params(ConstructorWidth.MAX_PARAMS + 1))
+            write("Wide.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS + 1))
             assertEquals(
                 emptyList<String>(),
-                ratchet(baseline("\"$FIXTURE_REL SelftestData13\": { \"params\": 99, \"subsystems\": 0 }")),
+                ratchet(baseline("\"$WIDE_REL SelftestWide7\": { \"subsystems\": 99 }")),
                 "an entry recorded above the measured width passes",
             )
-            write("Fixture.kt" to params(ConstructorWidth.MAX_PARAMS))
+            write("Fixture.kt" to "package splice.selftest\n\npublic class SelftestOne(val p0: Int)\n")
             assertEquals(
                 emptyList<String>(),
-                ratchet(baseline("\"app/src/main/kotlin/Gone.kt WasWideOnce\": { \"params\": 20, \"subsystems\": 0 }")),
+                ratchet(baseline("\"app/src/main/kotlin/Gone.kt WasWideOnce\": { \"subsystems\": 20 }")),
                 "an entry naming a constructor that is gone passes",
             )
         }
@@ -516,42 +467,45 @@ class ConstructorWidthLawTest {
     @Test
     fun `the law can actually fail - an unreadable baseline - V4-93`(@TempDir root: File) {
         with(Tree(root)) {
-            write("Fixture.kt" to params(ConstructorWidth.MAX_PARAMS))
+            write("Wide.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS))
             assertHit(ratchet(baseline(recorded = "")), "recorded") { "an undated baseline is a hard error" }
             assertHit(ConstructorWidth.readBaseline(null).problems, "missing") { "a missing baseline refuses" }
-            assertHit(
-                ConstructorWidth.readBaseline("{").problems,
-                "not valid JSON",
-            ) { "an unparsable baseline refuses" }
+            assertHit(ConstructorWidth.readBaseline("{").problems, "not valid JSON") { "unparsable baseline refuses" }
             assertHit(
                 ConstructorWidth.readBaseline("{\"recorded\": \"2026-09-21\", \"offenders\": []}").problems,
                 "must be an object keyed",
             ) { "an offenders list is not an offenders map" }
             assertHit(
-                ConstructorWidth.readBaseline(baseline("\"a b\": { \"params\": \"13\" }")).problems,
-                "must carry integer",
-            ) { "an entry with no measured numbers records nothing" }
+                ConstructorWidth.readBaseline(baseline("\"a b\": { \"subsystems\": \"7\" }")).problems,
+                "must carry an integer",
+            ) { "an entry with no measured number records nothing" }
         }
     }
 
     @Test
-    fun `the config-record budget is an exemption, not a hole - V4-93`(@TempDir root: File) {
+    fun `composition roots and wiring or mount roots are out of scope - V4-93`(@TempDir root: File) {
         with(Tree(root)) {
-            // 33 keys: one past MAX_CONFIG_KEYS, and the class satisfies all three clauses.
-            write("Config.kt" to configRecord(ConstructorWidth.MAX_CONFIG_KEYS + 1))
-            assertHit(ratchet(baseline()), "config keys", "SelftestConfig33") { "a record one key over is RED" }
-
-            // The same defaulted vals at 22 — over MAX_PARAMS, well under MAX_CONFIG_KEYS — WITHOUT
-            // the annotation: still graded at the ordinary width, so the exemption cannot be reached
-            // by deleting one line.
-            write("Config.kt" to configRecord(22).replace("@Serializable\n", ""))
-            assertHit(ratchet(baseline()), "parameters (max 12)", "SelftestConfig22") {
-                "the same vals without @Serializable stay red at the ordinary width"
-            }
-
-            // ...and a config record inside the budget is green, which is what makes it an exemption.
-            write("Config.kt" to configRecord(ConstructorWidth.MAX_CONFIG_KEYS))
-            assertEquals(emptyList<String>(), ratchet(baseline()), "32 keys are AT the config budget, not over")
+            val roots = listOf(
+                "Daemon",
+                "ControlPlane",
+                "ControlServer",
+                "LaunchService",
+                "HeadServerFactory",
+                "ManagedHeadFactory",
+                "DaemonProcess",
+                "ControlLaunchWiring",
+                "ModsMount",
+                "StandaloneMounts",
+                "ProviderAssembly",
+            )
+            val sources = roots.mapIndexed { index, name ->
+                "Root$index.kt" to wideClass(name, ConstructorWidth.MAX_SUBSYSTEMS + 3)
+            } + ("Domain.kt" to subsystems(ConstructorWidth.MAX_SUBSYSTEMS))
+            write(*sources.toTypedArray())
+            val measured = census()
+            assertEquals(emptyList<String>(), measured.problems, "every root parses")
+            assertEquals(1, measured.constructors.size, "only the domain class is in the census")
+            assertEquals(emptyList<String>(), ratchet(baseline()), "a wide composition root is never billed")
         }
     }
 
@@ -562,9 +516,8 @@ class ConstructorWidthLawTest {
             val census = census()
             assertEquals(emptyList<String>(), census.problems, "the constructor must parse")
             val kdoc = census.constructors.single { it.name == "SelftestKdoc" }
-            assertEquals(4, kdoc.params, "a KDoc comma, a `Map<String, Int>` and a lambda default are one each")
             assertEquals(listOf("splice.sub0"), kdoc.subsystems)
-            assertEquals(emptyList<String>(), ratchet(baseline()), "four parameters are not a width")
+            assertEquals(emptyList<String>(), ratchet(baseline()), "one subsystem is not a width")
 
             // A supertype call is not a primary constructor: admitting it would bill a class for the
             // arguments it passes rather than the parameters it takes.
@@ -574,30 +527,20 @@ class ConstructorWidthLawTest {
     }
 
     private companion object {
-        const val FIXTURE_REL = "app/src/main/kotlin/Fixture.kt"
+        const val WIDE_REL = "app/src/main/kotlin/Wide.kt"
 
         /** A baseline document with [entries] spelled the way the resource spells them. */
-        fun baseline(entries: String = "", recorded: String = "2026-09-21"): String =
+        fun baseline(entries: String = "", recorded: String = "2026-12-19"): String =
             "{\n  \"recorded\": \"$recorded\",\n  \"offenders\": {$entries}\n}\n"
 
-        /** `n` defaulted parameters in the shape detekt's two ignores cover together. */
-        fun params(n: Int): String {
-            val body = (0 until n).joinToString(",\n") { "    val p$it: Int = 0" }
-            return "package splice.selftest\n\npublic data class SelftestData$n(\n$body,\n)\n"
-        }
-
         /** `n` parameters whose types resolve to `n` distinct splice subsystems. */
-        fun subsystems(n: Int): String {
+        fun subsystems(n: Int): String = wideClass("SelftestWide$n", n)
+
+        /** A named class whose primary constructor is [n] parameters from [n] distinct splice subsystems. */
+        fun wideClass(name: String, n: Int): String {
             val imports = (0 until n).joinToString("\n") { "import splice.sub$it.Type$it" }
             val body = (0 until n).joinToString(",\n") { "    val p$it: Type$it" }
-            return "package splice.selftest\n\n$imports\n\npublic class SelftestWide$n(\n$body,\n)\n"
-        }
-
-        /** A @Serializable record of `n` defaulted `val` keys naming no subsystem. */
-        fun configRecord(n: Int): String {
-            val body = (0 until n).joinToString(",\n") { "    val k$it: Int = 0" }
-            return "package splice.selftest\n\nimport kotlinx.serialization.Serializable\n\n" +
-                "@Serializable\npublic data class SelftestConfig$n(\n$body,\n)\n"
+            return "package splice.selftest\n\n$imports\n\npublic class $name(\n$body,\n)\n"
         }
 
         const val KDOC_SOURCE = """package splice.selftest

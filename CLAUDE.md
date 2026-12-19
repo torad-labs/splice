@@ -93,8 +93,15 @@ selector alone does not prove that Desktop shows precisely those options. See
   sources are exempt. The `quality/rules` walls enforce this.
 - The architecture rules pack (`quality/rules/kotlin`) is wanted: when a rule contradicts the
   architecture, the architecture is what changes.
-- No detekt or ast-grep suppressions. The one exception: `LongParameterList` skips `@Serializable`
+- No detekt or ast-grep suppressions. The exceptions are structural config, not suppressions:
+  `LongParameterList` ignores defaulted parameters (optional seams) and skips `@Serializable`
   classes, which mirror an outside format (`splice.toml`, saved state, wire bodies) field by field.
+- Detekt's structural ceilings are idiomatic (`TooManyFunctions` 25, `LongMethod` 80, `LargeClass`
+  600, `ReturnCount` 5). The coupling invariant is architectural: a domain primary constructor
+  spans at most 6 `splice.*` subsystems, while composition roots and wiring/mount roots
+  (`Daemon`, `ControlPlane`, `ControlServer`, `LaunchService`, `HeadServerFactory`, `*Wiring`,
+  `*Mount(s)`, `*Assembly`) are exempt. File/package concentration is not gated; that metric was
+  retired because it rewarded sharding packages and punished healthy splits.
 
 ## Tests
 

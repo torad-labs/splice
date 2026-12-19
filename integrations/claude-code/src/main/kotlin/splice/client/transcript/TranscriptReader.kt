@@ -293,15 +293,25 @@ public class TranscriptReader(
         )
     }
 
-    private fun parse(bytes: ByteArray): JsonObject? =
+    private fun parse(bytes: ByteArray): JsonObject? {
         // An unparseable line is COUNTED by PageAssembly (skipped["unparseable"]), never fatal: one bad line must not
-        // lose the session.
-        try {
-            json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
+        // lose the session. It is an expected miss, not a handled failure.
+        val read = try {
+            LineRead.Record(json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject)
         } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("transcript_reader.parse_line", failure)
-            null
+            LineRead.Unparseable(failure)
         }
+        return when (read) {
+            is LineRead.Record -> read.record
+            is LineRead.Unparseable -> null
+        }
+    }
+
+    private sealed class LineRead {
+        data class Record(val record: JsonObject) : LineRead()
+
+        data class Unparseable(val failure: IllegalArgumentException) : LineRead()
+    }
 }
 
 /** The forward page's cursor, `<byte offset>.<next message index>`. */

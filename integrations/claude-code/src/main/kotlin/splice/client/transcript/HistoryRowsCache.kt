@@ -12,7 +12,6 @@ import splice.core.memory.HeapOwners
 import splice.core.memory.HeapRelease
 import splice.core.memory.HeapReservations
 import splice.core.util.FileIdentity
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.channels.Channels
 import java.nio.file.Files
@@ -183,11 +182,9 @@ internal class HistoryRowsCache(private val heap: HeapReservations? = null) {
     }
 
     private fun row(line: String): HistoryRow? {
-        val record = try {
-            json.parseToJsonElement(line) as? JsonObject
-        } catch (failure: SerializationException) {
-            HandledFailures.record("history_rows_cache.parse_line", failure)
-            null
+        val record = when (val read = parseRow(line)) {
+            is LineRead.Record -> read.record
+            is LineRead.Unparseable -> null
         } ?: return null
         val id = JsonScalars.str(record, "sessionId")
         if (id == null || !HISTORY_ID.matches(id)) return null
@@ -197,5 +194,17 @@ internal class HistoryRowsCache(private val heap: HeapReservations? = null) {
             TranscriptMetadata.title(JsonScalars.str(record, "display")),
             JsonScalars.str(record, "project")?.takeIf(String::isNotBlank),
         )
+    }
+
+    private fun parseRow(line: String): LineRead = try {
+        LineRead.Record(json.parseToJsonElement(line) as? JsonObject)
+    } catch (failure: SerializationException) {
+        LineRead.Unparseable(failure)
+    }
+
+    private sealed class LineRead {
+        data class Record(val record: JsonObject?) : LineRead()
+
+        data class Unparseable(val failure: SerializationException) : LineRead()
     }
 }

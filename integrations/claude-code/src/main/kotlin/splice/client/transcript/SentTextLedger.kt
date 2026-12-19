@@ -9,7 +9,6 @@ package splice.client.transcript
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.util.FileIdentity
 import splice.core.util.FileStat
-import splice.core.util.HandledFailures
 import splice.sessions.transcript.SentTexts
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -49,28 +48,48 @@ internal class SentTextLedger(
         for (agent in subagents(file)) {
             val left = ids - found.keys
             if (left.isEmpty()) break
-            try {
-                found.putAll(read(agent, left).texts)
-            } catch (failure: NoSuchFileException) {
-                // removed between the listing and the read: it has no texts left to give
-                HandledFailures.record("sent_text_ledger.subagent_absent", failure)
-            }
+            val read = readSubagent(agent, left)
+            if (read is SubagentRead.Texts) found.putAll(read.texts)
         }
         return SentTexts(own.path, found, ids - found.keys)
+    }
+
+    /** A subagent transcript removed between the listing and the read has no texts left to give. */
+    private fun readSubagent(agent: Path, ids: Set<String>): SubagentRead = try {
+        SubagentRead.Texts(read(agent, ids).texts)
+    } catch (failure: NoSuchFileException) {
+        SubagentRead.Absent(failure)
     }
 
     /** The subagent transcripts beside [file], in name order; none when the session has no subagents folder. Any
      *  other failure to list it is raised, as a failure to read the session's own file is. */
     private fun subagents(file: Path): List<Path> {
         val dir = file.resolveSibling(file.fileName.toString().removeSuffix(TRANSCRIPT_SUFFIX)).resolve(SUBAGENTS)
-        return try {
-            Files.newDirectoryStream(dir, "*$TRANSCRIPT_SUFFIX").use { entries ->
-                entries.filter(Files::isRegularFile).sorted()
-            }
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("sent_text_ledger.subagents_dir_absent", failure)
-            emptyList()
+        return when (val listed = listSubagents(dir)) {
+            is SubagentList.Found -> listed.paths
+            is SubagentList.Absent -> emptyList()
         }
+    }
+
+    private fun listSubagents(dir: Path): SubagentList = try {
+        val paths = Files.newDirectoryStream(dir, "*$TRANSCRIPT_SUFFIX").use { entries ->
+            entries.filter(Files::isRegularFile).sorted()
+        }
+        SubagentList.Found(paths)
+    } catch (failure: NoSuchFileException) {
+        SubagentList.Absent(failure)
+    }
+
+    private sealed class SubagentRead {
+        data class Texts(val texts: Map<String, String>) : SubagentRead()
+
+        data class Absent(val failure: NoSuchFileException) : SubagentRead()
+    }
+
+    private sealed class SubagentList {
+        data class Found(val paths: List<Path>) : SubagentList()
+
+        data class Absent(val failure: NoSuchFileException) : SubagentList()
     }
 
     /** File I/O and publication are serialized so simultaneous panel reads do not rescan one file. */

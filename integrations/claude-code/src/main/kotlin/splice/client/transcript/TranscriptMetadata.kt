@@ -5,7 +5,6 @@ package splice.client.transcript
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
@@ -82,11 +81,25 @@ internal object TranscriptMetadata {
         return buffer.position() - at
     }
 
-    private fun record(bytes: ByteArray, line: LineRange): JsonObject? = try {
-        json.parseToJsonElement(String(bytes, line.start, line.end - line.start, StandardCharsets.UTF_8)) as? JsonObject
+    private fun record(bytes: ByteArray, line: LineRange): JsonObject? = when (val read = parseRecord(bytes, line)) {
+        is LineRecord.Parsed -> read.record
+        is LineRecord.Unparseable -> null
+    }
+
+    private fun parseRecord(bytes: ByteArray, line: LineRange): LineRecord = try {
+        LineRecord.Parsed(
+            json.parseToJsonElement(
+                String(bytes, line.start, line.end - line.start, StandardCharsets.UTF_8),
+            ) as? JsonObject,
+        )
     } catch (failure: SerializationException) {
-        HandledFailures.record("transcript_metadata.parse_line", failure)
-        null
+        LineRecord.Unparseable(failure)
+    }
+
+    private sealed class LineRecord {
+        data class Parsed(val record: JsonObject?) : LineRecord()
+
+        data class Unparseable(val failure: SerializationException) : LineRecord()
     }
 
     private fun titleOf(record: JsonObject): String? =

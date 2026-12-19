@@ -14,6 +14,7 @@ import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** Finds the seatd under [env]'s PATH, bin folder and splice's own store. */
@@ -38,13 +39,14 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
         val pinnedVersion = paths.seatdBin?.parent?.fileName?.toString()
         val keepFound = found != null && (
             !found.ours ||
-                (found.version != null && pinnedVersion != null && isNewerStoreVersion(found.version, pinnedVersion))
+                (
+                    found.version != null && pinnedVersion != null &&
+                        SEMVER_VERSION.matches(found.version) && SEMVER_VERSION.matches(pinnedVersion) &&
+                        order(found.version) > order(pinnedVersion)
+                    )
             )
         return if (keepFound) found.pipe else paths.desktopPipe
     }
-
-    private fun isNewerStoreVersion(candidate: String, pinned: String): Boolean =
-        SEMVER_VERSION.matches(candidate) && SEMVER_VERSION.matches(pinned) && order(candidate) > order(pinned)
 
     /** A relative PATH entry means another folder to each program that reads it, and is passed. Canonical user and OS
      *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell.
@@ -150,11 +152,31 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
     private fun program(file: Path): Boolean = Files.isRegularFile(file) && Files.isExecutable(file)
 
-    private fun real(path: Path): Path? = try {
-        path.toRealPath()
+    /** [path] resolved, or null when it is absent. Probes of optional PATH and temp roots routinely name missing
+     *  folders, so absence is quiet; any other filesystem failure is still a handled failure. */
+    private fun real(path: Path): Path? = when (val resolved = resolve(path)) {
+        is Resolution.Found -> resolved.path
+        is Resolution.Absent -> null
+        is Resolution.Failed -> {
+            HandledFailures.record("seatd_on_machine.real_path", resolved.failure)
+            null
+        }
+    }
+
+    private fun resolve(path: Path): Resolution = try {
+        Resolution.Found(path.toRealPath())
+    } catch (failure: NoSuchFileException) {
+        Resolution.Absent(failure)
     } catch (failure: IOException) {
-        HandledFailures.record("seatd_on_machine.real_path", failure)
-        null
+        Resolution.Failed(failure)
+    }
+
+    private sealed class Resolution {
+        data class Found(val path: Path) : Resolution()
+
+        data class Absent(val failure: NoSuchFileException) : Resolution()
+
+        data class Failed(val failure: IOException) : Resolution()
     }
 
     private fun folder(entry: String): Path? = try {

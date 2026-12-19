@@ -2,6 +2,7 @@ export {
   DEFAULT_BROWSER_ARGS,
   browserLaunchOptions,
   launchBrowser,
+  resolveFallbackBrowser,
   type LaunchBrowserOptions,
 } from "./browser.ts";
 export {

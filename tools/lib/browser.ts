@@ -1,4 +1,5 @@
 // Shared Playwright Chromium launch helper for console, screen-review, and e2e browser checks.
+import { existsSync } from "node:fs";
 import type { Browser, LaunchOptions } from "@playwright/test";
 
 export const DEFAULT_BROWSER_ARGS: readonly string[] = [
@@ -6,11 +7,31 @@ export const DEFAULT_BROWSER_ARGS: readonly string[] = [
   "--disable-background-networking",
 ];
 
+const SYSTEM_BROWSERS = ["chromium", "google-chrome", "chromium-browser"] as const;
+
 export interface LaunchBrowserOptions extends Omit<LaunchOptions, "args"> {
   /** Override the default Chromium flags (default: `--no-sandbox`, `--disable-background-networking`). */
   readonly args?: readonly string[];
   /** Additional Chromium flags appended after `args` (deduplicated). */
   readonly extraArgs?: readonly string[];
+}
+
+/**
+ * Returns a system Chrome/Chromium binary only when Playwright's bundled executable is absent on
+ * disk (for example on a build box whose ms-playwright cache lags behind `@playwright/test`).
+ * Returns `undefined` whenever Playwright's bundled binary exists so CI and pinned installs keep it.
+ */
+export function resolveFallbackBrowser(
+  bundledPath: string | undefined,
+  exists: (path: string) => boolean = existsSync,
+  which: (cmd: string) => string | null = (cmd) => Bun.which(cmd),
+): string | undefined {
+  if (bundledPath && exists(bundledPath)) return undefined;
+  for (const name of SYSTEM_BROWSERS) {
+    const found = which(name);
+    if (found) return found;
+  }
+  return undefined;
 }
 
 /**
@@ -42,5 +63,9 @@ export function browserLaunchOptions(
  */
 export async function launchBrowser(options: LaunchBrowserOptions = {}): Promise<Browser> {
   const { chromium } = await import("@playwright/test");
-  return chromium.launch(browserLaunchOptions(options));
+  const launchOpts = browserLaunchOptions(options);
+  if (launchOpts.executablePath === undefined) {
+    launchOpts.executablePath = resolveFallbackBrowser(chromium.executablePath());
+  }
+  return chromium.launch(launchOpts);
 }

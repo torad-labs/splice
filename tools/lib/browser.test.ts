@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_BROWSER_ARGS, browserLaunchOptions } from "./browser.ts";
+import { DEFAULT_BROWSER_ARGS, browserLaunchOptions, resolveFallbackBrowser } from "./browser.ts";
 
 describe("browserLaunchOptions", () => {
   test("applies standard sandbox-safe flags and leaves executablePath undefined when unset", () => {
@@ -32,5 +32,29 @@ describe("browserLaunchOptions", () => {
 
     const replaced = browserLaunchOptions({ args: ["--single-flag"] }, {});
     expect(replaced.args).toEqual(["--single-flag"]);
+  });
+});
+
+describe("resolveFallbackBrowser", () => {
+  test("prefers Playwright bundled executable when present on disk", () => {
+    expect(
+      resolveFallbackBrowser(
+        "/cache/ms-playwright/chromium/chrome",
+        (path) => path === "/cache/ms-playwright/chromium/chrome",
+        () => "/usr/bin/google-chrome",
+      ),
+    ).toBeUndefined();
+  });
+
+  test("falls back to installed system Chromium/Chrome when bundled executable is absent", () => {
+    expect(
+      resolveFallbackBrowser(
+        "/cache/ms-playwright/missing/chrome",
+        () => false,
+        (cmd) => (cmd === "google-chrome" ? "/usr/bin/google-chrome" : null),
+      ),
+    ).toBe("/usr/bin/google-chrome");
+
+    expect(resolveFallbackBrowser("/cache/ms-playwright/missing/chrome", () => false, () => null)).toBeUndefined();
   });
 });

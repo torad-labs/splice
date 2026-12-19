@@ -52,6 +52,8 @@ import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
 import splice.head.HeadDeps
 import splice.launch.RemoteCommands
+import splice.launch.recipe.LaunchPlugins
+import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.oauth.codex.CodexRefresh
 import splice.upstream.LifecycleScope
@@ -348,7 +350,6 @@ internal class ControlPlane(
                 clientVersions = clientVersions,
             ),
         )
-        ModMcpLaunch(ownMcp, modLaunches, sharing, statePaths.stateDir, log).bind(launcher)
         wireConsolePorts(srv)
         // Oct 19, 2026: the peer helpers and their journals, over the same store the guard admits peer keys from.
         parts.wirePeers(srv, guard, probeScope)
@@ -361,13 +362,22 @@ internal class ControlPlane(
         }
     }
 
-    private fun launcher(home: Path, sharing: McpSharing, port: Int, heads: Map<String, ManagedHead>) =
-        launch.service(home, sharing, port, mcp.hubLive, modLaunches).also {
-            it.remotes = remoteCommands
-            it.speeds = speeds.of(heads, desktop?.servedProviders)
-            it.door = desktop?.claude
-            gatherers.attach(it, heads)
-        }
+    private fun launcher(home: Path, sharing: McpSharing, port: Int, heads: Map<String, ManagedHead>): LaunchService {
+        val modMcp = ModMcpLaunch(ownMcp, modLaunches, sharing, statePaths.stateDir, log)
+        return launch.service(
+            home,
+            sharing,
+            port,
+            mcp.hubLive,
+            modLaunches,
+            plugins = LaunchPlugins(
+                peerLaunch = modMcp.asPeerLaunch(),
+                remotes = remoteCommands,
+                speeds = speeds.of(heads, desktop?.servedProviders),
+                door = desktop?.claude,
+            ),
+        ).also { gatherers.attach(it, heads) }
+    }
 
     /** Every port [srv] takes after construction, extracted out of [start] (LongMethod — the same
      *  reason ControlServer's own route table split into [ControlServer.consoleRoutes]).

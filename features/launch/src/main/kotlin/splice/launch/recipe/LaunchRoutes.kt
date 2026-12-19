@@ -51,9 +51,10 @@ public class LaunchRoutes(
     private val launchService: LaunchService?,
     private val audit: LaunchAudit,
     private val jsonBody: JsonBody,
+    private val proof: LaunchProof? = launchService?.plugins?.proof,
+    private val peerLaunch: LaunchService.PeerLaunch? = null,
 ) {
     private val launchResponse = LaunchResponse()
-    public var proof: LaunchProof? = null
 
     public suspend fun launch(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()
@@ -213,7 +214,8 @@ public class LaunchRoutes(
         when (outcome) {
             is LaunchOutcome.Refused -> refuse(call, key, outcome.reason, HttpStatusCode.Conflict)
             is LaunchOutcome.Ready -> {
-                val launch = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
+                val serviceLaunch = launchService?.peerLaunch?.attach(caller, outcome.recipe) ?: outcome.recipe
+                val launch = peerLaunch?.attach(caller, serviceLaunch) ?: serviceLaunch
                 val recipe = proof?.attach(call, launch) ?: launch
                 audit.launched(key, recipe.argv)
                 recipe.warning?.let(audit::warned)

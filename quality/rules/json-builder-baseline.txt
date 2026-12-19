@@ -82,7 +82,6 @@ features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/ReleaseChannel.kt	1
 features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt	1
 features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRuns.kt	1
 features/models/src/main/kotlin/splice/models/discovery/RosterCache.kt	1
-features/models/src/main/kotlin/splice/models/list/UpstreamRoster.kt	1
 features/server/src/main/kotlin/splice/server/backup/ServerSnapshotCodec.kt	1
 features/server/src/main/kotlin/splice/server/ledger/UsageApi.kt	1
 features/server/src/main/kotlin/splice/server/ledger/UsageLedger.kt	1

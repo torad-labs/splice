@@ -18,6 +18,8 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.lifecycle.process.ProcessRunner
+import splice.lifecycle.process.SpawnRequest
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -50,11 +52,14 @@ public class SystemdUpgradeLauncher(env: EnvReader) : UpgradeRunLauncher by Syst
     ProcessHandle.current().info().command().orElse("java"),
     UpgradeLayout(env).liveJar,
     DetachedSpawn { command, log ->
-        ProcessBuilder(command)
-            .redirectErrorStream(true)
-            .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
-            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
-            .start()
+        ProcessRunner().spawn(
+            SpawnRequest(
+                command = command,
+                output = ProcessBuilder.Redirect.appendTo(log.toFile()),
+                error = null,
+                input = ProcessBuilder.Redirect.from(File("/dev/null")),
+            ),
+        )
     },
 )
 

@@ -12,14 +12,14 @@ import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
 
-internal class ReleaseChannel(
+public class ReleaseChannel internal constructor(
     private val fetch: UpgradeFetch = JdkUpgradeFetch(),
     private val env: EnvReader = EnvReader(System::getenv),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** The highest published version on the channel: never a draft, and a prerelease only when [beta]. */
-    fun newest(beta: Boolean): Upgraded<String> {
+    internal fun newest(beta: Boolean): Upgraded<String> {
         val listUrl = "${ReleaseUrls.site(env)}/releases.json"
         val body = try {
             fetch(listUrl)

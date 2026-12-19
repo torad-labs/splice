@@ -8,6 +8,8 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
+import splice.lifecycle.process.ProcessRunner
+import splice.lifecycle.process.SpawnRequest
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -45,12 +47,15 @@ public class DetachedDaemonSuccessor(
             val _ = Cancellables.runCatchingBestEffort {
                 if (!Files.exists(bootLog)) SecureFile.createNew0600(bootLog, ByteArray(0))
             }
-            val builder = ProcessBuilder(command(jar))
-                .directory(install.home.toFile())
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(bootLog.toFile()))
-                .redirectErrorStream(true)
-            builder.environment().putAll(selectors(jar))
-            val _ = builder.start()
+            val _ = ProcessRunner().spawn(
+                SpawnRequest(
+                    command = command(jar),
+                    directory = install.home,
+                    environment = selectors(jar),
+                    output = ProcessBuilder.Redirect.appendTo(bootLog.toFile()),
+                    error = null,
+                ),
+            )
             // Tightened once the start has opened it, so a boot log the append had to create itself (the create above
             // failed) is held too; the successor writes nothing until this daemon has exited. One that cannot be held
             // is said, never dropped.

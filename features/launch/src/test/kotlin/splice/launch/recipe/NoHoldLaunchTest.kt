@@ -58,11 +58,12 @@ private const val DOOR_URL = "http://127.0.0.1:3096/door"
 private const val KEY = "splice-terminal-secret-key-0123456789"
 
 class NoHoldLaunchTest(@param:TempDir private val tmp: Path) {
-    private fun service() = LaunchService(
+    private fun service(plugins: LaunchPlugins = LaunchPlugins()) = LaunchService(
         ClaudeConfigMaterializer(tmp),
         envReader = EnvReader { null },
         wrap = WrappedHead(tmp),
         wrapState = WrapStateRead { ClaudeToRun.ThroughPath },
+        plugins = plugins,
     )
 
     private fun doorSpec(): DoorLaunchSpec {
@@ -188,12 +189,11 @@ class NoHoldLaunchTest(@param:TempDir private val tmp: Path) {
     }
 
     private suspend fun withLaunchServer(block: suspend (Int, HttpClient) -> Unit) {
-        val launchService = service().apply {
-            door = object : ClaudeDoor {
-                override suspend fun launch() = doorSpec()
-                override fun onDoor() = true
-            }
+        val door = object : ClaudeDoor {
+            override suspend fun launch() = doorSpec()
+            override fun onDoor() = true
         }
+        val launchService = service(LaunchPlugins(door = door))
         val audit = object : LaunchAudit {
             override fun launched(key: String, argv: List<String>) = Unit
             override fun warned(message: String) = Unit

@@ -35,6 +35,7 @@ import splice.client.resume.originals.TranscriptOriginals
 import splice.client.wrap.WrappedHead
 import splice.core.config.TurnKey
 import splice.core.listen.McpHubPort
+import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.upstream.LifecycleScope
 import splice.usage.quota.ClientUserAgent
@@ -96,6 +97,7 @@ internal class ControlLaunchWiring(
         controlPort: Int,
         hub: McpHubLive,
         notices: splice.launch.LaunchNotices,
+        plugins: LaunchPlugins = LaunchPlugins(),
     ): LaunchService {
         val materializer = materializer(home, sharing, controlPort)
         val services = splice.client.mcp.McpServiceRegistry(home, statePaths.envReader, statePaths)
@@ -121,18 +123,18 @@ internal class ControlLaunchWiring(
         owner.places().map { it.head }.distinct().forEach(login.poolChanges::publish)
         // the moves in flight under the daemon's own state root, where Continue on writes them and the boot sweep clears
         val moving = MovingTrust(statePaths.movingTrustDir)
-        val launch = LaunchService(
+        return LaunchService(
             materializer,
             resumeAcrossHeads = ResumeAcrossHeads(rewriter),
             wrap = wrap,
             moving = moving,
+            plugins = plugins.copy(
+                loginGuard = owner,
+                launchNotices = notices,
+                hubLaunch = buildHubLaunch(home, sharing, services, hub),
+                ownMcp = OwnMcpLaunch(own, sharing, statePaths.stateDir, log),
+            ),
         )
-        return launch.also {
-            it.loginGuard = owner
-            it.launchNotices = notices
-            it.hubLaunch = buildHubLaunch(home, sharing, services, hub)
-            it.ownMcp = OwnMcpLaunch(own, sharing, statePaths.stateDir, log)
-        }
     }
 
     private fun buildHubLaunch(

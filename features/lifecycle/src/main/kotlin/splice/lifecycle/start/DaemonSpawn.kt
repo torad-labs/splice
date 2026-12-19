@@ -11,6 +11,8 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonHealth
+import splice.lifecycle.process.ProcessRunner
+import splice.lifecycle.process.SpawnRequest
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -18,6 +20,7 @@ internal open class DaemonSpawn(
     private val output: TerminalOutput,
     private val health: DaemonHealth,
     private val runningJar: RunningJar,
+    private val runner: ProcessRunner = ProcessRunner(),
 ) {
 
     internal open fun logsDir(): Path = StatePaths().logsDir
@@ -45,10 +48,7 @@ internal open class DaemonSpawn(
      *  the wall keeping System.getenv out of non-config code stays intact. */
     internal open fun spawnDaemon(argv: List<String>): Boolean =
         Cancellables.runCatchingCancellable {
-            ProcessBuilder(argv)
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
+            runner.spawn(SpawnRequest(command = argv))
         }.fold(
             onSuccess = { true },
             onFailure = { e ->

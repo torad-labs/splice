@@ -60,7 +60,7 @@ private data class Published(val name: String, val lands: String = name)
 /** A validated candidate staged for activation. */
 internal data class Staged(val version: String)
 
-internal class UpgradeRelease(
+public class UpgradeRelease internal constructor(
     private val output: TerminalOutput,
     private val fetch: UpgradeFetch,
     private val process: UpgradeProcess,
@@ -78,7 +78,7 @@ internal class UpgradeRelease(
      *  `sha256sums.txt` on `splice.torad.ai/download` without invoking `gh`. [repair] false is a run no person answers
      *  (the updater): a `splice.toml` the release would refuse is offered its own fix session only with it
      *  (CandidateConfigFix, below). */
-    fun stage(base: String, staging: Path, repair: Boolean = false): Upgraded<Staged> =
+    internal fun stage(base: String, staging: Path, repair: Boolean = false): Upgraded<Staged> =
         fetched(base, SUMS_ASSET).then { sums ->
             Files.createDirectories(staging)
             val fetching = Fetching(base, staging, String(sums))
@@ -95,7 +95,7 @@ internal class UpgradeRelease(
     /** The newest published version, learned the way a stage learns anything: the published sums, then the launch
      *  shim checked against them, whose SPLICE_GATEWAY_VERSION line the release workflow derives its tag from. No jar
      *  is run and nothing is activated; [staging] holds one small file the caller deletes. */
-    fun latest(base: String, staging: Path): Upgraded<String> =
+    internal fun latest(base: String, staging: Path): Upgraded<String> =
         fetched(base, SUMS_ASSET).then { sums ->
             Files.createDirectories(staging)
             stageAsset(Fetching(base, staging, String(sums)), Published(SHIM_ASSET)).then {
@@ -187,7 +187,7 @@ internal class UpgradeRelease(
      *  than 0.4.0 has no `--json`: its verb table ignored the flag and ran the full text doctor —
      *  write probes and daemon calls against the live install — only to be refused for not printing
      *  JSON (review 2026-09-14). Such a candidate skips the preflight, and says so. */
-    fun reportedVersion(jar: Path): Upgraded<String> {
+    internal fun reportedVersion(jar: Path): Upgraded<String> {
         val version = process(listOf(java, "-jar", jar.toString(), "version"), false)
         val line = version.stdout.trim()
         if (version.code != 0 || !line.startsWith("splice ")) {
@@ -222,7 +222,7 @@ internal class UpgradeRelease(
      *  line); a rollback to one does, and is told its config is unchecked, then goes on: rollback is the emergency
      *  door. upgrade-compat (Nov 23, 2026): with [repair] and a person at a terminal, a refusal is not the end: the
      *  release's own `check-config --fix` runs on the terminal, and its check is asked again (CandidateConfigFix, below). */
-    fun configRefusal(jar: Path, version: String, repair: Boolean = false): Upgraded.Refused? {
+    internal fun configRefusal(jar: Path, version: String, repair: Boolean = false): Upgraded.Refused? {
         if (predatesJsonDoctor(version)) {
             val label = "config".padEnd(UPGRADE_PAD)
             output.line("  $YELLOW!$RESET $label $version has no check-config, so it can't check this splice.toml;")
@@ -271,7 +271,7 @@ internal class CandidateConfigFix(
 ) {
     /** The refusal of [version] at [jar], whose check refused splice.toml with [said], unless [repair] is asked, a
      *  person is at the terminal and the release's own fix session leaves a file its check accepts: null then. */
-    fun refusal(jar: Path, version: String, said: String, repair: Boolean): Upgraded.Refused? {
+    internal fun refusal(jar: Path, version: String, said: String, repair: Boolean): Upgraded.Refused? {
         val answerable = repair && terminal
         val header = "$version would refuse to boot on your splice.toml, so the running daemon was not touched:\n"
         if (!answerable || !offersFix(version)) return Upgraded.Refused("$header${said.trim()}\n$FIX_ON_A_TERMINAL")

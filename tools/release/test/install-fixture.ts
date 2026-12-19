@@ -63,6 +63,9 @@ case "$*" in
   -version) echo 'openjdk version "21.0.4" 2024-07-16' >&2 ;;
   *" shim-version") echo shim-test ;;
   *" version") sed -n '1s/^jar \\([^ ]*\\).*$/splice \\1/p' "$2" ;;
+  *" check-boot")
+    if [ -n "\${FAKE_BOOT_SAID:-}" ]; then printf '%s\\n' "\$FAKE_BOOT_SAID"; fi
+    exit "\${FAKE_BOOT_EXIT:-0}" ;;
   *" init")
     if [ -n "\${FAKE_INIT_GATE:-}" ]; then
       : > "$FAKE_INIT_STARTED"

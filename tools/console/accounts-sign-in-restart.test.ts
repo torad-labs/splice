@@ -10,10 +10,11 @@
 // Rewritten Nov 21, 2026 for the Night Deck: the login is added from its provider's part of Accounts (Add login, in
 // the right rail), where the old page had a tile on the provider's card.
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
-import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 import { servedFamilies } from "./deck-stub.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
@@ -78,7 +79,7 @@ const server = Bun.serve({
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox", "--disable-background-networking"] });
+  browser = await launchBrowser();
 }, 20_000);
 afterAll(async () => {
   await browser.close();

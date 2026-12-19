@@ -10,9 +10,8 @@
 //   cut at the budget error:restarted turns that were running when it began and were cut when the 45 s drain ran out
 //   empty_retries     the sum of the empty-answer retries the window's turns made
 // The key is read from SPLICE_MGMT_KEY, else from the mgmt-key file in the state root, and is never printed.
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { mgmtKey } from "../lib/state";
 
 const RESTARTED = "error:restarted";
 // why: HeadDeps' DEFAULT_STOP_DRAIN_MS; a turn still running when the drain began and cut near it was cut by the budget.
@@ -70,34 +69,7 @@ export function managementKey(
   env: Record<string, string | undefined> = process.env,
   home: string = homedir(),
 ): string {
-  const fromEnv = env.SPLICE_MGMT_KEY?.trim();
-  if (fromEnv) return fromEnv;
-  // Match StatePaths.kt precedence: SPLICE_STATE_DIR, then pre-0.4 CLAUDEX_STATE_DIR.
-  // An explicit override never falls through to another root or to live default roots.
-  for (const name of ["SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR"] as const) {
-    const root = env[name]?.trim();
-    if (!root) continue;
-    const file = join(root, "mgmt-key");
-    try {
-      return readFileSync(file, "utf8").trim();
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new Error(`no management key at ${file} (from ${name})`);
-      }
-      throw err;
-    }
-  }
-  const roots = [join(home, ".splice", "state"), join(home, ".claude-codex", "state")];
-  for (const root of roots) {
-    const file = join(root, "mgmt-key");
-    try {
-      return readFileSync(file, "utf8").trim();
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
-      throw err;
-    }
-  }
-  throw new Error("no management key: set SPLICE_MGMT_KEY or SPLICE_STATE_DIR");
+  return mgmtKey(env, home);
 }
 
 async function main(argv: string[]): Promise<number> {

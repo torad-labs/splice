@@ -66,6 +66,7 @@ import {
   type Proc,
 } from "../compat/python-values.ts";
 import { findRepoRoot } from "../../../gate/src/lib/repo.ts";
+import { DaemonStartError, waitForReady } from "../../../lib/daemon.ts";
 import { daemonEnv } from "../daemon-env.ts";
 import { bootFailure, DAEMON_READY_SECONDS, readBootLog, readCredentialBootLog } from "../daemon-startup.ts";
 
@@ -1967,26 +1968,38 @@ export async function startDaemon(
     bootFailure(message, performance.now() / 1000 - started, readBootLog(logPath)),
   );
   try {
-    const deadline = started + timeoutSeconds;
-    for (;;) {
-      const status = proc.poll();
-      if (status !== null) throw failure(`isolated daemon exited during startup (exit ${status})`);
-      try {
-        const health = await mockSeams.requestJson(control, "GET", "/health", undefined, null, 1);
-        if (truthy(get(health, "ok")) && pyEq(get(health, "readyHeads"), int(2))) return [proc, log];
-      } catch (e) {
-        if (!(isOSError(e) || isValueError(e))) throw e;
-      }
-      if (performance.now() / 1000 >= deadline) throw failure("isolated daemon did not become ready");
-      await Bun.sleep(100);
-    }
+    await waitForReady({
+      timeoutMs: timeoutSeconds * 1000,
+      pollIntervalMs: 100,
+      checkExited: () => {
+        const status = proc.poll();
+        return status !== null ? `exit ${status}` : null;
+      },
+      isReady: async () => {
+        try {
+          const health = await mockSeams.requestJson(control, "GET", "/health", undefined, null, 1);
+          return truthy(get(health, "ok")) && pyEq(get(health, "readyHeads"), int(2));
+        } catch (e) {
+          if (!(isOSError(e) || isValueError(e))) throw e;
+          return false;
+        }
+      },
+    });
+    return [proc, log];
   } catch (e) {
+    const wrapped = e instanceof DaemonStartError
+      ? failure(
+        e.reason === "early_exit"
+          ? `isolated daemon exited during startup (${proc.poll() !== null ? `exit ${proc.poll()}` : e.message})`
+          : "isolated daemon did not become ready",
+      )
+      : e;
     try {
       await stopDaemon(proc, log);
     } catch (cleanupError) {
-      if (e instanceof Error) e.message += "\nStartup cleanup failed: " + (cleanupError as Error).message;
+      if (wrapped instanceof Error) wrapped.message += "\nStartup cleanup failed: " + (cleanupError as Error).message;
     }
-    throw e;
+    throw wrapped;
   }
 }
 

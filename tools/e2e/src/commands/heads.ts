@@ -56,14 +56,11 @@
  */
 import {
   appendFileSync,
-  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import net from "node:net";
@@ -72,6 +69,8 @@ import { join } from "node:path";
 import { errorMessage, isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { exitStatusOf } from "../../../gate/src/lib/status.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
+import { DaemonStartError, startDaemon as launchDaemon, type StartedDaemon } from "../../../lib/daemon.ts";
+import { liveStateDir as sharedLiveStateDir, readMgmtKey } from "../../../lib/state.ts";
 import { daemonEnv } from "../daemon-env.ts";
 import { bootFailure, DAEMON_READY_SECONDS, readBootLog } from "../daemon-startup.ts";
 
@@ -98,50 +97,7 @@ class FatalError extends Error {}
  *  found" on a healthy install, or cold-starts a second daemon against an empty state dir while
  *  the real one is serving. */
 export function liveStateDir(home: string = homedir(), env: Record<string, string | undefined> = process.env): string {
-  // PER VARIABLE, and blank is not an answer. A variable holding only whitespace is NOT an answer
-  // either: `-n` called " " set, Kotlin's isNotBlank does not, and StatePaths blank-checks PER
-  // VARIABLE — so SPLICE_STATE_DIR=" " in a unit file made a shell copy read " /mgmt-key" relative
-  // to CWD and report "mgmt-key not found" on a perfectly healthy install. `??` is wrong the other
-  // way: it falls through only on null/undefined, so `export SPLICE_STATE_DIR=` gave "" and skipped
-  // CLAUDEX_STATE_DIR entirely.
-  for (const name of ["SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR"]) {
-    const value = env[name];
-    if (value !== undefined && value.trim() !== "") return value;
-  }
-  // Adoption needs POSITIVE evidence on both sides, the rule StatePaths' three-valued probe
-  // follows: only proven absence may start a fresh root, and the pre-0.4 root must be proven to be
-  // a DIRECTORY. "cannot be stat-ed" is not absence — an unreadable ~/.splice would otherwise adopt
-  // the pre-0.4 root here while the daemon declines and warns — and a REGULAR FILE at either path
-  // is not a state root either.
-  // ENOENT alone is absence. `throwIfNoEntry: false` answers undefined on ENOTDIR too — a REGULAR
-  // FILE where ~/.splice belongs — and adopted the pre-0.4 root where StatePaths declines.
-  const probe = (dir: string): "dir" | "absent" | "unusable" => {
-    try {
-      return statSync(dir).isDirectory() ? "dir" : "unusable";
-    } catch (failure) {
-      // EACCES on the parent, ENOTDIR: present-or-absent is UNKNOWN, which is not absent.
-      return (failure as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unusable";
-    }
-  };
-  const current = join(home, ".splice", "state");
-  const legacy = join(home, ".claude-codex", "state");
-  // A directory is not state (StatePaths, 2026-10-04): once both state dirs exist, the mgmt-key
-  // decides. A current dir proven to hold none, beside a pre-0.4 one proven to hold it, is passed
-  // over. Same three answers for the key: EACCES on an untraversable dir is not absence.
-  const key = (file: string): "file" | "absent" | "unusable" => {
-    try {
-      return statSync(file).isFile() ? "file" : "unusable";
-    } catch (failure) {
-      return (failure as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unusable";
-    }
-  };
-  const currentRoot = probe(current);
-  const legacyRoot = probe(legacy);
-  if (legacyRoot !== "dir") return current;
-  if (currentRoot === "absent") return legacy;
-  const passedOver =
-    currentRoot === "dir" && key(join(current, "mgmt-key")) === "absent" && key(join(legacy, "mgmt-key")) === "file";
-  return passedOver ? legacy : current;
+  return sharedLiveStateDir(home, env);
 }
 
 // ── the run report ───────────────────────────────────────────────────────────
@@ -915,17 +871,15 @@ async function runHeads(tier: string, onlyHead: string, list: boolean): Promise<
   if (!(await reachable(`${control}/health`, 3000))) {
     throw new FatalError(`control plane not answering on :${controlPort}`);
   }
-  let mgmt = "";
+  let mgmt: string;
   try {
-    mgmt = readFileSync(join(stateDir, "mgmt-key"), "utf8");
+    mgmt = readMgmtKey(stateDir);
   } catch (err) {
-    if (isErrno(err, "ENOENT")) {
-      mgmt = "";
-    } else {
-      throw err;
+    if (err instanceof Error && err.message.startsWith("mgmt-key ")) {
+      throw new FatalError(err.message);
     }
+    throw err;
   }
-  if (!mgmt) throw new FatalError(`mgmt-key missing at ${join(stateDir, "mgmt-key")}`);
 
   // The whole point of SPLICE_E2E_CLIENT_TOKEN is that it is NOT the mgmt key: it rides into the
   // exact Authorization header a client-auth head forwards verbatim to api.anthropic.com
@@ -1438,40 +1392,34 @@ async function reasoningCacheProbe(): Promise<number> {
     },
   });
 
-  let daemon: ReturnType<typeof Bun.spawn> | null = null;
+  let daemon: StartedDaemon | null = null;
   const startDaemon = async (config: string, stateDir: string, log: string): Promise<void> => {
     const opts = (process.env.SPLICE_JVM_OPTS || "-Xmx512m").split(/\s+/).filter(Boolean);
     const started = performance.now();
-    const fd = openSync(log, "w");
     try {
-      daemon = Bun.spawn(["java", ...opts, "-jar", jar, "daemon"], {
+      daemon = await launchDaemon({
+        jar,
+        jvmArgs: opts,
         env: reasoningCacheDaemonEnv(config, stateDir),
-        stdio: ["ignore", fd, fd],
+        logFile: log,
+        logMode: "w",
+        isReady: () => reasoningCacheHeadReady(`http://127.0.0.1:${headPort}/v1/models`, 2000),
+        timeoutMs: DAEMON_READY_SECONDS * 1000,
+        pollIntervalMs: 250,
       });
-    } finally {
-      closeSync(fd);
-    }
-    const failure = (message: string): FatalError => new FatalError(
-      bootFailure(message, (performance.now() - started) / 1000, readBootLog(log)),
-    );
-    const deadline = started + DAEMON_READY_SECONDS * 1000;
-    while (performance.now() < deadline) {
-      if (daemon.exitCode !== null || daemon.signalCode !== null) {
-        throw failure(`daemon died on boot (exit ${daemon.exitCode}, signal ${daemon.signalCode})`);
+    } catch (err) {
+      if (err instanceof DaemonStartError) {
+        const reason = err.reason === "early_exit"
+          ? `daemon died on boot (exit ${err.exitCode}, signal ${err.signalCode})`
+          : `head :${headPort} never became ready`;
+        throw new FatalError(bootFailure(reason, (performance.now() - started) / 1000, readBootLog(log)));
       }
-      if (await reasoningCacheHeadReady(`http://127.0.0.1:${headPort}/v1/models`, 2000)) return;
-      await sleep(250);
+      throw err;
     }
-    throw failure(`head :${headPort} never became ready`);
   };
   const stopDaemon = async (): Promise<void> => {
     if (!daemon) return;
-    daemon.kill("SIGTERM");
-    await Promise.race([daemon.exited, sleep(10_000)]);
-    if (daemon.exitCode === null && daemon.signalCode === null) {
-      daemon.kill("SIGKILL");
-      await Promise.race([daemon.exited, sleep(5000)]);
-    }
+    await daemon.stop(10_000);
     daemon = null;
     for (let i = 0; i < 40; i++) {
       if (!(await portInUse(controlPort)) && !(await portInUse(headPort))) return;
@@ -1483,14 +1431,14 @@ async function reasoningCacheProbe(): Promise<number> {
   try {
     note("== pass ON (reasoning_cache = true) — scenarios A (3-tool, parallel round) + B (400 strip-retry)");
     await startDaemon(configOn, join(scratch, "state-on"), join(scratch, "daemon-on.log"));
-    let mgmt = readFileSync(join(scratch, "state-on", "mgmt-key"), "utf8").trim();
+    let mgmt = readMgmtKey(join(scratch, "state-on"));
     await probeClient(headPort, "A", "FINAL", 3, mgmt);
     await probeClient(headPort, "B", "RECOVERED", 1, mgmt);
     await stopDaemon();
 
     note("== pass OFF (reasoning_cache = false) — status-quo wire state");
     await startDaemon(configOff, join(scratch, "state-off"), join(scratch, "daemon-off.log"));
-    mgmt = readFileSync(join(scratch, "state-off", "mgmt-key"), "utf8").trim();
+    mgmt = readMgmtKey(join(scratch, "state-off"));
     await probeClient(headPort, "OFF", "FINAL", 1, mgmt);
     await stopDaemon();
 
@@ -1506,7 +1454,8 @@ async function reasoningCacheProbe(): Promise<number> {
     note("reasoning-cache-probe: PASS");
     return 0;
   } finally {
-    if (daemon) (daemon as { kill: (s: string) => void }).kill("SIGKILL");
+    const active = daemon as StartedDaemon | null;
+    if (active) active.proc.kill("SIGKILL");
     mock.stop(true);
     if (process.env.RCP_KEEP) note(`(kept scratch dir: ${scratch})`);
     else rmSync(scratch, { recursive: true, force: true });

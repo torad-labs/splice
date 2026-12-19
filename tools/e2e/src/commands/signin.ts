@@ -10,6 +10,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
+import { launchBrowser } from "../../../lib/browser.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import {
   formatFailure,
@@ -433,7 +434,6 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
   let browser: Awaited<ReturnType<(typeof import("@playwright/test"))["chromium"]["launch"]>> | null = null;
 
   try {
-    const { chromium } = await import("@playwright/test");
     daemon = await bootDaemon(jar, profile, standIn);
     const consoleKey = await mintConsoleKey(daemon);
     const firstCred = standIn.mintNext("first");
@@ -443,10 +443,7 @@ async function runKind(jar: string, profile: ProviderProfile): Promise<KindRepor
       writeFileSync(join(daemon.binDir, "claude-uuid"), firstCred.accountId);
     }
 
-    browser = await chromium.launch({
-      executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-      args: ["--no-sandbox", "--disable-background-networking"],
-    });
+    browser = await launchBrowser();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await context.addInitScript((k: string) => {
       localStorage.setItem("splice-console-access-key", k);

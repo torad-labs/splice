@@ -6,10 +6,11 @@
 // js/redos, alert 31) dropped the units the old pattern spelled from two ("min" from "m" and "in"), so a minutes line
 // became new words.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
 const server = Bun.serve({
@@ -25,7 +26,7 @@ const server = Bun.serve({
 let browser: Browser;
 let page: Page;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox"] });
+  browser = await launchBrowser();
   page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   await page.goto(`http://127.0.0.1:${server.port}/activity.html`, { waitUntil: "load" });
 }, 30_000);

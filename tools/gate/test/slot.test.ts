@@ -76,10 +76,10 @@ describe("the gradle slot", () => {
   });
 
   test("each build tree takes its own lock, so neither a push nor a local gate blocks the checkout's builders", () => {
-    const common = git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
-    const checkout = { repoRoot: dirname(common), buildRoot: dirname(common) };
+    const gitDir = git(real.repoRoot, "rev-parse", "--path-format=absolute", "--git-dir").trim();
+    const checkout = { repoRoot: dirname(gitDir), buildRoot: dirname(gitDir) };
     for (const name of ["tree", "gate"]) {
-      const tree = join(common, "splice-prepush", name);
+      const tree = join(gitDir, "splice-prepush", name);
       const layout = { repoRoot: tree, buildRoot: tree };
       expect(lockPath(layout, {})).toBe(join(tree, ".gradle-slot.lock"));
       expect(lockPath(layout, {})).not.toBe(lockPath(checkout, {}));

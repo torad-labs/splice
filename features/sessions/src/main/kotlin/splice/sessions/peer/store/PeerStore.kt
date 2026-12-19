@@ -157,15 +157,27 @@ public class PeerStore(
             rules.malformed(request)?.let { return@withLock it }
             val existing = if (request.name in handNamed) lifecycle.readActive(request.name) else null
             if (existing != null) {
-                val (nextSnap, answer) = lifecycle.registerExisting(snap, existing, request, reregister, codexPeers)
-                if (nextSnap != null) snapshot = nextSnap
-                return@withLock answer
+                return@withLock when (val again = reregister.decide(existing, request)) {
+                    is RegisterAgain.Refused -> again.answer
+                    is RegisterAgain.Keep -> {
+                        val committed = lifecycle.commitExisting(snap, again, codexPeers)
+                        snapshot = committed
+                        val (labeled, answer) = lifecycle.updateLabel(
+                            committed,
+                            again.file,
+                            request.label,
+                            again.outcome,
+                            codexPeers,
+                        )
+                        snapshot = labeled
+                        answer
+                    }
+                }
             }
             rules.taken(request, liveNames, handNamed, folder)?.let { return@withLock it }
             val key = keys.mint()
             val file = lifecycle.newPeerFile(request, keys.hash(key), clock.millis())
-            folder.create(file, key)
-            val label = folder.saveLabel(request.name, null, request.label)
+            val label = folder.create(file, key, request.label)
             val config = folder.config(file)
             snapshot = snap.withPeer(file, config, codexPeers.binding(file), label)
             PeerRegistration.Registered(config, folder.keyFile(request.name))
@@ -282,21 +294,22 @@ internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
 
     fun keyFile(name: String): Path = dir(name).resolve(PEER_KEY)
 
-    /** Writes a new peer's folder, key and peer.json. One that fails part way leaves nothing behind, so the name can
-     *  be registered again. */
-    fun create(file: PeerFile, key: String) {
+    /** Writes a new peer's folder, key, optional label and peer.json. One that fails part way leaves nothing behind,
+     *  so the name can be registered again and readers never observe a peer without its initial label. */
+    fun create(file: PeerFile, key: String, incomingLabel: PeerLabel? = null): PeerLabel? =
         Cancellables.runCatchingCancellable {
             for (folder in listOf(root, dir(file.name))) {
                 val open = SecureFile.ownerOnlyDirectory(folder)
                 check(open == null) { "peer folder $folder is not owner-only: $open" }
             }
             writeKey(file.name, key)
+            val label = incomingLabel?.let { saveLabel(file.name, existing = null, incoming = it) }
             write(file)
+            label
         }.onFailure { failure ->
             deleteTree(dir(file.name))
             throw failure
-        }
-    }
+        }.getOrThrow()
 
     fun writeKey(name: String, key: String) {
         val path = keyFile(name)
@@ -318,6 +331,7 @@ internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
                 PeerFileLabel.serializer(),
                 PeerFileLabel(merged.displayName, merged.seat),
             ) + "\n"
+            ioGuard?.before(PeerIoStep.WRITE_LABEL, dir(name).resolve("label.json"))
             writeJson(name, "label.json", text)
         }
         return merged

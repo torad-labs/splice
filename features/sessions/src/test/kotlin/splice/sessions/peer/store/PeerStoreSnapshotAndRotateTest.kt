@@ -341,6 +341,57 @@ class PeerStoreSnapshotAndRotateTest {
             assertEquals(attached.config.name, store.principal("Bearer $key")?.name)
         }
 
+    @Test
+    fun `write label failure during dead-owner handoff keeps snapshot aligned with committed peer json`(
+        @TempDir dir: Path,
+    ) = runBlocking {
+        val settings = dir.resolve("settings")
+        val store = PeerStore(settings, clock = fixedClock)
+        val deadOwner = NativeProcess(owner.pid, owner.procStart + "0", owner.pidDomain)
+        val oldLabel = PeerLabel("old-display", "old-seat")
+        val firstReq = PeerRequest("alpha", dir.toString(), listOf("*"), deadOwner, label = oldLabel)
+        val first = registered(store.register(firstReq, emptySet()))
+        val firstKey = Files.readString(first.keyFile).trim()
+        val firstPrincipal = checkNotNull(store.principal("Bearer $firstKey"))
+
+        store.folder.ioGuard = PeerIoGuard { step, _ ->
+            if (step == PeerIoStep.WRITE_LABEL) throw IOException("label write failed")
+        }
+        val handoff = PeerRequest("alpha", dir.toString(), listOf("*"), owner, label = PeerLabel("new-display", "new"))
+        assertThrows(IOException::class.java) { runBlocking { store.register(handoff, emptySet()) } }
+
+        assertNull(store.get(firstPrincipal))
+        val secondPrincipal = checkNotNull(store.principal("Bearer $firstKey"))
+        assertEquals(2L, secondPrincipal.generation)
+        assertNotNull(store.get(secondPrincipal))
+        assertEquals(owner, store.nativeOwners["alpha"])
+        assertEquals(oldLabel, store.labels["alpha"])
+        assertNull(store.ownedKeys.read("alpha", first.config.sessionId, owner, generation = 1L))
+        assertEquals(firstKey, store.ownedKeys.read("alpha", first.config.sessionId, owner, generation = 2L))
+
+        val reloaded = PeerStore(settings, clock = fixedClock)
+        assertNull(reloaded.get(firstPrincipal))
+        assertEquals(secondPrincipal, reloaded.principal("Bearer $firstKey"))
+        assertEquals(owner, reloaded.nativeOwners["alpha"])
+        assertEquals(oldLabel, reloaded.labels["alpha"])
+    }
+
+    @Test
+    fun `write label failure during fresh register rolls back both snapshot and disk peer`(@TempDir dir: Path) =
+        runBlocking {
+            val settings = dir.resolve("settings")
+            val store = PeerStore(settings, clock = fixedClock)
+            store.folder.ioGuard = PeerIoGuard { step, _ ->
+                if (step == PeerIoStep.WRITE_LABEL) throw IOException("label write failed")
+            }
+            val req = PeerRequest("beta", dir.toString(), listOf("*"), owner, label = PeerLabel("beta-name", "beta"))
+            assertThrows(IOException::class.java) { runBlocking { store.register(req, emptySet()) } }
+
+            assertNull(store.get("beta"))
+            assertFalse(Files.exists(store.dir("beta")))
+            assertNull(PeerStore(settings, clock = fixedClock).get("beta"))
+        }
+
     private fun checkSnapshotInvariants(snap: PeerSnapshot, violations: MutableCollection<String>) {
         val principalNames = snap.byKeyHash.values.map { it.name }.toSet()
         if (snap.peers.keys != principalNames) {

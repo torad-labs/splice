@@ -9,7 +9,7 @@ import java.nio.file.Path
 import java.util.UUID
 
 /** Durable storage step passed to [PeerIoGuard] before mutating files under `peers/`. */
-internal enum class PeerIoStep { WRITE_METADATA, WRITE_KEY, DELETE_TREE }
+internal enum class PeerIoStep { WRITE_METADATA, WRITE_KEY, WRITE_LABEL, DELETE_TREE }
 
 /** Optional fault-injection seam on [PeerFolder] for tests exercising mid-write and delete failures. */
 internal fun interface PeerIoGuard {
@@ -37,23 +37,27 @@ internal class PeerLifecycleIo(private val folder: PeerFolder, private val keys:
         }
     }
 
-    fun registerExisting(
+    fun commitExisting(snap: PeerSnapshot, again: RegisterAgain.Keep, codexPeers: CodexPeers): PeerSnapshot {
+        if (again.outcome != RegisterOutcome.UPDATED) return snap
+        folder.write(again.file)
+        val label = snap.labels[again.file.name]
+        return snap.withPeer(again.file, folder.config(again.file), codexPeers.binding(again.file), label)
+    }
+
+    fun updateLabel(
         snap: PeerSnapshot,
-        existing: PeerFile,
-        request: PeerRequest,
-        reregister: PeerRegisterAgain,
+        file: PeerFile,
+        incoming: PeerLabel,
+        baseOutcome: RegisterOutcome,
         codexPeers: CodexPeers,
-    ): Pair<PeerSnapshot?, PeerRegistration> = when (val again = reregister.decide(existing, request)) {
-        is RegisterAgain.Refused -> null to again.answer
-        is RegisterAgain.Keep -> {
-            val existingLabel = snap.labels[request.name]
-            if (again.outcome == RegisterOutcome.UPDATED) folder.write(again.file)
-            val merged = folder.saveLabel(request.name, existingLabel, request.label)
-            val outcome = if (merged != existingLabel) RegisterOutcome.UPDATED else again.outcome
-            val config = folder.config(again.file)
-            val next = snap.withPeer(again.file, config, codexPeers.binding(again.file), merged)
-            next to PeerRegistration.Registered(config, folder.keyFile(request.name), outcome)
-        }
+    ): Pair<PeerSnapshot, PeerRegistration.Registered> {
+        val existingLabel = snap.labels[file.name]
+        val merged = folder.saveLabel(file.name, existingLabel, incoming)
+        val changed = merged != existingLabel
+        val config = folder.config(file)
+        val next = if (changed) snap.withPeer(file, config, codexPeers.binding(file), merged) else snap
+        val outcome = if (changed) RegisterOutcome.UPDATED else baseOutcome
+        return next to PeerRegistration.Registered(config, folder.keyFile(file.name), outcome)
     }
 
     fun newPeerFile(request: PeerRequest, keyHash: String, now: Long): PeerFile = PeerFile(

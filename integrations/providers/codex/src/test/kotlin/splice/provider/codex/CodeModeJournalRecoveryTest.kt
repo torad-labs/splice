@@ -2,6 +2,10 @@
 package splice.provider.codex
 
 import com.sun.management.ThreadMXBean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.MissingFieldException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -13,6 +17,7 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -23,11 +28,29 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.core.failure.FailureCause
+import splice.core.failure.FailureEvidence
+import splice.core.failure.Moment
+import splice.core.failure.Position
+import splice.core.failure.Tear
 import splice.core.memory.HeapBudget
+import splice.core.turn.RoundHandoffs
+import splice.core.turn.TurnOutcome
+import splice.core.turn.Usage
+import splice.provider.codex.history.CodeModeLedgerEntry
+import splice.provider.codex.history.CodeModeUpstreamLedger
+import splice.provider.codex.history.durable.CodeModeHistoryStorage
 import splice.provider.codex.state.CodeModeStateDelta
 import splice.provider.codex.state.CodeModeStateJournal
 import splice.provider.codex.state.CodeModeStateText
 import splice.provider.codex.state.save.CodeModeStateWrite
+import splice.upstream.RoundResult
+import splice.upstream.codemode.CodeModeCell
+import splice.upstream.codemode.CodeModeResult
+import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeCodeModeLifecycle
+import splice.upstream.codemode.NativeCodeModeOptions
 import java.io.IOException
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
@@ -747,5 +770,290 @@ class CodeModeJournalIsolationTest {
             checkpoint.toString() + "\n" + """{"key":"alpha","patches":[],"expired":[]}""" + "\n",
         )
         return Conversation(store, location, records, file, files.getValue("beta"))
+    }
+}
+
+class CodeModeLiveSwitchPartialAndInterruptTest : CodeModeBridgeTestSupport() {
+    private val codec = Json { encodeDefaults = true }
+
+    @Test
+    fun `live-switching journaling off and back on flushes dirty records and behind-memory history`() {
+        var on = true
+        val location = CodeModeStateLocation(
+            stateLocation().dir,
+            stateLocation().legacyFile,
+            CodeModeJournaling { on },
+        )
+        val store = CodexCodeModeStore(location, codec, {}).also { it.load() }
+        val record = CodeModeRecords.of("alpha", 1)
+        store.save(listOf(record), emptyList())
+        val recordFile = store.files.path("alpha")
+        val beforeRecord = Files.readAllBytes(recordFile)
+
+        val history = CodeModeUpstreamLedger(storage = CodeModeHistoryStorage(location, codec, 4L * 1024 * 1024))
+        val firstPost = listOf(JsonPrimitive("post-1"))
+        val firstId = history.record("alpha", CodeModeLedgerEntry(firstPost, firstPost, emptyList()))
+        val historyFile = location.dir.resolve("history")
+            .resolve(splice.core.perf.InputDigest.hex("alpha") + ".jsonl")
+        val beforeHistory = Files.readAllBytes(historyFile)
+
+        on = false
+        record.progress.output = "edited-while-off"
+        store.save(listOf(record), emptyList(), dirtyKeys = setOf("alpha"), changedRecord = record)
+        val secondPost = listOf(JsonPrimitive("post-1"), JsonPrimitive("post-2"))
+        history.record("alpha", CodeModeLedgerEntry(secondPost, secondPost, emptyList()), baseId = firstId)
+        assertArrayEquals(beforeRecord, Files.readAllBytes(recordFile), "record disk unchanged while journaling off")
+        assertArrayEquals(beforeHistory, Files.readAllBytes(historyFile), "history disk unchanged while journaling off")
+        assertTrue("alpha" in store.pendingKeys)
+
+        on = true
+        store.save(listOf(record), emptyList(), retryOnly = true)
+        assertTrue(store.pendingKeys.isEmpty())
+        assertEquals("edited-while-off", CodexCodeModeStore(location, codec, {}).load().records.single().output)
+
+        val unrelated = listOf(JsonPrimitive("beta-1"))
+        history.record("beta", CodeModeLedgerEntry(unrelated, unrelated, emptyList()))
+        val reopened = CodeModeUpstreamLedger(storage = CodeModeHistoryStorage(location, codec, 4L * 1024 * 1024))
+        assertEquals(listOf(secondPost, firstPost), reopened.entries("alpha").map { it.sent })
+    }
+
+    @Test
+    fun `partial-result delivery in sequential mode exposes next call without premature advance`() = runTest {
+        val sequentialRuntime = ScriptedRuntime(
+            ArrayDeque(
+                listOf(
+                    CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit"))),
+                    CodeModeStep.Completed("seq-done"),
+                ),
+            ),
+        )
+        val seqBridge = bridge(sequentialRuntime)
+        val seqFirstSink = RecordingSink()
+        seqBridge.interceptor(turn(sessionId = "seq"), disableParallel = true)
+            .intercept(BASE_REQUEST, seqFirstSink) { RoundResult.Outcome(outerOutcome("outer-seq")) }
+        val seqFirstId = seqFirstSink.tools.single().id
+        val seqSecondSink = RecordingSink()
+        val exposeSecond = seqBridge.interceptor(turn(seqFirstId, "A", "seq"), disableParallel = true)
+            .intercept(requestWithResult(seqFirstId, "A"), seqSecondSink) { error("must not post yet") }.turn()
+        assertTrue(exposeSecond is TurnOutcome.Success && exposeSecond.hasToolUse)
+        assertEquals(1, sequentialRuntime.cell.advances, "first sequential result must only expose second call")
+        val seqSecondId = seqSecondSink.tools.single().id
+        var seqPosted = ""
+        seqBridge.interceptor(
+            turn(
+                sessionId = "seq",
+                results = listOf(CodeModeResult(seqFirstId, "A"), CodeModeResult(seqSecondId, "B")),
+            ),
+            disableParallel = true,
+        ).intercept(requestWithTwoResults(seqFirstId, seqSecondId), RecordingSink()) {
+            seqPosted = it
+            RoundResult.Outcome(completedOutcome())
+        }
+        assertEquals(2, sequentialRuntime.cell.advances)
+        assertEquals(listOf("A", "B"), sequentialRuntime.cell.results.last().map { it.output })
+        assertTrue("seq-done" in seqPosted)
+        seqBridge.onHeadStop()
+    }
+
+    @Test
+    fun `partial-result delivery in parallel mode keeps live cell open until remaining results arrive`() = runTest {
+        val parCell = NativeCell(
+            "par-cell",
+            ArrayDeque(
+                listOf(
+                    CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit"))),
+                    CodeModeStep.WaitingForResults(output = "partial-progress"),
+                    CodeModeStep.Completed("par-done"),
+                ),
+            ),
+        )
+        val parBridge = bridge(NativeRuntime(ArrayDeque(listOf(parCell))))
+        val parSink = RecordingSink()
+        parBridge.interceptor(turn(sessionId = "par"), disableParallel = false)
+            .intercept(BASE_REQUEST, parSink) { RoundResult.Outcome(outerOutcome("outer-par")) }
+        val firstId = parSink.tools.first().id
+        val secondId = parSink.tools.last().id
+        val waiting = parBridge.interceptor(turn(firstId, "A", "par"), disableParallel = false)
+            .intercept(requestWithResult(firstId, "A"), RecordingSink()) { error("must not post while waiting") }
+            .turn()
+        assertTrue(waiting is TurnOutcome.Failure, waiting.toString())
+        assertFalse(parCell.closed, "partial result wait must keep the live cell open")
+        var parPosted = ""
+        val finished = parBridge.interceptor(
+            turn(
+                sessionId = "par",
+                results = listOf(CodeModeResult(firstId, "A"), CodeModeResult(secondId, "B")),
+            ),
+            disableParallel = false,
+        ).intercept(requestWithTwoResults(firstId, secondId), RecordingSink()) {
+            parPosted = it
+            RoundResult.Outcome(completedOutcome())
+        }.turn()
+        assertTrue(finished is TurnOutcome.Success, finished.toString())
+        assertEquals(listOf("A", "B"), parCell.submitted.flatten().map { it.output })
+        assertTrue("par-done" in parPosted)
+        parBridge.onHeadStop()
+    }
+
+    @Test
+    fun `explicit interrupt stops only active cells of the exact conversation while siblings survive`() = runTest {
+        val doneCell = NativeCell("done-cell", ArrayDeque(listOf(CodeModeStep.Completed("done"))))
+        val activeOne = NativeCell("active-1", ArrayDeque(listOf(CodeModeStep.Yielded("active-1", "running-1"))))
+        val activeTwo = NativeCell("active-2", ArrayDeque(listOf(CodeModeStep.Yielded("active-2", "running-2"))))
+        val siblingCell = NativeCell("sibling-1", ArrayDeque(listOf(CodeModeStep.Yielded("sibling-1", "sib"))))
+        val afterCell = NativeCell("after-1", ArrayDeque(listOf(CodeModeStep.Completed("after"))))
+        val runtime = NativeRuntime(ArrayDeque(listOf(doneCell, activeOne, activeTwo, siblingCell, afterCell)))
+        val manager = bridge(runtime)
+        val convA = turn(sessionId = "session-a").copy(conversationKey = "conv-a")
+        val convB = turn(sessionId = "session-a").copy(conversationKey = "conv-b")
+
+        runExec(manager, convA, "exec-done")
+        runExec(manager, convA, "exec-a1")
+        runExec(manager, convA, "exec-a2")
+        runExec(manager, convB, "exec-sib")
+
+        assertEquals(CodeModeInterruptOutcome.Unavailable, manager.interruptActiveCells("session-b", "conv-a"))
+        assertEquals(CodeModeInterruptOutcome.Unavailable, manager.interruptActiveCells("session-a", "missing"))
+
+        val interrupted =
+            manager.interruptActiveCells("session-a", "conv-a") as CodeModeInterruptOutcome.Interrupted
+        assertEquals(setOf("active-1", "active-2"), interrupted.cells.map { it.cellId }.toSet())
+        assertTrue(interrupted.cells.all { it.terminated && it.failure == null })
+        assertEquals(0, doneCell.terminateCalls)
+        assertEquals(1, activeOne.terminateCalls)
+        assertEquals(1, activeTwo.terminateCalls)
+        assertEquals(0, siblingCell.terminateCalls)
+
+        val idle = manager.interruptActiveCells("session-a", "conv-a") as CodeModeInterruptOutcome.Interrupted
+        assertTrue(idle.cells.isEmpty(), "idle owned conversation must return empty cells list")
+
+        runExec(manager, convA, "exec-after")
+        assertEquals(runtime.sessionKeys.first(), runtime.sessionKeys.last(), "native session survives interrupt")
+        val siblingEnded =
+            manager.interruptActiveCells("session-a", "conv-b") as CodeModeInterruptOutcome.Interrupted
+        assertEquals(listOf("sibling-1"), siblingEnded.cells.map { it.cellId })
+        manager.onHeadStop()
+    }
+
+    @Test
+    fun `foreground cancel disconnect and interruption text markers never invoke explicit termination`() = runTest {
+        val activeCell = NativeCell("active-cell", ArrayDeque(listOf(CodeModeStep.Yielded("active-cell", "live"))))
+        val manager = bridge(NativeRuntime(ArrayDeque(listOf(activeCell))))
+        val conv = turn(sessionId = "session-a").copy(conversationKey = "conv-boundary")
+        runExec(manager, conv, "exec-live")
+
+        // 1. Foreground coroutine cancellation while an upstream turn is in flight.
+        val entered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val foreground = async {
+            manager.interceptor(conv, disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+                entered.complete(Unit)
+                gate.await()
+                RoundResult.Outcome(completedOutcome())
+            }
+        }
+        entered.await()
+        foreground.cancel(CancellationException("foreground HTTP cancel"))
+        var cancelled: CancellationException? = null
+        try {
+            foreground.await()
+        } catch (error: CancellationException) {
+            cancelled = error
+        }
+        assertEquals("foreground HTTP cancel", cancelled?.message)
+        assertEquals(0, activeCell.terminateCalls, "foreground cancel must not terminate active native cells")
+
+        // 2. Client disconnect (ClientAbandoned) and upstream path tear.
+        manager.interceptor(conv, disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(TurnOutcome.ClientAbandoned())
+        }
+        manager.interceptor(conv, disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(
+                TurnOutcome.Failure(
+                    cause = FailureCause.Path.Torn(Tear.RESET, toolOpen = false),
+                    at = Position(Moment.MID_CONTENT, streamBegan = true),
+                    evidence = FailureEvidence("synthetic disconnect"),
+                ),
+            )
+        }
+        assertEquals(0, activeCell.terminateCalls, "disconnects must not terminate active native cells")
+
+        // 3. New user message carrying an interruption text marker.
+        val markerRequest = """{"input":[{"role":"developer","content":"s"},""" +
+            """{"role":"user","content":"[Request interrupted by user]"}]}"""
+        manager.interceptor(conv, disableParallel = false).intercept(markerRequest, RecordingSink()) {
+            RoundResult.Outcome(completedOutcome())
+        }
+        assertEquals(0, activeCell.terminateCalls, "user text markers must not invoke explicit interrupt")
+
+        // 4. Only the explicit control operation terminates the active cell.
+        val explicit =
+            manager.interruptActiveCells("session-a", "conv-boundary") as CodeModeInterruptOutcome.Interrupted
+        assertEquals(listOf(CodeModeInterruptedCell("active-cell", true)), explicit.cells)
+        assertEquals(1, activeCell.terminateCalls)
+        manager.onHeadStop()
+    }
+
+    private suspend fun runExec(manager: CodexCodeModeBridge, conv: CodexCodeModeBridge.Turn, callId: String) {
+        val execOutcome = TurnOutcome.Success(
+            false,
+            false,
+            Usage(),
+            handoffs = RoundHandoffs(customCalls = listOf(outer(callId))),
+        )
+        val replies = ArrayDeque(listOf(execOutcome, completedOutcome()))
+        manager.interceptor(conv, disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(replies.removeFirst())
+        }
+    }
+
+    private class NativeRuntime(private val cells: ArrayDeque<NativeCell>) : NativeCodeModeLifecycle {
+        val sessionKeys = mutableListOf<String>()
+
+        override suspend fun start(
+            source: String,
+            tools: Set<String>,
+            descriptions: Map<String, String>,
+        ): CodeModeCell = error("native lifecycle required")
+
+        override suspend fun startNativeSession(
+            sessionKey: String,
+            source: String,
+            tools: Set<String>,
+            descriptions: Map<String, String>,
+            options: NativeCodeModeOptions,
+        ): NativeCodeModeCell {
+            sessionKeys += sessionKey
+            return cells.removeFirst()
+        }
+
+        override fun close() = Unit
+    }
+
+    private class NativeCell(
+        override val cellId: String,
+        private val steps: ArrayDeque<CodeModeStep>,
+    ) : NativeCodeModeCell {
+        val submitted = mutableListOf<List<CodeModeResult>>()
+        var terminateCalls = 0
+        var closed = false
+
+        override suspend fun submitResults(results: List<CodeModeResult>) {
+            submitted += results
+        }
+
+        override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = observe(0)
+
+        override suspend fun observe(yieldTimeMs: Long): CodeModeStep = steps.removeFirst()
+
+        override suspend fun terminate(): CodeModeStep {
+            terminateCalls++
+            closed = true
+            return CodeModeStep.Completed("", terminated = true)
+        }
+
+        override fun close() {
+            closed = true
+        }
     }
 }

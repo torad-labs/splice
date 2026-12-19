@@ -5,8 +5,8 @@
 // later gate can reuse comes from Gradle's build cache, which Gradle trims by itself. A tree a killed gate left behind is
 // moved to the next sha, without its untracked source, and goes when that gate ends. Each worktree's tree has its own
 // lock, so pushes from different worktrees run side by side; only a second push in the same worktree waits. The push
-// lane stays under the shared common git directory. Node modules are linked from the worktree (the pinned ast-grep and
-// the gate's own dependencies); every tracked file comes from the commit.
+// lane stays under the shared common git directory. Node modules are linked from the work root's node_modules when it
+// has them (the pinned ast-grep and the gate's own dependencies); every tracked file comes from the commit.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";

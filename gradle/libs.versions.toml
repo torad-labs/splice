@@ -7,7 +7,7 @@ ktor = "3.6.2"
 coroutines = "1.11.0"
 # 1.12.0 and 1.13.0 default to a JSON nesting limit of 400. Keep accepting deeper MCP requests
 # (InProcessMcpServedTest) and trace records (JsonLineShapeFuzzTest) before moving this pin.
-serialization = "1.11.0"
+serialization = "1.13.0"
 ktoml = "0.7.1"
 # konsist 0.18.x is built against kotlin-compiler-embeddable 2.4.21 (0.17.3 asks 2.0.21), so it moves with the Kotlin
 # version above: against 2.3.21 its PSI setup failed with "Extensions storage is not registered" (PR #432).

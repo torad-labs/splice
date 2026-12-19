@@ -80,7 +80,7 @@ internal class ModeRawRouteCall(
             ?: return RawBody.Read(ReadRequest(emptyMap(), null))
         val channel = call.request.receiveChannel()
         val out = ByteArrayOutputStream()
-        val buffer = ByteArray(READ_BUFFER_BYTES)
+        val buffer = ByteArray(RAW_ROUTE_READ_BUFFER_BYTES)
         val limit = route.maxRequestBytes.coerceAtLeast(0)
         var reading = true
         while (reading) {
@@ -205,4 +205,4 @@ internal class ModeRawRouteCall(
     private val credentialHeaders = setOf("authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key")
 }
 
-private const val READ_BUFFER_BYTES = 8192
+private const val RAW_ROUTE_READ_BUFFER_BYTES = 8192

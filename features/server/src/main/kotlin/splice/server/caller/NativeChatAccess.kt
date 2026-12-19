@@ -24,7 +24,7 @@ public class NativeChatAccess {
     /** Admission has verified this key and command. Resolve only against the authenticated principal. */
     internal fun resolve(call: ApplicationCall, asked: OpenAiRoute.Asked): OpenAiToolSurfaceEdits? {
         val headers = call.request.headers
-        val session = headers.getAll(LocalLaunchHeaders.SESSION)?.singleOrNull() ?: return null
+        val session = headers.getAll(LocalLaunchHeaders.SPLICE_SESSION)?.singleOrNull() ?: return null
         val owner = headers.getAll(LAUNCH_OWNER_HEADER)?.singleOrNull() ?: return null
         val principal = TurnIdentity.of(call, asked.key)
         return policyResolver
@@ -45,7 +45,7 @@ public class NativeChatAccess {
             .associate { it.key to it.value }
         val start = TurnLifecycleStart(
             identity = TurnLifecycleIdentity(
-                sessionId = raw.getAll(LocalLaunchHeaders.SESSION)?.singleOrNull(),
+                sessionId = raw.getAll(LocalLaunchHeaders.SPLICE_SESSION)?.singleOrNull(),
                 launchOwner = raw.getAll(LAUNCH_OWNER_HEADER)?.singleOrNull(),
                 head = asked.command.name,
                 caller = null,

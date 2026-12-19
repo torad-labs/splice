@@ -13,7 +13,7 @@ import splice.core.turn.TURN_DOOR_HEADER
 /** Private local headers never cross a provider boundary. */
 public object LocalLaunchHeaders {
     /** The daemon-local session id a local launch sends on native chat requests. */
-    public const val SESSION: String = "x-splice-session-id"
+    public const val SPLICE_SESSION: String = "x-splice-session-id"
 
     private const val LANE_PREFIX: String = "x-splice-lane-"
 

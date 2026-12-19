@@ -44,7 +44,7 @@ internal class OpenAiToolSurfaceTest {
     private val box = ScriptedBox("provider")
     private val binding = Binding()
     private val evidence = Evidence()
-    private val session = listOf(LocalLaunchHeaders.SESSION to "session", LAUNCH_OWNER_HEADER to "owner")
+    private val session = listOf(LocalLaunchHeaders.SPLICE_SESSION to "session", LAUNCH_OWNER_HEADER to "owner")
     private val correlated = session + ("x-splice-private" to "valid")
     private lateinit var rig: OpenAiRig
     private lateinit var key: String

@@ -35,7 +35,7 @@ public fun interface McpPolicyLookup {
         peerSession: String? = null,
         server: String? = null,
     ): ActiveToolSurface? {
-        val sessions = listOfNotNull(peerSession, headers[LocalLaunchHeaders.SESSION], headers[SESSION_HEADER])
+        val sessions = listOfNotNull(peerSession, headers[LocalLaunchHeaders.SPLICE_SESSION], headers[SESSION_HEADER])
         return sessions.firstNotNullOfOrNull {
             resolve(it, headers[LAUNCH_OWNER_HEADER], headers[MCP_HEAD_HEADER], server)
         }

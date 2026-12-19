@@ -75,8 +75,8 @@ directory; macOS has no such lookup, so the registration and the grant decide th
   letter (40 characters max). Declare `tools: ["probe"]` and a tool schema of type `object`,
   put the tool description in its Markdown file and register a filtered `tool.call` handler.
   `hooks/hooks.json` lists `{"modules":["./register.ts"]}`. Global turn events are metadata-only
-  observations, not rewrites. `launch.prepare` and `http.request` are refused. Private request
-  observations require a separate owner grant.
+  observations, not rewrites. `launch.prepare` and `http.request` are refused, and `Register<"full">` is not served; use
+  `Register` or `Register<"serve">`. Private request observations require a separate owner grant.
 - **JAR, JDK 21:** follow the [mode API and archive layout](references/external-jar-mode.md).
   Compile against the installed `splice.jar` without bundling Splice. Include the index,
   manifest, tools and service provider. Set `on = true` or an appropriate `on_for` in the

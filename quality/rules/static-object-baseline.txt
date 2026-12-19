@@ -780,7 +780,5 @@ integrations/upstream/src/main/kotlin/splice/upstream/transport/TransportFaults.
 integrations/upstream/src/main/kotlin/splice/upstream/transport/UpstreamRequestWire.kt::UpstreamHeaders
 integrations/upstream/src/main/kotlin/splice/upstream/transport/notes/RetryNotes.kt::RetryNotes
 integrations/upstream/src/main/kotlin/splice/upstream/transport/tls/TrustRoots.kt::SharedRoots
-modes/api/src/main/kotlin/splice/modes/api/ModeJson.kt::ModeJson
-modes/api/src/main/kotlin/splice/modes/api/ModeNames.kt::ModeNames
 modes/api/src/main/kotlin/splice/modes/api/ModeRule.kt::ModeRule
 quality/compiler-plugin/src/main/kotlin/splice/firchecks/SurfaceLookups.kt::CompilerLookups

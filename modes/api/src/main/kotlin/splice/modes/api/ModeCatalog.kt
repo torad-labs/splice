@@ -43,7 +43,6 @@ public class ModeCatalogReader(
      *  registrations of its own, and must not name a provider from the parent classpath. */
     private fun handlers(findings: MutableList<String>): Map<String, Mode> {
         val found = LinkedHashMap<String, Mode>()
-        // ast-grep-ignore: kt-no-reflection-in-production
         val providers = ServiceLoader.load(Mode::class.java, loader).stream().iterator()
         var more = true
         var failures = 0

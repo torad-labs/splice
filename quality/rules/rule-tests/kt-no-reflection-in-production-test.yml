@@ -25,6 +25,10 @@ valid:
   - 'val self = ClassLoader.getSystemResource("splice/app/cli/AdminSupport.class")'
   # `is` checks are compile-time type tests, not reflection — this wall must never touch them.
   - 'val io = failure is IOException'
+  # java.util.ServiceLoader resolves a compile-time interface: its class token is the lookup itself.
+  - |
+    val providers = ServiceLoader.load(Mode::class.java, loader).stream().iterator()
+  - 'val handlers = ServiceLoader.load(Mode::class.java)'
 invalid:
   - 'val stream = Daemon::class.java.getResourceAsStream("/webui/index.html")'
   - 'val loc = AdminSupport::class.java.protectionDomain.codeSource.location.toURI()'
@@ -32,3 +36,5 @@ invalid:
   # The instance form — five of this wall's six original hits were exactly this, inside a catch.
   - 'val reason = e.javaClass.simpleName'
   - 'val c = Class.forName("splice.app.Daemon")'
+  # Only the ServiceLoader.load argument is exempt; a class token elsewhere still hits.
+  - 'val providers = ServiceLoader.load(Mode::class.java, loader); val self = AdminSupport::class.java'

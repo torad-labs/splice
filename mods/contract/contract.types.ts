@@ -1,7 +1,8 @@
 // These calls are type-checked by mods/tsconfig.json, never executed.
 import type {
-  FullRequestSend, FullResponseReceive, FullStreamEvent, FullToolCall, FullTurnComplete, FullTurnStart, Labels, On, Payload,
-  RequestSend, ResponseReceive, RowAction, SessionRow, StreamEvent, ToolCall, TurnComplete, TurnStart,
+  EventName, FullRequestSend, FullResponseReceive, FullStreamEvent, FullToolCall, FullTurnComplete, FullTurnStart, Labels, On, Payload,
+  RequestSend, ResponseReceive, RowAction, ServedEventName, SessionRow, StreamEvent, ToolCall, TurnComplete,
+  TurnStart, UnservedEventName,
 } from "./index.ts";
 
 export function hookTypes(on: On<"full">, name: "ui.render" | "tool.call"): void {
@@ -113,6 +114,8 @@ pin<Same<Payload<"stream.event", "full">, FullStreamEvent>>();
 pin<Same<Payload<"tool.call", "full">, FullToolCall>>();
 pin<Same<Payload<"response.receive", "full">, FullResponseReceive>>();
 pin<Same<Payload<"turn.complete", "full">, FullTurnComplete>>();
+pin<Same<UnservedEventName, "launch.prepare" | "http.request">>();
+pin<Same<ServedEventName, Exclude<EventName, UnservedEventName>>>();
 
 export function servedShapes(
   start: TurnStart, request: RequestSend, frame: StreamEvent, tool: ToolCall, response: ResponseReceive, end: TurnComplete,

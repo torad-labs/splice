@@ -134,6 +134,7 @@ test("only unsupported events are refused; the store and invalidation work at st
   const child = new RunningMod(root, data);
   const ready = await child.frame("ready");
   expect(ready.notice).toContain("Mod recorder: turn handlers observe only");
+  expect(ready.notice).toContain("Register<\"full\"> is not served");
   expect(ready.events).toEqual(["mod.start", "mod.stop", "sessions.list", "command.run", "ui.render"]);
   // A request-only handler is never sent observations; only the lifecycle handlers observe.
   expect(ready.observing).toEqual(["mod.start", "mod.stop"]);
@@ -206,7 +207,7 @@ test("handlers receive frozen events, their catch sees the error, and changed ev
   await child.line("caught TypeError; frozen labels: true");
   await child.line(
     "A handler for session.start passed a changed event to next() or returned a value; " +
-    "in this version of Splice that has no effect on the turn.",
+    "Register<\"full\"> is not served, so in this version of Splice that has no effect on the turn.",
   );
   await child.line("original folder: /original");
   await child.frame("handled");

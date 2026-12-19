@@ -75,7 +75,7 @@ Declared capability: answer-tools
 Declared capability: run-commands
 Copied into Splice state and recorded SHA-256 hashes.
 Mods run as you, not in a sandbox. Only TypeScript mods run for now.
-Mod reviews: turn handlers observe only.
+Mod reviews: turn handlers observe only; Register<"full"> is not served.
 It will hear turns from now on, including in sessions already running. No session.start is replayed; new sessions announce their start.
 ```
 
@@ -194,8 +194,10 @@ it registered one) and `refused`, whose lines each begin with `Mod <name>: `. `m
 
 Splice hands each turn event to the mod and goes on; it never waits for a handler, and a turn never waits for a mod.
 A turn handler's return value, and a changed event passed to `next()`, have no effect on anything: a mod cannot
-modify, answer, drop or delay an actual turn, request, stream or response. Splice says so when the mod loads, in the
-install output, in `splice mod list` and in the mod's log, and the first time a turn handler for an event returns a
+modify, answer, drop or delay an actual turn, request, stream or response. `Register<"full">`, the wider surface
+that would expose bodies, frames and turn-changing answers, is not served; use `Register` or `Register<"serve">`.
+Splice says so when the mod loads, in the install output, in `splice mod list` and in the mod's log, and the first
+time a turn handler for an event returns a
 value or passes a changed event to `next()`, it writes a line saying so, once per event, to the mod's log.
 
 Events reach a handler frozen; calling `next(e)` runs the mod's next handler for that event.
@@ -210,7 +212,7 @@ An event is listed only when the mod registers it.
 | --- | --- |
 | `on("launch.prepare", …)` | `Mod <name>: launch.prepare is not served yet; Splice does not run mod code while a session launches.` |
 | `on("http.request", …)` | `Mod <name>: http.request is not served yet.` |
-| Changing a turn | A turn handler cannot change, answer or drop a request, stream event or response, and `Register<"full">`'s body, frame and tool-argument shapes are not published for turns. |
+| Changing a turn | A turn handler cannot change, answer or drop a request, stream event or response; `Register<"full">`, the wider body/frame/tool-argument surface, is not served (use `Register` or `Register<"serve">`). |
 
 ### Imports
 
@@ -255,7 +257,7 @@ another one. Mods are not sandboxed: a process that deliberately leaves the grou
 ## The contract
 
 The rest of this page is the whole contract. Where a part of it is not served, it says so; the list above is the
-full account. The contract's turn shapes (`Register<"full">`) are wider than what this version serves for turns.
+full account. The contract's `Register<"full">` turn shapes are wider than what this version serves.
 
 ## What a mod is
 
@@ -397,11 +399,11 @@ export const register: Register = (on) => {
 ```
 
 `Register` is what this host runs for turns: its turn handlers receive the metadata in [What a handler is told](#what-a-handler-is-told).
-The wider contract, with turn bodies, frames, tool arguments and answers that change a turn, is
-`Register<"full">`, and its shapes are named `FullTurnStart`, `FullRequestSend`, `FullStreamEvent`, `FullToolCall`,
-`FullResponseReceive` and `FullTurnComplete`. This host does not serve those for turns: neither a handler's return nor a
-changed value passed to `next` changes a turn. The answers it does serve (rows, views, pages, commands and your own
-tools' results) are the ones in [What a mod adds, and who sees it](#what-a-mod-adds-and-who-sees-it).
+The wider contract, `Register<"full">`, with turn bodies, frames, tool arguments and answers that change a turn, is
+**not served** by this host; its shapes (`FullTurnStart`, `FullRequestSend`, `FullStreamEvent`, `FullToolCall`,
+`FullResponseReceive`, `FullTurnComplete`) are kept for contract reference only. Neither a handler's return nor a
+changed value passed to `next` changes a turn. Use `Register` (observe) or `Register<"serve">`. The answers this host
+does serve (rows, views, pages, commands and your own tools' results) are the ones in [What a mod adds, and who sees it](#what-a-mod-adds-and-who-sees-it).
 
 Use a literal event name, or narrow a dynamic name to one event first. That name determines which filter
 keys are valid and the types of `e`, `next(e)` and the handler's answer, including in `.catch`.
@@ -414,7 +416,7 @@ keys are valid and the types of `e`, `next(e)` and the handler's answer, includi
 | `mod.stop` | | The mod is about to unload: `mod`, `version`, `reason`. |
 | `session.start` | | A process began serving a session: `session` (the harness's own session id, the `session_id` of `GET /api/sessions`), `cwd`, `labels`, and `seenBefore`, true when that id was seen earlier. |
 | `session.end` | | The process serving that session is gone: `session`, `cwd` and `labels`. One id is one session, however many processes serve it. |
-| `launch.prepare` | | Per process, before it starts: `session` when known, `cwd`, `labels`, `env`, `args`, `mcp`. To change the launch, pass a changed `e` to `next`. |
+| `launch.prepare` | | **not served** (refused at load): the contract shape names `session`, `cwd`, `labels`, `env`, `args`, `mcp`. |
 | `sessions.list` | | Splice is assembling normalized rows: `surface`, `allRows`. Wrap `await next(e)` to add rows or change them; `allRows` says whether the reader asked for mod rows. The legacy HTTP response does not use this chain's output. |
 | `turn.start` | | A turn began: `session`, `turn`, `labels`, `model`. |
 | `request.send` | | A request is about to go to the model: `session`, `turn`, `model`, `body`. Change `body` and pass it on. |
@@ -424,7 +426,7 @@ keys are valid and the types of `e`, `next(e)` and the handler's answer, includi
 | `turn.complete` | | The turn ended: `session`, `turn`, `model`, `stopReason`, `usage` (`input`, `output`, `cacheRead`, `cacheWrite`; `input` includes the two cache counts). |
 | `ui.render` | `{ surface?, slot? }`; add `page` only with `slot: "page"` | An app asks the mod to draw a page, a row or a view. |
 | `command.run` | `{ command }` | A person ran one of the mod's commands: `command`, `args`, `session?`. Answer `{ text }`. |
-| `http.request` | `{ path?, method? }` | A request under the mod's own path, `/mods/<name>/…`: `method`, `path` (the part after it), `query`, `headers`, `body?`. Answer `{ status, headers?, body? }`. |
+| `http.request` | `{ path?, method? }` | **not served** (refused at load): the contract shape for a request under `/mods/<name>/…`. |
 
 For `tool.call`, the host binds the session from trusted launch or session provenance. A tool
 argument or untrusted request metadata cannot supply that identity. An app call tied to a session

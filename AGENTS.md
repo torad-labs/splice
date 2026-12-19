@@ -236,6 +236,17 @@ The Kotlin gateway tier runs under `./gradlew check` (from the repository root, 
 1000-stream load test. It runs in CI (`gateway-gradle` job) and inside `npm run gate`. Before this
 existed it was authored but NEVER executed by automation — only the ast-grep walls ran.
 
+`:quality-architecture` covers the real invariants (L2/L3, wire and security, cancellation,
+compaction, module/layer DAG, auto-close, documented operator surfaces) plus the constructor
+subsystem-width ratchet for domain classes. Composition roots and wiring/mount roots (`Daemon`,
+`ControlPlane`, `ControlServer`, `LaunchService`, `HeadServerFactory`, `*Wiring`, `*Mount(s)`,
+`*Assembly`) are exempt from that width because wiring many collaborators is their job. File and
+package concentration is not gated: `ConcentrationLawTest` was retired on 2026-12-19 because its
+file-count cap sharded healthy packages and its median-ratio metric penalised normal splits.
+Detekt's structural ceilings are idiomatic (`TooManyFunctions` 25, `LongMethod` 80, `LargeClass`
+600, `ReturnCount` 5); `LongParameterList` ignores defaulted parameters and skips `@Serializable`
+outside-format records.
+
 Green means all of them. A wall block means fix the code, not the wall — never trust a filtered
 `gradle | grep` exit; read the real `BUILD SUCCESSFUL` / `GATE: PASS`.
 

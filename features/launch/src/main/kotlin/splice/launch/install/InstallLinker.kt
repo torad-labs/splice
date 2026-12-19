@@ -10,6 +10,7 @@ import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -165,7 +166,9 @@ internal class InstallLinker(
     }
 
     private fun foreignSymlinkRefusal(link: Path): String {
-        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }.getOrNull()
+        val target = Cancellables.runCatchingBestEffort { Files.readSymbolicLink(link) }
+            .onFailure { HandledFailures.record("install_linker.read_foreign_symlink", it) }
+            .getOrNull()
         val pointing = target?.let { " -> $it" }.orEmpty()
         return "$link is a foreign symlink$pointing; refusing to replace it"
     }

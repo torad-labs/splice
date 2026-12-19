@@ -13,6 +13,7 @@ package splice.lifecycle.units
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SecureFile
 import splice.lifecycle.start.UserManagerBus
 import java.nio.file.Files
@@ -70,7 +71,7 @@ public class SpliceUnits(
     internal fun laid(): List<String> = Cancellables.runCatchingBestEffort {
         if (!Files.isDirectory(unitDir)) return@runCatchingBestEffort emptyList()
         Files.list(unitDir).use { files -> files.map { it.fileName.toString() }.toList() }
-    }.getOrNull().orEmpty()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.list_laid", it) }.getOrNull().orEmpty()
 
     /** splice's own file for [name] holds [bytes]. */
     internal fun holds(name: String, bytes: ByteArray): Boolean =
@@ -104,7 +105,7 @@ public class SpliceUnits(
         val done = process.waitFor(TIMEOUT_MS, TimeUnit.MILLISECONDS)
         if (!done) process.destroyForcibly()
         out.trim().takeIf { done && process.exitValue() == 0 }
-    }.getOrNull()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.systemctl", it) }.getOrNull()
 
     /** Puts [bytes] in [unitDir] as [name] through a sibling file and a rename, so systemd never reads half a unit.
      *  True when the file changed; false where it already held them, or where the write failed, which it says. */
@@ -156,12 +157,12 @@ public class SpliceUnits(
         Files.readAllLines(legacyRecord).mapNotNull { line ->
             line.split("  ", limit = 2).takeIf { it.size == 2 }?.let { (hash, unit) -> unit to hash }
         }.toMap()
-    }.getOrNull().orEmpty()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.read_legacy", it) }.getOrNull().orEmpty()
 
     /** The bytes of the regular file at [file], not following a link; null where there is none or it is unreadable. */
     private fun held(file: Path): ByteArray? = Cancellables.runCatchingBestEffort {
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.readAllBytes(file) else null
-    }.getOrNull()
+    }.onFailure { HandledFailures.record("lifecycle.splice_units.read_unit", it) }.getOrNull()
 
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))

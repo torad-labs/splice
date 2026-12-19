@@ -11,6 +11,9 @@ import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.modes.api.ModeCaller
 
+// why: matches ProjectTools FIRST_LOAD_MS so a cold Desktop /mcp/ call waits for the woken mod to settle.
+private const val PROJECT_WAKE_MS = 10_000L
+
 /** The same live namespace for launch, Desktop's bridge and /mcp. User servers and JAR Modes keep their names. */
 internal class ModMcp(
     private val runner: ModRunner,
@@ -35,16 +38,42 @@ internal class ModMcp(
         }
     }
 
-    /** Every mod served now, global or a served project's own (`<name>-<tag>`): the servers a launch or Desktop lists. */
+    /** Every mod served now, global or a served project's own (`<name>-<tag>`): the servers a launch or Desktop lists.
+     *  For Desktop, remembered trusted projects keep their names across daemon restarts and idle expiry until their
+     *  trust or `.splice/mods` is removed, or an active scan sees the mod itself removed. */
     fun modNames(caller: String): List<String> {
-        val mods = runner.surfaces().mapNotNull { offered(it, caller)?.name }
-        return if (mods.isEmpty()) emptyList() else mods - theirs.names()
+        val offered = runner.surfaces().mapNotNull { surface -> offered(surface, caller)?.let { surface to it.name } }
+        val live = offered.map { it.second }.toSet()
+        val combined = if (caller == ModeCaller.DESKTOP.wire) {
+            live + rememberedDesktopNames(offered)
+        } else {
+            live
+        }
+        return if (combined.isEmpty()) emptyList() else (combined - theirs.names()).sorted()
+    }
+
+    override suspend fun prepare(name: String, head: String?, caller: String?) {
+        if (server(name, head, caller) != null) return
+        val folders = runner.projectFolders ?: return
+        val root = folders.projects.ownerOf(name) ?: return
+        if (folders.projects.serve(root)) folders.ready(root, PROJECT_WAKE_MS)
     }
 
     override fun server(name: String, head: String?, caller: String?): InProcessMcpServer? {
         jars.server(name, head, caller)?.let { return it }
         val surface = runner.surfaces().firstOrNull { it.name == name } ?: return null
         return offered(surface, caller)?.takeUnless { name in theirs.names() }
+    }
+
+    private fun rememberedDesktopNames(offered: List<Pair<ModSurface, String>>): Set<String> {
+        val folders = runner.projectFolders ?: return emptySet()
+        val projects = folders.projects
+        val byRoot = offered.mapNotNull { (surface, name) -> surface.project?.root?.let { it to name } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { it.value.toSet() }
+        val scannedActive = projects.active().filter(folders::scanned).toSet()
+        scannedActive.forEach { root -> projects.recordDesktopServers(root, byRoot[root].orEmpty()) }
+        return projects.rememberedServers(excluding = scannedActive)
     }
 
     private fun offered(mod: ModSurface, caller: String?): ModMcpServer? {

@@ -45,6 +45,13 @@ import {
   MIRROR_DEFINITION_RULE,
   mirrorDefinitionsOf,
 } from "./single-source.ts";
+import {
+  DUPLICATE_TYPE_RULE,
+  HTTP_CLIENT_RULE,
+  JSON_BUILDER_RULE,
+  newHygieneViolationsInWrite,
+} from "./hygiene-ratchets.ts";
+import { STATIC_OBJECT_RULE, newStaticObjectsInWrite } from "./static-objects.ts";
 
 export const LIFECYCLES = ["pretooluse"] as const;
 export type Lifecycle = (typeof LIFECYCLES)[number];
@@ -176,7 +183,24 @@ function scanMirrored(r: Roots, rel: string, content: string): Match[] {
       message: `mirrorInto must be the sole declaration in ${CANONICAL_MIRROR_FILE}`,
       range: { start: { line: definition.line - 1 } },
     }));
-    return [...matches, ...mirrorErrors];
+    const staticObjectErrors = newStaticObjectsInWrite(r.root, rel, content).map((hit): Match => ({
+      severity: "error",
+      ruleId: STATIC_OBJECT_RULE,
+      file: hit.file,
+      message:
+        `Bare static-method/stateful object '${hit.name}' is forbidden in production Kotlin. ` +
+        "Put behaviour on the owning type or an injectable class (class " +
+        `${hit.name}), never a static object singleton.`,
+      range: { start: { line: hit.line - 1 } },
+    }));
+    const hygieneErrors = newHygieneViolationsInWrite(r.root, rel, content).map((hit): Match => ({
+      severity: "error",
+      ruleId: hit.ruleId,
+      file: hit.file,
+      message: hit.message,
+      range: { start: { line: hit.line - 1 } },
+    }));
+    return [...matches, ...mirrorErrors, ...staticObjectErrors, ...hygieneErrors];
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -258,13 +282,23 @@ function pretooluse(r: Roots, data: Record<string, unknown>): number {
     process.stderr.write(formatFindings("splice walls (advisory)", advisories) + "\n");
   }
   if (errors.length > 0) {
-    emitBlock(
-      formatFindings(`SPLICE WALLS: write to ${rel} blocked`, errors) +
-        "\n\nFix the content. For a deliberate, justified exception add\n" +
+    const nonAstGrep = new Set([
+      MIRROR_DEFINITION_RULE,
+      STATIC_OBJECT_RULE,
+      JSON_BUILDER_RULE,
+      HTTP_CLIENT_RULE,
+      DUPLICATE_TYPE_RULE,
+    ]);
+    const hasRatchetHit = errors.some((e) => e.ruleId !== undefined && nonAstGrep.has(e.ruleId));
+    const suffix = hasRatchetHit
+      ? "\n\nFix the content (ratchet rules do not accept `// ast-grep-ignore:` suppressions).\n" +
+        "Rules: quality/rules/ (tests in quality/rules/rule-tests/). The gate re-runs\n" +
+        "the same rules: bun tools/gate rules."
+      : "\n\nFix the content. For a deliberate, justified exception add\n" +
         "`// ast-grep-ignore: <rule-id>` with a reason on the line above.\n" +
         "Rules: quality/rules/ (tests in quality/rules/rule-tests/). The gate re-runs\n" +
-        "the same rules: bun tools/gate rules.",
-    );
+        "the same rules: bun tools/gate rules.";
+    emitBlock(formatFindings(`SPLICE WALLS: write to ${rel} blocked`, errors) + suffix);
   }
   return 0;
 }

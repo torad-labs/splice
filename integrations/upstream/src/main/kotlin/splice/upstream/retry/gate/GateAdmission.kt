@@ -21,6 +21,43 @@ internal class GateWaiter(
         immediate -> GateAdmission.Immediate
         else -> GateAdmission.Queued(now - queuedAt)
     }
+
+    /** Resolves immediate admission (source loan or free slot), queuing, or refusal under the gate lock. */
+    fun settleLocked(
+        cont: CancellableContinuation<Boolean>,
+        now: Long,
+        canAdmit: Boolean,
+        canQueue: Boolean,
+        ops: WaiterSettlement,
+    ): WaitOutcome = when {
+        borrowed != null -> {
+            resumed = true
+            WaitOutcome.ADMITTED
+        }
+        canAdmit -> {
+            resumed = true
+            ops.takePermit()
+            WaitOutcome.ADMITTED
+        }
+        canQueue -> {
+            continuation = cont
+            queuedAt = now
+            ops.enqueue(this)
+            WaitOutcome.QUEUED
+        }
+        else -> {
+            ops.refuse()
+            WaitOutcome.REJECTED
+        }
+    }
+
+    internal interface WaiterSettlement {
+        fun takePermit()
+        fun enqueue(waiter: GateWaiter)
+        fun refuse()
+    }
+
+    internal enum class WaitOutcome { ADMITTED, QUEUED, REJECTED }
 }
 
 /** The delivery decision retains whether the permit was newly counted, queued, or borrowed from a source. */

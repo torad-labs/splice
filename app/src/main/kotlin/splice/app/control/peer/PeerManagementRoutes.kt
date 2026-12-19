@@ -18,6 +18,7 @@ import splice.http.JsonBody
 import splice.sessions.peer.PeerConfig
 import splice.sessions.peer.owner.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import java.util.concurrent.TimeUnit
@@ -39,10 +40,11 @@ internal class PeerManagementRoutes(
         val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }.orEmpty()
         val records = parts.registry.read()
         val matchedSeats = mutableSetOf<String>()
-        val registered = store.list().map { config ->
-            val seat = matchSeat(config, liveSeats)
+        val snap = store.snapshot
+        val registered = snap.peers.values.sortedBy { it.name }.map { config ->
+            val seat = matchSeat(snap, config, liveSeats)
             seat?.let { matchedSeats += it.seat }
-            describe(config, seat, records)
+            describe(snap, config, seat, records)
         }
         val discovered = liveSeats
             .filterNot { it.seat in matchedSeats }
@@ -133,11 +135,12 @@ internal class PeerManagementRoutes(
     }
 
     private suspend fun staleOwnerCandidates(): List<String> {
+        val snap = store.snapshot
         val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
-        return store.list().mapNotNull { peer ->
-            val owner = store.nativeOwners[peer.name]
+        return snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
+            val owner = snap.nativeOwners[peer.name]
             val deadOwner = owner != null && !ownerProcesses.live(owner)
-            val seat = store.labels[peer.name]?.seat
+            val seat = snap.labels[peer.name]?.seat
             val goneSeat = seat != null && liveSeats?.contains(seat) == false
             peer.name.takeIf { deadOwner || goneSeat }
         }
@@ -145,32 +148,38 @@ internal class PeerManagementRoutes(
 
     private fun stalePersistentCandidates(staleDays: Long?, alreadyRetired: Set<String>): List<String> {
         if (staleDays == null) return emptyList()
+        val snap = store.snapshot
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(staleDays)
-        return store.list().mapNotNull { peer ->
-            val persistent = peer.name !in store.nativeOwners && peer.name !in alreadyRetired
+        return snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
+            val persistent = peer.name !in snap.nativeOwners && peer.name !in alreadyRetired
             val activeAt = maxOf(peer.createdAt, parts.mail?.lastActivityAt(peer.name) ?: 0L)
             peer.name.takeIf { persistent && activeAt < cutoff }
         }
     }
 
-    private fun matchSeat(config: PeerConfig, liveSeats: List<SeatdSeat>): SeatdSeat? {
+    private fun matchSeat(snap: PeerSnapshot, config: PeerConfig, liveSeats: List<SeatdSeat>): SeatdSeat? {
         if (liveSeats.isEmpty()) return null
-        val label = store.labels[config.name]
-        val ownerPid = store.nativeOwners[config.name]?.pid
+        val label = snap.labels[config.name]
+        val ownerPid = snap.nativeOwners[config.name]?.pid
         return parts.seatd?.matchSeat(liveSeats, config.name, ownerPid, config.sessionId, label?.seat)
     }
 
-    private fun describe(config: PeerConfig, seat: SeatdSeat?, records: List<SessionRecord>): JsonObject {
+    private fun describe(
+        snap: PeerSnapshot,
+        config: PeerConfig,
+        seat: SeatdSeat?,
+        records: List<SessionRecord>,
+    ): JsonObject {
         val counts = parts.mail?.counts(config.name)
-        val (pid, alive, socket) = runtimeOf(config.name, seat, records)
-        val label = store.labels[config.name]
+        val (pid, alive, socket) = runtimeOf(snap, config.name, seat, records)
+        val label = snap.labels[config.name]
         val seatName = seat?.seat ?: label?.seat
         val displayName = label?.displayName ?: seatName ?: config.name
         val limit = limits.of(config.name)
         val transport = Describe.transportOf(
             seat = seat,
-            isCodex = config.name in store.codexThreads,
-            isNative = config.name in store.nativeInboxes,
+            isCodex = config.name in snap.codexes,
+            isNative = config.name in snap.nativeInboxes,
         )
         return buildJsonObject {
             put("name", config.name)
@@ -196,11 +205,12 @@ internal class PeerManagementRoutes(
     }
 
     private fun runtimeOf(
+        snap: PeerSnapshot,
         name: String,
         seat: SeatdSeat?,
         records: List<SessionRecord>,
-    ): Triple<Long?, Boolean, String?> = if (name in store.nativeInboxes) {
-        val owner = store.nativeOwners[name]
+    ): Triple<Long?, Boolean, String?> = if (name in snap.nativeInboxes) {
+        val owner = snap.nativeOwners[name]
         val record = owner?.let { o ->
             records.firstOrNull { it.availability != SessionAvailability.GONE && it.process.pid == o.pid }
         }

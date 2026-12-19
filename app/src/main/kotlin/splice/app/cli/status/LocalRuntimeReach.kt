@@ -7,9 +7,11 @@ import splice.app.provider.local.JdkHealthHttp
 import splice.app.provider.local.LocalProbeInputs
 import splice.app.server.HealthHttp
 import splice.core.topology.ProviderConfig
+import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.upstream.transport.LocalHttp
+import java.net.MalformedURLException
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.concurrent.CompletableFuture
@@ -69,11 +71,17 @@ internal class LocalRuntimeReach(
         return client("GET", target.baseUrl.trimEnd('/') + "/models", null) != null
     }
 
-    private fun endpoint(baseUrl: String): String {
+    private fun endpoint(baseUrl: String): String = Cancellables.runCatchingBestEffort {
         val url = URI(baseUrl).toURL()
         val port = url.port.takeIf { it > 0 } ?: url.defaultPort
-        return if (url.host.lowercase() in LOOPBACK) ":$port" else "${url.host}:$port"
-    }
+        if (url.host.lowercase() in LOOPBACK) ":$port" else "${url.host}:$port"
+    }.onFailure { failure ->
+        when (failure) {
+            is URISyntaxException, is MalformedURLException, is IllegalArgumentException ->
+                HandledFailures.record("cli.local_runtime_reach.endpoint", failure)
+            else -> throw failure
+        }
+    }.getOrDefault(baseUrl)
 }
 
 private data class ProbeTarget(val baseUrl: String, val headers: Map<String, String>) {

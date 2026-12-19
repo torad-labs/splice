@@ -14,6 +14,7 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.modes.api.ModeCaller
 import splice.modes.api.ModeRule
@@ -67,7 +68,9 @@ internal class SetupModes(
      *  some callers alone is not asked about: the few who want it in every session are told where to turn it on. */
     fun offer(path: Path): List<String>? {
         if (!prompts.hasConsole()) return null
-        val all = Cancellables.runCatchingBestEffort { rows(path) }.getOrDefault(emptyList())
+        val all = Cancellables.runCatchingBestEffort { rows(path) }
+            .onFailure { HandledFailures.record("setup.modes.offer_rows", it) }
+            .getOrDefault(emptyList())
         val partly = all.filter { it.onlyFor.isNotEmpty() }
         if (all.none { !it.on } && partly.isEmpty()) return null
         val listed = all.joinToString(", ") { "${it.name} (${it.said})" }
@@ -89,13 +92,16 @@ internal class SetupModes(
      *  Returns how many requested modes could not be turned on. */
     fun save(path: Path, on: List<String>): Int {
         if (on.isEmpty()) return 0
-        val topology = Cancellables.runCatchingBestEffort { TopologyLoader.parse(Files.readString(path)) }.getOrNull()
+        val topology = Cancellables.runCatchingBestEffort { TopologyLoader.parse(Files.readString(path)) }
+            .onFailure { HandledFailures.record("setup.modes.read_topology", it) }
+            .getOrNull()
         val backups = TopologyStatePaths(env).of(topology).configBackupsDir
         val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
         var failed = 0
         for (name in on) {
             val turnOn = ModeTableEdit(setsOn = true, on = true)
             val result = Cancellables.runCatchingBestEffort { ModeTableWrite(writer).write(name, turnOn) }
+                .onFailure { HandledFailures.record("setup.modes.save", it) }
             val refused = (result.getOrNull() as? TopologyWriteResult.Refused)
                 ?.findings?.joinToString("; ") { it.text() }
             val failedErr = result.exceptionOrNull()?.let { SafeFailureText.render(it) }

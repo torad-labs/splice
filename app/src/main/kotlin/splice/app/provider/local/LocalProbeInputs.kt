@@ -59,8 +59,8 @@ internal class LocalProbeInputs(
         val transport = round.transport(sent, http ?: healthHttp.with(sent))
         val baseKey = provider.baseUrl.trimEnd('/')
         val rows = UpstreamWindows(catalog).byId()
-        val declared = rows.mapValues { (id, window) ->
-            window.takeIf { provider.declaredWindowFor(id, catalog.windows.headWindow) != null }
+        val declared = rows.mapValues { (id, _) ->
+            provider.declaredWindowFor(id, catalog.windows.headWindow)
         }
         val query = ProbeRows(provider.baseUrl, baseKey, rows, declared, listsEvery)
         val cached = detected[baseKey]

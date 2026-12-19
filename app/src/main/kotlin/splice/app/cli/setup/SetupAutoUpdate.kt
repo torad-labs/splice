@@ -9,6 +9,7 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.topology.TopologyWriter
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
@@ -34,7 +35,7 @@ internal class SetupAutoUpdate(private val prompts: SetupPrompts, private val en
             val backups = TopologyStatePaths(env).of(current).configBackupsDir
             val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
             writer.write(current.copy(daemon = current.daemon.copy(autoUpdate = true)), writer.tree(current))
-        }
+        }.onFailure { HandledFailures.record("setup.auto_update.save", it) }
         val refused = result.getOrNull() as? TopologyWriteResult.Refused
         val why = refused?.findings?.joinToString("; ") { it.text() }
             ?: result.exceptionOrNull()?.let(SafeFailureText::render)
@@ -46,7 +47,7 @@ internal class SetupAutoUpdate(private val prompts: SetupPrompts, private val en
 
     private fun held(path: Path): Boolean? = Cancellables.runCatchingBestEffort {
         if (Files.exists(path)) TopologyLoader.parse(Files.readString(path)).daemon.autoUpdate else null
-    }.getOrNull()
+    }.onFailure { HandledFailures.record("setup.auto_update.read_topology", it) }.getOrNull()
 }
 
 private const val AUTO_UPDATE_QUESTION =

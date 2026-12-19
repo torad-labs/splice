@@ -1,0 +1,19 @@
+# Hardcoded Splice port literals outside their single canonical definition files.
+#
+# WHY THIS EXISTS. Splice's own listener ports (3095 MCP hub front, 3096 control plane, 3097 LAN share)
+# were copy-pasted as magic integer literals across modules (e.g. ControlLaunchWiring.kt and
+# DoctorClientVersion.kt each defined `3095`), making overrides drift and breaking operators who
+# need to move a port. Every port has ONE canonical definition and override seam in :core.
+id: kt-no-hardcoded-splice-port
+language: kotlin
+severity: error
+message: "Do not hardcode Splice's default port literal (3095/3096/3097) — read McpHubPort / DEFAULT_MCP_HUB_FRONT_PORT / Knob.CONTROL_PORT / SHARE_DEFAULT_PORT."
+files:
+  - "**/src/main/**/*.kt"
+ignores:
+  - "core/src/main/kotlin/splice/core/listen/SplicePorts.kt"
+  - "core/src/main/kotlin/splice/core/config/Knob.kt"
+  - "core/src/main/kotlin/splice/core/topology/LanShareConfig.kt"
+rule:
+  kind: integer_literal
+  regex: '^(3095|3096|3097)[Ll]?$'

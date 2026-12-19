@@ -44,3 +44,6 @@ invalid:
     val token = result
         // nothing to log
         .getOrNull()
+  # runCatchingBestEffort and runCatchingCleanup must also consume failures before collapsing
+  - 'val ok = Cancellables.runCatchingBestEffort { desktopOn() }.getOrDefault(false)'
+  - 'val value = Cancellables.runCatchingCleanup { read() }.getOrNull()'

@@ -11,6 +11,8 @@ import { errorMessage, recordHandledError } from "../gate/src/lib/handled-error"
 
 const session = "f8f8f8f8-0000-4000-8000-000000000008";
 const project = "/tmp/resume-smaller-project";
+const fixtureStateDir = "/tmp/state";
+const fixtureMgmtKey = join(fixtureStateDir, "mgmt-key");
 const largeModel = "claude-sonnet-5";
 const smallModel = "claude-haiku-4-5";
 const deadlineMs = 90_000;
@@ -116,7 +118,7 @@ function configure(mockPort: number, selected: number[]): string {
   const path = "/tmp/config/splice.toml";
   writeFileSync(path, `[daemon]
 control_port = ${control}
-state_dir = "/tmp/state"
+state_dir = "${fixtureStateDir}"
 mcp_hosting = false
 [claude]
 share = ["projects"]
@@ -171,7 +173,7 @@ async function ready(control: number, daemon: ChildProcessWithoutNullStreams): P
   throw new Error("fixture daemon readiness timed out");
 }
 async function recipe(control: number, head: string, args: string[]): Promise<Recipe> {
-  const token = readFileSync("/tmp/state/mgmt-key", "utf8").trim();
+  const token = readFileSync(fixtureMgmtKey, "utf8").trim();
   const reply = await fetch("http://127.0.0.1:" + control + "/launch/" + head, { method: "POST",
     headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ args, cwd: project }) });
@@ -247,7 +249,7 @@ async function isolated(binary: string, jar: string, mode: Mode): Promise<object
   let bootLog = "";
   let phase = "daemon boot";
   const safeLog = (value: string): string => {
-    const key = existsSync("/tmp/state/mgmt-key") ? readFileSync("/tmp/state/mgmt-key", "utf8").trim() : "";
+    const key = existsSync(fixtureMgmtKey) ? readFileSync(fixtureMgmtKey, "utf8").trim() : "";
     return (key ? value.replaceAll(key, "[redacted]") : value)
       .replaceAll("LOCAL_FIXTURE_PLACEHOLDER", "[redacted]");
   };
@@ -268,7 +270,7 @@ async function isolated(binary: string, jar: string, mode: Mode): Promise<object
     const before = readFileSync(file);
     phase = "small launch";
     const second = await recipe(control, "small", ["-r", session]);
-    const saved = join("/tmp/state/transcript-originals", "-tmp-resume-smaller-project", session + ".jsonl");
+    const saved = join(fixtureStateDir, "transcript-originals", "-tmp-resume-smaller-project", session + ".jsonl");
     const keptBefore = existsSync(saved) && digest(readFileSync(saved)) === digest(before);
     const resumedFile = join(second.env.CLAUDE_CONFIG_DIR ?? "/tmp/.claude-small", "projects",
       "-tmp-resume-smaller-project", session + ".jsonl");

@@ -68,7 +68,7 @@ internal class ClaudePoolChanges {
         scope.launch {
             while (ticker.awaitTick(LOGIN_RECHECK_MS)) {
                 heads.forEach { (head, change) ->
-                    Cancellables.runCatchingCancellable { change.publish() }.onFailure {
+                    Cancellables.runCatchingBestEffort { change.publish() }.onFailure {
                         log("[accounts] $head: logins not reread (${SafeFailureText.render(it)})\n")
                     }
                 }

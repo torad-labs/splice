@@ -18,6 +18,7 @@ import kotlinx.serialization.json.put
 import splice.core.topology.ServerExport
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -59,7 +60,13 @@ public class UsageExport internal constructor(
         val names = BucketKeyNames(config.accessKeyEnv.orEmpty(), config.secretKeyEnv.orEmpty())
         target = ExportTargets(runs.io).of(config, BucketReach(names, env, runs.clock, runs.waiter))
         val every = config.everyMs ?: return
-        scope.launch { while (runs.ticker.awaitTick(every)) tick() }
+        scope.launch {
+            while (runs.ticker.awaitTick(every)) {
+                Cancellables.runCatchingBestEffort { tick() }.onFailure { failure ->
+                    HandledFailures.record("usage_export.tick", failure)
+                }
+            }
+        }
     }
 
     /** `splice server usage export --now`: exports at once, and says how it went. */

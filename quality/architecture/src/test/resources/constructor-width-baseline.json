@@ -42,6 +42,11 @@
       "subsystems": 0,
       "reason": "peer messaging package B, 2026-10-19: @Serializable mirror of Claude Code's ~/.claude/sessions/<pid>.json registry record, field by field (spec 2.2), the outside-format exception to LongParameterList (2026-10-09); 2026-10-27: codex peers add the record's lifecycleBinding, the field a Codex thread's owner is verified by"
     },
+    "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerFiles.kt PeerFile": {
+      "params": 14,
+      "subsystems": 0,
+      "reason": "W0-2 peer credential integrity, 2026-12-19: @Serializable mirror of flat peer.json (docs/specs/peer-messaging.md 2.1); adds defaulted generation and keyState fields while staying wire-compatible with existing v1 peer.json files."
+    },
     "core/src/main/kotlin/splice/core/turn/Turn.kt TurnMeta": {
       "params": 19,
       "subsystems": 0

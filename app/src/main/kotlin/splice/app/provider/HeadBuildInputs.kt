@@ -163,12 +163,21 @@ internal class HeadBuildInputs(
 
     /** The catalog [gatewayContext] gives [build]'s provider when splice.toml reads [declared], as the one derivation
      *  its boot and the window re-read (TopologyWindows) both reach; null once the file no longer declares it. */
-    internal fun servedCatalog(build: ProviderBuild, declared: Topology): ModelCatalog? {
+    internal fun servedCatalog(
+        build: ProviderBuild,
+        declared: Topology,
+        applyLocalClamp: Boolean = true,
+    ): ModelCatalog? {
         val name = build.head.provider
         val route = HeadFallbacks(declared).routes()[name] ?: return null
         val layer = "$PROVIDER_LAYER_PREFIX$name"
         val inputs = Inputs(build.key, route.selection, route.provider, config.getConfig(layer), layer)
-        return inputs.served(servedWindows, modelSource(build.key, inputs.head, inputs.provider)).second
+        val source = if (!applyLocalClamp && inputs.provider.isLocal) {
+            HeadDiscoveredModels { emptyList() }
+        } else {
+            modelSource(build.key, inputs.head, inputs.provider)
+        }
+        return inputs.served(servedWindows, source).second
     }
 
     private fun headInputs(
@@ -274,10 +283,16 @@ internal class HeadBuildInputs(
         head: HeadConfig,
         providerCfg: ProviderConfig,
         legacyKnobsGovern: Boolean = true,
+        applyLocalClamp: Boolean = true,
     ): ModelCatalog {
         val inputs = headInputs(key, head, providerCfg, legacyKnobsGovern)
         val served = servedWindows.applied(head.provider, key, inputs.provider)
-        return inputs.catalog(served, modelSource(key, inputs.head, served))
+        val source = if (!applyLocalClamp && served.isLocal) {
+            HeadDiscoveredModels { emptyList() }
+        } else {
+            modelSource(key, inputs.head, served)
+        }
+        return inputs.catalog(served, source)
     }
 
     /** V4-116: is the MID-OUTPUT STALL RE-ANCHOR tier armed for THIS head?

@@ -8,6 +8,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.provider.codex.state.lease.CodeModeOwnerExit
@@ -62,7 +63,9 @@ internal class CodeModeSessionLiveness(
     init {
         scope.launch {
             while (isActive && ticker.awaitTick(SESSION_POLL_MS)) {
-                latest = withContext(ioDispatcher) { sample() }
+                Cancellables.runCatchingBestEffort {
+                    latest = withContext(ioDispatcher) { sample() }
+                }.onFailure { HandledFailures.record("provider.codex.session_liveness_poll", it) }
             }
         }
     }

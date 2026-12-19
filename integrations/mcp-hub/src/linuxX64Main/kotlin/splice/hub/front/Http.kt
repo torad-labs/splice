@@ -161,18 +161,19 @@ class HttpConn(
     }
 }
 
-/** A request's head: the request line, then headers with their names lower-cased. A Content-Length that is not a plain
- *  non-negative number makes the head invalid: the connection closes rather than guess where the body ends. */
+/** A request's head: the request line, then headers with their names lower-cased. Rejects duplicate Content-Length,
+ *  unsupported Transfer-Encoding, or malformed Content-Length so the connection closes rather than guess framing. */
 class Head(text: String) {
     private val lines = text.split("\r\n")
     private val parts = lines.first().split(" ")
-    val headers: Map<String, String> = lines.drop(1).mapNotNull { line ->
+    private val headerPairs: List<Pair<String, String>> = lines.drop(1).mapNotNull { line ->
         val colon = line.indexOf(':')
         if (colon <= 0) null else line.substring(0, colon).trim().lowercase() to line.substring(colon + 1).trim()
-    }.toMap()
+    }
+    val headers: Map<String, String> = headerPairs.toMap()
 
-    /** What Content-Length declares: 0 when absent, -1 when present and not a non-negative number that fits an Int. */
-    private val declared: Int = headers["content-length"]?.let { it.toIntOrNull()?.takeIf { n -> n >= 0 } ?: -1 } ?: 0
+    /** What Content-Length declares: 0 when absent, -1 when invalid, duplicated, or paired with Transfer-Encoding. */
+    private val declared: Int = parseDeclaredLength(headerPairs)
 
     fun valid(): Boolean = parts.size >= 2 && declared >= 0
 
@@ -181,6 +182,17 @@ class Head(text: String) {
     fun path(): String = parts[1].substringBefore('?')
 
     fun length(): Int = declared.coerceAtLeast(0)
+
+    private fun parseDeclaredLength(pairs: List<Pair<String, String>>): Int {
+        val hasTe = pairs.any { (name, _) -> name == "transfer-encoding" }
+        val lengths = pairs.filter { (name, _) -> name == "content-length" }.map { (_, value) -> value }
+        return when {
+            hasTe || lengths.size > 1 -> -1
+            lengths.isEmpty() -> 0
+            else -> lengths.single().takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
+                ?.toIntOrNull()?.takeIf { it >= 0 } ?: -1
+        }
+    }
 }
 
 /** A listening socket: each connection it accepts becomes an [HttpConn], up to [MAX_CONNECTIONS] at once; one more is
@@ -248,35 +260,26 @@ class DaemonCall(
             connected = true
         }
         if (outbox.size > 0 && !sys.flush(fd, outbox)) return finish(0, "")
-        if (revents and IN != 0 || sys.gone(revents)) {
-            if (sys.readInto(fd, inbox) == 0) answer()
-        }
+        if (revents and IN != 0 || sys.gone(revents)) readResponse()
+    }
+
+    private fun readResponse() {
+        val read = sys.readInto(fd, inbox)
+        if (exceedsResponseBounds()) return finish(0, "")
+        if (read == 0) answer()
+    }
+
+    private fun exceedsResponseBounds(): Boolean {
+        val end = inbox.indexOf(CRLF2)
+        return (end < 0 && inbox.size > MAX_HEADERS) ||
+            (end >= 0 && end > MAX_HEADERS) ||
+            inbox.size > MAX_DAEMON_RESPONSE_BYTES
     }
 
     private fun answer() {
-        val end = inbox.indexOf(CRLF2)
-        if (end < 0) return finish(0, "")
-        val head = inbox.text(0, end)
-        val status = head.substringAfter(' ').substringBefore(' ').toIntOrNull() ?: 0
-        val raw = inbox.text(end + CRLF2.size, inbox.size)
-        finish(status, if (head.lowercase().contains("transfer-encoding: chunked")) dechunk(raw) else raw)
+        val parsed = DaemonResponseParser(MAX_HEADERS, MAX_BODY).parse(inbox) ?: return finish(0, "")
+        finish(parsed.status, parsed.body)
     }
-
-    private fun dechunk(raw: String): String {
-        val out = StringBuilder()
-        var rest = raw
-        var size = chunkSize(rest)
-        while (size > 0) {
-            val start = rest.indexOf("\r\n") + 2
-            out.append(rest, start, start + size)
-            rest = rest.substring(start + size + 2)
-            size = chunkSize(rest)
-        }
-        return out.toString()
-    }
-
-    /** The size line of the next chunk; 0 at the last chunk or where no size line can be read. */
-    private fun chunkSize(rest: String): Int = rest.substringBefore("\r\n").trim().toIntOrNull(HEX) ?: 0
 
     private fun finish(status: Int, text: String) {
         if (answered) return
@@ -284,6 +287,142 @@ class DaemonCall(
         if (fd >= 0) close()
         done(status, text)
     }
+}
+
+/** Strict parser for HTTP/1.x responses returned by the daemon's control port. Dechunks raw bytes, rejects malformed
+ *  or truncated chunked/length-delimited bodies, duplicate Content-Length, and unsupported Transfer-Encoding. */
+internal class DaemonResponseParser(
+    private val maxHeaders: Int = MAX_HEADERS,
+    private val maxBody: Int = MAX_BODY,
+) {
+    internal data class ParsedResponse(val status: Int, val body: String)
+
+    fun parse(inbox: Bytes): ParsedResponse? {
+        val end = inbox.indexOf(CRLF2)
+        if (end < 0 || end > maxHeaders) return null
+        val lines = inbox.text(0, end).split("\r\n")
+        val status = lines.firstOrNull()?.let(::parseStatus)
+        val headers = parseHeaders(lines.drop(1))
+        val body = headers?.let { parseBody(inbox, end + CRLF2.size, inbox.size, it) }
+        return if (status != null && body != null) ParsedResponse(status, body) else null
+    }
+
+    private fun parseBody(inbox: Bytes, bodyStart: Int, bodyEnd: Int, headers: List<Pair<String, String>>): String? {
+        val contentLength = parseContentLength(headers) ?: return null
+        val chunked = parseChunked(headers) ?: return null
+        return when {
+            chunked && contentLength >= 0L -> null
+            chunked -> dechunkBytes(inbox.data, bodyStart, bodyEnd)
+            contentLength >= 0L -> fixedBody(inbox, bodyStart, bodyEnd, contentLength)
+            bodyEnd - bodyStart <= maxBody -> inbox.text(bodyStart, bodyEnd)
+            else -> null
+        }
+    }
+
+    private fun parseStatus(statusLine: String): Int? {
+        if (!statusLine.startsWith("HTTP/1.1 ") && !statusLine.startsWith("HTTP/1.0 ")) return null
+        val codeText = statusLine.substring(HTTP_VERSION_PREFIX).substringBefore(' ')
+        if (codeText.length != STATUS_CODE_LENGTH || codeText.any { it !in '0'..'9' }) return null
+        return codeText.toIntOrNull()?.takeIf { it in MIN_HTTP_STATUS..MAX_HTTP_STATUS }
+    }
+
+    private fun parseHeaders(lines: List<String>): List<Pair<String, String>>? {
+        val pairs = ArrayList<Pair<String, String>>(lines.size)
+        for (line in lines) {
+            val colon = line.indexOf(':')
+            if (colon <= 0) return null
+            pairs.add(line.substring(0, colon).trim().lowercase() to line.substring(colon + 1).trim())
+        }
+        return pairs
+    }
+
+    /** Returns -1 when absent, the declared non-negative length when valid, or null when malformed/duplicated. */
+    private fun parseContentLength(pairs: List<Pair<String, String>>): Long? {
+        val values = pairs.filter { (name, _) -> name == "content-length" }.map { (_, value) -> value }
+        return when {
+            values.isEmpty() -> -1L
+            values.size > 1 -> null
+            else -> values.single().takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }
+                ?.toLongOrNull()?.takeIf { it in 0L..maxBody.toLong() }
+        }
+    }
+
+    /** Returns false when absent, true when exactly chunked, or null when unsupported/malformed. */
+    private fun parseChunked(pairs: List<Pair<String, String>>): Boolean? {
+        val values = pairs.filter { (name, _) -> name == "transfer-encoding" }.map { (_, value) -> value }
+        if (values.isEmpty()) return false
+        val codings = values.flatMap { raw -> raw.split(',') }.map { it.trim().lowercase() }
+        if (codings.any { it.isEmpty() }) return null
+        return if (codings == listOf("chunked")) true else null
+    }
+
+    private fun fixedBody(inbox: Bytes, bodyStart: Int, bodyEnd: Int, expected: Long): String? {
+        if ((bodyEnd - bodyStart).toLong() != expected) return null
+        return inbox.text(bodyStart, bodyEnd)
+    }
+
+    private fun dechunkBytes(data: ByteArray, bodyStart: Int, bodyEnd: Int): String? {
+        val out = Bytes()
+        var pos = bodyStart
+        while (pos >= 0 && pos < bodyEnd) {
+            val nextPos = readNextChunk(data, pos, bodyEnd, out)
+            if (nextPos == CHUNK_DONE) return out.text(0, out.size)
+            pos = nextPos
+        }
+        return null
+    }
+
+    private fun readNextChunk(data: ByteArray, pos: Int, bodyEnd: Int, out: Bytes): Int {
+        val lineEnd = findCrlf(data, pos, bodyEnd) ?: return CHUNK_INVALID
+        val size = parseChunkSize(data, pos, lineEnd) ?: return CHUNK_INVALID
+        val next = lineEnd + 2
+        return when {
+            size == 0L -> if (validTrailers(data, next, bodyEnd)) CHUNK_DONE else CHUNK_INVALID
+            else -> appendChunk(data, next, bodyEnd, size, out) ?: CHUNK_INVALID
+        }
+    }
+
+    private fun appendChunk(data: ByteArray, next: Int, bodyEnd: Int, size: Long, out: Bytes): Int? {
+        val fits = size <= bodyEnd - next - 2 && out.size.toLong() + size <= maxBody.toLong()
+        val chunkLen = size.toInt()
+        val endsWithCrlf = fits && data[next + chunkLen] == CR && data[next + chunkLen + 1] == LF
+        return if (endsWithCrlf) {
+            out.append(data, chunkLen, next)
+            next + chunkLen + 2
+        } else {
+            null
+        }
+    }
+
+    private fun parseChunkSize(data: ByteArray, start: Int, end: Int): Long? {
+        if (start >= end) return null
+        val line = data.decodeToString(start, end)
+        val sizePart = line.substringBefore(';').trimEnd { it == ' ' || it == '\t' }
+        if (sizePart.isEmpty() || sizePart.any { !isHexDigit(it) }) return null
+        return sizePart.toLongOrNull(HEX)?.takeIf { it >= 0L }
+    }
+
+    private fun validTrailers(data: ByteArray, start: Int, bodyEnd: Int): Boolean {
+        var pos = start
+        while (true) {
+            val lineEnd = findCrlf(data, pos, bodyEnd) ?: return false
+            if (lineEnd == pos) return lineEnd + 2 == bodyEnd
+            val line = data.decodeToString(pos, lineEnd)
+            if (line.indexOf(':') <= 0) return false
+            pos = lineEnd + 2
+        }
+    }
+
+    private fun findCrlf(data: ByteArray, from: Int, limit: Int): Int? {
+        var i = from
+        while (i + 1 < limit) {
+            if (data[i] == CR && data[i + 1] == LF) return i
+            i++
+        }
+        return null
+    }
+
+    private fun isHexDigit(ch: Char): Boolean = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
 }
 
 /** The front's connection to one holder: whole lines each way. */
@@ -380,8 +519,17 @@ private const val MAX_QUEUED_HTTP_OUTPUT_BYTES = 64L * 1024 * 1024 + 64 * 1024
 private const val MAX_HOLDER_INPUT_BYTES = 64 * 1024 * 1024
 private const val MAX_HEADERS = 64 * 1024
 private const val MAX_BODY = 64 * 1024 * 1024
+private const val MAX_DAEMON_RESPONSE_BYTES = MAX_HEADERS + MAX_BODY + 4
 private const val MAX_QUEUED_STREAM_OUTPUT_BYTES = 1024 * 1024L
 private const val CHUNK_DELIMITERS = 4L
+private const val HTTP_VERSION_PREFIX = 9
+private const val STATUS_CODE_LENGTH = 3
+private const val MIN_HTTP_STATUS = 100
+private const val MAX_HTTP_STATUS = 599
+private const val CR: Byte = 13
+private const val LF: Byte = 10
+private const val CHUNK_INVALID = -1
+private const val CHUNK_DONE = -2
 
 // Far above what the sessions on one machine hold open (a connection per session, and one more for a stream), so it
 // stops only a flood of idle connections from growing without bound.

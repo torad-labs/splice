@@ -1,0 +1,15 @@
+id: kt-no-hardcoded-splice-port
+valid:
+  - |
+    val port = McpHubPort().resolve()
+  - |
+    val customPort = 8080
+  - |
+    val label = "default port is 3095"
+invalid:
+  - |
+    private const val HUB_FRONT_PORT = 3095
+  - |
+    val control = 3096L
+  - |
+    val share = 3097

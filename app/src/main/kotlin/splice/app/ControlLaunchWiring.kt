@@ -34,14 +34,12 @@ import splice.client.resume.originals.OriginalsCutoff
 import splice.client.resume.originals.TranscriptOriginals
 import splice.client.wrap.WrappedHead
 import splice.core.config.TurnKey
+import splice.core.listen.McpHubPort
 import splice.launch.recipe.LaunchService
 import splice.upstream.LifecycleScope
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.days
-
-// why: the port the MCP hub front listens on, the address shape set in docs/specs/mcp-hub.md step 6.
-internal const val MCP_HUB_FRONT_PORT = 3095
 
 /** The Claude login owner and accounts port, null until a Claude head's login machinery is built. Readers capture the
  *  slot, never its values, so each read finds what the launch service wired last. */
@@ -148,7 +146,7 @@ internal class ControlLaunchWiring(
             McpLaunchPlanner(home, services = services, registry = registry),
             sharing,
             daemon.mcpAccess,
-            McpHubFront(MCP_HUB_FRONT_PORT, statePaths.stateDir.resolve("mcp-hub"), hub = hub),
+            McpHubFront(McpHubPort().resolve(), statePaths.stateDir.resolve("mcp-hub"), hub = hub),
             log,
             PluginFlagGate(PLUGIN_FLAG_PROVEN_VERSION, pluginFlags),
             overlay = HostedMcpOverlay(

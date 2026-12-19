@@ -27,6 +27,7 @@ import splice.control.mcp.inprocess.InProcessMcp
 import splice.core.config.Knob
 import splice.core.config.StateDirOrigin
 import splice.core.config.UserHome
+import splice.core.listen.McpHubPort
 import splice.core.mcp.McpToolResultStore
 import splice.launch.LaunchSpec
 import splice.upstream.codemode.ProcessDispatchers
@@ -112,7 +113,7 @@ internal class ControlMcpWiring(
     }
 
     fun services(host: McpHost, home: Path): McpServiceRefresh = McpServiceRefresh {
-        val frontPort = MCP_HUB_FRONT_PORT.takeIf { hubLive.live() }
+        val frontPort = McpHubPort().resolve().takeIf { hubLive.live() }
         McpServiceStartup(statePaths, log).refresh(host, home, frontPort)
     }
 

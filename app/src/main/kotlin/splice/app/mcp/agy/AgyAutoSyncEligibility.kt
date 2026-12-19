@@ -5,7 +5,6 @@ package splice.app.mcp.agy
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.app.MCP_HUB_FRONT_PORT
 import splice.app.cli.AdminSupport
 import splice.app.desktop.record.DesktopRecords
 import splice.app.mcp.McpEntryNormalizer
@@ -13,6 +12,7 @@ import splice.app.mcp.McpHarnessDiscovery
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.config.Knob
 import splice.core.config.StatePaths
+import splice.core.listen.McpHubPort
 import splice.core.mcp.McpHarness
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -36,7 +36,7 @@ internal class AgyAutoSyncEligibility(
     }
     private val discovery = McpHarnessDiscovery(home, env, osName)
     private val normalizer = McpEntryNormalizer(
-        setOf(MCP_HUB_FRONT_PORT, Knob.CONTROL_PORT.count().toInt(), AdminSupport.controlPort(env)),
+        setOf(McpHubPort(env).resolve(), Knob.CONTROL_PORT.count().toInt(), AdminSupport.controlPort(env)),
     )
 
     /** Returns [registered] plus [McpHarness.AGY] when `agy` is installed and implicitly connected. */

@@ -2,19 +2,39 @@
 // limit sits beside it, moved out of InflightGate.kt unchanged, so the gate file declares the gate alone.
 package splice.upstream.retry
 
+import kotlinx.coroutines.CompletableDeferred
 import splice.core.head.GatePhase
 import splice.core.head.GateSlot
 import splice.core.util.ElapsedClock
 import splice.upstream.TurnEnd
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+
+internal enum class PermitState {
+    ACTIVE,
+    YIELDED,
+    REACQUIRING,
+    FINALIZED,
+}
+
+internal sealed class RetakeAction {
+    data object Acquire : RetakeAction()
+    data class Wait(val pending: CompletableDeferred<Unit>) : RetakeAction()
+}
+
+internal interface RetakePermitOps {
+    suspend fun acquire()
+    fun refund()
+    fun afterAcquired() {}
+}
 
 internal class InflightSlotState(clock: ElapsedClock) {
     val ownership = Any()
     var owners = 1
     var readers = 0
     var continuation = false
+    private var permitState = PermitState.ACTIVE
+    private var reacquire: CompletableDeferred<Unit>? = null
 
     @Volatile var finalized = false
 
@@ -30,8 +50,77 @@ internal class InflightSlotState(clock: ElapsedClock) {
 
     @Volatile var streaming: Boolean = false
 
-    /** The permit was given back while the turn holds for its cause to lift, and not yet taken again (slice 5). */
-    val yielded = AtomicBoolean(false)
+    /** Caller holds [ownership]. Moves an active permit to yielded; returns false if already yielded or finalized. */
+    fun markYielded(): Boolean {
+        if (permitState != PermitState.ACTIVE) return false
+        permitState = PermitState.YIELDED
+        return true
+    }
+
+    /** Executes one permit retake attempt, coordinating concurrent callers and refunding if finalized mid-wait. */
+    suspend fun retakePermit(ops: RetakePermitOps) {
+        while (true) {
+            when (val action = beginRetake() ?: return) {
+                is RetakeAction.Wait -> action.pending.await()
+                RetakeAction.Acquire -> {
+                    completeRetake(ops)
+                    return
+                }
+            }
+        }
+    }
+
+    private suspend fun completeRetake(ops: RetakePermitOps) {
+        var acquired = false
+        try {
+            ops.acquire()
+            acquired = true
+            ops.afterAcquired()
+        } finally {
+            val (mustRefund, pending) = finishRetake(acquired)
+            try {
+                if (mustRefund) ops.refund()
+            } finally {
+                pending.complete(Unit)
+            }
+        }
+    }
+
+    /** Claims the single retake attempt for a yielded permit, waits on an active attempt, or skips if done. */
+    private fun beginRetake(): RetakeAction? = synchronized(ownership) {
+        when (permitState) {
+            PermitState.ACTIVE, PermitState.FINALIZED -> null
+            PermitState.YIELDED -> {
+                permitState = PermitState.REACQUIRING
+                reacquire = CompletableDeferred()
+                RetakeAction.Acquire
+            }
+            PermitState.REACQUIRING -> RetakeAction.Wait(checkNotNull(reacquire))
+        }
+    }
+
+    /** Finishes the active retake attempt. Returns whether the caller must refund an acquired permit. */
+    private fun finishRetake(acquired: Boolean): Pair<Boolean, CompletableDeferred<Unit>> = synchronized(ownership) {
+        val pending = checkNotNull(reacquire)
+        reacquire = null
+        val refund = when (permitState) {
+            PermitState.REACQUIRING -> {
+                permitState = if (acquired) PermitState.ACTIVE else PermitState.YIELDED
+                false
+            }
+            PermitState.FINALIZED -> acquired
+            PermitState.ACTIVE, PermitState.YIELDED -> error("unexpected permit state during retake: $permitState")
+        }
+        refund to pending
+    }
+
+    /** Caller holds [ownership] when the last owner exits. Returns true if the gate must NOT decrement inflight. */
+    fun finalizePermit(): Boolean {
+        val skipGateReturn = permitState != PermitState.ACTIVE
+        permitState = PermitState.FINALIZED
+        finalized = true
+        return skipGateReturn
+    }
 
     fun reading(now: Long): GateSlot = GateSlot(
         label = label,

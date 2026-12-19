@@ -11,6 +11,8 @@ import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
+import splice.core.util.EnvReader
+import splice.lifecycle.SafeOverrideUrl
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -31,10 +33,24 @@ private const val NO_ANSWER = "no answer"
 private const val JSON_DOCTOR_MINOR = 4
 
 internal object ReleaseUrls {
-    /** The installer's override wins; otherwise an exact tag or the newest stable release. */
-    fun base(to: String?, override: String? = null): String =
-        override?.trim()?.takeIf { it.isNotEmpty() }?.trimEnd('/')
-            ?: if (to == null) "$RELEASE_SITE/latest" else "$RELEASE_SITE/v${to.removePrefix("v")}"
+    /** Validated release site root (`SPLICE_RELEASE_URL` when HTTPS or loopback HTTP, else [RELEASE_SITE]). */
+    fun site(env: EnvReader = EnvReader(System::getenv)): String =
+        SafeOverrideUrl().parse(env("SPLICE_RELEASE_URL"), allowQuery = false)
+            ?.toASCIIString()
+            ?.trimEnd('/')
+            ?: RELEASE_SITE
+
+    /** The installer's explicit override wins, then `SPLICE_RELEASE_URL`, else an exact tag or latest release. */
+    fun base(
+        to: String?,
+        override: String? = null,
+        env: EnvReader = EnvReader(System::getenv),
+    ): String {
+        val explicit = override?.trim()?.takeIf { it.isNotEmpty() }?.trimEnd('/')
+        if (explicit != null) return explicit
+        val root = site(env)
+        return if (to == null) "$root/latest" else "$root/v${to.removePrefix("v")}"
+    }
 }
 
 /** A release file by the name it is published under and the name it takes in staging. Only the jar has two: a

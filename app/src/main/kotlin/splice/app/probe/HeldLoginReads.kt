@@ -16,6 +16,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.core.head.Head
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessTicker
 import splice.usage.quota.HeadUsageSource
@@ -31,8 +33,10 @@ internal class HeldLoginReads(
 ) {
     fun start(scope: CoroutineScope): Job = scope.launch {
         while (isActive && ticker.awaitTick(HELD_READ_TICK_MS)) {
-            // A reading that shows a held window reset ends that login's hold, and the waiting turns move to it.
-            if (head.heldTurns().isNotEmpty()) usage.probeNow()
+            Cancellables.runCatchingBestEffort {
+                // A reading that shows a held window reset ends that login's hold, and the waiting turns move to it.
+                if (head.heldTurns().isNotEmpty()) usage.probeNow()
+            }.onFailure { HandledFailures.record("probe.held_login_reads.tick", it) }
         }
     }
 }

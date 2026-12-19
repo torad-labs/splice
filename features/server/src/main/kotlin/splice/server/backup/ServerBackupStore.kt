@@ -19,6 +19,7 @@ import kotlinx.serialization.json.put
 import splice.core.topology.ServerBackup
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -80,7 +81,13 @@ public class ServerBackupStore public constructor(
         if (!config.declared) return
         target = resolve(env)
         val every = config.everyMs ?: return
-        scope.launch { while (run.ticker.awaitTick(every)) tick() }
+        scope.launch {
+            while (run.ticker.awaitTick(every)) {
+                Cancellables.runCatchingBestEffort { tick() }.onFailure { failure ->
+                    HandledFailures.record("server_backup.tick", failure)
+                }
+            }
+        }
     }
 
     /** Takes one snapshot right now (`POST /api/server/backup` or `POST /server/api/backup`). */

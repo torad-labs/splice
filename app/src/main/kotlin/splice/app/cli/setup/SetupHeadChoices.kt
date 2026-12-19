@@ -81,15 +81,13 @@ internal class SetupHeadChoices(
                 complete = false
                 return@forEach
             }
-            val result = Cancellables.runCatchingBestEffort { liveTurn(key, selector, env) }
-            val said = result.fold(
-                onSuccess = { it.detail },
+            val (ok, said) = Cancellables.runCatchingBestEffort { liveTurn(key, selector, env) }.fold(
+                onSuccess = { it.ok to it.detail },
                 onFailure = { failure ->
                     HandledFailures.record("cli.setup_head_choices.live_turn", failure)
-                    "the check could not run"
+                    false to "the check could not run"
                 },
             )
-            val ok = result.getOrNull()?.ok == true
             if (!ok) complete = false
             prompts.frame.step("${if (ok) "✓" else "✗"} live turn $key: $said")
         }

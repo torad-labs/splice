@@ -197,8 +197,10 @@ internal class ModelRosters(
     ): Job = scope.launch {
         launch {
             while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) {
-                recheck(heads)
-                credentialBeat?.beat()
+                Cancellables.runCatchingBestEffort {
+                    recheck(heads)
+                    credentialBeat?.beat()
+                }.onFailure { HandledFailures.record("provider.model_rosters.credential_recheck", it) }
             }
         }
         val schedule = RosterRefreshSchedule(heads, firstModels, misses.heads)

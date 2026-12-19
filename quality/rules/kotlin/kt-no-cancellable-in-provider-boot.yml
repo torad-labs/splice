@@ -1,0 +1,21 @@
+# Provider boot isolation in ServedProviderAssembly must never use `runCatchingCancellable`:
+# it lets `IllegalStateException` and other RuntimeExceptions escape and abort `Daemon.start()`
+# for every sibling provider and MCP connector.
+#
+# Incident: 2026-12-18 (14 consecutive daemon startup crashes when one local vLLM server reported
+# a smaller max_model_len than splice.toml declared).
+id: kt-no-cancellable-in-provider-boot
+language: kotlin
+severity: error
+message: "Provider boot isolation must use Cancellables.runCatchingBestEffort, never runCatchingCancellable (which lets IllegalStateException crash the whole daemon)."
+note: >
+  Any single provider assembly failure (including IllegalStateException, check(), error(),
+  or NoSuchElementException) must be isolated to that provider alone. Use
+  Cancellables.runCatchingBestEffort so only CancellationException and JVM Error propagate.
+files:
+  - "app/src/main/kotlin/splice/app/head/ServedProviderAssembly.kt"
+rule:
+  kind: call_expression
+  has:
+    kind: navigation_expression
+    regex: '\brunCatchingCancellable$'

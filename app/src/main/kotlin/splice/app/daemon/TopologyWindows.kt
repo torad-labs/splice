@@ -244,7 +244,7 @@ internal class TopologyWindows(
         share = declared.daemon.mcpShare
         // A table that breaks a rule leaves the rules in force and says why.
         compaction?.let { rules ->
-            val reloaded = Cancellables.runCatchingCancellable { rules.reload(declared.compaction) }
+            val reloaded = Cancellables.runCatchingBestEffort { rules.reload(declared.compaction) }
             reloaded.exceptionOrNull()?.let { failure ->
                 HandledFailures.record("topology_windows.compaction_reload", failure, log)
                 log("[topology] [compaction] unchanged: ${SafeFailureText.render(failure)}\n")

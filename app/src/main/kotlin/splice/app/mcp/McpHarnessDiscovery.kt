@@ -4,11 +4,11 @@ package splice.app.mcp
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.app.MCP_HUB_FRONT_PORT
 import splice.app.cli.AdminSupport
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.config.Knob
 import splice.core.config.UserHome
+import splice.core.listen.McpHubPort
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpRegistryRecord
@@ -52,7 +52,7 @@ internal class McpHarnessDiscovery(
     }
     private val codexToml = CodexMcpTomlCodec()
     private val normalizer = McpEntryNormalizer(
-        setOf(MCP_HUB_FRONT_PORT, Knob.CONTROL_PORT.count().toInt(), AdminSupport.controlPort(env)),
+        setOf(McpHubPort(env).resolve(), Knob.CONTROL_PORT.count().toInt(), AdminSupport.controlPort(env)),
     )
 
     fun claudeCodeFile(): Path = home.resolve(DISCOVERY_CLAUDE_JSON)

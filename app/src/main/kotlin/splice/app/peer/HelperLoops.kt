@@ -83,16 +83,25 @@ internal class HelperLoops(
         )
         val server = helper.server(inbox, PeerTargets(registry), io, System.getProperty("user.name").orEmpty())
         scope.launch {
-            Cancellables.runCatchingCancellable { server.serve() }.exceptionOrNull()?.let { log.error("inbox", it) }
+            Cancellables.runCatchingBestEffort { server.serve() }.exceptionOrNull()?.let { log.error("inbox", it) }
             // An inbox that stopped serving is a helper with no reason to stay: the supervisor starts a new one.
             stop.complete(Unit)
         }
-        scope.launch { while (ticker.awaitTick(HEARTBEAT_MS)) helper.heartbeat() }
-        scope.launch { while (ticker.awaitTick(LOOK_MS)) look() }
+        scope.launch {
+            while (ticker.awaitTick(HEARTBEAT_MS)) {
+                Cancellables.runCatchingBestEffort { helper.heartbeat() }.exceptionOrNull()
+                    ?.let { log.error("heartbeat", it) }
+            }
+        }
+        scope.launch {
+            while (ticker.awaitTick(LOOK_MS)) {
+                Cancellables.runCatchingBestEffort { look() }.exceptionOrNull()?.let { log.error("look", it) }
+            }
+        }
         scope.launch { pushes() }
         helper.parts.owner?.let { owner ->
             scope.launch {
-                val watched = Cancellables.runCatchingCancellable { PeerOwnerWatch().await(owner) }
+                val watched = Cancellables.runCatchingBestEffort { PeerOwnerWatch().await(owner) }
                 watched.exceptionOrNull()?.let { log.error("native owner", it) }
                 log.note("native owner ended")
                 stop.complete(Unit)
@@ -106,7 +115,7 @@ internal class HelperLoops(
      *  journals that the thread ended and stops, and the daemon revokes the peer (docs/peers.md). */
     private suspend fun codex(binding: CodexBinding, returns: CodexReturns) {
         val parts = CodexPeerParts(helper, journal, returns, sink)
-        val ran = Cancellables.runCatchingCancellable { CodexPeerRun(binding, parts).run(io) }
+        val ran = Cancellables.runCatchingBestEffort { CodexPeerRun(binding, parts).run(io) }
         ran.exceptionOrNull()?.let { log.error("codex", it) }
         val why = ran.getOrElse { "the codex peer failed: ${SafeFailureText.render(it)}" }
         log.note("codex thread ended", why)

@@ -1,0 +1,31 @@
+# `Cancellables.runCatchingCancellable` catches only IOException, UncheckedIOException,
+# SerializationException, and IllegalArgumentException. `java.time.*.parse(...)` throws
+# `DateTimeParseException` (which extends `DateTimeException`, NOT `IllegalArgumentException`),
+# so wrapping it in `runCatchingCancellable` silently leaks uncaught exceptions on bad timestamps.
+#
+# COMPLIANT FORMS:
+#   - `Cancellables.runCatchingBestEffort { Instant.parse(text) }`
+#   - `try { Instant.parse(text) } catch (failure: DateTimeParseException) { ... }`
+id: kt-no-leaky-datetime-parse
+language: kotlin
+severity: error
+message: "Do not wrap java.time.*.parse(...) in runCatchingCancellable: DateTimeParseException is not caught by runCatchingCancellable. Use Cancellables.runCatchingBestEffort or catch DateTimeParseException explicitly."
+note: >
+  DateTimeParseException extends DateTimeException (RuntimeException), not IllegalArgumentException.
+  Wrapping Instant.parse / OffsetDateTime.parse / ZonedDateTime.parse / LocalDate.parse /
+  LocalDateTime.parse / Duration.parse in runCatchingCancellable lets malformed timestamps escape
+  uncaught and crash callers or background loops.
+files:
+  - "**/src/main/**/*.kt"
+  - "**/src/main/**/*.kts"
+rule:
+  kind: call_expression
+  has:
+    kind: navigation_expression
+    regex: '^(Instant|OffsetDateTime|ZonedDateTime|LocalDate|LocalDateTime|Duration)\.parse$'
+  inside:
+    stopBy: end
+    kind: call_expression
+    has:
+      kind: navigation_expression
+      regex: '\brunCatchingCancellable$'

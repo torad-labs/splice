@@ -16,6 +16,7 @@ import splice.app.cli.AdminSupport
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.oauth.BrowserOpener
 import splice.oauth.SystemBrowserOpener
@@ -115,7 +116,9 @@ internal class ClaudeCliSignIn(
 
     private fun submitPastedCode(port: Int, key: String, headKey: String, id: String): PasteOutcome {
         output.line("Paste the code from the sign-in page:")
-        val raw = Cancellables.runCatchingBestEffort { stdin.readLine() }.getOrNull() ?: return PasteOutcome.EOF
+        val raw = Cancellables.runCatchingBestEffort { stdin.readLine() }
+            .onFailure { HandledFailures.record("cli.claude_sign_in.read_pasted_code", it) }
+            .getOrNull() ?: return PasteOutcome.EOF
         val line = raw.trim()
         if (line.isEmpty()) return PasteOutcome.REJECTED
         val body = buildJsonObject { put("code", line) }.toString()
@@ -149,7 +152,9 @@ internal class ClaudeCliSignIn(
             announceLink(link.url)
             if (link.pasteBack && prompted.compareAndSet(false, true)) {
                 output.line("Paste the code from the sign-in page:")
-                val line = Cancellables.runCatchingBestEffort { stdin.readLine() }.getOrNull()?.trim().orEmpty()
+                val line = Cancellables.runCatchingBestEffort { stdin.readLine() }
+                    .onFailure { HandledFailures.record("cli.claude_sign_in.read_native_code", it) }
+                    .getOrNull()?.trim().orEmpty()
                 if (line.isNotEmpty() && !child.submit(line)) {
                     output.line("splice: Claude Code did not accept the pasted code")
                 }

@@ -23,11 +23,13 @@ import kotlinx.cinterop.usePinned
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import platform.posix.EINTR
 import platform.posix.O_CREAT
 import platform.posix.O_DIRECTORY
+import platform.posix.O_EXCL
 import platform.posix.O_NOFOLLOW
+import platform.posix.O_NONBLOCK
 import platform.posix.O_RDONLY
-import platform.posix.O_TRUNC
 import platform.posix.O_WRONLY
 import platform.posix.SIGINT
 import platform.posix.SIGPIPE
@@ -35,6 +37,7 @@ import platform.posix.SIGTERM
 import platform.posix.SIGUSR2
 import platform.posix.SIG_IGN
 import platform.posix.close
+import platform.posix.errno
 import platform.posix.exit
 import platform.posix.fstat
 import platform.posix.fsync
@@ -47,7 +50,6 @@ import platform.posix.signal
 import platform.posix.stat
 import platform.posix.unlink
 import platform.posix.write
-import splice.hub.io.Bytes
 import kotlin.concurrent.AtomicInt
 
 fun main(args: Array<String>) {
@@ -339,39 +341,29 @@ class Links(private val sys: Sys, private val loop: Loop) {
 /** Same owner-only publication as the daemon. Missing, unreadable, linked, foreign-owned or
  *  malformed state fails closed; a read error never returns a partial credential. No key is cached. */
 private class McpAccessRead(private val dir: String) {
+    private val keyReader = HubSafeFileReader(
+        maxBytes = ACCESS_KEY_LENGTH + 1,
+        requirePrivate = true,
+    )
+
     fun key(): String? {
-        if (!ownerDirectory()) return null
-        val fd = open("$dir/access-key", O_RDONLY or O_NOFOLLOW)
-        if (fd < 0) return null
-        try {
-            return if (ownerHeld(fd, REGULAR_KIND)) readKey(fd) else null
-        } finally {
-            close(fd)
+        val content = if (ownerDirectory()) {
+            (keyReader.read("$dir/access-key") as? HubFileReadResult.Content)?.text
+        } else {
+            null
         }
+        return content?.takeIf { it.length in ACCESS_KEY_LENGTH..ACCESS_KEY_LENGTH + 1 }
+            ?.trim()
+            ?.takeIf { key -> key.length == ACCESS_KEY_LENGTH && key.all { it in '0'..'9' || it in 'a'..'f' } }
     }
 
     private fun ownerDirectory(): Boolean {
-        val fd = open(dir, O_RDONLY or O_DIRECTORY or O_NOFOLLOW)
+        val fd = open(dir, O_RDONLY or O_DIRECTORY or O_NOFOLLOW or O_NONBLOCK)
         if (fd < 0) return false
         try {
             return ownerHeld(fd, DIRECTORY_KIND)
         } finally {
             close(fd)
-        }
-    }
-
-    private fun readKey(fd: Int): String? {
-        val bytes = ByteArray(ACCESS_KEY_LENGTH + KEY_READ_SLACK)
-        var size = 0
-        while (size < bytes.size) {
-            val n = bytes.usePinned { platform.posix.read(fd, it.addressOf(size), (bytes.size - size).convert()) }
-            if (n < 0) return null
-            if (n == 0L) break
-            size += n.toInt()
-        }
-        if (size !in ACCESS_KEY_LENGTH..ACCESS_KEY_LENGTH + 1) return null
-        return bytes.decodeToString(endIndex = size).trim().takeIf { key ->
-            key.length == ACCESS_KEY_LENGTH && key.all { it in '0'..'9' || it in 'a'..'f' }
         }
     }
 
@@ -385,6 +377,8 @@ private class McpAccessRead(private val dir: String) {
 /** The hub folder: the keys the front reads, its own state, the daemon's kept listings, and its log line. */
 class HubFiles(private val dir: String) {
     private val access = McpAccessRead(dir)
+    private val mgmtKeyReader = HubSafeFileReader(maxBytes = MAX_MGMT_KEY_BYTES, requirePrivate = true)
+    private val fileReader = HubSafeFileReader(maxBytes = MAX_HUB_FILE_BYTES, requirePrivate = false)
     private val stateWriter = HubStateWriter(::say)
 
     val accessKey: String? get() = access.key()
@@ -398,14 +392,16 @@ class HubFiles(private val dir: String) {
             else -> false
         }
 
-    fun mgmtKey(): String = read("${dir.substringBeforeLast('/')}/mgmt-key")?.trim().orEmpty()
+    fun mgmtKey(): String =
+        (mgmtKeyReader.read("${dir.substringBeforeLast('/')}/mgmt-key") as? HubFileReadResult.Content)
+            ?.text?.trim().orEmpty()
 
     private fun managementAdmits(headers: Map<String, String>): Boolean =
         mgmtKey().takeIf(String::isNotEmpty)?.let { headers["authorization"] == "Bearer $it" } == true
 
     fun execPath(): String = "$dir/front-exec.json"
 
-    fun saveExec(text: String): Boolean = stateWriter.write(execPath(), text)
+    fun saveExec(text: String): Boolean = stateWriter.write(execPath(), text) == StateWriteOutcome.COMMITTED
 
     fun readJson(path: String): JsonObject? =
         read(path)?.let(JsonText::objectOrNull)
@@ -416,7 +412,7 @@ class HubFiles(private val dir: String) {
 
     fun loadState(): JsonObject? = HubStateReader().load("$dir/front.json")
 
-    fun saveState(text: String): Boolean = stateWriter.write("$dir/front.json", text)
+    fun saveState(text: String): Boolean = stateWriter.write("$dir/front.json", text) == StateWriteOutcome.COMMITTED
 
     /** The kept tools/list answer, or null when there is none. */
     fun listing(path: String?): JsonElement? = path?.let(::read)?.let { text ->
@@ -432,55 +428,73 @@ class HubFiles(private val dir: String) {
         bytes.usePinned { write(2, it.addressOf(0), bytes.size.convert()) }
     }
 
-    private fun read(path: String): String? {
-        val fd = open(path, O_RDONLY)
-        if (fd < 0) return null
-        val out = Bytes()
-        val sys = Sys()
-        do {
-            val read = sys.readInto(fd, out)
-        } while (read > 0)
-        close(fd)
-        return out.text(0, out.size)
-    }
+    private fun read(path: String): String? =
+        (fileReader.read(path) as? HubFileReadResult.Content)?.text
 }
 
-/** The front's durable state-file primitive. A false result means a caller must not expose its new ledger state. */
-private class HubStateWriter(private val report: (String) -> Unit) {
-    fun write(path: String, text: String): Boolean {
-        val temporary = "$path.tmp"
-        val fd = open(temporary, O_WRONLY or O_CREAT or O_TRUNC, OWNER_RW)
-        if (fd < 0) return failed("could not write $temporary")
-        val bytes = text.encodeToByteArray()
-        val flushed = writeAll(fd, bytes) && fsync(fd) == 0
-        val closed = close(fd) == 0
-        return (flushed && closed && rename(temporary, path) == 0 && syncDirectory(path))
-            .takeIf { it }
-            ?: failed("could not save $path").also { unlink(temporary) }
+internal enum class StateWriteOutcome {
+    COMMITTED,
+    FAILED,
+    AMBIGUOUS,
+}
+
+/** The front's durable state-file primitive. Uses a unique O_EXCL no-follow temp file, and treats a directory-sync
+ *  failure after rename as AMBIGUOUS (never unlinking or rolling back the already-renamed target). */
+internal class HubStateWriter(
+    private val report: (String) -> Unit,
+    private val syncDir: (String) -> Boolean = ::syncParentDirectory,
+) {
+    private var sequence = 0L
+
+    fun write(path: String, text: String): StateWriteOutcome {
+        val temporary = "$path.${getpid()}.${sequence++}.tmp"
+        val fd = open(temporary, O_WRONLY or O_CREAT or O_EXCL or O_NOFOLLOW, OWNER_RW)
+        if (fd < 0) return failedWrite("could not write $temporary")
+        val renamed = flushAndRename(fd, temporary, path, text.encodeToByteArray())
+        return if (!renamed) {
+            unlink(temporary)
+            failedWrite("could not save $path")
+        } else if (syncDir(path)) {
+            StateWriteOutcome.COMMITTED
+        } else {
+            report("commit ambiguous: renamed $path but could not sync its directory")
+            StateWriteOutcome.AMBIGUOUS
+        }
+    }
+
+    private fun flushAndRename(fd: Int, temporary: String, path: String, bytes: ByteArray): Boolean {
+        var closeOk = false
+        val flushed = try {
+            writeAll(fd, bytes) && fsync(fd) == 0
+        } finally {
+            closeOk = close(fd) == 0
+        }
+        return flushed && closeOk && rename(temporary, path) == 0
+    }
+
+    private fun failedWrite(message: String): StateWriteOutcome {
+        report(message)
+        return StateWriteOutcome.FAILED
     }
 
     private fun writeAll(fd: Int, bytes: ByteArray): Boolean = bytes.usePinned { pinned ->
         var offset = 0
         while (offset < bytes.size) {
             val count = write(fd, pinned.addressOf(offset), (bytes.size - offset).convert())
+            if (count < 0 && errno == EINTR) continue
             if (count <= 0) return@usePinned false
             offset += count.toInt()
         }
         true
     }
+}
 
-    private fun syncDirectory(path: String): Boolean {
-        val fd = open(path.substringBeforeLast('/'), O_RDONLY or O_DIRECTORY)
-        if (fd < 0) return false
-        val synced = fsync(fd) == 0
-        val closed = close(fd) == 0
-        return synced && closed
-    }
-
-    private fun failed(words: String): Boolean {
-        report(words)
-        return false
-    }
+private fun syncParentDirectory(path: String): Boolean {
+    val fd = open(path.substringBeforeLast('/'), O_RDONLY or O_DIRECTORY or O_NOFOLLOW)
+    if (fd < 0) return false
+    val synced = fsync(fd) == 0
+    val closed = close(fd) == 0
+    return synced && closed
 }
 
 private const val MCP_PATH = "/mcp/"
@@ -493,8 +507,7 @@ private const val NO_SOCKET = 3
 private const val DRAIN = 10_000L
 private const val OWNER_RW = 0x180 // 0600
 private const val ACCESS_KEY_LENGTH = 64
-private const val KEY_READ_SLACK = 2 // one allowed newline, one byte to detect an oversized publication
+private const val MAX_MGMT_KEY_BYTES = 4096
 private const val FILE_KIND_MASK = 0xF000u
-private const val REGULAR_KIND = 0x8000u
 private const val DIRECTORY_KIND = 0x4000u
 private const val FOREIGN_MODE_BITS = 0x3Fu // group/other rwx bits

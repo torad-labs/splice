@@ -13,6 +13,7 @@ import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.lifecycle.upgrade.UPGRADE_PAD
 
@@ -50,7 +51,9 @@ public class UpgradeAftercare(
     }
 
     private fun checklist() {
-        val found = Cancellables.runCatchingBestEffort { gaps() }.getOrDefault(emptyList())
+        val found = Cancellables.runCatchingBestEffort { gaps() }
+            .onFailure { HandledFailures.record("lifecycle.upgrade_aftercare.gaps", it) }
+            .getOrDefault(emptyList())
         if (found.isEmpty()) return
         output.line("")
         output.line("${BOLD}What's new / action needed$RESET")

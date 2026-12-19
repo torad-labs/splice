@@ -49,6 +49,7 @@ public class InProcessMcpHost(
     /** The reply to one POSTed [body] for [name], or null when no server of that name is answered here for [head].
      *  [caller] is who the client's entry says it is, null when it says nothing. */
     public suspend fun post(name: String, sessionId: String?, body: String, head: String?, caller: String?): McpReply? {
+        servers.prepare(name, head, caller)
         val server = servers.server(name, head, caller) ?: return null
         val read = server.readDocument(body)
         val message = (if (read == null) codec.parse(body) else read.message)

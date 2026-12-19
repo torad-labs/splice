@@ -440,6 +440,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Nov 19, 2026: what a mode keeps per session (modes/README.md), owner-only, in the modes/<mode> disk page row.
     "app/src/main/kotlin/splice/app/modes/FileModeStore.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/modes/ModArtifacts.kt" to mapOf("writeAtomic0600(" to 1),
+    // Remembers served trusted project folders and their last advertised Desktop MCP server names.
+    "app/src/main/kotlin/splice/app/mods/ModProjects.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/install/ModFiles.kt" to mapOf("Files.newOutputStream(" to 1),
     "app/src/main/kotlin/splice/app/mods/install/ModHashes.kt" to mapOf("writeAtomic0600(" to 1),
@@ -603,10 +605,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/ledger/MeterIntervals.kt" to mapOf("JsonlSink.appendLine(" to 1),
     // Server mode's admin audit log (Nov 22, 2026), in the disk page's server/audit.jsonl row.
     "features/server/src/main/kotlin/splice/server/audit/ServerAudit.kt" to mapOf("JsonlSink.appendLine(" to 1),
-    // Server mode's hourly usage export to a folder (Nov 16, 2026), in the disk page's `[server.export]` folder row.
-    "features/server/src/main/kotlin/splice/server/export/FolderTarget.kt" to mapOf("writeAtomic0600(" to 1),
-    // Server mode's durable state snapshots & startup restore (Nov 22, 2026), in the disk page's `[server.backup]` row.
-    "features/server/src/main/kotlin/splice/server/backup/FolderSnapshotTarget.kt" to mapOf("writeAtomic0600(" to 1),
+    // Server mode's atomic folder writes for hourly usage export and durable state snapshots.
+    "features/server/src/main/kotlin/splice/server/storage/AtomicFolderWrite.kt" to mapOf("writeAtomic0600(" to 1),
     "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 1),
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "features/turns/src/main/kotlin/splice/head/compaction/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),

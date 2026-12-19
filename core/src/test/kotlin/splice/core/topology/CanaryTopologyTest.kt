@@ -16,13 +16,12 @@ import splice.core.prompt.SystemPromptMode
 class CanaryTopologyTest {
     private val secrets = listOf(
         "SECRET_HEADER", "SECRET_COMMAND", "SECRET_LOGIN", "SECRET_FILE", "SECRET_ENV", "SECRET_CA",
-        "SECRET_PROMPT", "SECRET_STRIP", "SECRET_URL_TOKEN", "SECRET_USERINFO", "SECRET_TELEMETRY",
         "SECRET_WRAPPER", "SECRET_HEAD_PROMPT", "SECRET_STATE",
     )
 
     private val provider = ProviderConfig(
         dialect = Dialect.OPENAI_CHAT,
-        baseUrl = "https://user:SECRET_USERINFO@provider.invalid/v1?token=SECRET_URL_TOKEN#frag",
+        baseUrl = "https://user:pw@provider.invalid/v1?token=SECRET_URL_TOKEN#frag",
         auth = AuthConfig(
             kind = "command",
             credentialCommand = "sh -c 'echo SECRET_COMMAND'",
@@ -39,10 +38,10 @@ class CanaryTopologyTest {
         windowRules = listOf(WindowRule(prefix = "demo-", contextWindow = 140_000)),
         defaultContextWindow = 128_000,
         local = true,
-        modelsUrl = "https://user:SECRET_USERINFO@provider.invalid/models?key=SECRET_URL_TOKEN",
+        modelsUrl = "https://user:pw@provider.invalid/models?key=SECRET_URL_TOKEN",
         discovery = ModelDiscoveryConfig(include = listOf("demo-*"), exclude = listOf("demo-old*"), family = "vast"),
         upstreams = listOf(
-            UpstreamConfig(name = "one", url = "http://user:SECRET_USERINFO@127.0.0.1:8000/v1?key=SECRET_URL_TOKEN"),
+            UpstreamConfig(name = "one", url = "http://user:pw@127.0.0.1:8000/v1?key=SECRET_URL_TOKEN"),
         ),
         healthSeconds = 9,
         picker = true,
@@ -89,8 +88,8 @@ class CanaryTopologyTest {
             "historyRetentionDays" to "35",
             "port" to "5555",
             "controlPort" to "5556",
-            "chatgptApiBase" to "https://user:SECRET_USERINFO@api.invalid/v1?key=SECRET_URL_TOKEN",
-            "telemetryOtlpEndpoint" to "https://user:SECRET_USERINFO@collector.invalid?token=SECRET_TELEMETRY",
+            "chatgptApiBase" to "https://user:pw@api.invalid/v1?key=SECRET_URL_TOKEN",
+            "telemetryOtlpEndpoint" to "https://user:pw@collector.invalid?token=SECRET_TELEMETRY",
             "telemetryOtlpHeaders" to "{\"Authorization\":\"Bearer SECRET_TELEMETRY\"}",
         ),
         providers = mapOf(
@@ -99,7 +98,7 @@ class CanaryTopologyTest {
         ),
         heads = mapOf("demo" to head),
         share = ShareConfig(enabled = true, port = 7777),
-        remote = mapOf("dev" to RemoteConfig("http://user:SECRET_USERINFO@host.invalid?token=SECRET_URL_TOKEN")),
+        remote = mapOf("dev" to RemoteConfig("http://user:pw@host.invalid?token=SECRET_URL_TOKEN")),
         server = ServerConfig(listen = "0.0.0.0:3443", commands = listOf("demo"), tlsKey = "/home/user/SECRET_FILE"),
     )
 

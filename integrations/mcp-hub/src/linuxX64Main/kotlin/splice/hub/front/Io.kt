@@ -150,7 +150,8 @@ class Sys {
     }
 
     fun nonblocking(fd: Int): Int = fd.also {
-        fcntl(it, F_SETFL, fcntl(it, F_GETFL) or O_NONBLOCK)
+        val flags = fcntl(it, F_GETFL)
+        if (flags >= 0) fcntl(it, F_SETFL, flags or O_NONBLOCK)
         protect(it)
     }
 
@@ -185,12 +186,13 @@ class Sys {
     /** A listening TCP socket on 127.0.0.1:[port]. */
     fun listenTcp(port: Int): Int = memScoped {
         val fd = socket(AF_INET, SOCK_STREAM, 0)
+        if (fd < 0) return@memScoped -1
         val one = alloc<IntVar>()
         one.value = 1
         setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, one.ptr, IntSize.convert())
         val addr = loopback(allocArray(SOCKADDR_IN), port)
         val bound = bind(fd, addr.reinterpret(), SOCKADDR_IN.convert()) == 0 && listen(fd, BACKLOG) == 0
-        if (bound) nonblocking(fd) else -1
+        if (bound) nonblocking(fd) else -1.also { close(fd) }
     }
 
     fun accept(listener: Int): Int = accept(listener, null, null).let { if (it < 0) it else nonblocking(it) }
@@ -202,7 +204,9 @@ class Sys {
 
     /** A nonblocking connect to 127.0.0.1:[port]; the loop learns the outcome when it is writable. */
     fun connectTcp(port: Int): Int = memScoped {
-        val fd = nonblocking(socket(AF_INET, SOCK_STREAM, 0))
+        val raw = socket(AF_INET, SOCK_STREAM, 0)
+        if (raw < 0) return@memScoped -1
+        val fd = nonblocking(raw)
         val addr = loopback(allocArray(SOCKADDR_IN), port)
         val r = connect(fd, addr.reinterpret(), SOCKADDR_IN.convert())
         if (r == 0 || errno == EINPROGRESS) fd else -1.also { close(fd) }
@@ -211,6 +215,7 @@ class Sys {
     /** A connect to the Unix socket at [path]; -1 when nothing listens there. Local, so it is done at once. */
     fun connectUnix(path: String): Int = memScoped {
         val fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        if (fd < 0) return@memScoped -1
         val addr = allocArray<ByteVar>(FAMILY + SUN_PATH)
         addr[0] = AF_UNIX.toByte()
         addr[1] = 0

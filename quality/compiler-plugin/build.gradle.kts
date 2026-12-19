@@ -1,6 +1,6 @@
 // NEW (discipline L4): the FIR compiler-plugin module. An unconsumed @MustConsume value is a
 // COMPILE ERROR (MustConsumeDiscardChecker), wired into every other module via -Xplugin in the
-// root gateway/build.gradle.kts.
+// root build.gradle.kts.
 //
 // It applies `org.jetbrains.kotlin.jvm` DIRECTLY, not `splice.kotlin-common`. The root build no longer needs that to
 // keep this module from consuming its own not-yet-built jar (it exempts the module by path, in the -Xplugin wiring), so

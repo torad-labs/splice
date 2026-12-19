@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-/** Loopback control+head for tools/e2e/test/heads.test.ts.
+/** Loopback control+head fixture (originally built for the removed tools/e2e/test/heads.test.ts).
  *
  *  Two sockets, never a real daemon and never a vendor. The control plane answers
  *  /health and /api/heads so `e2e heads` will not cold-start splice.jar. The head

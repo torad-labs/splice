@@ -1,10 +1,13 @@
 package splice.provider.codex
 
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -24,7 +27,9 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.failure.RequestFacts
 import splice.core.perf.InputDigest
+import splice.core.reasoning.ReasoningReplay
 import splice.core.turn.ErrorType
+import splice.core.util.JsonScalars
 import splice.provider.codex.history.CodeModeCallbackProof
 import splice.provider.codex.history.CodeModeCallbackReceipt
 import splice.provider.codex.history.CodeModeClientDelta
@@ -32,7 +37,12 @@ import splice.provider.codex.history.CodeModeLedgerEntry
 import splice.provider.codex.history.CodeModeUpstreamLedger
 import splice.provider.codex.history.durable.CodeModeHistoryState
 import splice.provider.codex.history.durable.CodeModeHistoryStorage
+import splice.upstream.RoundResult
+import splice.upstream.codemode.CodeModeStep
 import java.nio.file.Files
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
+import kotlin.time.Duration.Companion.hours
 
 class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
     private val json = Json { encodeDefaults = true }
@@ -291,6 +301,186 @@ class CodeModeDurableAuthorityTest : CodeModeBridgeTestSupport() {
             }
         }
     }
+    private fun user(text: String): JsonElement = item("""{"role":"user","content":"$text"}""")
+    private fun assistant(text: String): JsonElement = item("""{"role":"assistant","content":"$text"}""")
+    private fun item(text: String): JsonElement = json.parseToJsonElement(text)
+}
+
+class CodeModeDurableRetentionTest : CodeModeBridgeTestSupport() {
+    private val json = Json { encodeDefaults = true }
+    private val codec = CodexCodeModeHistoryCodec(json)
+
+    @Test
+    fun `history journal prefers existing jsonl over a newer legacy json sibling`() {
+        val key = "prefer-jsonl"
+        val current = CodeModeLedgerEntry(listOf(user("start")), listOf(user("start")), emptyList())
+        ledger().record(key, current)
+        val folder = stateLocation().dir.resolve("history")
+        val journal = folder.resolve(InputDigest.hex(key) + ".jsonl")
+        val legacy = folder.resolve(InputDigest.hex(key) + ".json")
+        val legacyEntry = CodeModeLedgerEntry(listOf(user("stale")), listOf(user("stale")), emptyList(), id = 1)
+        Files.writeString(legacy, json.encodeToString(CodeModeHistoryState(key, listOf(legacyEntry), nextId = 2)))
+        Files.setLastModifiedTime(journal, FileTime.fromMillis(1_000))
+        Files.setLastModifiedTime(legacy, FileTime.fromMillis(9_000))
+
+        val restored = ledger().entries(key).single()
+        assertEquals(listOf(user("start")), restored.sent)
+        assertTrue(Files.exists(journal))
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["version", "key", "revision-gap", "missing-parent", "torn-initial"])
+    fun `exact upstream authority validation fails closed on broken revision graphs`(kind: String) {
+        val key = "invalid-$kind"
+        val first = CodeModeLedgerEntry(listOf(user("start")), listOf(user("start")), emptyList())
+        ledger().record(key, first)
+        val file = stateLocation().dir.resolve("history").resolve(InputDigest.hex(key) + ".jsonl")
+        val line1 = Files.readAllLines(file).single()
+        val parsed = json.parseToJsonElement(line1).jsonObject
+        val broken = when (kind) {
+            "version" -> JsonObject(parsed + ("version" to JsonPrimitive(2))).toString() + "\n"
+            "key" -> JsonObject(parsed + ("key" to JsonPrimitive("other-key"))).toString() + "\n"
+            "revision-gap" -> "$line1\n" + JsonObject(parsed + ("revision" to JsonPrimitive(3))).toString() + "\n"
+            "missing-parent" -> {
+                val post = JsonObject(parsed.getValue("post").jsonObject + ("base" to JsonPrimitive(99)))
+                val next = JsonObject(
+                    parsed + ("revision" to JsonPrimitive(2)) + ("nextId" to JsonPrimitive(3)) + ("post" to post),
+                )
+                "$line1\n$next\n"
+            }
+            "torn-initial" -> line1.take(line1.length / 2)
+            else -> error("unknown fixture: $kind")
+        }
+        Files.writeString(file, broken)
+        val failure = assertThrows(CodeModePersistenceException::class.java) { ledger().entries(key) }
+        assertEquals(
+            CodeModeStorageFault.INVALID,
+            (failure.outcome().cause as FailureCause.Splice.Protocol).storage,
+        )
+        assertEquals(broken, Files.readString(file))
+    }
+
+    @Test
+    fun `a torn trailing history fragment is ignored on load and truncated before the next append`() {
+        val key = "torn-tail"
+        val first = CodeModeLedgerEntry(listOf(user("one")), listOf(user("one")), emptyList())
+        ledger().record(key, first)
+        val file = stateLocation().dir.resolve("history").resolve(InputDigest.hex(key) + ".jsonl")
+        Files.writeString(file, """{"version":1,"key":"$key","revision":2,""", StandardOpenOption.APPEND)
+
+        val reopened = ledger()
+        val restored = reopened.entries(key).single()
+        assertEquals(listOf(user("one")), restored.sent)
+        val second = CodeModeLedgerEntry(
+            listOf(user("one"), user("two")),
+            listOf(user("one"), user("two")),
+            emptyList(),
+        )
+        reopened.record(key, second, restored.id)
+        val after = ledger().entries(key)
+        assertEquals(listOf(listOf(user("one"), user("two")), listOf(user("one"))), after.map { it.sent })
+    }
+
+    @Test
+    fun `durable history and callback proofs survive execution-record TTL expiry and restart`() = runTest {
+        val clock = MutableClock(1_000L)
+        val steps = listOf(CodeModeStep.Calls(listOf(call("read", "Read"))), CodeModeStep.Completed("done"))
+        val manager = bridge(ScriptedRuntime(ArrayDeque(steps)), ttl = 1.hours, clock = clock)
+        val firstSink = RecordingSink()
+        val envelope = checkNotNull(
+            ReasoningReplay.encodeReasoningEnvelope(
+                buildJsonObject {
+                    put("type", "reasoning")
+                    put("id", "rs_durable_expiry")
+                    put("encrypted_content", "opaque-cipher")
+                },
+            ),
+        )
+        val outerWithReasoning = outerOutcome("outer-expiry").run {
+            copy(handoffs = handoffs.copy(reasoningEnvelopes = listOf(envelope)))
+        }
+        manager.interceptor(turn(), disableParallel = false)
+            .intercept(BASE_REQUEST, firstSink) { RoundResult.Outcome(outerWithReasoning) }
+        val callbackId = firstSink.tools.single().id
+        manager.interceptor(turn(callbackId, "secret-value"), disableParallel = false)
+            .intercept(requestWithResult(callbackId, "secret-value"), RecordingSink()) {
+                RoundResult.Outcome(completedOutcome())
+            }
+        manager.onHeadStop()
+
+        clock.now += 2.hours.inWholeMilliseconds
+        val restarted = bridge(QueuedRuntime(ArrayDeque()), ttl = 1.hours, clock = clock)
+        assertTrue(stateFiles.records().isEmpty(), "execution records must be expired on disk")
+        var sent = JsonArray(emptyList())
+        val followup = requestWithResult(callbackId, "secret-value").removeSuffix("]}") +
+            """,{"role":"user","content":"Next question."}]}"""
+        restarted.interceptor(turn(), disableParallel = false).intercept(followup, RecordingSink()) { body ->
+            sent = Json.parseToJsonElement(body).jsonObject.getValue("input").jsonArray
+            RoundResult.Outcome(completedOutcome())
+        }
+        val items = sent.filterIsInstance<JsonObject>()
+        assertTrue(items.any { JsonScalars.str(it, "call_id") == "outer-expiry" }, sent.toString())
+        assertTrue(items.any { JsonScalars.str(it, "id") == "rs_durable_expiry" }, sent.toString())
+        assertFalse(items.any { JsonScalars.str(it, "call_id") == callbackId }, sent.toString())
+        restarted.onHeadStop()
+    }
+
+    @Test
+    fun `sibling branches retain independent durable history and output state across restart`() {
+        val key = "sibling-branches"
+        val ledger = ledger()
+        val root = listOf(user("start"))
+        val rootId = ledger.record(key, CodeModeLedgerEntry(root, root, emptyList()))
+        val nativeA = item("""{"type":"reasoning","id":"rs-branch-a","encrypted_content":"a","summary":[]}""")
+        val nativeB = item("""{"type":"reasoning","id":"rs-branch-b","encrypted_content":"b","summary":[]}""")
+        val branchACovered = root + user("branch-a")
+        val branchBCovered = root + user("branch-b")
+        val branchAId = ledger.record(
+            key,
+            CodeModeLedgerEntry(branchACovered, root + nativeA + user("branch-a"), emptyList()),
+            baseId = rootId,
+        )
+        val branchBId = ledger.record(
+            key,
+            CodeModeLedgerEntry(branchBCovered, root + nativeB + user("branch-b"), emptyList()),
+            baseId = rootId,
+        )
+        val replyA = assistant("answer-a")
+        ledger.output(key, branchAId, listOf(replyA), listOf(replyA))
+
+        val reopened = ledger()
+        val byId = reopened.entries(key).associateBy(CodeModeLedgerEntry::id)
+        val restoredA = byId.getValue(branchAId)
+        val restoredB = byId.getValue(branchBId)
+        assertTrue(restoredA.outputRecorded)
+        assertFalse(restoredB.outputRecorded)
+        assertEquals(root + nativeA + user("branch-a") + replyA, restoredA.sent)
+        assertEquals(root + nativeB + user("branch-b"), restoredB.sent)
+        assertEquals(
+            listOf(user("after-a")),
+            CodeModeClientDelta(codec).after(restoredA, branchACovered + replyA + user("after-a")),
+        )
+        assertEquals(
+            listOf(user("after-b")),
+            CodeModeClientDelta(codec).after(restoredB, branchBCovered + user("after-b")),
+        )
+        assertNull(CodeModeClientDelta(codec).after(restoredA, branchBCovered + user("after-b")))
+
+        val nextB = branchBCovered + user("after-b")
+        val childBId = reopened.record(
+            key,
+            CodeModeLedgerEntry(nextB, restoredB.sent + user("after-b"), emptyList()),
+            baseId = branchBId,
+        )
+        val finalById = ledger().entries(key).associateBy(CodeModeLedgerEntry::id)
+        assertEquals(restoredB.sent + user("after-b"), finalById.getValue(childBId).sent)
+        assertEquals(restoredA.sent, finalById.getValue(branchAId).sent)
+    }
+
+    private fun ledger() = CodeModeUpstreamLedger(
+        storage = CodeModeHistoryStorage(stateLocation(), json, 4L * 1024 * 1024),
+    )
+
     private fun user(text: String): JsonElement = item("""{"role":"user","content":"$text"}""")
     private fun assistant(text: String): JsonElement = item("""{"role":"assistant","content":"$text"}""")
     private fun item(text: String): JsonElement = json.parseToJsonElement(text)

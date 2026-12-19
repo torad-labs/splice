@@ -1,6 +1,6 @@
 // NEW: the control-plane ROLES the daemon injects into the control server, named (HD-22, wave 4b).
 //
-// Every one of these exists because :daemon-control must NOT depend on :app — the module law puts the
+// Every one of these exists from when the control layer lived outside :app — the module law puts the
 // control plane below the daemon that owns the heads, so each thing the server needs to know about
 // the running daemon arrives as an injected question rather than a back-reference. Until now all
 // five arrived as raw function types, declared twice each, with nothing but a shared parameter

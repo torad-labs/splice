@@ -1,0 +1,9 @@
+id: console-no-hex-colour-js
+valid:
+  - 'const color = getComputedStyle(el).getPropertyValue("--ink");'
+  - 'const anchor = "#section";'
+  - 'const note = "issue #123456";'
+invalid:
+  - 'const color = "#ff0000";'
+  - 'const short = "#abc";'
+  - 'const alpha = "#11223344";'

@@ -3,8 +3,8 @@
  * `e2e heads reasoning-cache` (alias `--probe reasoning-cache`)
  * — FULL-STACK E2E OVER EVERY CONFIGURED HEAD (codex, grok, kimi, ...), plus the reasoning-cache
  * wire probe. Merged from checks/e2e/heads-e2e.sh, checks/e2e/heads-e2e-selftest.sh and
- * checks/e2e/reasoning-cache-probe.sh (restructure PR 5): one verb, no shell, and the whole
- * selftest suite is now bun test arms in tools/e2e/test/heads.test.ts, reachable as `--selftest`.
+ * checks/e2e/reasoning-cache-probe.sh (restructure PR 5): one verb, no shell. (The former
+ * tools/e2e/test/heads.test.ts selftest was removed in fd528798e3.)
  *
  * Head-agnostic by design: heads are DISCOVERED from the live daemon (/api/heads), so adding a
  * head to ~/.config/splice/splice.toml makes it run here with zero harness changes. Discovery is

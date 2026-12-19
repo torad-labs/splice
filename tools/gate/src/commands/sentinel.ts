@@ -22,10 +22,10 @@ import { describeOpenRun, probeRunSentinel, sentinelPath } from "../lib/sentinel
 
 export const usage = "sentinel                             is a gate verdict open over this tree? (0 free, 1 open)";
 
-/** The build trees under the git common dir, or none when git cannot say. */
+/** This worktree's build trees under its own git dir, or none when git cannot say. */
 function buildTrees(repoRoot: string): { readonly label: string; readonly path: string }[] {
-  const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repoRoot });
-  const dir = common.status === 0 ? common.stdout.toString().trim() : "";
+  const own = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-dir"], { cwd: repoRoot });
+  const dir = own.status === 0 ? own.stdout.toString().trim() : "";
   if (!dir) return [];
   return [
     { label: "the local gate's build tree", path: join(dir, "splice-prepush", GATE_TREE) },

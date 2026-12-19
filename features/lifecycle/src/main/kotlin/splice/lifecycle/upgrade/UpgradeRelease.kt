@@ -119,9 +119,9 @@ public class UpgradeRelease internal constructor(
      *  and only when the release's sums list both, each checked against them like the jar. A release without the pair
      *  stages neither, and the installed pair stays as it is (UpgradeHub).
      *
-     *  THE JAR IS THIS PLATFORM'S OWN WHEN THE RELEASE LISTS ONE (Nov 12, 2026): about 210 MB where splice.jar, which
-     *  holds the code-mode isolate of all four platforms, is about 476 MB. A release before that, and a platform no
-     *  jar is cut for, take splice.jar as every upgrade did. */
+     *  THE JAR IS THIS PLATFORM'S OWN WHEN THE RELEASE LISTS ONE (Nov 12, 2026): it holds only this platform's native
+     *  code-mode host where splice.jar holds all four. A release before that, and a platform no host is published for,
+     *  take splice.jar as every upgrade did. */
     private fun stageAssets(fetching: Fetching): Upgraded<Unit> {
         val hub = listOf(HUB_HOLDER, HUB_FRONT)
         val os = System.getProperty("os.name").orEmpty()

@@ -178,6 +178,12 @@ acknowledged replay from unknown reasoning and reject an unaccepted cleared
 result as authority. These are independent checks; a passing client flow does
 not prove that an older history bug was reproduced.
 
+The production candidate jar carries code mode's pinned native host and no legacy GraalJS runtime
+entries; `packaging.native-host` enforces their absence. The baseline jar is the frozen pre-removal
+release named in `reference-lock.json` and still carries the legacy GraalJS worker this historical
+comparison spawns. For development, `:app:codeModeReferenceTest` runs the legacy worker suite against
+a non-shipping reference jar assembled from `:integrations-codemode`; production never loads it.
+
 Run the harness guard tests with `bun test tools/codemode-parity`. The normal
 push gate runs the same whole directory, including guards against incomplete
 replay, clearing, and interactive evidence. A green guard suite checks the

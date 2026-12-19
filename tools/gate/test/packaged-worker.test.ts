@@ -36,9 +36,9 @@ const KEEPS: Readonly<Record<string, string | undefined>> = {
   "build-logic/src/main/kotlin/splice.kotlin-common.gradle.kts": undefined,
   "quality/compiler-plugin/src/main/kotlin/splice/firchecks/AnyCheck.kt": undefined,
   "tools/gate/src/lib/jdk.ts": undefined,
-  "app/src/test/kotlin/splice/app/CodeModeLanguagesTest.kt": undefined,
+  "app/src/test/kotlin/splice/app/PackagedCodeModeTest.kt": undefined,
   "app/src/test/kotlin/splice/app/Slf4jProviderTest.kt": undefined,
-  "app/src/test/kotlin/splice/app/RenamedFile.kt": "package splice.app\n\nclass CodeModeWorkerBootTest {\n}\n",
+  "app/src/test/kotlin/splice/app/RenamedFile.kt": "package splice.app\n\nclass PackagedCodeModeTest {\n}\n",
   "app/src/main/resources/logback.xml": undefined,
   "app/src/main/resources/META-INF/services/org.slf4j.spi.SLF4JServiceProvider": undefined,
   "features/lifecycle/src/main/resources/splice/codemode/any.js": undefined,
@@ -54,6 +54,7 @@ const KEEPS: Readonly<Record<string, string | undefined>> = {
 /** The paths that leave the worker as it was. */
 const SKIPS: Readonly<Record<string, string | undefined>> = {
   "docs/specs/v0.4.0.md": undefined,
+  "app/src/test/kotlin/splice/app/CodeModeLanguagesTest.kt": undefined,
   "tools/gate/src/commands/hook.ts": undefined,
   "quality/rules/kotlin/any-rule.yml": undefined,
   "app/src/main/resources/console/settings.js": undefined,

@@ -18,7 +18,13 @@ export async function runPackagingCase(java: string, jar: string, nativeHostSha2
   try {
     const listing = Bun.spawnSync([resolve(dirname(java), "jar"), "tf", jar], { stdout: "pipe", stderr: "pipe" });
     assert.equal(listing.exitCode, 0, listing.stderr.toString());
-    const entries = listing.stdout.toString().split("\n").filter(name => name.startsWith("splice/codemode/native/") && !name.endsWith("/"));
+    const allEntries = listing.stdout.toString().split("\n").filter(Boolean);
+    const legacyGraal = allEntries.filter(name =>
+      name.startsWith("org/graalvm/") || name.startsWith("com/oracle/truffle/") ||
+      name.startsWith("META-INF/resources/engine/") ||
+      name === "META-INF/services/com.oracle.truffle.api.provider.InternalResourceProvider");
+    assert.equal(legacyGraal.length, 0, "production candidate jar must carry no legacy GraalJS runtime entries");
+    const entries = allEntries.filter(name => name.startsWith("splice/codemode/native/") && !name.endsWith("/"));
     assert.equal(new Set(entries).size, entries.length, "duplicate native jar entries are forbidden");
     const current = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "aarch64" : process.arch}`;
     let shippedCurrent = false;

@@ -22,7 +22,7 @@ commit, not the live checkout. Do not put credentials in the tree you send to a 
 
 A standalone fat-jar build can use either platform (using `splice.gradleRunnerPortable` when set, else preferring this
 machine's runner). Unless you choose otherwise with
-`-Psplice.allPlatforms`, it packs every platform's code-mode engine. The slot streams
+`-Psplice.allPlatforms`, it packs every platform's native code-mode host. The slot streams
 `app/build/libs/app-all.jar` back (base64-encoded on stdout so UTF-8 daemon transports preserve every byte) before
 releasing the remote checkout and replaces the local jar only after
 the build and transfer succeed. CI and checkouts that name no runner build in place. A named runner that is not on PATH is missing: nothing builds
@@ -88,4 +88,4 @@ so the two don't stop each other), with Gradle's workers set to the idle cores, 
 
 | Run | Unit | Peak | Why |
 |---|---|---|---|
-| `:app:shadowJar` in a build tree | The app and every module it packs | 1.7 GB, 79 s of CPU, 1 min 54 s | Compiled outputs come from the build cache when the pushed sha was already built, so the run is mostly packing a 214 MB jar. A cold tree compiles every module and costs far more. |
+| `:app:shadowJar` in a build tree | The app and every module it packs | 1.7 GB, 79 s of CPU, 1 min 54 s | Compiled outputs come from the build cache when the pushed sha was already built, so the run is mostly packing a 205 MB jar. A cold tree compiles every module and costs far more. |

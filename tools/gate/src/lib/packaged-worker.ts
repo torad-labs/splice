@@ -1,25 +1,24 @@
-// Whether a push can change what the code-mode worker loads from the fat jar, so pre-push runs :app:codeModePackagedTest
-// only when it can (the paths that decide are pinned in
-// packaged-worker.test.ts).
+// Whether a push can change what the packaged code-mode test checks in the shipped fat jar, so pre-push runs
+// :app:codeModePackagedTest only when it can (the paths that decide are pinned in packaged-worker.test.ts).
 //
-// The packaged run reruns the code-mode suites with the worker started from the shipped fat jar instead of the classpath.
-// The classpath runs of the same suites stay in every :app:check, so what the packaged run adds is the jar: which classes,
-// resources and service files the worker finds there. Guest code reaches no host class (HostAccess.NONE, no host class
-// lookup), and the worker's own classes load no class by name and no service of splice's, so the worker loads what its
-// modules' code names. A push can change that only through:
-//   - a module the worker runs: the module law's closure of :integrations-codemode and :integrations-providers-codex;
+// The packaged run checks the shipped fat jar itself: no legacy GraalJS runtime entries, the native code-mode host and
+// its resources present, and a native host child JVM that runs code mode from that jar alone. The same native host and
+// SLF4J checks also hold for the classpath, but what the packaged run adds is the jar: which classes, resources and
+// service files it carries. A push can change that only through:
+//   - a module the code-mode host relates to: the module law's closure of :integrations-codemode and
+//     :integrations-providers-codex;
 //   - the build's own definition: every *.gradle.kts, gradle/, every gradle.properties, build-logic/, the compiler plugin, and
-//     the gate's JDK pick, since they decide what is compiled and packed, and the JVM the worker starts on;
+//     the gate's JDK pick, since they decide what is compiled and packed, and the JVM the host runs on;
 //   - an app test the packaged run executes, named by its filter (every app test when the filter cannot be read);
 //   - a main resource the fat jar carries, unless it sits in a splice/<x>/ folder of a package the worker's modules do not
 //     ship, or is the app's console or manager home;
-//   - a main or testFixtures source whose package the worker's modules ship (a class there can shadow the worker's), or
+//   - a main or testFixtures source whose package the worker's modules ship (a class there can shadow the host's), or
 //     whose package is outside splice.<x> (where a class can shadow a library's).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ModuleGraph } from "./selector.ts";
 
-/** The task that reruns the code-mode suites against the shipped fat jar. */
+/** The task that checks the shipped fat jar's packaged code mode. */
 export const PACKAGED_TEST = ":app:codeModePackagedTest";
 
 /** The task whose graph holds the packaged test: app's check depends on it. */

@@ -1,6 +1,6 @@
 #!/bin/sh
 # The java the app tests launch (its <home>/bin/java shape is what Gradle's executable probe expects). Each test JVM gets a home of
-# its own under $SPLICE_FORK_HOME_BASE, so forks running side by side never share a config file or a Graal cache: HOME and
+# its own under $SPLICE_FORK_HOME_BASE, so forks running side by side never share a config file or a legacy Graal test cache: HOME and
 # -Duser.home name the fork home, and XDG_CONFIG_HOME and SPLICE_CONFIG are unset so config lives under it (app tests expect ~/.config).
 real="${JAVA_HOME:+$JAVA_HOME/bin/java}"
 [ -x "$real" ] || real=java

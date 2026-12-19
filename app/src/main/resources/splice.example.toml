@@ -300,20 +300,20 @@ zstd_request_body = true
 # summary_delivery = "off"
 # code_mode (default TRUE for chatgpt-oauth + openai-responses providers, off everywhere else):
 # an eligible turn declares one tool, exec, as Codex does for a model its catalog runs code-mode-only:
-# splice's JAR-bundled JavaScript runner, whose description declares every Claude Code tool, plus
+# splice's JAR-bundled native JavaScript host, whose description declares every Claude Code tool, plus
 # orchestration instructions. Eligible: every model the Codex backend marks code_mode_only in its own
 # model list, or the ids in code_mode_models. Claude Code's permission-checked client handlers
 # still execute the real operations. Code mode requires neither Codex nor Node. Only chatgpt-oauth +
 # openai-responses providers may enable it; code_mode = false turns it off. Toolless and forced-
 # tool turns retain the ordinary path; a single tool result over 64 KiB is truncated at admission
-# behind a "[truncated N chars]" marker. Bounded host JVMs run session-owned GraalJS engines
-# and deny guest host/I/O access.
+# behind a "[truncated N chars]" marker. The bundled native host runs session-owned JavaScript cells
+# and denies guest host/I/O access.
 # This setting is read only at boot: finish ongoing
 # work before editing, then run `splice restart` for a FULL daemon restart. Nothing short of it
 # reloads TOML. Finish code-mode work first: restart discards pending execution and splice never
 # reruns the lost JavaScript source automatically.
 # code_mode = false
-# The JAR-bundled runner fills existing host JVMs to four session engines before starting another.
+# The JAR-bundled native host admits four concurrent session cells per worker budget before waiting.
 # These code-mode-only overrides retain the defaults shown when omitted (chatgpt-oauth + responses).
 #   code_mode_workers = 6      admission budgets, with four concurrent native cells per budget
 # retired: code_mode_timeout_ms — remove this key; native exec/wait yield_time_ms observes cells without cancelling them.

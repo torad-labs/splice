@@ -43,22 +43,6 @@ abstract class NormalizedBom : DefaultTask() {
     @get:OutputFile
     abstract val output: RegularFileProperty
 
-    private val graalJsCommunityIsolates = setOf(
-        "org.graalvm.js:js-isolate-darwin-aarch64-community:25.6.5.1",
-        "org.graalvm.js:js-isolate-linux-aarch64-community:25.6.5.1",
-        "org.graalvm.js:js-isolate-windows-amd64-community:25.6.5.1",
-    )
-
-    private val graalJsCommunityIsolateLicenses = listOf(
-        linkedMapOf("license" to linkedMapOf("name" to "MIT License", "url" to "http://opensource.org/licenses/MIT")),
-        linkedMapOf(
-            "license" to linkedMapOf(
-                "name" to "Universal Permissive License, Version 1.0",
-                "url" to "http://opensource.org/licenses/UPL",
-            ),
-        ),
-    )
-
     @TaskAction
     fun normalize() {
         val input = source.get().asFile
@@ -104,7 +88,6 @@ abstract class NormalizedBom : DefaultTask() {
         return (bom["components"] as? List<*>).orEmpty().map { raw ->
             LinkedHashMap(objectOrError(raw, "$input: component")).also { entry ->
                 normalizeComponentIdentity(entry, group, version, replacements)
-                addIsolateLicenses(entry)
                 val key = "${entry["group"]}:${entry["name"]}:${entry["version"]}"
                 if ((entry[BOM_LICENSES_FIELD] as? List<*>).isNullOrEmpty() && !inherited[key].isNullOrEmpty()) {
                     entry[BOM_LICENSES_FIELD] = inherited.getValue(key)
@@ -126,13 +109,6 @@ abstract class NormalizedBom : DefaultTask() {
             val updated = old.replace("@unspecified", "@$version")
             entry[key] = updated
             if (key == BOM_REFERENCE_FIELD) replacements[old] = updated
-        }
-    }
-
-    private fun addIsolateLicenses(entry: MutableMap<Any?, Any?>) {
-        val coordinate = "${entry["group"]}:${entry["name"]}:${entry["version"]}"
-        if (coordinate in graalJsCommunityIsolates && (entry[BOM_LICENSES_FIELD] as? List<*>).isNullOrEmpty()) {
-            entry[BOM_LICENSES_FIELD] = graalJsCommunityIsolateLicenses
         }
     }
 

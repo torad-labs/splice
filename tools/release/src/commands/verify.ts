@@ -72,7 +72,8 @@ function run(repoRoot: string, argv: readonly string[], env: Record<string, stri
 }
 
 /** gradle, always through the slot: two gradles in one project dir hand each other false reds. Every build here rehearses
- *  a release, so each is given what a release is given: staging refuses a jar without the isolates of all four platforms. */
+ *  a release, so each is given what a release is given: staging refuses a jar without the native code-mode hosts of all
+ *  four platforms. */
 function gradle(repoRoot: string, args: readonly string[], env: Record<string, string> = {}): Ran {
   const slot = [process.execPath, join(repoRoot, "tools", "gate", "index.ts"), "slot", SLOT_LABEL, "--"];
   return run(repoRoot, [...slot, ALL_PLATFORMS, ...args], env);

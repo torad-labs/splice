@@ -327,8 +327,8 @@ Keep one server per session:
 ### 3.1 What it is
 
 For a ChatGPT-shaped head, the model writes a short JavaScript program that batches Claude Code tool calls,
-instead of one call per round trip. The script runs inside splice, in a bundled GraalJS runner (no Node, no
-Codex install). Claude Code's permission-checked handlers still run every real operation. The session shows the
+instead of one call per round trip. The script runs inside splice, in a bundled native code-mode host (no
+Node, no Codex install). Claude Code's permission-checked handlers still run every real operation. The session shows the
 model's reasoning summaries and each tool call, never the program. An eligible turn declares one tool, `exec`.
 
 ### 3.2 How it is turned on
@@ -351,8 +351,8 @@ The setting is read only at boot and is shared by every head on the provider. Fi
 
 | limit | value |
 |---|---|
-| host JVMs per head `code_mode_workers` | 6, four session engines per host |
-| host heap `code_mode_heap` | 512 MiB (a session's guest heap 384 MiB) |
+| worker slots per head `code_mode_workers` | 6, four concurrent session cells per slot |
+| cell heap `code_mode_heap` | 512 MiB reserved per cell (the bundled host owns its actual heap) |
 | head-wide admission reservation `code_mode_memory_mb` | 24576 MiB; not an OS memory limit. The default admits 21 sessions |
 | tool calls per script cell | at most 32, sent in batches of at most 8 |
 | one tool result | 64 KiB, cut with `[truncated N chars]` |

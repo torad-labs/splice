@@ -1,6 +1,6 @@
 // The two reports a fat jar carries about its own contents, cut to one platform's jar (PlatformJar): the CycloneDX
-// bill of materials and the dependency-license list. The jar of all four names every platform's isolate library and
-// native host, and a platform's jar holds one of each, so a report copied whole would list six things the jar lacks.
+// bill of materials and the dependency-license list. The jar of all four names every platform's native host, and a
+// platform's jar holds one, so a report copied whole would list three hosts the jar lacks.
 package splice.release
 
 import groovy.json.JsonOutput

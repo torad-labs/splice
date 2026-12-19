@@ -1,3 +1,4 @@
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import splice.release.IsolatePlatforms
 
@@ -5,6 +6,7 @@ plugins {
     id("splice.kotlin-common")
     id("splice.module-law")
     `java-test-fixtures`
+    alias(libs.plugins.shadow)
 }
 
 val nativeHostResources = tasks.register<splice.release.NativeCodeModeHost>("stageNativeCodeModeHost") {
@@ -36,25 +38,16 @@ dependencies {
     // grpc-api 1.85.1 pins a guava with an open advisory; splice.kotlin-common floors it for every module.
     implementation(libs.opentelemetry.api)
     api(libs.opentelemetry.sdk.trace)
+    // The legacy GraalJS worker is the reference implementation for tests and parity qualification; production
+    // (:app) excludes these GraalJS artifacts from its runtime classpath and ships only the pinned native host.
     implementation(libs.graaljs.polyglot)
-    // The published aggregator declares platform POMs as runtime artifacts. Shadow consumes ZIPs,
-    // so use its native JAR dependencies directly.
-    //
-    // WHICH PLATFORMS A BUILD SHIPS IS A CHOICE THE BUILD IS TOLD, in the property splice.allPlatforms. Each isolate
-    // library is 140-150 MB, so a developer's own build leaves it unset and ships only the host's, the one a local run
-    // can load. A RELEASE SHIPS ALL FOUR: -Psplice.allPlatforms=true, which tools/release gives every build it makes
-    // (release beta, release verify) and which a hand-made release build must give too. With the property unset, a
-    // hosted run (CI set) ships all four; -Psplice.allPlatforms=false forces the host's alone even there.
-    // :app:stageRelease refuses a jar that lacks any of them, so a release cannot go out with fewer by forgetting this.
-    val shipped = IsolatePlatforms.shipped(
-        allPlatforms = providers.gradleProperty("splice.allPlatforms").orNull?.toBooleanStrictOrNull(),
-        hosted = providers.environmentVariable("CI").isPresent,
+    // The legacy worker runs on the machine building it, so only that platform's isolate library is needed. The
+    // release jar never carries GraalJS at all; -Psplice.allPlatforms controls only the native hosts (NativeCodeModeHost).
+    val hostPlatform = IsolatePlatforms.host(
         os = providers.systemProperty("os.name").get(),
         arch = providers.systemProperty("os.arch").get(),
     )
-    for (platform in shipped) {
-        runtimeOnly("org.graalvm.js:js-isolate-$platform-community:${libs.versions.graaljs.get()}")
-    }
+    runtimeOnly("org.graalvm.js:js-isolate-$hostPlatform-community:${libs.versions.graaljs.get()}")
     implementation(libs.graaljs.community)
     // Statement boundaries and binding scopes come from the exact parser used by the worker.
     implementation("org.graalvm.js:js-language:${libs.versions.graaljs.get()}")
@@ -114,4 +107,23 @@ val packagedRuntimeTests: Configuration = configurations.create("packagedRuntime
 }
 artifacts {
     add(packagedRuntimeTests.name, tasks.named<KotlinCompile>("compileTestKotlin").flatMap { it.destinationDirectory })
+}
+
+// The legacy GraalJS worker archive used only by qualification tests; never staged into a release.
+tasks.named<ShadowJar>("shadowJar") {
+    archiveFileName.set("codemode-reference-worker.jar")
+    destinationDirectory.set(layout.buildDirectory.dir("reference-worker"))
+    mergeServiceFiles()
+    filesMatching(listOf("META-INF/services/**", "META-INF/*.kotlin_module")) {
+        duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    }
+    // The reference worker executes JavaScript, not the native host; leave the pinned host payload to :app.
+    exclude("splice/codemode/native/**")
+    exclude("META-INF/licenses/codex-code-mode-host/**")
+    // Graal's community selectors are POM-only; keep their transitive runtime JARs, not ZIP inputs.
+    dependencies {
+        exclude(dependency("org.graalvm.js:js-community:.*"))
+        exclude(dependency("org.graalvm.js:js:.*"))
+        exclude(dependency("org.graalvm.polyglot:js-community:.*"))
+    }
 }

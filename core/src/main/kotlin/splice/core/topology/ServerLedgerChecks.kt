@@ -7,10 +7,10 @@ package splice.core.topology
 import splice.core.config.KnobWords
 import splice.core.topology.toml.TomlKeys
 
-internal class ServerLedgerChecks(private val server: ServerConfig) {
+public class ServerLedgerChecks(private val server: ServerConfig) {
     private val keys = TomlKeys()
 
-    fun findings(): List<TopologyFinding> = reference() + teams() + export() + backup() + budgets()
+    public fun findings(): List<TopologyFinding> = reference() + teams() + export() + backup() + budgets()
 
     private fun reference(): List<TopologyFinding> {
         val card = server.reference

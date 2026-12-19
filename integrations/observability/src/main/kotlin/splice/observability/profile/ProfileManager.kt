@@ -2,13 +2,13 @@ package splice.observability.profile
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.runtime.PerfProfileArtifact
-import splice.core.perf.runtime.PerfProfileRead
-import splice.core.perf.runtime.PerfProfileRequest
-import splice.core.perf.runtime.PerfProfiles
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
+import splice.observability.runtime.PerfProfileArtifact
+import splice.observability.runtime.PerfProfileRead
+import splice.observability.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfiles
 import java.nio.file.Path
 import java.util.concurrent.RejectedExecutionException
 

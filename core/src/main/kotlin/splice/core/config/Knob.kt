@@ -713,7 +713,7 @@ public enum class Knob(
     public val commandTarget: KnobTarget? get() = scope.commandTarget.takeUnless { pinned }
 
     /** The untyped default the config layers read. A reader that expects a kind uses [count], [text] or [flag]. */
-    internal val default: Any? get() = typedDefault.raw()
+    public val default: Any? get() = typedDefault.raw()
 
     /** The count this knob defaults to. A knob whose default is another kind fails here, by name. */
     public fun count(): Long = (typedDefault as? KnobDefault.Count)?.value ?: kindError("a count")

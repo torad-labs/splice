@@ -5,13 +5,13 @@
 // directory the daemon had never written.
 package splice.topology
 
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

@@ -15,10 +15,10 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.WebUrls
 
-internal class ServerAvailabilityChecks(private val topology: Topology) {
+public class ServerAvailabilityChecks(private val topology: Topology) {
     private val server = topology.server
 
-    fun findings(): List<TopologyFinding> = state() + probe() + upstreams()
+    public fun findings(): List<TopologyFinding> = state() + probe() + upstreams()
 
     private fun state(): List<TopologyFinding> {
         val state = server.state ?: return emptyList()

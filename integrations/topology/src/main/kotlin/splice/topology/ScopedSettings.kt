@@ -1,10 +1,10 @@
 package splice.topology
 
-import splice.core.config.SavedSettings
-import splice.core.config.StatePaths
 import splice.core.config.daemonWideKnobs
 import splice.core.config.knobsByKey
 import splice.core.topology.TopologyFinding
+import splice.storage.config.SavedSettings
+import splice.storage.config.StatePaths
 
 /** A saved head override cannot silently replace a daemon-wide policy after an upgrade: said as a warning, and the daemon
  *  clears it at its start after a copy (SavedSettingsPrune), so the daemon-wide value governs. */

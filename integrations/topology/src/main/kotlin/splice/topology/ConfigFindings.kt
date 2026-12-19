@@ -17,7 +17,6 @@ import splice.core.topology.Dialect
 import splice.core.topology.Topology
 import splice.core.topology.TopologyExtensions
 import splice.core.topology.TopologyFinding
-import splice.core.topology.TopologyFindings
 import splice.core.topology.TopologyRuleViolation
 import splice.core.topology.gateway.ServingBoundMove
 import splice.core.topology.mods.ModsConfig

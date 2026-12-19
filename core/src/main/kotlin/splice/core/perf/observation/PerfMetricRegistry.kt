@@ -5,8 +5,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.observation.aggregate.PerfMemoryBudget
-import splice.core.perf.observation.aggregate.PerfObservationLimits
 
 /** Stable numeric allowlist. Legacy fields are catalogued without being silently reinterpreted as new events. */
 public object PerfMetricRegistry {
@@ -56,10 +54,10 @@ public object PerfMetricRegistry {
         put("max_aggregate_cells", PerfObservationLimits.MAX_CELLS)
         put("retained_minutes", PerfObservationLimits.RETAINED_MINUTES)
         put("gauge_sample_ms", PerfObservationLimits.GAUGE_SAMPLE_INTERVAL_MS)
-        put("memory_budget_bytes", PerfMemoryBudget.OBSERVATION_MEMORY_LIMIT_BYTES)
-        put("state_budget_bytes", PerfMemoryBudget.ALLOCATABLE_BYTES)
-        put("snapshot_generation_budget_bytes", PerfMemoryBudget.OBSERVATION_SNAPSHOT_BYTES)
-        put("memory_headroom_bytes", PerfMemoryBudget.HEADROOM_BYTES)
+        put("memory_budget_bytes", PerfObservationLimits.OBSERVATION_MEMORY_LIMIT_BYTES)
+        put("state_budget_bytes", PerfObservationLimits.ALLOCATABLE_BYTES)
+        put("snapshot_generation_budget_bytes", PerfObservationLimits.OBSERVATION_SNAPSHOT_BYTES)
+        put("memory_headroom_bytes", PerfObservationLimits.HEADROOM_BYTES)
         put("memory_accounting", "Conservative UTF-16/object-size admission estimates, not measured JVM allocation")
         put("snapshot_ownership", "One process-wide generation; callers must budget retained immutable snapshots")
         put(
@@ -77,22 +75,22 @@ public object PerfMetricRegistry {
 
     public fun durationBoundsMs(): List<Double> = bounds.toList()
 
-    internal fun definition(metric: String): PerfMetricDefinition? = definitions[metric]
+    public fun definition(metric: String): PerfMetricDefinition? = definitions[metric]
 
-    internal fun isBoundaryTiming(metric: String): Boolean = definitions[metric]?.let {
+    public fun isBoundaryTiming(metric: String): Boolean = definitions[metric]?.let {
         val progress = PerfEventKind.CONTENT_PROGRESS in it.events || PerfEventKind.CLIENT_PROGRESS in it.events
         val terminalHistogram = PerfEventKind.REQUEST_FINISHED in it.events && it.type == PerfMetricType.HISTOGRAM
         progress && terminalHistogram
     } == true
 
-    internal fun isUsageMetric(metric: String): Boolean =
+    public fun isUsageMetric(metric: String): Boolean =
         definitions[metric]?.events?.contains(PerfEventKind.USAGE_RECORDED) == true
 
-    internal fun isAttemptMilestone(metric: String): Boolean = definitions[metric]?.let {
+    public fun isAttemptMilestone(metric: String): Boolean = definitions[metric]?.let {
         it.type == PerfMetricType.HISTOGRAM && PerfEventKind.PROTOCOL_PROGRESS in it.events
     } == true
 
-    internal fun accepts(metric: String, kind: PerfEventKind, value: Double): Boolean =
+    public fun accepts(metric: String, kind: PerfEventKind, value: Double): Boolean =
         validValue(metric, value) && definitions[metric]?.events?.contains(kind) == true
 
     private fun validValue(metric: String, value: Double): Boolean = if (metric in setOf(

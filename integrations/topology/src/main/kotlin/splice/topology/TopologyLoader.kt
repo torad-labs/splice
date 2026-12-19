@@ -23,9 +23,9 @@ import splice.core.topology.TopologyFinding
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.core.util.TopologyRefusal
 import splice.core.util.TopologyTypeFailure
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

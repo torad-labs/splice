@@ -14,7 +14,6 @@ import splice.core.topology.toml.TomlKeys
 import splice.core.util.HandledFailures
 import java.net.URI
 import java.net.URISyntaxException
-import java.nio.file.Files
 import java.nio.file.Path
 
 /** `[server]`. [listen] is `host:port`, on any address; blank means the file has no server. */
@@ -179,7 +178,7 @@ public const val DEFAULT_SERVER_METRICS_PREFIX: String = "splice_server_"
 internal const val DEFAULT_SERVER_DRAIN_MAX_SECONDS: Int = 900
 
 /** Hard ceiling for `[server] drain_max_seconds` (1 hour) (#885). */
-internal const val MAX_SERVER_DRAIN_MAX_SECONDS: Int = 3_600
+public const val MAX_SERVER_DRAIN_MAX_SECONDS: Int = 3_600
 
 /** `[server.cost_meters.<name>]`: one opt-in hourly meter. Exactly one source, [file], [url] or [argv], must be set.
  *  [hourlyUsd] reads as TOML dollars, so `hourly_usd = 3` is as good as `3.0`. */
@@ -193,16 +192,10 @@ public data class ServerCostMeter(
 )
 
 /** The listener's TLS material: the certificate chain and the private key, each a PEM file. */
-public data class ServerPem(val cert: Path, val key: Path) {
-
-    /** Whether [key] holds a private key in the one form the listener reads: unencrypted PKCS#8, which is what
-     *  certbot writes. Some ACME clients write an EC key in its own older form, which [TLS_KEY_FORM] says how to
-     *  convert. */
-    internal fun keyIsPkcs8(): Boolean = String(Files.readAllBytes(key), Charsets.ISO_8859_1).contains(PKCS8_BEGIN)
-}
+public data class ServerPem(val cert: Path, val key: Path)
 
 // The line an unencrypted PKCS#8 private key's PEM block begins with.
-private const val PKCS8_BEGIN = "-----BEGIN PRIVATE KEY-----"
+public const val PKCS8_BEGIN: String = "-----BEGIN PRIVATE KEY-----"
 
 /** What a `tls_key` in any other form is told, at boot and by the listener. */
 public const val TLS_KEY_FORM: String = "must be an unencrypted PKCS#8 key ($PKCS8_BEGIN); " +
@@ -233,9 +226,9 @@ public object PersonEmails {
 }
 
 /** Reads a web address an operator names in `[server]`: an http(s) URL with a host. */
-internal object WebUrls {
+public object WebUrls {
     /** [text] as a URI when it is an http(s) URL with a host, or null. */
-    fun read(text: String): URI? {
+    public fun read(text: String): URI? {
         val uri = try {
             URI(text)
         } catch (failure: URISyntaxException) {
@@ -247,7 +240,7 @@ internal object WebUrls {
 }
 
 /** What a server port collision names as its owner in [Topology.portCollisions]: its own key path. */
-internal const val SERVER_LISTEN_OWNER: String = "server.listen"
+public const val SERVER_LISTEN_OWNER: String = "server.listen"
 
 /** `[server.state]`: one external source the operator's own automation keeps current, saying whether the upstream
  *  behind this server is up, starting or off, read every [everySeconds]. Exactly one of [file], [url] and [command]

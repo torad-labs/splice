@@ -9,12 +9,12 @@ private const val TRIPLE = 3
 private const val SCALAR_STOPS = "\n\r#"
 private const val BARE_PUNCTUATION = "_-"
 
-internal enum class TomlKind { TABLE, ARRAY_TABLE, KEY }
+public enum class TomlKind { TABLE, ARRAY_TABLE, KEY }
 
 /** One statement: its kind, its full dotted path (a key's includes its table's), the range it
  *  occupies including its line break, for a KEY the range of its value alone, and how many of the
  *  path's segments its table header contributed. */
-internal data class TomlEntry(
+public data class TomlEntry(
     val kind: TomlKind,
     val path: List<String>,
     val start: Int,
@@ -27,19 +27,19 @@ internal data class TomlEntry(
 /** Where a TOML value ends, from its first character: strings, arrays and inline tables nest. */
 internal class TomlValue(private val text: String) {
 
-    fun end(start: Int): Int = when (text.getOrNull(start)) {
+    public fun end(start: Int): Int = when (text.getOrNull(start)) {
         '[', '{' -> nested(start)
         '"', '\'' -> string(start)
         else -> scalar(start)
     }
 
-    fun closeQuote(start: Int, quote: Char): Int {
+    public fun closeQuote(start: Int, quote: Char): Int {
         var at = start + 1
         while (at < text.length && text[at] != quote) at += step(at, quote)
         return minOf(at + 1, text.length)
     }
 
-    fun string(start: Int): Int {
+    public fun string(start: Int): Int {
         val quote = text[start]
         val triple = text.startsWith("$quote$quote$quote", start)
         return if (triple) tripleEnd(start, quote) else closeQuote(start, quote)
@@ -89,13 +89,13 @@ internal class TomlValue(private val text: String) {
 }
 
 /** The statements of a TOML file, in order. Assumes a file the loader already parsed. */
-internal class TomlScan(private val text: String) {
+public class TomlScan(private val text: String) {
     private val keys = TomlKeys()
     private val values = TomlValue(text)
     private var at = 0
     private var table: List<String> = emptyList()
 
-    fun entries(): List<TomlEntry> {
+    public fun entries(): List<TomlEntry> {
         val out = mutableListOf<TomlEntry>()
         while (at < text.length) {
             val lineStart = at

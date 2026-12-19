@@ -8,8 +8,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.runtime.PerfProfileRequest
 import splice.core.util.WallClock
+import splice.observability.runtime.PerfProfileRequest
 
 /**
  * The status of a capture that is not there.

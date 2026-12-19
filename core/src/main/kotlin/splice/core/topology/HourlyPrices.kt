@@ -11,7 +11,7 @@ public class HourlyPrices(private val providers: Map<String, ProviderConfig>) {
         providers.mapNotNull { (key, provider) -> provider.hourlyUsd?.let { key to it } }.sortedBy { it.first }.toMap()
 
     /** An `hourly_usd` no report could meter: one below zero, or not a number at all (TOML spells `nan` and `inf`). */
-    internal fun findings(): List<TopologyFinding> = providers.mapNotNull { (key, provider) ->
+    public fun findings(): List<TopologyFinding> = providers.mapNotNull { (key, provider) ->
         val price = provider.hourlyUsd ?: return@mapNotNull null
         TopologyFinding("providers.$key.hourly_usd", "must be 0 or more: what the provider costs an hour, in USD")
             .takeUnless { price.isFinite() && price >= 0.0 }

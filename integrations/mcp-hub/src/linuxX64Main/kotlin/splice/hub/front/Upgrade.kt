@@ -27,6 +27,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import platform.posix.execv
 import platform.posix.readlink
+import splice.hub.io.Loop
+import splice.hub.io.Sys
+import splice.hub.io.Watched
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 

@@ -19,19 +19,12 @@ import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.posix.AF_UNIX
-import platform.posix.EAGAIN
 import platform.posix.EINTR
-import platform.posix.FD_CLOEXEC
-import platform.posix.F_GETFL
-import platform.posix.F_SETFD
-import platform.posix.F_SETFL
-import platform.posix.O_NONBLOCK
 import platform.posix.POLLERR
 import platform.posix.POLLHUP
 import platform.posix.POLLIN
@@ -43,20 +36,17 @@ import platform.posix.SIG_IGN
 import platform.posix.SOCK_STREAM
 import platform.posix._exit
 import platform.posix.accept
-import platform.posix.bind
 import platform.posix.close
 import platform.posix.dup2
 import platform.posix.errno
 import platform.posix.execvp
 import platform.posix.exit
-import platform.posix.fcntl
 import platform.posix.fork
 import platform.posix.kill
 import platform.posix.listen
 import platform.posix.pipe
 import platform.posix.poll
 import platform.posix.pollfd
-import platform.posix.read
 import platform.posix.setsid
 import platform.posix.signal
 import platform.posix.socket
@@ -65,6 +55,9 @@ import platform.posix.unlink
 import platform.posix.waitpid
 import platform.posix.write
 import splice.hub.io.Bytes
+import splice.hub.io.Fd
+import splice.hub.io.Ids
+import splice.hub.io.UnixSocket
 import kotlin.concurrent.AtomicInt
 
 fun main(args: Array<String>) {
@@ -80,34 +73,6 @@ class Say(text: String) {
     init {
         val bytes = "splice-mcp-holder: $text\n".encodeToByteArray()
         bytes.usePinned { write(2, it.addressOf(0), bytes.size.convert()) }
-    }
-}
-
-/** The file descriptors the holder reads and writes, nonblocking where a write could stall it. */
-class Fd(val fd: Int) {
-    fun nonblocking(): Fd = apply { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) or O_NONBLOCK) }
-
-    fun cloexec(): Fd = apply { fcntl(fd, F_SETFD, FD_CLOEXEC) }
-
-    /** Bytes read, 0 at end of file, -1 when nothing is ready now. */
-    fun readInto(buf: ByteArray): Int {
-        while (true) {
-            val n = buf.usePinned { read(fd, it.addressOf(0), buf.size.convert()) }.toInt()
-            if (n >= 0) return n
-            if (errno == EINTR) continue
-            return if (errno == EAGAIN) -1 else 0
-        }
-    }
-
-    /** Bytes written from the front of [buf], 0 when the peer cannot take any now, -1 when it is gone. */
-    fun writeFrom(buf: Bytes, limit: Int = buf.size): Int {
-        if (limit == 0) return 0
-        while (true) {
-            val n = buf.data.usePinned { write(fd, it.addressOf(0), limit.convert()) }.toInt()
-            if (n >= 0) return n
-            if (errno == EINTR) continue
-            return if (errno == EAGAIN) 0 else -1
-        }
     }
 }
 
@@ -173,18 +138,9 @@ class Listener(private val path: String) {
         umask(OWNER_ONLY.convert())
         unlink(path)
         val sock = socket(AF_UNIX, SOCK_STREAM, 0)
-        val bound = sock >= 0 && memScoped {
-            // sockaddr_un by hand, since no platform library carries sys/un.h: a two-byte family, then the path.
-            val addr = allocArray<ByteVar>(FAMILY + SUN_PATH)
-            addr[0] = AF_UNIX.toByte()
-            addr[1] = 0
-            val bytes = path.encodeToByteArray()
-            if (bytes.size >= SUN_PATH) return@memScoped false
-            bytes.forEachIndexed { i, b -> addr[FAMILY + i] = b }
-            addr[FAMILY + bytes.size] = 0
-            bind(sock, addr.reinterpret(), (FAMILY + SUN_PATH).convert()) == 0
-        }
+        val bound = sock >= 0 && UnixSocket().bind(sock, path)
         if (!bound || listen(sock, BACKLOG) != 0) {
+            if (sock >= 0) close(sock)
             Say("could not listen on $path")
             exit(NOT_LISTENING)
         }
@@ -212,7 +168,7 @@ class Holder(private val socketPath: String, private val command: List<String>) 
             Listener(HolderProtocol.controlSocket(socketPath)),
             toControl,
             settlement,
-            requireNotNull(splice.hub.front.Ids.socket(socketPath)),
+            requireNotNull(Ids.socket(socketPath)),
         )
     }
     private var sent = 0
@@ -404,8 +360,6 @@ private const val AT_CONTROL_LISTENER = 5
 private const val AT_CONTROL = 6
 private const val AT_CONTROL_WAITING = 7
 private const val BACKLOG = 4
-private const val SUN_PATH = 108
-private const val FAMILY = 2
 private const val OWNER_ONLY = 0x3F // 077
 private const val USAGE = 2
 private const val NOT_STARTED = 127

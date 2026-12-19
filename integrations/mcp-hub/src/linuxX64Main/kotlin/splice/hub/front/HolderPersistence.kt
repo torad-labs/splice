@@ -1,13 +1,19 @@
 package splice.hub.front
 
-/** The two persistence actions every holder recovery transition needs. */
+/** The persistence actions every holder recovery and replacement transition needs. */
 internal class HolderPersistence(
     private val changed: () -> Unit,
     private val checkpoint: () -> Boolean,
+    private val persistProposal: (ReplacementCheckpointProposal) -> CheckpointOutcome = {
+        if (checkpoint.invoke()) CheckpointOutcome.COMMITTED else CheckpointOutcome.NOT_COMMITTED
+    },
 ) {
     fun changed() {
         changed.invoke()
     }
 
     fun checkpoint(): Boolean = checkpoint.invoke()
+
+    fun checkpointProposal(proposal: ReplacementCheckpointProposal): CheckpointOutcome =
+        persistProposal.invoke(proposal)
 }

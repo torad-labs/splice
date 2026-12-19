@@ -25,15 +25,19 @@ internal class ReplacementReplay(
                     failure ?: "the candidate was no longer live when cutover was confirmed",
                 )
             } else {
-                val moved = routes.replacements.replace(route, drain.socket, drain.generation, candidate)
-                if (moved == null) {
+                val planned = routes.replacements.planReplace(route, drain.socket, drain.generation, candidate)
+                if (planned == null) {
                     holders.replacements.candidates.candidateBlocked(
                         route,
                         "the target changed before its candidate could take the settled route",
                     )
-                } else if (!holders.replacements.candidates.routed(route, candidate, moved)) {
-                    routes.replacements.restore(moved, drain.socket, drain.generation, candidate)
-                    retryCommit(route)
+                } else {
+                    when (holders.replacements.candidates.routed(route, candidate, planned)) {
+                        CheckpointOutcome.COMMITTED -> Unit
+                        CheckpointOutcome.NOT_COMMITTED,
+                        CheckpointOutcome.UNKNOWN,
+                        -> retryCommit(route)
+                    }
                 }
             }
         }
@@ -43,12 +47,19 @@ internal class ReplacementReplay(
         routes.replacements.rollback(route, drain, candidate) { failure ->
             if (failure != null) {
                 rollbackUnknown(route, failure)
-            } else if (!routes.replacements.restore(drain.moved, drain.socket, drain.generation, candidate)) {
-                rollbackUnknown(route, "the restored routes no longer match the dead candidate generation")
-            } else if (!holders.replacements.unfence(drain)) {
-                rollbackUnknown(route, "the front could not durably reopen old-holder admission")
             } else {
-                rolledBack(route)
+                val planned = routes.replacements.planRestore(drain.moved, drain.socket, drain.generation, candidate)
+                if (planned == null) {
+                    rollbackUnknown(route, "the restored routes no longer match the dead candidate generation")
+                } else {
+                    when (holders.replacements.unfence(drain, planned)) {
+                        CheckpointOutcome.COMMITTED -> rolledBack(route)
+                        CheckpointOutcome.NOT_COMMITTED ->
+                            rollbackUnknown(route, "the front could not durably reopen old-holder admission")
+                        CheckpointOutcome.UNKNOWN ->
+                            rollbackUnknown(route, "reopening old-holder admission had an unknown checkpoint outcome")
+                    }
+                }
             }
         }
     }

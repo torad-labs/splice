@@ -52,5 +52,5 @@ internal class HolderLinks(
         memory.restore(saved)
     }
 
-    fun state(): JsonObject = memory.state()
+    fun state(overrides: Map<String, HolderReplacementPatch> = emptyMap()): JsonObject = memory.state(overrides)
 }

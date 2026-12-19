@@ -3,9 +3,10 @@ package splice.hub.front
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.hub.io.Clock
 
 internal class RouteReplacements(
-    private val known: Map<String, Route>,
+    private val known: Map<RouteKey, Route>,
     private val daemon: Daemon,
     private val timers: Timers,
     private val clock: Clock,
@@ -48,39 +49,35 @@ internal class RouteReplacements(
         }
     }
 
-    /** Moves every route sharing the old exact generation, and returns exactly the routes that later rollback may restore. */
-    fun replace(route: Route, oldSocket: String, oldGeneration: String, candidate: ReplacementCandidate): Set<String>? {
-        if (!matches(route, oldSocket, oldGeneration, candidate)) return null
-        if (known.values.any { held -> differentGeneration(held, oldSocket, oldGeneration) }) return null
-        val moved = known.values.filter { held -> held.socket == oldSocket && held.generation == oldGeneration }.toSet()
-        moved.forEach { held ->
-            held.socket = candidate.socket
-            held.generation = candidate.generation
-            held.listing = null
-        }
-        // The caller persists these routes together with the drain's moved keys and ROUTED phase.
-        return moved.map(Route::key).toSet()
-    }
-
-    /** Restores only the route keys this replacement moved, never unrelated aliases already using the candidate. */
-    fun restore(
-        moved: Set<String>,
+    /** Computes the exact route patches moving off the old generation without mutating live routes before commit. */
+    fun planReplace(
+        route: Route,
         oldSocket: String,
         oldGeneration: String,
         candidate: ReplacementCandidate,
-    ): Boolean {
-        val affected = moved.map { known[it] ?: return false }
+    ): Map<RouteKey, RoutePatch>? {
+        if (!matches(route, oldSocket, oldGeneration, candidate)) return null
+        if (known.values.any { held -> differentGeneration(held, oldSocket, oldGeneration) }) return null
+        val patch = RoutePatch(candidate.socket, candidate.generation, null)
+        return known.values
+            .filter { held -> held.socket == oldSocket && held.generation == oldGeneration }
+            .associate { held -> held.key() to patch }
+    }
+
+    /** Computes exact rollback patches for only the route keys this replacement moved, without mutating live routes. */
+    fun planRestore(
+        moved: Set<RouteKey>,
+        oldSocket: String,
+        oldGeneration: String,
+        candidate: ReplacementCandidate,
+    ): Map<RouteKey, RoutePatch>? {
+        val affected = moved.map { known[it] ?: return null }
         val unrelated = affected.any { held ->
             noLongerCandidate(held, candidate) && (held.socket != oldSocket || held.generation != oldGeneration)
         }
-        if (unrelated) return false
-        affected.forEach { held ->
-            held.socket = oldSocket
-            held.generation = oldGeneration
-            held.listing = null
-        }
-        // The caller removes the rolled-back drain in the same persisted snapshot.
-        return true
+        if (unrelated) return null
+        val patch = RoutePatch(oldSocket, oldGeneration, null)
+        return affected.associate { held -> held.key() to patch }
     }
 
     fun retire(
@@ -142,11 +139,7 @@ internal class RouteReplacements(
         oldSocket: String,
         oldGeneration: String,
         candidate: ReplacementCandidate,
-    ): Boolean = listOf(
-        route.socket == oldSocket,
-        route.generation == oldGeneration,
-        route.shared == candidate.shared,
-    ).all { it }
+    ): Boolean = route.socket == oldSocket && route.generation == oldGeneration && route.shared == candidate.shared
 
     private fun differentGeneration(route: Route, oldSocket: String, oldGeneration: String): Boolean =
         route.socket == oldSocket && route.generation != oldGeneration
@@ -236,14 +229,8 @@ private class CandidateReplyParser {
             Rpc.str(parsed, SOCKET),
             Rpc.str(parsed, TUPLE),
             Rpc.str(parsed, GENERATION),
-            shared(parsed),
+            Rpc.bool(parsed, SHARED),
         )
-    }
-
-    private fun shared(body: JsonObject?): Boolean? = when (Rpc.str(body, SHARED)) {
-        "true" -> true
-        "false" -> false
-        else -> null
     }
 }
 
@@ -269,5 +256,8 @@ private data class CandidateRecord(
         null
     }
 
-    private fun complete(): Boolean = listOf(socket, tuple, generation, shared).none { it == null }
+    private fun complete(): Boolean {
+        val identity = socket != null && tuple != null
+        return identity && generation != null && shared != null
+    }
 }

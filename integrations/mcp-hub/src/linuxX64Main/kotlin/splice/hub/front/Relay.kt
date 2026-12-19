@@ -14,6 +14,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import splice.hub.holder.HolderAdmissionWire
 import splice.hub.holder.HolderProtocol
+import splice.hub.io.Clock
 
 /** A client request admitted to a holder under a front-wide wire id. Its client may disappear before the holder settles. */
 data class WireOutstanding(
@@ -243,7 +244,7 @@ class Relay(
             Rpc.str(body, CALL_METHOD).orEmpty(),
             (body[CALL_AT] as? JsonPrimitive)?.longOrNull ?: 0L,
         ).also {
-            it.recorded = Rpc.str(body, CALL_RECORDED) == "true"
+            it.recorded = Rpc.bool(body, CALL_RECORDED) == true
             it.toolResult = (body[CALL_TOOL_RESULT] as? JsonObject)?.let(McpResultIdentities::restore)
             resume.remember(it.holder)
         }
@@ -283,12 +284,9 @@ internal class RelayNotifications(
 
     private fun ownKey(holder: Holder, id: JsonElement, session: Session): String? =
         calls.entries.firstOrNull { (_, call) ->
-            listOf(
-                call.clientId == id,
-                call.session === session,
-                call.holder === holder,
-                call.generation == holder.generation,
-            ).all { it }
+            val sameClient = call.clientId == id && call.session === session
+            val sameHolder = call.holder === holder && call.generation == holder.generation
+            sameClient && sameHolder
         }?.key
 
     private fun withRequestId(msg: JsonObject, params: JsonObject, key: String): JsonObject =

@@ -166,7 +166,7 @@ internal class ServerRequestLedger(private val keys: RelayWireKeys = RelayWireKe
                 response != null,
                 Rpc.str(body, RESPONSE_RETRIES)?.toIntOrNull() ?: 0,
                 response?.encodeToByteArray()?.size ?: 0,
-            ).also { it.recorded = Rpc.str(body, RESPONSE_RECORDED) == "true" },
+            ).also { it.recorded = Rpc.bool(body, RESPONSE_RECORDED) == true },
         )
     }
 
@@ -185,8 +185,8 @@ internal class ServerRequestLedger(private val keys: RelayWireKeys = RelayWireKe
     private fun delivery(body: JsonObject, response: String?): String? = when {
         response == null -> {
             val status = Rpc.str(body, RESPONSE_STATUS)
-            val answering = Rpc.str(body, ANSWERING)
-            if (status != null || answering == "true") RESPONSE_LEGACY_UNCERTAIN else null
+            val answering = Rpc.bool(body, ANSWERING) == true
+            if (status != null || answering) RESPONSE_LEGACY_UNCERTAIN else null
         }
         Rpc.str(body, RESPONSE_STATUS) == RESPONSE_PREPARED -> RESPONSE_PREPARED
         else -> RESPONSE_WRITE_UNCERTAIN

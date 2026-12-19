@@ -2,6 +2,7 @@ package splice.hub.front
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.hub.io.Clock
 
 /** Attests legacy routes by their retained socket, without resolving a changed launch configuration. */
 internal class RouteGenerations(
@@ -50,7 +51,7 @@ internal class RouteAttestations(private val generations: RouteGenerations) {
 }
 
 /** Aligns only routes that still name the exact generation a fresh holder attestation replaced. */
-internal class RouteOwnership(private val known: Map<String, Route>) {
+internal class RouteOwnership(private val known: Map<RouteKey, Route>) {
     fun owns(socket: String, generation: String): Boolean =
         known.values.any { it.socket == socket && it.generation == generation }
 
@@ -61,5 +62,15 @@ internal class RouteOwnership(private val known: Map<String, Route>) {
                 route.generation = generation
                 route.listing = null
             }
+    }
+
+    fun applyPatches(overrides: Map<RouteKey, RoutePatch>) {
+        overrides.forEach { (key, patch) ->
+            known[key]?.let { route ->
+                route.socket = patch.socket
+                route.generation = patch.generation
+                route.listing = patch.listing
+            }
+        }
     }
 }

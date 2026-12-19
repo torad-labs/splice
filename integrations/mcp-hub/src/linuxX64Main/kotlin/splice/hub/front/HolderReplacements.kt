@@ -1,18 +1,73 @@
 package splice.hub.front
 
 internal class HolderReplacementStore {
-    val drains = HashMap<String, HolderDrain>()
+    val drains = HashMap<RouteKey, HolderDrain>()
 
     fun all(): List<HolderDrain> = drains.values.toList()
+
+    fun put(drain: HolderDrain) {
+        drains[drain.key()] = drain
+    }
+
+    fun with(drain: HolderDrain): Map<RouteKey, HolderDrain> = drains + (drain.key() to drain)
+
+    fun without(key: RouteKey): Map<RouteKey, HolderDrain> = drains - key
+
+    fun replaceAll(next: Map<RouteKey, HolderDrain>) {
+        drains.clear()
+        drains.putAll(next)
+    }
 }
 
-internal data class HolderReplacements(
+/** Computes a complete proposed checkpoint, persists it atomically, and swaps live state only on COMMITTED. */
+internal class ReplacementCheckpointer(
     private val known: MutableMap<String, Holder>,
+    private val store: HolderReplacementStore,
+    private val applyRoutes: (Map<RouteKey, RoutePatch>) -> Unit,
     private val changed: () -> Unit,
-    private val checkpoint: () -> Boolean,
+    private val persist: (ReplacementCheckpointProposal) -> CheckpointOutcome,
+) {
+    fun commit(
+        nextDrains: Map<RouteKey, HolderDrain> = store.drains,
+        holderPatches: Map<String, HolderReplacementPatch> = emptyMap(),
+        routePatches: Map<RouteKey, RoutePatch> = emptyMap(),
+        onCommitted: () -> Unit = {},
+    ): CheckpointOutcome {
+        val proposal = ReplacementCheckpointProposal(nextDrains, holderPatches, routePatches)
+        return when (persist(proposal)) {
+            CheckpointOutcome.COMMITTED -> {
+                if (nextDrains !== store.drains) store.replaceAll(nextDrains)
+                applyHolders(holderPatches)
+                if (routePatches.isNotEmpty()) applyRoutes(routePatches)
+                onCommitted()
+                changed()
+                CheckpointOutcome.COMMITTED
+            }
+            CheckpointOutcome.NOT_COMMITTED -> CheckpointOutcome.NOT_COMMITTED
+            CheckpointOutcome.UNKNOWN -> CheckpointOutcome.UNKNOWN
+        }
+    }
+
+    private fun applyHolders(patches: Map<String, HolderReplacementPatch>) {
+        patches.forEach { (socket, patch) ->
+            val holder = known.getOrPut(socket) { Holder(socket) }
+            holder.generation = patch.generation
+            holder.retirementFence = patch.retirementFence
+            holder.exitConfirmedGeneration = patch.exitConfirmedGeneration
+        }
+    }
+}
+
+internal class HolderReplacements(
+    private val known: MutableMap<String, Holder>,
+    applyRoutes: (Map<RouteKey, RoutePatch>) -> Unit,
+    changed: () -> Unit,
+    persist: (ReplacementCheckpointProposal) -> CheckpointOutcome,
 ) {
     private val store = HolderReplacementStore()
     private val details = HolderCandidateDetails()
+    private val checkpointer = ReplacementCheckpointer(known, store, applyRoutes, changed, persist)
+
     private data class RollbackRelease(
         val old: Holder?,
         val candidate: ReplacementCandidate?,
@@ -23,12 +78,12 @@ internal data class HolderReplacements(
     )
 
     val links = HolderCandidateLinks(known, store, changed, details)
-    private val preparation = HolderCandidatePreparation(known, details, links, checkpoint)
+    private val preparation = HolderCandidatePreparation(known, store, details, checkpointer)
     val admissions = HolderAdmissions(store)
     val views = HolderDrainViews(store, details)
-    val candidates = HolderCandidates(store, changed, checkpoint, preparation, links, details)
-    val completions = HolderReplacementCompletion(known, store, changed, checkpoint)
-    val retirements = HolderRetirements(store, changed, checkpoint, preparation)
+    val candidates = HolderCandidates(store, checkpointer, preparation, details)
+    val completions = HolderReplacementCompletion(known, store, checkpointer)
+    val retirements = HolderRetirements(store, checkpointer, preparation)
 
     fun all(): List<HolderDrain> = store.all()
 
@@ -40,56 +95,76 @@ internal data class HolderReplacements(
 
     fun candidateLive(candidate: ReplacementCandidate): Boolean = preparation.current(candidate)
 
-    fun fence(drain: HolderDrain): Boolean {
-        val holder = known.getOrPut(drain.socket) { Holder(drain.socket) }
-        if (holder.generation != null && holder.generation != drain.generation) return false
-        val priorGeneration = holder.generation
-        val priorFence = holder.retirementFence
-        val link = holder.link
-        holder.generation = drain.generation
-        link?.seal()
-        holder.retirementFence = drain.generation
-        if (checkpoint()) {
-            changed()
-            return true
+    fun fence(drain: HolderDrain): CheckpointOutcome {
+        val holder = known[drain.socket]
+        val existingGeneration = holder?.generation
+        if (existingGeneration != null && existingGeneration != drain.generation) {
+            return CheckpointOutcome.NOT_COMMITTED
         }
-        if (holder.link === link && holder.generation == drain.generation) link?.unseal()
-        holder.generation = priorGeneration
-        holder.retirementFence = priorFence
-        return false
+        val link = holder?.link
+        link?.seal()
+        val patch = HolderReplacementPatch(
+            socket = drain.socket,
+            generation = drain.generation,
+            retirementFence = drain.generation,
+            exitConfirmedGeneration = holder?.exitConfirmedGeneration,
+        )
+        val outcome = checkpointer.commit(holderPatches = mapOf(drain.socket to patch))
+        if (outcome == CheckpointOutcome.NOT_COMMITTED && holder?.link === link) {
+            link?.unseal()
+        }
+        return outcome
     }
 
     /** A confirmed rollback reopens the old holder and marks only the exact candidate generation exited. */
-    fun unfence(drain: HolderDrain): Boolean =
-        rollbackRelease(drain)?.let(::persistRollback) ?: true
+    fun unfence(
+        drain: HolderDrain,
+        routePatches: Map<RouteKey, RoutePatch> = emptyMap(),
+    ): CheckpointOutcome {
+        val release = rollbackRelease(drain)
+        if (release == null && routePatches.isEmpty()) return CheckpointOutcome.COMMITTED
+        val patches = release?.let(::rollbackPatches).orEmpty()
+        return checkpointer.commit(
+            holderPatches = patches,
+            routePatches = routePatches,
+            onCommitted = { if (release?.held == true) unseal(release) },
+        )
+    }
+
+    private fun rollbackPatches(release: RollbackRelease): Map<String, HolderReplacementPatch> {
+        val patches = LinkedHashMap<String, HolderReplacementPatch>()
+        val old = release.old
+        if (release.held && old != null) {
+            patches[old.socket] = HolderReplacementPatch(
+                socket = old.socket,
+                generation = old.generation,
+                retirementFence = null,
+                exitConfirmedGeneration = old.exitConfirmedGeneration,
+            )
+        }
+        val exited = release.exited
+        val candidateGen = release.candidate?.generation
+        if (exited != null && candidateGen != null) {
+            val base = patches[exited.socket]
+            patches[exited.socket] = HolderReplacementPatch(
+                socket = exited.socket,
+                generation = base?.generation ?: exited.generation,
+                retirementFence = base?.retirementFence ?: exited.retirementFence,
+                exitConfirmedGeneration = candidateGen,
+            )
+        }
+        return patches
+    }
 
     private fun rollbackRelease(drain: HolderDrain): RollbackRelease? {
         val old = known[drain.socket]
-        val held = old?.let { holder ->
-            holder.generation == drain.generation && holder.retirementFence == drain.generation
-        } == true
-        val candidate = drain.candidate?.takeIf { drain.phase == ROLLING_BACK }
+        val held = old?.generation == drain.generation && old.retirementFence == drain.generation
+        val candidate = drain.candidate?.takeIf { drain.phase == ReplacementPhase.ROLLING_BACK }
         val exited = candidate?.let { selected ->
             known[selected.socket]?.takeIf { holder -> holder.generation == selected.generation }
         }
         return RollbackRelease(old, candidate, exited, held, drain.generation, old?.link)
             .takeIf { held || exited != null }
-    }
-
-    private fun persistRollback(release: RollbackRelease): Boolean {
-        val priorFence = release.old?.retirementFence
-        val priorExit = release.exited?.exitConfirmedGeneration
-        if (release.held) release.old?.retirementFence = null
-        release.exited?.exitConfirmedGeneration = release.candidate?.generation
-        return if (checkpoint()) {
-            if (release.held) unseal(release)
-            changed()
-            true
-        } else {
-            release.old?.retirementFence = priorFence
-            release.exited?.exitConfirmedGeneration = priorExit
-            false
-        }
     }
 
     private fun unseal(release: RollbackRelease) {
@@ -100,14 +175,11 @@ internal data class HolderReplacements(
 
 internal class HolderCandidates(
     private val store: HolderReplacementStore,
-    private val changed: () -> Unit,
-    private val checkpoint: () -> Boolean,
+    private val checkpointer: ReplacementCheckpointer,
     private val preparation: HolderCandidatePreparation,
-    private val links: HolderCandidateLinks,
     private val details: HolderCandidateDetails,
 ) {
-
-    fun drain(server: String, launch: String): HolderDrain? = store.drains["$server\n$launch"]
+    fun drain(server: String, launch: String): HolderDrain? = store.drains[RouteKey(server, launch)]
 
     /** Stops new server calls only after the old-generation owner claim and drain are durable together. */
     fun pause(route: Route, holder: Holder?, ownerClaim: String?): String? {
@@ -116,128 +188,88 @@ internal class HolderCandidates(
         val captured = details.capture(route, holder)
         val refusal = captured.second
         if (refusal != null) return refusal
-        val drain = requireNotNull(captured.first).also { it.ownerClaim = ownerClaim }
-        store.drains[route.key()] = drain
-        return if (!checkpoint()) {
-            store.drains.remove(route.key())
-            "the front could not durably retain the replacement drain"
-        } else {
-            changed()
-            null
+        val drain = requireNotNull(captured.first).withProgress { it.copy(ownerClaim = ownerClaim) }
+        return when (checkpointer.commit(nextDrains = store.with(drain))) {
+            CheckpointOutcome.COMMITTED -> null
+            CheckpointOutcome.NOT_COMMITTED -> "the front could not durably retain the replacement drain"
+            CheckpointOutcome.UNKNOWN -> "the replacement drain checkpoint outcome is unknown"
         }
     }
 
     /** Attaches the pin acquired before a legacy drain was restored, before any later transition can use it. */
-    fun adoptClaim(route: Route, claim: String): Boolean {
-        val drain = store.drains[route.key()] ?: return false
-        val prior = drain.ownerClaim
-        if (prior == claim) return true
-        drain.ownerClaim = claim
-        return if (checkpoint()) {
-            changed()
-            true
-        } else {
-            drain.ownerClaim = prior
-            false
-        }
+    fun adoptClaim(route: Route, claim: String): HolderDrain? {
+        val drain = store.drains[route.key()] ?: return null
+        if (drain.ownerClaim == claim) return drain
+        val next = drain.withProgress { it.copy(ownerClaim = claim) }
+        return next.takeIf { checkpointer.commit(nextDrains = store.with(next)) == CheckpointOutcome.COMMITTED }
     }
 
     /** Connects and handshakes the candidate, while the old holder continues holding the bound sessions. */
     fun startCandidate(route: Route, candidate: ReplacementCandidate, connect: (Holder) -> Unit): String? {
         val drain = store.drains[route.key()] ?: return "this target is not paused for replacement"
         val refusal = preparation.refusal(drain, route, candidate)
-        return if (refusal != null) {
-            refusal
-        } else {
-            preparation.prepare(drain, candidate, connect, changed)
-        }
+        return refusal ?: preparation.prepare(drain, candidate, connect)
     }
 
     fun ready(route: Route? = null): List<HolderDrain> = store.drains.values.filter { drain ->
-        drain.phase == CANDIDATE_READY &&
-            drain.candidate != null &&
-            (route == null || drain === store.drains[route.key()])
+        val matchesRoute = route == null || drain.key() == route.key()
+        drain.phase == ReplacementPhase.CANDIDATE_READY && drain.candidate != null && matchesRoute
     }
 
     fun claimCandidate(route: Route): ReplacementCandidate? {
         val drain = ready(route).firstOrNull() ?: return null
-        val prior = drain.phase
-        drain.phase = COMMITTING
-        if (!checkpoint()) {
-            drain.phase = prior
-            return null
-        }
-        changed()
-        return drain.candidate
+        val next = drain.withProgress { it.copy(phase = ReplacementPhase.COMMITTING) }
+        val outcome = checkpointer.commit(nextDrains = store.with(next))
+        return drain.candidate.takeIf { outcome == CheckpointOutcome.COMMITTED }
     }
 
-    fun candidateBlocked(route: Route, words: String) {
-        store.drains[route.key()]?.let { drain ->
-            val priorPhase = drain.phase
-            val priorBlocker = drain.blocker
-            drain.phase = CANDIDATE_BLOCKED
-            drain.blocker = words
-            if (checkpoint()) {
-                changed()
-            } else {
-                drain.phase = priorPhase
-                drain.blocker = priorBlocker
-            }
-        }
+    fun candidateBlocked(route: Route, words: String): CheckpointOutcome {
+        val drain = store.drains[route.key()] ?: return CheckpointOutcome.NOT_COMMITTED
+        val next = drain.withProgress { it.copy(phase = ReplacementPhase.CANDIDATE_BLOCKED, blocker = words) }
+        return checkpointer.commit(nextDrains = store.with(next))
     }
 
     fun canRoute(route: Route, candidate: ReplacementCandidate): Boolean =
         store.drains[route.key()]?.let { drain ->
-            drain.phase == COMMITTING &&
+            drain.phase == ReplacementPhase.COMMITTING &&
                 drain.candidate == candidate &&
                 preparation.current(candidate)
         } == true
 
-    fun routed(route: Route, candidate: ReplacementCandidate, moved: Set<String>): Boolean {
-        val drain = store.drains[route.key()]?.takeIf { it.phase == COMMITTING && it.candidate == candidate }
-            ?: return false
-        val priorMoved = drain.moved
-        val priorBlocker = drain.blocker
-        drain.moved = moved
-        drain.phase = ROUTED
-        drain.blocker = null
-        if (!checkpoint()) {
-            drain.moved = priorMoved
-            drain.phase = COMMITTING
-            drain.blocker = priorBlocker
-            return false
+    fun routed(
+        route: Route,
+        candidate: ReplacementCandidate,
+        routePatches: Map<RouteKey, RoutePatch>,
+    ): CheckpointOutcome {
+        val drain = store.drains[route.key()]
+            ?.takeIf { it.phase == ReplacementPhase.COMMITTING && it.candidate == candidate }
+            ?: return CheckpointOutcome.NOT_COMMITTED
+        val next = drain.withProgress {
+            it.copy(
+                moved = routePatches.keys.toSet(),
+                phase = ReplacementPhase.ROUTED,
+                blocker = null,
+            )
         }
-        changed()
-        return true
+        return checkpointer.commit(nextDrains = store.with(next), routePatches = routePatches)
     }
 
     /** Keeps admissions paused while the persisted old-generation pin is released asynchronously. */
     fun beginResume(route: Route): HolderDrain? {
-        val drain = store.drains[route.key()]?.takeIf { it.phase in resumablePhases } ?: return null
-        val prior = drain.phase
-        drain.phase = UNPINNING
-        if (checkpoint()) {
-            changed()
-            return drain
-        }
-        drain.phase = prior
-        return null
+        val drain = store.drains[route.key()]?.takeIf { it.phase.resumable } ?: return null
+        val next = drain.withProgress { it.copy(phase = ReplacementPhase.UNPINNING) }
+        return next.takeIf { checkpointer.commit(nextDrains = store.with(next)) == CheckpointOutcome.COMMITTED }
     }
 
     /** Deletes a released drain only after the deletion itself is durable. */
-    fun finishResume(route: Route): Boolean {
-        val drain = store.drains[route.key()]?.takeIf { it.phase == UNPINNING } ?: return false
-        store.drains.remove(route.key())
-        if (checkpoint()) {
-            changed()
-            return true
-        }
-        store.drains[route.key()] = drain
-        return false
+    fun finishResume(route: Route): CheckpointOutcome {
+        store.drains[route.key()]?.takeIf { it.phase == ReplacementPhase.UNPINNING }
+            ?: return CheckpointOutcome.NOT_COMMITTED
+        return checkpointer.commit(nextDrains = store.without(route.key()))
     }
 
     private fun priorReplacement(drain: HolderDrain): String? =
-        if (drain.phase in pausingPhases) {
+        if (drain.phase.pausesAdmission) {
             null
         } else {
             "the previous replacement still needs its old holder retired: ${drain.blocker ?: "no owner result"}"
@@ -246,24 +278,23 @@ internal class HolderCandidates(
 
 internal class HolderAdmissions(private val store: HolderReplacementStore) {
     fun paused(route: Route): Boolean =
-        store.drains.values.any { drain -> drain.phase in pausingPhases && captures(drain, route) }
+        store.drains.values.any { drain -> drain.phase.pausesAdmission && captures(drain, route) }
 
-    private fun captures(drain: HolderDrain, route: Route): Boolean = listOf(
-        route.key() in drain.moved,
-        route.socket == drain.socket,
-        drain.candidate?.socket?.let { route.socket == it } == true,
-        drain.server == route.server && drain.launch == route.launch,
-    ).any { it }
+    private fun captures(drain: HolderDrain, route: Route): Boolean {
+        val sameSocket = route.socket == drain.socket || drain.candidate?.socket == route.socket
+        val sameTarget = drain.server == route.server && drain.launch == route.launch
+        return route.key() in drain.moved || sameSocket || sameTarget
+    }
 }
 
 internal class HolderCandidatePreparation(
     private val known: MutableMap<String, Holder>,
+    private val store: HolderReplacementStore,
     private val details: HolderCandidateDetails,
-    private val links: HolderCandidateLinks,
-    private val checkpoint: () -> Boolean,
+    private val checkpointer: ReplacementCheckpointer,
 ) {
     fun refusal(drain: HolderDrain, route: Route, candidate: ReplacementCandidate): String? = when {
-        drain.phase !in candidateStartPhases -> "this target has already moved to its candidate"
+        !drain.phase.acceptsCandidateStart -> "this target has already moved to its candidate"
         candidate.shared != route.shared -> "the candidate changes this target's session routing"
         drain.candidate != null && drain.candidate != candidate ->
             "a different candidate already holds this replacement drain"
@@ -274,34 +305,68 @@ internal class HolderCandidatePreparation(
         drain: HolderDrain,
         candidate: ReplacementCandidate,
         connect: (Holder) -> Unit,
-        changed: () -> Unit,
     ): String? {
-        val priorCandidate = drain.candidate
-        val priorBlocker = drain.blocker
-        val priorPhase = drain.phase
-        drain.candidate = candidate
-        drain.blocker = null
         val holder = known.getOrPut(candidate.socket) { Holder(candidate.socket) }
         if (holder.generation != candidate.generation) holder.resetGeneration(candidate.generation)
-        if (holder.ready) {
-            holder.init?.let {
-                val verified = links.verified(holder, it)
-                if (verified == null) changed()
-                return verified
-            }
+        val init = if (holder.ready) holder.init else null
+        return when {
+            init != null -> verifyReady(drain, candidate, holder, init)
+            holder.connecting && drain.candidate == candidate -> null
+            else -> startConnecting(drain, candidate, holder, connect)
         }
-        if (holder.connecting) return null
-        drain.phase = CANDIDATE_STARTING
-        return if (!checkpoint()) {
-            drain.candidate = priorCandidate
-            drain.blocker = priorBlocker
-            drain.phase = priorPhase
-            "the front could not durably retain the candidate start"
+    }
+
+    private fun startConnecting(
+        drain: HolderDrain,
+        candidate: ReplacementCandidate,
+        holder: Holder,
+        connect: (Holder) -> Unit,
+    ): String? {
+        val next = drain.withProgress {
+            it.copy(
+                candidate = candidate,
+                blocker = null,
+                phase = ReplacementPhase.CANDIDATE_STARTING,
+            )
+        }
+        val outcome = checkpointer.commit(
+            nextDrains = store.with(next),
+            onCommitted = {
+                if (!holder.connecting) {
+                    holder.connecting = true
+                    connect(holder)
+                }
+            },
+        )
+        return when (outcome) {
+            CheckpointOutcome.COMMITTED -> null
+            CheckpointOutcome.NOT_COMMITTED -> "the front could not durably retain the candidate start"
+            CheckpointOutcome.UNKNOWN -> "the candidate start checkpoint outcome is unknown"
+        }
+    }
+
+    private fun verifyReady(
+        drain: HolderDrain,
+        candidate: ReplacementCandidate,
+        holder: Holder,
+        init: kotlinx.serialization.json.JsonObject,
+    ): String? {
+        val reason = details.verify(drain, init)
+        return if (reason == null) {
+            val nextPhase = if (drain.phase.verifiesToReady) ReplacementPhase.CANDIDATE_READY else drain.phase
+            val next = drain.withProgress { it.copy(candidate = candidate, blocker = null, phase = nextPhase) }
+            when (checkpointer.commit(nextDrains = store.with(next))) {
+                CheckpointOutcome.COMMITTED -> null
+                CheckpointOutcome.NOT_COMMITTED -> "the front could not durably retain the candidate verification"
+                CheckpointOutcome.UNKNOWN -> "the candidate verification checkpoint outcome is unknown"
+            }
         } else {
-            holder.connecting = true
-            connect(holder)
-            changed()
-            null
+            val next = drain.withProgress {
+                it.copy(candidate = candidate, phase = drain.phase.onCandidateFailed(), blocker = reason)
+            }
+            checkpointer.commit(nextDrains = store.with(next))
+            holder.settle(reason)
+            reason
         }
     }
 
@@ -316,66 +381,56 @@ internal class HolderCandidatePreparation(
     }
 
     fun current(candidate: ReplacementCandidate): Boolean = known[candidate.socket]?.let { holder ->
-        listOf(
-            holder.ready,
-            holder.link != null,
-            holder.generation == candidate.generation,
-            holder.attestedGeneration == candidate.generation,
-        ).all { it }
+        val attached = holder.ready && holder.link != null
+        val matchedGeneration = holder.generation == candidate.generation &&
+            holder.attestedGeneration == candidate.generation
+        attached && matchedGeneration
     } == true
 }
 
 internal class HolderReplacementCompletion(
     private val known: MutableMap<String, Holder>,
     private val store: HolderReplacementStore,
-    private val changed: () -> Unit,
-    private val checkpoint: () -> Boolean,
+    private val checkpointer: ReplacementCheckpointer,
 ) {
     /** The daemon confirmed the old exact generation exited, so its terminal retirement can release it. */
-    fun retired(route: Route): Boolean {
-        val drain = store.drains[route.key()]?.takeIf { it.phase == RETIRING } ?: return false
+    fun retired(route: Route): CheckpointOutcome {
+        val drain = store.drains[route.key()]?.takeIf { it.phase == ReplacementPhase.RETIRING }
+            ?: return CheckpointOutcome.NOT_COMMITTED
         val exited = known[drain.socket]?.takeIf { holder -> holder.generation == drain.generation }
-        return remove(route, drain, exited)
+        val patches = exited?.let { holder ->
+            val nextFence = if (holder.retirementFence == drain.generation) null else holder.retirementFence
+            mapOf(
+                holder.socket to HolderReplacementPatch(
+                    socket = holder.socket,
+                    generation = holder.generation,
+                    retirementFence = nextFence,
+                    exitConfirmedGeneration = drain.generation,
+                ),
+            )
+        }.orEmpty()
+        return checkpointer.commit(nextDrains = store.without(route.key()), holderPatches = patches)
     }
 
     /** The daemon confirmed rollback with the old generation live, so this removes no old exit ownership. */
-    fun rolledBack(route: Route): Boolean {
-        val drain = store.drains[route.key()]?.takeIf { it.phase == ROLLING_BACK } ?: return false
-        return remove(route, drain, null)
-    }
-
-    private fun remove(route: Route, drain: HolderDrain, exited: Holder?): Boolean {
-        store.drains.remove(route.key())
-        val priorExit = exited?.exitConfirmedGeneration
-        val priorFence = exited?.retirementFence
-        if (exited != null) {
-            exited.exitConfirmedGeneration = drain.generation
-            if (exited.retirementFence == drain.generation) exited.retirementFence = null
-        }
-        return if (checkpoint()) {
-            changed()
-            true
-        } else {
-            store.drains[route.key()] = drain
-            exited?.exitConfirmedGeneration = priorExit
-            exited?.retirementFence = priorFence
-            false
-        }
+    fun rolledBack(route: Route): CheckpointOutcome {
+        store.drains[route.key()]?.takeIf { it.phase == ReplacementPhase.ROLLING_BACK }
+            ?: return CheckpointOutcome.NOT_COMMITTED
+        return checkpointer.commit(nextDrains = store.without(route.key()))
     }
 }
 
 internal class HolderRetirements(
     private val store: HolderReplacementStore,
-    private val changed: () -> Unit,
-    private val checkpoint: () -> Boolean,
+    private val checkpointer: ReplacementCheckpointer,
     private val preparation: HolderCandidatePreparation,
 ) {
     fun candidates(): List<HolderDrain> =
-        store.drains.values.filter { it.phase == ROUTED && it.candidate != null }
+        store.drains.values.filter { it.phase == ReplacementPhase.ROUTED && it.candidate != null }
 
     fun claim(route: Route, candidateLive: (ReplacementCandidate) -> Boolean): HolderDrain? {
         val drain = store.drains[route.key()]?.takeIf { candidate ->
-            candidate.phase == ROUTED &&
+            candidate.phase == ReplacementPhase.ROUTED &&
                 candidate.ownerClaim != null &&
                 candidate.candidate?.let(candidateLive) == true
         } ?: return null
@@ -386,92 +441,80 @@ internal class HolderRetirements(
     fun retry(route: Route): HolderDrain? =
         store.drains[route.key()]
             ?.takeIf { drain ->
-                listOf(
-                    drain.phase in retirementRetryPhases,
-                    drain.ownerClaim != null,
-                    drain.candidate != null,
-                ).all { it }
+                drain.phase.retriesRetirement && drain.ownerClaim != null && drain.candidate != null
             }
             ?.let(::claimed)
 
     private fun claimed(drain: HolderDrain): HolderDrain? {
-        val prior = drain.phase
-        drain.phase = RETIRING
-        if (!checkpoint()) {
-            drain.phase = prior
-            return null
-        }
-        changed()
-        return drain
+        val next = drain.withProgress { it.copy(phase = ReplacementPhase.RETIRING) }
+        return next.takeIf { checkpointer.commit(nextDrains = store.with(next)) == CheckpointOutcome.COMMITTED }
     }
 
     fun unknowns(): List<HolderDrain> =
-        store.drains.values.filter { it.phase == RETIRE_UNKNOWN && it.candidate != null }
+        store.drains.values.filter { it.phase == ReplacementPhase.RETIRE_UNKNOWN && it.candidate != null }
 
     fun rollbacks(): List<HolderDrain> =
-        store.drains.values.filter { it.phase == ROLLBACK_PENDING && it.candidate != null }
+        store.drains.values.filter { it.phase == ReplacementPhase.ROLLBACK_PENDING && it.candidate != null }
 
     fun claimRollback(route: Route): HolderDrain? {
         val drain = store.drains[route.key()]?.takeIf {
-            it.phase == ROLLBACK_PENDING && it.candidate != null && it.moved.isNotEmpty()
+            it.phase == ReplacementPhase.ROLLBACK_PENDING && it.candidate != null && it.moved.isNotEmpty()
         } ?: return null
-        drain.phase = ROLLING_BACK
-        if (!checkpoint()) {
-            drain.phase = ROLLBACK_PENDING
-            return null
-        }
-        changed()
-        return drain
+        val next = drain.withProgress { it.copy(phase = ReplacementPhase.ROLLING_BACK) }
+        return next.takeIf { checkpointer.commit(nextDrains = store.with(next)) == CheckpointOutcome.COMMITTED }
     }
 
     /** A rollback whose outcome is unknown remains distinct from a retirement that the daemon owns. */
-    fun rollbackUnknown(route: Route, words: String) {
-        store.drains[route.key()]?.let { drain ->
-            transition(drain, ROLLBACK_UNKNOWN, words)
-        }
+    fun rollbackUnknown(route: Route, words: String): CheckpointOutcome {
+        val drain = store.drains[route.key()] ?: return CheckpointOutcome.NOT_COMMITTED
+        return transition(drain, ReplacementPhase.ROLLBACK_UNKNOWN, words)
     }
 
-    fun blocked(route: Route, words: String) {
-        store.drains[route.key()]?.takeIf { it.phase == RETIRING }?.let { drain ->
-            transition(drain, RETIRE_BLOCKED, words)
-        }
+    fun blocked(route: Route, words: String): CheckpointOutcome {
+        val drain = store.drains[route.key()]?.takeIf { it.phase == ReplacementPhase.RETIRING }
+            ?: return CheckpointOutcome.NOT_COMMITTED
+        return transition(drain, ReplacementPhase.RETIRE_BLOCKED, words)
     }
 
     /** Exact exit evidence releases old loss and a rollback whose candidate was confirmed gone. */
     fun oldExited(socket: String, generation: String) {
-        store.drains.values
-            .filter { it.socket == socket && it.generation == generation && it.phase == OLD_HOLDER_LOST }
-            .forEach { drain ->
-                val candidate = drain.candidate
-                val phase = if (candidate?.let(preparation::current) == true) CANDIDATE_READY else CANDIDATE_STARTING
-                transition(drain, if (candidate == null) PAUSED else phase, null)
-            }
-        store.drains.values
-            .filter { drain ->
-                drain.candidate?.socket == socket &&
-                    drain.candidate?.generation == generation &&
-                    drain.phase == ROLLBACK_UNKNOWN
-            }
-            .forEach { drain -> transition(drain, ROLLBACK_PENDING, null) }
+        releaseOldLost(socket, generation)
+        releaseRollbackUnknown(socket, generation)
     }
 
-    private fun transition(drain: HolderDrain, phase: String, blocker: String?) {
-        val priorPhase = drain.phase
-        val priorBlocker = drain.blocker
-        drain.phase = phase
-        drain.blocker = blocker
-        if (checkpoint()) {
-            changed()
-        } else {
-            drain.phase = priorPhase
-            drain.blocker = priorBlocker
-        }
+    private fun releaseOldLost(socket: String, generation: String) {
+        store.drains.values
+            .filter { drain ->
+                val sameOld = drain.socket == socket && drain.generation == generation
+                sameOld && drain.phase == ReplacementPhase.OLD_HOLDER_LOST
+            }
+            .toList()
+            .forEach { drain ->
+                val candidate = drain.candidate
+                val nextPhase = when {
+                    candidate == null -> ReplacementPhase.PAUSED
+                    preparation.current(candidate) -> ReplacementPhase.CANDIDATE_READY
+                    else -> ReplacementPhase.CANDIDATE_STARTING
+                }
+                transition(drain, nextPhase, null)
+            }
+    }
+
+    private fun releaseRollbackUnknown(socket: String, generation: String) {
+        store.drains.values
+            .filter { drain ->
+                val sameCandidate = drain.candidate?.socket == socket && drain.candidate?.generation == generation
+                sameCandidate && drain.phase == ReplacementPhase.ROLLBACK_UNKNOWN
+            }
+            .toList()
+            .forEach { drain -> transition(drain, ReplacementPhase.ROLLBACK_PENDING, null) }
+    }
+
+    private fun transition(drain: HolderDrain, phase: ReplacementPhase, blocker: String?): CheckpointOutcome {
+        val next = drain.withProgress { it.copy(phase = phase, blocker = blocker) }
+        return checkpointer.commit(nextDrains = store.with(next))
     }
 
     fun pending(route: Route): HolderDrain? =
-        store.drains[route.key()]?.takeIf { it.phase == RETIRE_BLOCKED && it.candidate != null }
+        store.drains[route.key()]?.takeIf { it.phase == ReplacementPhase.RETIRE_BLOCKED && it.candidate != null }
 }
-
-private val candidateStartPhases = setOf(PAUSED, CANDIDATE_STARTING, CANDIDATE_READY, CANDIDATE_BLOCKED)
-private val resumablePhases = setOf(PAUSED, CANDIDATE_STARTING, CANDIDATE_READY, CANDIDATE_BLOCKED, UNPINNING)
-private val retirementRetryPhases = setOf(RETIRE_BLOCKED, RETIRE_UNKNOWN)

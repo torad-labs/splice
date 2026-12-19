@@ -335,10 +335,13 @@ internal class HolderLinkLoss(
             replacements.links.failed(holder, "the candidate holder link closed; its process outcome is unknown")
             return true
         }
-        val old = replacements.links.old(holder, generation) ?: return false
-        if (old.phase !in setOf(RETIRING, RETIRE_BLOCKED, RETIRE_UNKNOWN)) {
-            old.phase = OLD_HOLDER_LOST
-            old.blocker = "the old holder link closed; its process outcome is unknown"
+        val oldLost = replacements.links.oldLost(
+            holder,
+            generation,
+            "the old holder link closed; its process outcome is unknown",
+        )
+        if (!oldLost) {
+            return false
         }
         // The exact old route stays paused until confirmed() receives the daemon's durable generation-exit receipt.
         holder.settle("${holder.socket} closed")

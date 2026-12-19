@@ -828,8 +828,8 @@ class ResponsesWsRunnerTest {
     @Test
     fun `aborting one round of a conversation never touches its sibling on another socket`() = runTest {
         val rig = Rig { listOf(created("resp_1")) }
-        val first = checkNotNull(rig.accept(headers = mapOf("x-splice-probe" to "one"))) { "round one" }
-        val second = checkNotNull(rig.accept(headers = mapOf("x-splice-probe" to "two"))) { "round two" }
+        val first = checkNotNull(rig.accept(headers = mapOf("x-probe" to "one"))) { "round one" }
+        val second = checkNotNull(rig.accept(headers = mapOf("x-probe" to "two"))) { "round two" }
 
         first.abort.abort()
 

@@ -11,8 +11,8 @@ import { CaptureFailure, CaptureProbe, type ReaderMode } from "./capture";
 import { recordHandledError } from "../gate/src/lib/handled-error";
 
 const OLD_HASHES = {
-  front: "52c4b8c308fb1268e0e16fcf995396997056f9b9f87c1a3757a8e555025988af",
-  holder: "2044df8c5b87c5a21e5ced4a0b5316a2723393e609aee3ccbada362bd6cf06b6",
+  front: "db0a6af558724c5b1c1c197085bee9dc1a8c1ba5cbb215703caef5d7bc511ba3",
+  holder: "b740a3d29f1181b213269af8758836bf7a27c45314bb4c1fbe76c36ced26e4c8",
 };
 const REQUIRED_BEHAVIOR_COMMIT = "15a0af554";
 const scriptDir = dirname(import.meta.path);
@@ -146,7 +146,7 @@ async function main(): Promise<void> {
     oldFront: await digest(join(oldPair, "splice-mcp-front")), oldHolder: await digest(join(oldPair, "splice-mcp-holder")),
     front: await digest(join(pair, "splice-mcp-front")), holder: await digest(join(pair, "splice-mcp-holder")), jar: await digest(jar),
   };
-  invariant(hashes.oldFront === OLD_HASHES.front && hashes.oldHolder === OLD_HASHES.holder, "Old pair does not match the qualified bbe7a874c artifacts");
+  invariant(hashes.oldFront === OLD_HASHES.front && hashes.oldHolder === OLD_HASHES.holder, "Old pair does not match the previously shipped a2ddaecc31 artifacts");
   invariant(hashes.front === expected.front && hashes.holder === expected.holder && hashes.jar === expected.jar, "Supplied artifact hashes differ");
   invariant(hashes.front !== hashes.oldFront, "Changed-byte upgrade requires a different front, not the old bytes");
   await access(java);
@@ -359,7 +359,7 @@ async function main(): Promise<void> {
   receipt.capture = { proofs: capture.proofs, coreReader: readerMode === "jvm-core" ? "PASS" : "PENDING",
     sourceQualification: readerMode === "jvm-core" ? "READER_CHECKED" : "UNQUALIFIED" };
   receipt.hashes = hashes;
-  receipt.method = { realDaemon: true, holderSlice: "private invocation adapter", userNamespace: "retained across daemon replacement", openNotificationStream: true, frontUpgrade: "old bbe7a874c to different supplied bytes by USR2" };
+  receipt.method = { realDaemon: true, holderSlice: "private invocation adapter", userNamespace: "retained across daemon replacement", openNotificationStream: true, frontUpgrade: "previously shipped a2ddaecc31 pair to different supplied bytes by USR2" };
   receipt.status = readerMode === "jvm-core" ? "PASS" : "NATIVE_PAIR_ONLY";
   receipt.nativePairStatus = "PASS";
   let log = daemonLog;

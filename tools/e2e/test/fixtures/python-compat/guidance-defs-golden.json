@@ -1,0 +1,76 @@
+{
+  "app/config.py": [
+    {
+      "name": "load_timeout",
+      "line": 1,
+      "kind": "FunctionDef",
+      "calls": []
+    }
+  ],
+  "app/limits.py": [
+    {
+      "name": "build_client",
+      "line": 1,
+      "kind": "FunctionDef",
+      "calls": []
+    },
+    {
+      "name": "normalize_timeout",
+      "line": 5,
+      "kind": "FunctionDef",
+      "calls": [
+        {
+          "line": 6,
+          "callee": "min"
+        },
+        {
+          "line": 6,
+          "callee": "max"
+        }
+      ]
+    }
+  ],
+  "app/service.py": [
+    {
+      "name": "start",
+      "line": 5,
+      "kind": "FunctionDef",
+      "calls": [
+        {
+          "line": 6,
+          "callee": "build_client"
+        },
+        {
+          "line": 6,
+          "callee": "load_timeout"
+        }
+      ]
+    }
+  ],
+  "app/worker.py": [
+    {
+      "name": "worker_client",
+      "line": 4,
+      "kind": "FunctionDef",
+      "calls": [
+        {
+          "line": 5,
+          "callee": "build_client"
+        }
+      ]
+    }
+  ],
+  "tests/test_limits.py": [
+    {
+      "name": "test_zero_is_currently_accepted",
+      "line": 4,
+      "kind": "FunctionDef",
+      "calls": [
+        {
+          "line": 5,
+          "callee": "normalize_timeout"
+        }
+      ]
+    }
+  ]
+}

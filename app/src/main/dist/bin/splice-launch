@@ -1299,6 +1299,7 @@ caller_headers() {
     case $ch_name in
       '' | x-splice-client | x-splice-client-wall-ms | x-splice-client-window | x-splice-launch-proof | x-splice-launch-owner | x-splice-mod-proof | x-splice-session-id) ;;
       x-splice-no-hold) blank "${SPLICE_NO_HOLD-}" && CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
+      x-splice-wrapper) CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
       x-splice-*) ;;
       *) CALLER_HEADERS=${CALLER_HEADERS:+$CALLER_HEADERS$NL}$ch_line ;;
     esac

@@ -154,31 +154,32 @@ public class InflightGate(
     }
 
     /** Whether, and how, this waiter came to hold a permit ([Turn]). */
-    private suspend fun awaitTurn(session: String?): Turn {
+    private suspend fun awaitTurn(session: String?, allowQueueOverflow: Boolean = false): Turn {
         val waiter = Waiter(session = session)
         var admittedNow = false
         var rejected = false
         val admitted = suspendCancellableCoroutine { cont ->
-            synchronized(lock) {
+            val outcome = synchronized(lock) {
                 // Source release or fresh capacity may have appeared since the fast path.
                 waiter.borrowed = resumeSource(session)
-                if (waiter.borrowed != null) {
-                    waiter.resumed = true
-                    admittedNow = true
-                } else if (capacity.admits(inflight) && queue.isEmpty()) {
-                    inflight += 1
-                    waiter.resumed = true
-                    admittedNow = true
-                } else if (capacity.queues(queue.size)) {
-                    waiter.continuation = cont
-                    waiter.queuedAt = clock()
-                    queue.addLast(waiter)
-                } else {
-                    traffic.refuse()
-                    rejected = true
-                }
-                observations.record()
+                waiter.settleLocked(
+                    cont = cont,
+                    now = clock(),
+                    canAdmit = capacity.admits(inflight) && queue.isEmpty(),
+                    canQueue = allowQueueOverflow || capacity.queues(queue.size),
+                    ops = object : Waiter.WaiterSettlement {
+                        override fun takePermit() {
+                            inflight += 1
+                        }
+                        override fun enqueue(waiter: Waiter) {
+                            queue.addLast(waiter)
+                        }
+                        override fun refuse() = traffic.refuse()
+                    },
+                ).also { observations.record() }
             }
+            admittedNow = outcome == Waiter.WaitOutcome.ADMITTED
+            rejected = outcome == Waiter.WaitOutcome.REJECTED
             // Resume from THIS thread only when the recheck above admitted synchronously.
             // `waiter.resumed` is the wrong guard here: a releaser can drain the just-queued
             // waiter and resume it BETWEEN the lock exit and this line, and reading the shared
@@ -242,13 +243,8 @@ public class InflightGate(
         }
         GateResumptions.resume(toResume, this)
         if (admitted) return
-        when (awaitTurn(null)) {
-            Turn.Refused -> synchronized(lock) {
-                inflight += 1
-                observations.record()
-            }
-            Turn.Immediate, is Turn.Queued, is Turn.Borrowed -> Unit
-        }
+        val turn = awaitTurn(null, allowQueueOverflow = true)
+        check(turn != Turn.Refused) { "retake waiter was refused despite bypassing the queue cap" }
     }
 
     /** A permit whose waiter was cancelled between admission and delivery goes back. It was never a
@@ -400,28 +396,32 @@ public class InflightGate(
          *  released while it holds no permit returns none. */
         public fun yieldPermit() {
             val root = original ?: this
-            if (!released.get() && root.state.yielded.compareAndSet(false, true)) gate.yieldPermit()
+            val shouldYield = synchronized(root.state.ownership) { !released.get() && root.state.markYielded() }
+            if (shouldYield) gate.yieldPermit()
         }
 
         /** Takes a permit again after a hold, waiting its turn in the gate's queue. */
         public suspend fun retakePermit() {
             val root = original ?: this
-            if (!root.state.yielded.get()) return
-            gate.retakePermit()
-            root.state.yielded.set(false)
+            root.state.retakePermit(
+                object : RetakePermitOps {
+                    override suspend fun acquire() = gate.retakePermit()
+                    override fun refund() = gate.returnUndelivered(null)
+                },
+            )
         }
 
         private fun releaseOwner(session: String? = null, continuation: Boolean = false) {
             val root = original ?: this
-            val last = synchronized(state.ownership) {
-                if (session != null && --state.readers == 0) gate.sources.remove(session, root)
-                if (continuation) state.continuation = false
-                state.owners--
-                (state.owners == 0).also { if (it) state.finalized = true }
+            val yielded = synchronized(root.state.ownership) {
+                if (session != null && --root.state.readers == 0) gate.sources.remove(session, root)
+                if (continuation) root.state.continuation = false
+                root.state.owners--
+                if (root.state.owners == 0) root.state.finalizePermit() else null
             }
-            if (last) {
-                gate.release(root, yielded = root.state.yielded.getAndSet(false))
-                state.drainOnRelease()
+            if (yielded != null) {
+                gate.release(root, yielded = yielded)
+                root.state.drainOnRelease()
             } else {
                 gate.sourceAvailable()
             }

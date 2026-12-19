@@ -10,8 +10,13 @@ private val RETURN_HELPER_HARNESSES: Set<String> = setOf(
 /** Separates a peer's inbound inbox from the socket that journals its send receipts. */
 public class PeerInboxRouting internal constructor(private val store: PeerStore) {
     /** Native harness inboxes do not write Splice's journal; their Splice sends use an unlisted return socket. */
-    public fun usesReturnHelper(name: String): Boolean =
-        name in store.nativeInboxes && store.harnesses[name] in RETURN_HELPER_HARNESSES
+    public fun usesReturnHelper(name: String): Boolean = usesReturnHelper(store.snapshot, name)
 
-    public fun runsHelper(name: String): Boolean = name !in store.nativeInboxes || usesReturnHelper(name)
+    public fun usesReturnHelper(snapshot: PeerSnapshot, name: String): Boolean =
+        name in snapshot.nativeInboxes && snapshot.harnesses[name] in RETURN_HELPER_HARNESSES
+
+    public fun runsHelper(name: String): Boolean {
+        val snap = store.snapshot
+        return name !in snap.nativeInboxes || snap.harnesses[name] in RETURN_HELPER_HARNESSES
+    }
 }

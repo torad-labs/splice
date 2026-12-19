@@ -113,7 +113,8 @@ internal class PeerRegisterRoute(private val parts: PeerParts) {
     ): PeerAnswer {
         // A register that changed a peer already there stops its old helper (if any) before applying the new mode.
         if (outcome.outcome == RegisterOutcome.UPDATED) parts.helpers?.stop(name)
-        val nativeInbox = name in store.nativeInboxes
+        val snap = store.snapshot
+        val nativeInbox = name in snap.nativeInboxes
         val pid = if (nativeInbox) owner?.pid else parts.helpers?.start(name)
         val socket = if (nativeInbox) ownerSocket(owner) else parts.helpers?.running(name)?.socket
         val created = outcome.outcome == RegisterOutcome.CREATED
@@ -122,7 +123,7 @@ internal class PeerRegisterRoute(private val parts: PeerParts) {
         } else {
             parts.log("[peers] registered ${LogSafe.str(name)} again\n")
         }
-        val label = store.labels[name]
+        val label = snap.labels[name]
         return PeerReplies.ok(
             if (created) HttpStatusCode.Created else HttpStatusCode.OK,
             buildJsonObject {

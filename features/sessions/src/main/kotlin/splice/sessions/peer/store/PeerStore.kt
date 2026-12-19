@@ -21,7 +21,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom
 import java.time.Clock
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 private const val PEERS_DIR = "peers"
@@ -29,7 +28,7 @@ internal const val PEER_JSON = "peer.json"
 private const val PEER_KEY = "peer.key"
 internal const val WEBHOOK_SECRET = "webhook.secret"
 private const val WEBHOOK_BEARER = "webhook.bearer"
-private const val FIRST_KEY_ID = "k1"
+internal const val FIRST_KEY_ID = "k1"
 
 /**
  * The peers a user registered, under `<settings dir>/peers/<name>/` (spec 2 and 2.1): peer.json, the one copy of each
@@ -37,8 +36,10 @@ private const val FIRST_KEY_ID = "k1"
  * names and the reserved list, and the send-scope check.
  *
  * Nothing is created until the first [register]: a missing `peers/` reads as an empty store. The daemon holds only
- * each key's sha256; the key is written to peer.key and dropped. A revoke or a rotate replaces the map before it
- * returns, so the old key fails from that moment.
+ * each key's sha256; the key is written to peer.key and dropped. All published maps live inside one immutable
+ * [PeerSnapshot] replaced atomically, so readers never observe a torn cross-map state. Boot verifies each peer's
+ * external `peer.key` against `peer.json` and rejects inconsistent, rotating, or revoked peers without crashing
+ * unrelated valid peers.
  */
 public class PeerStore(
     settingsDir: Path,
@@ -47,8 +48,9 @@ public class PeerStore(
     /** `[daemon] reserved_peer_names`: names no peer may register, on top of the built-in ones. */
     reservedNames: Set<String> = emptySet(),
 ) {
-    private val folder = PeerFolder(settingsDir.resolve(PEERS_DIR))
     private val keys = PeerKeys(random)
+    internal val folder: PeerFolder = PeerFolder(settingsDir.resolve(PEERS_DIR), keys)
+    private val lifecycle = PeerLifecycleIo(folder, keys)
     public val ownedKeys: PeerOwnedKeys = PeerOwnedKeys(folder, keys)
     public val inboxRouting: PeerInboxRouting = PeerInboxRouting(this)
     private val rules = PeerRules(reservedNames)
@@ -61,45 +63,21 @@ public class PeerStore(
     /** Why `peers/` could not be read at boot, or null. The store then admits no peer key until a register. */
     public val loadFailure: String? get() = folder.loadFailure
 
-    private val booted: List<PeerFile> = folder.load()
-
+    /** Single immutable generation holding every map this store serves; replaced atomically on every transition. */
     @Volatile
-    private var peers: Map<String, PeerConfig> = booted.associate { it.name to folder.config(it) }
-
-    /** Each codex peer's thread, by the peer's name (docs/peers.md). */
-    @Volatile
-    private var codexes: Map<String, CodexBinding> =
-        booted.mapNotNull { file -> codexPeers.binding(file)?.let { file.name to it } }.toMap()
-
-    @Volatile
-    private var owners: Map<String, NativeProcess> = booted.mapNotNull { file ->
-        file.owner?.let { file.name to NativeProcess(it.pid, it.procStart, it.pidDomain) }
-    }.toMap()
-
-    @Volatile
-    private var nativeInboxNames: Set<String> =
-        booted.mapNotNull { file -> file.name.takeIf { file.nativeInbox } }.toSet()
-
-    @Volatile
-    private var harnessIds: Map<String, String> = booted.mapNotNull { file ->
-        file.harness?.let { file.name to it }
-    }.toMap()
-
-    @Volatile
-    private var peerLabels: Map<String, PeerLabel> = booted.mapNotNull { file ->
-        folder.readLabel(file.name)?.let { file.name to it }
-    }.toMap()
-
-    @Volatile
-    private var byKeyHash: Map<String, String> = peers.values.associate { it.keySha256 to it.name }
+    public var snapshot: PeerSnapshot = lifecycle.boot(folder.load(), codexPeers)
+        private set
 
     /** When each codex peer last attached since this store loaded: a thread's end before it does not revoke it. */
     private val attachedAt = ConcurrentHashMap<String, Long>()
 
     /** Every registered peer, by name. */
-    public fun list(): List<PeerConfig> = peers.values.sortedBy { it.name }
+    public fun list(): List<PeerConfig> = snapshot.peers.values.sortedBy { it.name }
 
-    public fun get(name: String): PeerConfig? = peers[name]
+    public fun get(name: String): PeerConfig? = snapshot.peers[name]
+
+    /** Returns the active peer configuration only when [principal] matches its current registration generation. */
+    public fun get(principal: PeerPrincipal): PeerConfig? = snapshot.resolve(principal)
 
     /** `<settings dir>/peers/<name>/`, whether or not it exists. */
     public fun dir(name: String): Path = folder.dir(name)
@@ -111,44 +89,37 @@ public class PeerStore(
     public fun wellFormed(name: String): Boolean = rules.wellFormed(name) || codexPeers.isPeer(name)
 
     /** The thread each codex peer stands for, by the peer's name. */
-    public val codexThreads: Map<String, CodexBinding> get() = codexes
+    public val codexThreads: Map<String, CodexBinding> get() = snapshot.codexes
 
     /** A registered native owner, never the detached helper's own identity. Legacy peers have no inferred owner. */
-    public val nativeOwners: Map<String, NativeProcess>
-        get() = codexes.mapNotNull { (name, binding) -> binding.owner?.let { name to it } }.toMap() + owners
+    public val nativeOwners: Map<String, NativeProcess> get() = snapshot.nativeOwners
 
     /** Registered peers whose owner process serves its own inbound UDS socket. */
-    public val nativeInboxes: Set<String> get() = nativeInboxNames
+    public val nativeInboxes: Set<String> get() = snapshot.nativeInboxes
 
     /** The configured harness, when this peer was registered by a launch. */
-    public val harnesses: Map<String, String> get() = harnessIds
+    public val harnesses: Map<String, String> get() = snapshot.harnesses
 
     /** Optional readable display name and seatd seat name per registered peer. */
-    public val labels: Map<String, PeerLabel> get() = peerLabels
+    public val labels: Map<String, PeerLabel> get() = snapshot.labels
 
     /**
      * Registers [request]'s thread as the codex peer `codex-<thread>`, or brings the one there up to date: peer.key
      * and peer.json for a new one, peer.json alone for a changed one, and nothing when nothing changed.
      */
     public suspend fun attachCodex(request: CodexRequest): CodexAttach = mutation.withLock {
-        val name = codexPeers.name(request, codexes)
-        if (!wellFormed(name)) return@withLock CodexAttach.Refused(PeerRefusal.INVALID, "invalid peer name")
+        val snap = snapshot
+        val name = codexPeers.name(request, snap.codexes)
+        val active = name in snap.peers
+        val existing = if (active) lifecycle.readActive(name) else null
+        val refusal = lifecycle.codexRefusal(name, wellFormed(name), active, existing != null)
+        if (refusal != null) return@withLock refusal
         val key = keys.mint()
         val now = clock.millis()
         val fresh = PeerFileKey(FIRST_KEY_ID, keys.hash(key), rotatedAt = now)
-        val keyFile = folder.keyFile(name)
-        val outcome = when (val plan = codexPeers.plan(request, folder.read(name), codexes, fresh)) {
-            is CodexPlan.Refused -> CodexAttach.Refused(plan.why, plan.reason)
-            is CodexPlan.Same -> CodexAttach.Attached(peers[name] ?: publish(plan.file), keyFile, fresh = false)
-            is CodexPlan.Update -> {
-                folder.write(plan.file)
-                CodexAttach.Attached(publish(plan.file), keyFile, fresh = true)
-            }
-            is CodexPlan.Create -> {
-                folder.create(plan.file, key)
-                CodexAttach.Attached(publish(plan.file), keyFile, fresh = true)
-            }
-        }
+        val plan = codexPeers.plan(request, existing, snap.codexes, fresh)
+        val (nextSnap, outcome) = lifecycle.applyCodexPlan(snap, name, plan, key, codexPeers)
+        if (nextSnap != null) snapshot = nextSnap
         if (outcome is CodexAttach.Attached) attachedAt[name] = now
         outcome
     }
@@ -159,7 +130,7 @@ public class PeerStore(
      */
     public fun principal(authorization: String?): PeerPrincipal? {
         val bearer = BearerScheme.bearerToken(authorization)?.takeIf { it.startsWith(KEY_PREFIX) } ?: return null
-        return byKeyHash[keys.hash(bearer)]?.let { PeerPrincipal(it) }
+        return snapshot.byKeyHash[keys.hash(bearer)]
     }
 
     /** Whether [config]'s send scope admits a resolved target, by its name, session id, or seat aliases (spec 10). */
@@ -181,68 +152,92 @@ public class PeerStore(
      */
     public suspend fun register(request: PeerRequest, liveNames: Set<String>): PeerRegistration =
         mutation.withLock {
-            val handNamed = peers.keys.filterNot { codexPeers.isPeer(it) || it in codexes }.toSet()
+            val snap = snapshot
+            val handNamed = snap.peers.keys.filterNot { codexPeers.isPeer(it) || it in snap.codexes }.toSet()
             rules.malformed(request)?.let { return@withLock it }
-            val existing = folder.read(request.name)?.takeIf { request.name in handNamed }
+            val existing = if (request.name in handNamed) lifecycle.readActive(request.name) else null
             if (existing != null) {
                 return@withLock when (val again = reregister.decide(existing, request)) {
                     is RegisterAgain.Refused -> again.answer
                     is RegisterAgain.Keep -> {
-                        val merged = PeerMapOps.saveLabel(folder, request.name, peerLabels[request.name], request.label)
-                        val outcome = PeerMapOps.outcome(again.outcome, merged != peerLabels[request.name])
-                        if (again.outcome == RegisterOutcome.UPDATED) folder.write(again.file)
-                        peerLabels = PeerMapOps.putOrRemove(peerLabels, request.name, merged)
-                        PeerRegistration.Registered(publish(again.file), folder.keyFile(request.name), outcome)
+                        val committed = lifecycle.commitExisting(snap, again, codexPeers)
+                        snapshot = committed
+                        val (labeled, answer) = lifecycle.updateLabel(
+                            committed,
+                            again.file,
+                            request.label,
+                            again.outcome,
+                            codexPeers,
+                        )
+                        snapshot = labeled
+                        answer
                     }
                 }
             }
-            val refused = rules.taken(request, liveNames, handNamed, folder)
-            if (refused != null) return@withLock refused
+            rules.taken(request, liveNames, handNamed, folder)?.let { return@withLock it }
             val key = keys.mint()
-            val file = PeerMapOps.newFile(request, keys.hash(key), clock.millis())
-            folder.create(file, key)
-            val label = PeerMapOps.saveLabel(folder, request.name, null, request.label)
-            peerLabels = PeerMapOps.putOrRemove(peerLabels, request.name, label)
-            PeerRegistration.Registered(publish(file), folder.keyFile(request.name))
+            val file = lifecycle.newPeerFile(request, keys.hash(key), clock.millis())
+            val label = folder.create(file, key, request.label)
+            val config = folder.config(file)
+            snapshot = snap.withPeer(file, config, codexPeers.binding(file), label)
+            PeerRegistration.Registered(config, folder.keyFile(request.name))
         }
 
     /**
-     * Revokes [name]: drops its hash first, so its key fails before anything else happens, then deletes
-     * `<settings dir>/peers/<name>/`. False when there is no such peer. With [threadEndedAt], it revokes only a codex
-     * peer whose thread ended then and that did not attach again since: a thread that loaded again keeps its peer.
+     * Revokes [name]: removes it from [snapshot] immediately so its key and routing fail before disk I/O runs,
+     * durably tombstones `peer.json` as `REVOKED` with an empty hash so a failed delete can never resurrect the old
+     * key across restart, then deletes `<settings dir>/peers/<name>/`. An unconditional revoke also cleans up a
+     * leftover inactive peer directory from an earlier failed delete or rotation.
      */
     public suspend fun revoke(
         name: String,
         threadEndedAt: Long? = null,
         expectedOwner: NativeProcess? = null,
     ): Boolean = mutation.withLock {
-        val ended = threadEndedAt == null || (codexes[name] != null && (attachedAt[name] ?: 0L) <= threadEndedAt)
-        val stillOwned = expectedOwner == null || nativeOwners[name] == expectedOwner
-        if (name !in peers || !ended) return@withLock false
-        if (!stillOwned) return@withLock false
-        peers = peers - name
-        codexes = codexes - name
-        owners = owners - name
-        nativeInboxNames = nativeInboxNames - name
-        harnessIds = harnessIds - name
-        peerLabels = peerLabels - name
+        val snap = snapshot
+        val active = name in snap.peers
+        val allowed = if (active) {
+            lifecycle.canRevoke(snap, name, attachedAt[name] ?: 0L, threadEndedAt, expectedOwner)
+        } else {
+            lifecycle.hasLeftover(name, wellFormed(name), threadEndedAt, expectedOwner)
+        }
+        if (!allowed) return@withLock false
+        val current = if (active) folder.read(name) else null
+        if (active) snapshot = snap.withoutPeer(name)
         attachedAt.remove(name)
-        byKeyHash = byKeyHash.filterValues { it != name }
-        folder.deleteTree(folder.dir(name))
+        lifecycle.revokeFiles(name, current)
         true
     }
 
-    /** Writes a new peer.key and replaces the hash; the old key fails at once. Null when there is no such peer. */
+    /**
+     * Rotates [name]'s key in two durable phases: writes `ROTATING` with the new hash before touching `peer.key`
+     * (dropping the old key from [snapshot] once persisted), writes the new `peer.key`, commits `ACTIVE`, and only
+     * then publishes the new generation into [snapshot]. A failure after phase 1 fails closed both in memory and
+     * across reload. Null when there is no such active peer.
+     */
     public suspend fun rotate(name: String): Path? = mutation.withLock {
-        val current = folder.read(name) ?: return@withLock null
+        val snap = snapshot
+        val active = snap.peers[name] ?: return@withLock null
+        val current = lifecycle.readActive(name)?.takeIf { it.key.sha256 == active.keySha256 }
+            ?: return@withLock null
         val key = keys.mint()
-        val next = current.copy(
-            key = PeerFileKey(id = keys.nextId(current.key.id), sha256 = keys.hash(key), rotatedAt = clock.millis()),
+        val nextKey = PeerFileKey(
+            id = keys.nextId(current.key.id),
+            sha256 = keys.hash(key),
+            rotatedAt = clock.millis(),
         )
-        byKeyHash = byKeyHash.filterValues { it != name }
+        val pending = current.copy(key = nextKey, keyState = PeerKeyState.ROTATING)
+        folder.write(pending)
+        snapshot = snap.withoutPeer(name)
         folder.writeKey(name, key)
-        folder.write(next)
-        publish(next)
+        val committed = pending.copy(keyState = PeerKeyState.ACTIVE)
+        folder.write(committed)
+        snapshot = snapshot.withPeer(
+            committed,
+            folder.config(committed),
+            codexPeers.binding(committed),
+            snap.labels[name],
+        )
         folder.keyFile(name)
     }
 
@@ -251,7 +246,9 @@ public class PeerStore(
      * [bearer] to webhook.bearer when one is given, or removes an older one. Null when there is no such peer.
      */
     public suspend fun setWebhook(name: String, url: String, bearer: String?): WebhookFiles? = mutation.withLock {
-        val current = folder.read(name) ?: return@withLock null
+        val snap = snapshot
+        if (name !in snap.peers) return@withLock null
+        val current = lifecycle.readActive(name) ?: return@withLock null
         val files = folder.writeWebhook(name, keys.secret(), bearer)
         val webhook = PeerFileWebhook(
             url = url,
@@ -261,74 +258,33 @@ public class PeerStore(
         )
         val next = current.copy(webhook = webhook)
         folder.write(next)
-        publish(next)
+        snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
         files
     }
 
     /** Clears [name]'s webhook and deletes its secret and bearer. False when there is no such peer. */
     public suspend fun clearWebhook(name: String): Boolean = mutation.withLock {
-        val current = folder.read(name) ?: return@withLock false
+        val snap = snapshot
+        if (name !in snap.peers) return@withLock false
+        val current = lifecycle.readActive(name) ?: return@withLock false
         val next = current.copy(webhook = null)
         folder.write(next)
         folder.clearWebhook(name)
-        publish(next)
+        snapshot = snap.withPeer(next, folder.config(next), codexPeers.binding(next), snap.labels[name])
         true
-    }
-
-    private fun publish(file: PeerFile): PeerConfig {
-        val config = folder.config(file)
-        peers = peers + (file.name to config)
-        codexes = PeerMapOps.putOrRemove(codexes, file.name, codexPeers.binding(file))
-        owners = PeerMapOps.putOrRemove(owners, file.name, PeerMapOps.owner(file))
-        nativeInboxNames = PeerMapOps.toggle(nativeInboxNames, file.name, file.nativeInbox)
-        harnessIds = PeerMapOps.putOrRemove(harnessIds, file.name, file.harness)
-        byKeyHash = byKeyHash.filterValues { it != file.name } + (config.keySha256 to file.name)
-        return config
-    }
-
-    private object PeerMapOps {
-        fun owner(file: PeerFile): NativeProcess? =
-            file.owner?.let { NativeProcess(it.pid, it.procStart, it.pidDomain) }
-
-        fun newFile(request: PeerRequest, keyHash: String, now: Long): PeerFile = PeerFile(
-            name = request.name,
-            sessionId = UUID.randomUUID().toString(),
-            createdAt = now,
-            cwd = request.cwd,
-            key = PeerFileKey(FIRST_KEY_ID, keyHash, rotatedAt = now),
-            scope = PeerFileScope(request.sendTo),
-            owner = request.owner?.let { PeerFileOwner(it.pid, it.procStart, it.pidDomain) },
-            nativeInbox = request.nativeInbox,
-            harness = request.harness,
-        )
-
-        fun saveLabel(folder: PeerFolder, name: String, existing: PeerLabel?, incoming: PeerLabel): PeerLabel? {
-            val display = incoming.displayName ?: existing?.displayName
-            val seat = incoming.seat ?: existing?.seat
-            val merged = PeerLabel(display, seat).takeIf { it.displayName != null || it.seat != null }
-            if (merged != null && merged != existing) folder.writeLabel(name, merged)
-            return merged
-        }
-
-        fun outcome(base: RegisterOutcome, labelChanged: Boolean): RegisterOutcome =
-            if (labelChanged) RegisterOutcome.UPDATED else base
-
-        fun <T> putOrRemove(map: Map<String, T>, key: String, value: T?): Map<String, T> =
-            if (value == null) map - key else map + (key to value)
-
-        fun toggle(set: Set<String>, key: String, include: Boolean): Set<String> =
-            if (include) set + key else set - key
     }
 }
 
 /** The files under `peers/`: each peer's folder, its peer.json, its key and its webhook files. */
-internal class PeerFolder(val root: Path) {
+internal class PeerFolder(val root: Path, private val keys: PeerKeys) {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
     private val rules = PeerRules()
     private val codexNames = CodexNames()
+
+    internal var ioGuard: PeerIoGuard? = null
 
     /** Why [load] could not list `peers/`, or null. */
     var loadFailure: String? = null
@@ -338,33 +294,47 @@ internal class PeerFolder(val root: Path) {
 
     fun keyFile(name: String): Path = dir(name).resolve(PEER_KEY)
 
-    /** Writes a new peer's folder, key and peer.json. One that fails part way leaves nothing behind, so the name can
-     *  be registered again. */
-    fun create(file: PeerFile, key: String) {
+    /** Writes a new peer's folder, key, optional label and peer.json. One that fails part way leaves nothing behind,
+     *  so the name can be registered again and readers never observe a peer without its initial label. */
+    fun create(file: PeerFile, key: String, incomingLabel: PeerLabel? = null): PeerLabel? =
         Cancellables.runCatchingCancellable {
             for (folder in listOf(root, dir(file.name))) {
                 val open = SecureFile.ownerOnlyDirectory(folder)
                 check(open == null) { "peer folder $folder is not owner-only: $open" }
             }
             writeKey(file.name, key)
+            val label = incomingLabel?.let { saveLabel(file.name, existing = null, incoming = it) }
             write(file)
+            label
         }.onFailure { failure ->
             deleteTree(dir(file.name))
             throw failure
-        }
-    }
+        }.getOrThrow()
 
     fun writeKey(name: String, key: String) {
-        SecureFile.writeAtomic0600(keyFile(name), key + "\n")
+        val path = keyFile(name)
+        ioGuard?.before(PeerIoStep.WRITE_KEY, path)
+        SecureFile.writeAtomic0600(path, key + "\n")
     }
 
     fun write(file: PeerFile) {
+        ioGuard?.before(PeerIoStep.WRITE_METADATA, dir(file.name).resolve(PEER_JSON))
         writeJson(file.name, PEER_JSON, json.encodeToString(PeerFile.serializer(), file) + "\n")
     }
 
-    fun writeLabel(name: String, label: PeerLabel) {
-        val text = json.encodeToString(PeerFileLabel.serializer(), PeerFileLabel(label.displayName, label.seat)) + "\n"
-        writeJson(name, "label.json", text)
+    fun saveLabel(name: String, existing: PeerLabel?, incoming: PeerLabel): PeerLabel? {
+        val display = incoming.displayName ?: existing?.displayName
+        val seat = incoming.seat ?: existing?.seat
+        val merged = PeerLabel(display, seat).takeIf { it.displayName != null || it.seat != null }
+        if (merged != null && merged != existing) {
+            val text = json.encodeToString(
+                PeerFileLabel.serializer(),
+                PeerFileLabel(merged.displayName, merged.seat),
+            ) + "\n"
+            ioGuard?.before(PeerIoStep.WRITE_LABEL, dir(name).resolve("label.json"))
+            writeJson(name, "label.json", text)
+        }
+        return merged
     }
 
     private fun writeJson(name: String, fileName: String, text: String) {
@@ -406,13 +376,16 @@ internal class PeerFolder(val root: Path) {
         }.onFailure { HandledFailures.record("peer_store.read", it) }.getOrNull()?.takeIf { it.name == name }
     }
 
-    /** Every readable peer.json under `peers/`; a missing folder is no peers, and an unreadable one sets [loadFailure]. */
-    fun load(): List<PeerFile> {
+    /** Every active peer.json whose external `peer.key` matches its stored hash; inconsistent entries fail closed
+     *  individually without crashing unrelated valid peers. */
+    fun load(): List<BootedPeer> {
         if (!Files.isDirectory(root)) return emptyList()
         val names = Cancellables.runCatchingBestEffort {
             Files.list(root).use { stream -> stream.map { it.fileName.toString() }.toList() }
         }.onFailure { loadFailure = "$root: ${SafeFailureText.render(it)}" }.getOrNull().orEmpty()
-        return names.filter { rules.wellFormed(it) || codexNames.isPeer(it) }.mapNotNull { read(it) }
+        return names.filter { rules.wellFormed(it) || codexNames.isPeer(it) }.sorted().mapNotNull { name ->
+            read(name)?.let { file -> PeerLifecycleIo(this, keys).verify(name, file) }
+        }
     }
 
     fun config(file: PeerFile): PeerConfig = PeerConfig(
@@ -427,6 +400,7 @@ internal class PeerFolder(val root: Path) {
 
     fun deleteTree(dir: Path) {
         if (!Files.exists(dir)) return
+        ioGuard?.before(PeerIoStep.DELETE_TREE, dir)
         val paths = Files.walk(dir).use { stream -> stream.sorted(Comparator.reverseOrder()).toList() }
         paths.forEach { Files.deleteIfExists(it) }
     }

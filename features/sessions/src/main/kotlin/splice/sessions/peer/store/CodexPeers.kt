@@ -77,22 +77,26 @@ internal class CodexPeers {
 
     private fun update(current: PeerFile, request: CodexRequest): CodexPlan {
         val owner = request.binding.owner?.let { PeerFileOwner(it.pid, it.procStart, it.pidDomain) }
-        if (current.codex != null && current.codex.thread != request.binding.thread) {
-            return CodexPlan.Refused(PeerRefusal.TAKEN, "that peer is attached to a different Codex thread")
-        }
-        if (current.owner != null && owner != null) {
-            if (current.owner != owner) {
-                return CodexPlan.Refused(PeerRefusal.TAKEN, "that peer belongs to a different native process")
-            }
-        }
+        updateConflict(current, request, owner)?.let { return CodexPlan.Refused(PeerRefusal.TAKEN, it) }
+        val previousOwner = current.codex?.owner ?: current.owner
+        val nextCodex = codexOf(request, previousOwner)
         val next = current.copy(
             cwd = request.cwd,
-            codex = codexOf(request, current.codex?.owner ?: current.owner),
+            codex = nextCodex,
             owner = null,
             nativeInbox = false,
             harness = null,
+            generation = if (previousOwner != nextCodex.owner) current.generation + 1L else current.generation,
         )
         return if (next == current) CodexPlan.Same(current) else CodexPlan.Update(next)
+    }
+
+    private fun updateConflict(current: PeerFile, request: CodexRequest, owner: PeerFileOwner?): String? = when {
+        current.codex != null && current.codex.thread != request.binding.thread ->
+            "that peer is attached to a different Codex thread"
+        owner != null && current.owner?.equals(owner) == false ->
+            "that peer belongs to a different native process"
+        else -> null
     }
 
     private fun created(request: CodexRequest, key: PeerFileKey): PeerFile = PeerFile(

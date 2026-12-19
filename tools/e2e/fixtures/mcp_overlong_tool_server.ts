@@ -12,8 +12,8 @@
  *  Content-Length framing), standard library only, one tool. Claude Code composes the wire name as
  *  mcp__<server-key-from-.mcp.json>__<advertised tool name>, so the over-length lives in the
  *  COMPOSITION: this server advertises the short half (TOOL_NAME) and tools/e2e/src/commands/heads.ts owns the long
- *  half (OVERLONG_MCP_SERVER). tools/e2e/test/heads.test.ts pins the two halves to each other and to the
- *  68 characters the operator's 400 reported — rename either and the gate goes red.
+ *  half (OVERLONG_MCP_SERVER). The two halves compose to the 68 characters the operator's 400
+ *  reported (the former tools/e2e/test/heads.test.ts pin was removed in fd528798e3).
  *
  *  THE RECEIPT. Every method served is appended as one JSONL row to $SPLICE_E2E_MCP_LOG (absolute
  *  path, planted by heads.ts into the scratch dir). That file is the only observable proof that

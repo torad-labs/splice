@@ -10,7 +10,7 @@
 // MEASURED REASON the innermost link had to grow: a restart cancelled every in-flight turn, and the
 // operator's deepseek turns run 7 to 16s.
 //
-// The drain figure itself lives in :daemon-head (DEFAULT_STOP_DRAIN_MS), which this module cannot
+// The drain figure itself lives in :features-turns (DEFAULT_STOP_DRAIN_MS), which this module cannot
 // import, so it appears here as the documented bound the head budget must clear and is pinned at
 // its source by HeadServerStopDrainTest. Two tests, one ladder, each half checked where it is
 // visible — and if either number moves wrongly, ONE of the two reds. The CLI's three rungs are read
@@ -33,7 +33,7 @@ import splice.lifecycle.StopRungPolls
 
 class DaemonStopBudgetTest {
 
-    /** The innermost link, owned by :daemon-head's HeadServer: 0 since Oct 29, 2026, when a restart stopped waiting
+    /** The innermost link, owned by :features-turns's HeadServer: 0 since Oct 29, 2026, when a restart stopped waiting
      *  for running turns. Kept in step with that constant by HeadServerStopDrainTest, which asserts the takeover's
      *  time where it is declared. */
     private val drainMs = 0L

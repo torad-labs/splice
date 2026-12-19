@@ -14,10 +14,10 @@ import splice.core.session.transcript.SessionTranscripts
 import splice.core.session.transcript.TranscriptLookup
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityStores
-import splice.sessions.query.SessionHead
-import splice.sessions.query.SessionPerfRow
-import splice.sessions.query.SessionPerfSource
-import splice.sessions.query.SessionPerfWindow
+import splice.sessions.projects.SessionHead
+import splice.sessions.projects.SessionPerfRow
+import splice.sessions.projects.SessionPerfSource
+import splice.sessions.projects.SessionPerfWindow
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.teams.Team

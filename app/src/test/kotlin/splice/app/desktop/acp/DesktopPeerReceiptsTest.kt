@@ -21,12 +21,12 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.sessions.note.PeerNoteSocket
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.journal.PeerJournal
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore

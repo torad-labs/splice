@@ -29,7 +29,7 @@ import splice.core.wire.HttpStatus
 import splice.head.OtherAnswer
 import splice.head.OtherAsk
 import splice.head.OtherHeads
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 internal class ClaudeHeadLane(private val topology: Topology, private val aliases: SelectorAliases) {
     private val tiers = AnthropicTiers()

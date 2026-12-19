@@ -133,7 +133,7 @@ internal object DiskWrites {
                 matches = 2,
             ),
             NotAFile(
-                "features/share/src/main/kotlin/splice/share/AnswerBody.kt",
+                "features/share/src/main/kotlin/splice/share/server/AnswerBody.kt",
                 ".writeBytes(",
                 "AnswerBody.whole() gathers an upstream answer's pieces into a ByteArrayOutputStream, never a file",
             ),
@@ -600,7 +600,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // Server mode's keys and people (Nov 15, 2026), in the disk page's server/keys.json row.
     "integrations/storage/src/main/kotlin/splice/storage/io/FileStateFile.kt" to mapOf("writeAtomic0600(" to 1),
     // A laptop's key for each server it signed in to (Nov 16, 2026), in the disk page's server-logins row.
-    "features/share/src/main/kotlin/splice/share/ServerLogins.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/share/src/main/kotlin/splice/share/server/ServerLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // The server usage journal and its empty cross-process writer lock, in the disk page's ledger.jsonl rows.
     "features/server/src/main/kotlin/splice/server/state/UsageJournal.kt" to mapOf("FileChannel.open(" to 2),
     // Cross-worker server-wide in-flight slot ledger, in the disk page's server/inflight-slots row.
@@ -617,7 +617,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/server/src/main/kotlin/splice/server/storage/AtomicFolderWrite.kt" to mapOf("writeAtomic0600(" to 1),
     "features/server/src/main/kotlin/splice/server/backup/ServerBackupStore.kt" to mapOf("writeAtomic0600(" to 1),
     "features/turns/src/main/kotlin/splice/head/compact/Compact.kt" to mapOf("JsonlSink.appendLine(" to 1),
-    "features/turns/src/main/kotlin/splice/head/compaction/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/turns/src/main/kotlin/splice/head/compact/CompactionRecordings.kt" to mapOf("writeAtomic0600(" to 1),
     // A thread's capability record (Nov 17, 2026), in the disk page's `heads/<head>/capabilities/` row.
     "features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt" to mapOf("writeAtomic0600(" to 1),
     // A session's calls of a capability's tool (Nov 17, 2026), in the disk page's `capabilities/agent-calls/` row.
@@ -658,8 +658,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/turns/src/main/kotlin/splice/head/trace/body/TraceBodyPack.kt" to mapOf("FileChannel.open(" to 1),
     // Nov 9, 2026: the move sets an unreadable hourly-spend file aside to `<file>.unreadable-<ms>` before the first
     // write replaces it, in the economics row.
-    "features/turns/src/main/kotlin/splice/head/usage/EconomicsStore.kt" to
-        mapOf("Files.move(" to 1, "writeAtomic0600(" to 1),
+    "features/turns/src/main/kotlin/splice/head/usage/EconomicsStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/turns/src/main/kotlin/splice/head/usage/UnreadableFileGuard.kt" to mapOf("Files.move(" to 1),
     "features/turns/src/main/kotlin/splice/head/usage/QuotaTracker.kt" to mapOf("writeAtomic0600(" to 1),
     // Nov 16, 2026: one line per change in a head's plan readings, in the `<head>-quota-history.jsonl` row.
     "features/turns/src/main/kotlin/splice/head/usage/QuotaHistory.kt" to mapOf("JsonlSink.appendLine(" to 1),

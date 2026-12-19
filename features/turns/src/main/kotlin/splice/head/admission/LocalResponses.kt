@@ -17,8 +17,8 @@ import splice.core.turn.Usage
 import splice.core.turn.UsageField
 import splice.head.ClientWindowWitness
 import splice.head.HeadDeps
-import splice.head.compaction.CompactionReplay
-import splice.head.compaction.RecordedAnswer
+import splice.head.compact.CompactionReplay
+import splice.head.compact.RecordedAnswer
 import splice.head.hold.HandOverHeaders
 import splice.head.turn.Preparation
 import splice.head.turn.SESSION_TAG_CHARS

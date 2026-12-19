@@ -1,8 +1,5 @@
 package splice.sessions.peer.store
 
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerLabel
-import splice.sessions.peer.PeerPrincipal
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.NativeProcess
 

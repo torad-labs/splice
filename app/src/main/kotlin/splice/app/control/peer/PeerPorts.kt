@@ -5,7 +5,7 @@ package splice.app.control.peer
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.harness.HarnessCatalog
-import splice.sessions.peer.SendOutcome
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 
 /** A peer's running helper: its pid and the socket it receives on, read from helper.json with its procStart checked. */

@@ -12,6 +12,7 @@ import splice.core.perf.TurnPerf
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.head.hold.HandOverHeaders
+import splice.head.live.LiveReply
 import splice.head.wire.ClientAnswer
 import splice.head.wire.DeltaFacts
 import splice.head.wire.FrameRecording
@@ -29,6 +30,7 @@ internal class PendingSse(
     recording: FrameRecording?,
     private val holdMs: Long = 120_000L,
     private val wall: WallClock = WallClock(System::currentTimeMillis),
+    live: LiveReply? = null,
 ) {
     internal sealed class Decision {
         data object Stream : Decision()
@@ -43,7 +45,7 @@ internal class PendingSse(
     }
 
     private val choice = CompletableDeferred<Decision>()
-    private val output = PendingSseWriter(perf, clock, trace, recording, choice)
+    private val output = PendingSseWriter(perf, clock, trace, recording, choice, live)
 
     val channel get() = output.channel
 

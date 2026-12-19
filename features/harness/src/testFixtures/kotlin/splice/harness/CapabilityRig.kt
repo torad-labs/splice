@@ -52,7 +52,7 @@ import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
 import splice.head.HeadDeps
 import splice.head.HeadServer
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
 import splice.head.port.TurnHarness
 import splice.upstream.Provider

@@ -37,7 +37,7 @@ import splice.core.server.UpstreamState
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.Topology
 import splice.core.util.LogSink
-import splice.server.ServerMode
+import splice.server.profile.ServerMode
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

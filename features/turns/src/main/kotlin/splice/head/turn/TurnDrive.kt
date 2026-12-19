@@ -22,7 +22,6 @@ import splice.head.surface.ToolErrorContinuation
 import splice.head.transport.EmptyReasoningRun
 import splice.head.transport.TurnAccountHandoff
 import splice.head.transport.TurnAccountLabel
-import splice.head.turn.delivery.CollectPerf
 import splice.head.usage.QuotaTracker
 import splice.head.wire.ClientChannel
 import splice.head.wire.TurnTerminal
@@ -56,6 +55,8 @@ internal data class TurnDrive(
     /** The client-facing SSE channel: coalesced writer + write mutex + clientGone flag. */
     val channel: ClientChannel,
     val remainingTurnWait: RemainingTurnWait = RemainingTurnWait { Long.MAX_VALUE },
+    /** Construction-time wiring: the provider route, account handoff and retry ledger the turn posts with. */
+    val wiring: TurnDriveWiring = TurnDriveWiring(),
 ) {
     /** The three per-turn CLAIMS, in the component that claims them (kt-no-atomic-in-data-class).
      *
@@ -186,28 +187,26 @@ internal data class TurnDrive(
 
     /** This turn's row, held while a source round it posted still streams ([splice.upstream.PostingTurnRow]). */
     val sourceRow = SourceRowHold()
-    var sourceRoundStarted: SourceRoundStarted? = null
+    val sourceRoundStarted: SourceRoundStarted? get() = wiring.sourceRoundStarted
 
-    var upstreamAccepted: splice.upstream.StreamStart? = null
+    /** Told when the provider accepts one of this turn.s requests: the turns held on the same login go on (failure-handling
+     *  slice 5). */
+    val holdServed: Runnable? get() = wiring.holdServed
+    val accountHandoff: TurnAccountHandoff? get() = wiring.accountHandoff
 
-    /** Told when the provider accepts one of this turn's requests: the turns held on the same login go on (failure-handling
-     *  slice 5). Set once, by the factory that assembles the drive. */
-    var holdServed: Runnable? = null
-    var accountHandoff: TurnAccountHandoff? = null
-
-    /** Where the provider routes this turn's requests ([splice.upstream.Provider.route]): set once, by the factory that
-     *  assembles the drive, and told how each request and the turn itself ended. */
-    var route: VendorRoute? = null
+    /** Where the provider routes this turn.s requests ([splice.upstream.Provider.route]), and told how each
+     *  request and the turn itself ended. */
+    val route: VendorRoute? get() = wiring.route
 
     /** How fast the model server read and wrote this turn, from its own `timings`, once a round finished with them;
      *  the server ledger carries it (server mode, F5). */
     @Volatile
     var speed: TurnSpeed? = null
 
-    /** The turn's one retry ledger and its waits (failure-handling slice 4): set once, by the factory that assembles the
-     *  drive, and handed to every post of the turn, so a budget one spends is spent for all. Null for a drive built
-     *  without one, whose posts each keep their own. */
-    var retry: TurnRetry? = null
+    /** The turn.s one retry ledger and its waits (failure-handling slice 4): handed to every post of the turn,
+     *  so a budget one spends is spent for all. Null for a drive built without one, whose posts each keep
+     *  their own. */
+    val retry: TurnRetry? get() = wiring.retry
 
     /** The account this turn's row names: observed per attempt, else the chosen login, else the head's label. */
     val accountLabel = TurnAccountLabel()
@@ -253,3 +252,12 @@ internal data class TurnDrive(
 }
 
 internal const val SESSION_TAG_CHARS = 8
+
+/** Construction-time hooks for one turn's drive: what the factory resolves before the first round. */
+internal data class TurnDriveWiring(
+    val accountHandoff: TurnAccountHandoff? = null,
+    val route: VendorRoute? = null,
+    val retry: TurnRetry? = null,
+    val holdServed: Runnable? = null,
+    val sourceRoundStarted: TurnDrive.SourceRoundStarted? = null,
+)

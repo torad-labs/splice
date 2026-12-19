@@ -32,7 +32,7 @@ import splice.core.perf.OutcomeTags
 import splice.core.wire.ErrorEnvelope
 import splice.core.wire.HttpStatus
 import splice.core.wire.SHOULD_RETRY_HEADER
-import splice.head.turn.delivery.CollectedReply
+import splice.head.turn.CollectedReply
 import splice.http.ingress.IngressErrorBody
 
 /** Shared pre-turn HTTP bodies: what was declined, said in [voice]'s line (failure-handling slice 2), in the envelope

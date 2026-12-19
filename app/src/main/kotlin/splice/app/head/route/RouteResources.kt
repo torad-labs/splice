@@ -10,8 +10,8 @@ import splice.app.sources.CompactStatsSource
 import splice.core.util.LogSink
 import splice.head.HeadDeps
 import splice.head.TurnsHead
+import splice.head.compact.CompactionRecordings
 import splice.head.compact.ShadowClassifier
-import splice.head.compaction.CompactionRecordings
 import splice.head.turn.LiveTurns
 import splice.head.wire.WireTap
 import splice.storage.config.ConfigService

@@ -59,7 +59,7 @@ import splice.core.util.SafeFailureText
 import splice.head.HeadModels
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
-import splice.share.ShareMachine
+import splice.share.server.ShareMachine
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.speed.SessionSpeeds

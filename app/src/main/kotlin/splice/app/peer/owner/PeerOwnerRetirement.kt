@@ -3,7 +3,7 @@ package splice.app.peer.owner
 import splice.app.control.peer.SeatdPeerBridge
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
 
 /** A dead/zombie/orphaned owner or gone seatd seat retires its registration so stale slots never linger. */

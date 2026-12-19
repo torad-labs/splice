@@ -16,7 +16,7 @@ import splice.app.control.UsageHeadAdapter
 import splice.app.control.api.HeadResolver
 import splice.app.control.codemode.CodeModeInterruptRoute
 import splice.head.compact.CompactPayloads
-import splice.head.compaction.CompactionInstructionsRoute
+import splice.head.compact.CompactionInstructionsRoute
 import splice.head.turn.LiveGateSource
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource

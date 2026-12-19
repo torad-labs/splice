@@ -4,8 +4,6 @@
 package splice.sessions.peer.store
 
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
-
 /** What a register for a peer already there comes to: refused, or the peer file it leaves and how that changed. */
 internal sealed class RegisterAgain {
     data class Refused(val answer: PeerRegistration.Refused) : RegisterAgain()

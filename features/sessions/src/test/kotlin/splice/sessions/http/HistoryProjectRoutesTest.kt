@@ -15,6 +15,7 @@ import splice.core.session.transcript.SessionHistoryEntry
 import splice.core.session.transcript.SessionHistoryRoot
 import splice.core.session.transcript.SessionHistoryScan
 import splice.core.session.transcript.SessionHistorySource
+import splice.sessions.http.teams.TeamSource
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource

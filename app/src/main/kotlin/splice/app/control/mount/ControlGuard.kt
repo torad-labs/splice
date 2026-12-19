@@ -26,7 +26,7 @@ import splice.core.auth.LoopbackHost
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.http.ingress.HeapIngress
-import splice.sessions.peer.PeerPrincipal
+import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerStore
 import splice.storage.config.MgmtKey
 import splice.storage.config.TurnKey

@@ -13,11 +13,11 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
-import splice.sessions.http.ARRIVAL_SECONDS
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
-import splice.sessions.http.SCREEN_TAIL_LINES
-import splice.sessions.http.SessionDriver
+import splice.sessions.http.teams.ARRIVAL_SECONDS
+import splice.sessions.http.teams.SCREEN_TAIL_LINES
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.prompt.ScreenChoices
 import splice.sessions.registry.SessionAvailability
 import java.nio.file.Path

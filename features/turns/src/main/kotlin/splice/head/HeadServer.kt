@@ -30,7 +30,6 @@ import splice.core.topology.ForwardHeaders
 import splice.core.usage.QuotaFull
 import splice.core.util.HeadScopedLogs
 import splice.head.admission.AdmissionErrorBody
-import splice.head.lifecycle.HeadLifecycle
 import splice.http.ingress.HeapIngress
 import splice.http.listen.AdoptedBootstrap
 import splice.upstream.Provider

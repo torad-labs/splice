@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Test
 import splice.core.topology.ShareConfig
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
+import splice.share.server.AttachedPrefixes
+import splice.share.server.ShareAddressResolver
+import splice.share.server.SharePrefix
 import java.net.InetAddress
 import java.net.UnknownHostException
 

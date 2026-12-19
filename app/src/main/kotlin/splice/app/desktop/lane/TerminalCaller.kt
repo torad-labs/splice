@@ -9,7 +9,7 @@ package splice.app.desktop.lane
 import splice.app.desktop.DoorCaller
 import splice.app.desktop.catalog.DesktopLineup
 import splice.core.turn.TERMINAL_DOOR
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 internal class TerminalCaller(private val lane: ClaudeLane) :
     DoorCaller(RefusalVoice(CLAUDE_ERROR_PREFIX), TERMINAL_DOOR) {

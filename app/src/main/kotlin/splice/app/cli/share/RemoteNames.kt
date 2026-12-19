@@ -14,8 +14,8 @@ import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
 import splice.core.util.HandledFailures
-import splice.share.Asked
-import splice.share.ServerProfile
+import splice.share.client.Asked
+import splice.share.server.ServerProfile
 import java.net.URI
 
 internal class RemoteNames(

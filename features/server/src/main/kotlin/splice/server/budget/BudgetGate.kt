@@ -7,8 +7,8 @@ package splice.server.budget
 import splice.core.config.KnobWords
 import splice.core.topology.ServerBudgets
 import splice.core.topology.ServerTeams
-import splice.server.ServerPeople
 import splice.server.ledger.UsageTables
+import splice.server.profile.ServerPeople
 
 /** One budget as it stands now: what it allows, and what was spent against it today and this month. */
 internal data class BudgetReading(val setting: BudgetSetting, val spentToday: Double, val spentMonth: Double) {

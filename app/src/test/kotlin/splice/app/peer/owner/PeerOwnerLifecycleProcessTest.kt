@@ -30,7 +30,7 @@ import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerRegistryFiles
 import splice.sessions.peer.helper.PeerStateFiles
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore

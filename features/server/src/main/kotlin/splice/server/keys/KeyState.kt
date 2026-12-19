@@ -2,13 +2,13 @@ package splice.server.keys
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import splice.server.BROWSER_SOURCE
-import splice.server.KeyVerdict
-import splice.server.SIGNIN_SOURCE
-import splice.server.ServerKey
 import splice.server.caller.DelegationDenial
 import splice.server.caller.DelegationVerdict
 import splice.server.caller.TurnPrincipal
+import splice.server.profile.BROWSER_SOURCE
+import splice.server.profile.KeyVerdict
+import splice.server.profile.SIGNIN_SOURCE
+import splice.server.profile.ServerKey
 
 @Serializable
 internal data class KeyFile(val keys: List<ServerKey> = emptyList()) {

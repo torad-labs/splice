@@ -4,8 +4,8 @@
 // come from and never proves who wrote them. A message is checked on its reply address, the one its recipient answers.
 package splice.sessions.note
 
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.SenderCheck
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.SenderCheck
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource

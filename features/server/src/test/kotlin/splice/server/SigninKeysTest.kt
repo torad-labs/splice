@@ -9,6 +9,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.server.profile.KeyRequest
+import splice.server.profile.KeyVerdict
+import splice.server.profile.SIGNIN_SOURCE
+import splice.server.profile.ServerKeys
 import java.nio.file.Path
 
 internal class SigninKeysTest {

@@ -5,7 +5,6 @@
 // attach that names no owner keeps the one it has.
 package splice.sessions.peer.store
 
-import splice.sessions.peer.PeerConfig
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexNames
 import splice.sessions.peer.codex.CodexRequest

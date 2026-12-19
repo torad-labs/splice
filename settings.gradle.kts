@@ -50,7 +50,6 @@ include(
     ":features-harness",
     ":features-sessions",
     ":features-models",
-    ":features-heads",
     ":features-accounts",
     ":features-usage",
     ":features-lifecycle",
@@ -100,7 +99,6 @@ project(":features-turns").projectDir = file("features/turns")
 project(":features-harness").projectDir = file("features/harness")
 project(":features-sessions").projectDir = file("features/sessions")
 project(":features-models").projectDir = file("features/models")
-project(":features-heads").projectDir = file("features/heads")
 project(":features-accounts").projectDir = file("features/accounts")
 project(":features-usage").projectDir = file("features/usage")
 project(":features-lifecycle").projectDir = file("features/lifecycle")

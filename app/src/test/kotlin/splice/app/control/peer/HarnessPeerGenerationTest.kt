@@ -11,12 +11,12 @@ import splice.core.harness.HarnessConfig
 import splice.core.harness.HarnessPeerConfig
 import splice.core.util.LogSink
 import splice.sessions.note.PeerTarget
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource

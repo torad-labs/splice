@@ -21,6 +21,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerTeams
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient

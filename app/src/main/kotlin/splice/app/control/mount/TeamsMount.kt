@@ -20,11 +20,11 @@ import splice.sessions.http.ActivitySource
 import splice.sessions.http.ProjectAt
 import splice.sessions.http.ProjectLookup
 import splice.sessions.http.ProjectOf
-import splice.sessions.http.SentTextSource
-import splice.sessions.http.TeamScreen
-import splice.sessions.http.TeamSource
-import splice.sessions.http.TeamStart
-import splice.sessions.http.TeamsRoutes
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamScreen
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamStart
+import splice.sessions.http.teams.TeamsRoutes
 import splice.sessions.registry.SessionSource
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter

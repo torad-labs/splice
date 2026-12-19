@@ -15,15 +15,17 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.LogSink
 import splice.head.compact.CompactStats
-import splice.head.compaction.FileCompactionRecordings
-import splice.head.compaction.KeepingRecordings
+import splice.head.compact.FileCompactionRecordings
+import splice.head.compact.KeepingRecordings
 import splice.head.perf.PerfStats
 import splice.head.perf.SessionTotals
-import splice.head.turn.fallback.SessionFallbacks
+import splice.head.turn.SessionFallbacks
 import splice.head.usage.AccountOnPlan
+import splice.head.usage.CredentialQuotaListener
 import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaAccountFiles
 import splice.head.usage.QuotaHistory
+import splice.head.usage.QuotaHooks
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
 import splice.provider.codex.CodexQuotaHeaderFamily
@@ -116,10 +118,14 @@ internal class ProviderStores(
         )
 
     /** The tracker of a head that wired no account of its own: its readings and their history sit under the head. */
-    fun ownQuota(key: String): QuotaTracker = QuotaTracker(
+    fun ownQuota(
+        key: String,
+        credentialListener: CredentialQuotaListener? = null,
+    ): QuotaTracker = QuotaTracker(
         statePaths.quotaFile(key),
         extraFamily = CodexQuotaHeaderFamily(),
         history = QuotaHistory(statePaths.quotaFile(key), HISTORY_OWN_LOGIN),
+        hooks = QuotaHooks(credentialListener = credentialListener),
     )
 
     /** The primary's snapshot stays where every install before 0.4.0 wrote it (per HEAD, under the
@@ -127,13 +133,22 @@ internal class ProviderStores(
      *  file. Labeled accounts persist next to their credential. Each reading also names the account its credential
      *  proves (Codex), and that account keeps its own copy beside the head's file (`codex-quota-<ref>.json`), so a
      *  sign-in moved to another account no longer overwrites the first one's windows with no name (Oct 15, 2026). */
-    fun accountQuotas(key: String, wired: Wired): MutableMap<String, QuotaTracker> =
+    fun accountQuotas(
+        key: String,
+        wired: Wired,
+        primaryCredential: CredentialQuotaListener? = null,
+    ): MutableMap<String, QuotaTracker> =
         wired.accounts.associateTo(java.util.concurrent.ConcurrentHashMap()) { account ->
-            account.label to accountQuota(key, account)
+            val override = primaryCredential?.takeIf { account.primary && account.nativePlace == null }
+            account.label to accountQuota(key, account, override)
         }
 
     /** The tracker for one login of [key]'s books, named and stored as [accountQuotas] stores it. */
-    fun accountQuota(key: String, account: WiredAccount): QuotaTracker {
+    fun accountQuota(
+        key: String,
+        account: WiredAccount,
+        credentialListener: CredentialQuotaListener? = null,
+    ): QuotaTracker {
         val file = if (account.primary && account.nativePlace == null) statePaths.quotaFile(key) else account.quota.file
         val named = QuotaAccountFiles(statePaths.quotaFile(key), account.label, account.auth)
         // Every login of the head writes its changes to the head's one history file, under its own name.
@@ -143,8 +158,10 @@ internal class ProviderStores(
             extraFamily = CodexQuotaHeaderFamily(),
             accounts = named,
             history = history,
-        ).also {
-            it.credentialListener = account.quota.read as? splice.head.usage.CredentialQuotaListener
-        }
+            hooks = QuotaHooks(
+                credentialListener = credentialListener
+                    ?: account.quota.read as? splice.head.usage.CredentialQuotaListener,
+            ),
+        )
     }
 }

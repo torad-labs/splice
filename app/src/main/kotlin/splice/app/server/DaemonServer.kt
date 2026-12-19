@@ -22,8 +22,8 @@ import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
 import splice.observability.export.TelemetryExportConfig
 import splice.observability.served.ServedMetricsExport
-import splice.server.ServerMode
-import splice.server.TeamGateway
+import splice.server.profile.ServerMode
+import splice.server.relay.TeamGateway
 import splice.storage.config.ConfigService
 import splice.storage.config.TurnKey
 import java.nio.file.Path

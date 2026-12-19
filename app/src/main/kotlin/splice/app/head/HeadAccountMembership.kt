@@ -9,6 +9,7 @@ import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.Wired
 import splice.app.provider.WiredAccount
+import splice.head.usage.QuotaHooks
 import splice.head.usage.QuotaTracker
 import splice.head.usage.TrackedAccountQuota
 import splice.provider.codex.CodexQuotaHeaderFamily
@@ -169,9 +170,10 @@ internal class HeadAccountMembership(
                 account.quota.file,
                 extraFamily = CodexQuotaHeaderFamily(),
                 history = ownHistory?.forLogin(account.label),
+                hooks = QuotaHooks(
+                    credentialListener = account.quota.read as? splice.head.usage.CredentialQuotaListener,
+                ),
             )
-        }.also {
-            it.credentialListener = account.quota.read as? splice.head.usage.CredentialQuotaListener
         }
         val member = PoolAccount(
             label = account.label,

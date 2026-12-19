@@ -18,10 +18,10 @@ import splice.sessions.http.FakePanes
 import splice.sessions.http.FakeTerminal
 import splice.sessions.http.LEAD
 import splice.sessions.http.SessionDrive
-import splice.sessions.http.SessionDriver
-import splice.sessions.http.SessionHandover
 import splice.sessions.http.TeamRig
-import splice.sessions.http.TerminalSource
+import splice.sessions.http.moves.SessionHandover
+import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.TerminalSource
 import java.io.IOException
 import java.nio.file.Path
 

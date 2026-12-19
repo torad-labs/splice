@@ -115,7 +115,7 @@
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/WsUpstream.kt": 1,
     "features/turns/src/main/kotlin/splice/head/compact/CompactClassifier.kt": 1,
     "features/turns/src/main/kotlin/splice/head/ActivityLabel.kt": 1,
-    "features/turns/src/main/kotlin/splice/head/compaction/CompactionReplay.kt": 1,
+    "features/turns/src/main/kotlin/splice/head/compact/CompactionReplay.kt": 1,
     "features/turns/src/main/kotlin/splice/head/turn/DriveSignals.kt": 1,
     "features/turns/src/main/kotlin/splice/head/admission/HeadAdmission.kt": 0,
     "features/turns/src/main/kotlin/splice/head/HeadEngine.kt": 1,

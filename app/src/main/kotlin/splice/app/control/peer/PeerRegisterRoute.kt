@@ -16,9 +16,9 @@ import splice.core.harness.HarnessPeerProtocol
 import splice.core.mcp.McpHarness
 import splice.core.util.LogSafe
 import splice.http.JsonBody
-import splice.sessions.peer.PeerLabel
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerLabel
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRefusal
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest

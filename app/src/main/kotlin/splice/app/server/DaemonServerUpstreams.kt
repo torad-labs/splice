@@ -9,10 +9,10 @@ import splice.core.server.UpstreamStateReading
 import splice.core.topology.Dialect
 import splice.core.topology.HourlyPrices
 import splice.core.topology.Topology
-import splice.server.ChatServer
-import splice.server.HeadUpstreams
-import splice.server.ProviderChat
 import splice.server.pool.PoolObservation
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
+import splice.server.relay.ProviderChat
 
 /** The server's view of the daemon's live providers and pools. Opening this view builds no runtime or poller. */
 internal class DaemonServerUpstreams(

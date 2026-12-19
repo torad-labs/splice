@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerLimits
 import splice.core.wire.HttpStatus
-import splice.server.HeadUpstreams
-import splice.server.LimitVerdict
-import splice.server.UpstreamApi
+import splice.server.profile.LimitVerdict
+import splice.server.relay.HeadUpstreams
+import splice.server.relay.UpstreamApi
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission

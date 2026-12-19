@@ -12,12 +12,12 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.core.util.SafeFailureText
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.InboxHandler
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SenderCheck
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.InboxHandler
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peer.store.SenderCheck
 import java.util.UUID
 
 // why: spec 3.4, an inbound text is at most 32,768 bytes; a longer one is refused and never journaled.

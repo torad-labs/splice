@@ -58,7 +58,6 @@ modules = [
     ":features-configuration",
     ":features-onboarding",
     ":features-diagnostics",
-    ":features-heads",
     ":features-launch",
     ":features-lifecycle",
     ":features-models",

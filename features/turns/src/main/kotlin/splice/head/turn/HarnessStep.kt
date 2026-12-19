@@ -9,7 +9,7 @@ import splice.core.failure.FailureCause
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfaceRules
 import splice.core.util.WallClock
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.SessionProjectLookup
 import splice.head.port.HarnessEnd
 import splice.head.port.HarnessTurn
 import splice.head.port.Held

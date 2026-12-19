@@ -22,11 +22,11 @@ import splice.core.server.modHeaders
 import splice.core.topology.ServerTeams
 import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
-import splice.server.ServerCredentials
-import splice.server.ServerPeople
+import splice.http.CappedBodies
+import splice.http.RefusalVoice
 import splice.server.caller.AdminAccess
-import splice.share.CappedBodies
-import splice.share.RefusalVoice
+import splice.server.profile.ServerCredentials
+import splice.server.profile.ServerPeople
 
 /** The modes the listener hands `/server/mod/...` to ([routes]; null when the daemon offers none), read for
  *  [people]'s [teams] and [adminAccess] policy, refusing in [voice]. A mode's own code runs on [io]. */

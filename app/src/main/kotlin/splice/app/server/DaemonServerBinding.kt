@@ -9,12 +9,12 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
-import splice.server.ServerMode
-import splice.server.ServerReach
-import splice.server.TeamGateway
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
-import splice.share.ShareMachine
+import splice.server.profile.ServerMode
+import splice.server.profile.ServerReach
+import splice.server.relay.TeamGateway
+import splice.share.server.ShareMachine
 import splice.storage.config.ConfigService
 import splice.storage.config.TurnKey
 import splice.upstream.codemode.ProcessDispatchers

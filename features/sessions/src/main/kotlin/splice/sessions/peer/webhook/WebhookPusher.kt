@@ -13,13 +13,13 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
-import splice.sessions.peer.PeerConfig
 import splice.sessions.peer.journal.JournalLines
 import splice.sessions.peer.journal.JournalRecords
 import splice.sessions.peer.journal.PEER_KIND_MESSAGE
 import splice.sessions.peer.journal.PEER_OUTCOME_FAILED
 import splice.sessions.peer.journal.PEER_OUTCOME_PUSHED
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.PeerConfig
 import java.nio.file.Path
 
 // why: spec 4.4, one push is tried 6 times at most: the first try and five retries.

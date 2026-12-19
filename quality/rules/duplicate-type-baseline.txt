@@ -2,7 +2,7 @@
 # New collisions are blocked at PreToolUse write time and in `bun tools/gate rules`.
 AccountAvailability	features/accounts/src/main/kotlin/splice/accounts/availability/AccountAvailability.kt
 AccountAvailability	integrations/upstream/src/main/kotlin/splice/upstream/credentials/AccountAvailability.kt
-Asked	features/share/src/main/kotlin/splice/share/ShareHttp.kt
+Asked	features/share/src/main/kotlin/splice/share/client/ShareHttp.kt
 Asked	integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyQuestions.kt
 CatalogMetadata	build-logic/src/main/kotlin/splice/hygiene/CatalogMetadata.kt
 CatalogMetadata	features/models/src/main/kotlin/splice/models/catalog/CatalogBuild.kt
@@ -29,7 +29,7 @@ HeadLogin	integrations/claude-code/src/main/kotlin/splice/client/login/HeadLogin
 HeadModels	core/src/main/kotlin/splice/core/topology/HeadModels.kt
 HeadModels	features/turns/src/main/kotlin/splice/head/HeadModels.kt
 HeadResolver	app/src/main/kotlin/splice/app/control/api/HeadResolver.kt
-HeadResolver	features/heads/src/main/kotlin/splice/heads/HeadContracts.kt
+HeadResolver	features/lifecycle/src/main/kotlin/splice/lifecycle/heads/HeadContracts.kt
 HeadRestart	features/accounts/src/main/kotlin/splice/accounts/signin/ConsoleAccounts.kt
 HeadRestart	features/turns/src/main/kotlin/splice/head/turn/CancellationSeal.kt
 Heard	app/src/main/kotlin/splice/app/desktop/pipe/DesktopPipe.kt
@@ -74,7 +74,7 @@ QuotaWindowView	core/src/main/kotlin/splice/core/usage/QuotaView.kt
 QuotaWindowView	features/accounts/src/main/kotlin/splice/accounts/pool/JoinedQuota.kt
 RecordChange	core/src/main/kotlin/splice/core/storage/StateRecords.kt
 RecordChange	features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt
-Refusal	features/server/src/main/kotlin/splice/server/TurnAdmission.kt
+Refusal	features/server/src/main/kotlin/splice/server/relay/TurnAdmission.kt
 Refusal	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt
 Refusals	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt
 Refusals	integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt
@@ -89,7 +89,7 @@ Said	integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences
 SeatdPresence	app/src/main/kotlin/splice/app/control/gateway/GatewaySnapshot.kt
 SeatdPresence	app/src/main/kotlin/splice/app/desktop/setup/DesktopSwitch.kt
 Sent	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeTransfer.kt
-Sent	features/share/src/main/kotlin/splice/share/HeadAnswers.kt
+Sent	features/share/src/main/kotlin/splice/share/server/HeadAnswers.kt
 SessionEnding	features/sessions/src/main/kotlin/splice/sessions/http/SessionEndingOf.kt
 SessionEnding	features/turns/src/main/kotlin/splice/head/perf/SessionEndings.kt
 SessionEndingRecovery	features/sessions/src/main/kotlin/splice/sessions/http/SessionEndingOf.kt
@@ -106,9 +106,9 @@ TurnEnd	integrations/providers/antigravity/src/main/kotlin/splice/provider/antig
 TurnEnd	integrations/upstream/src/main/kotlin/splice/upstream/ProviderTurns.kt
 TurnEnding	features/turns/src/main/kotlin/splice/head/trace/TracedTurn.kt
 TurnEnding	features/turns/src/main/kotlin/splice/head/turn/TurnEnding.kt
-TurnPreparation	features/server/src/main/kotlin/splice/server/TurnAdmission.kt
+TurnPreparation	features/server/src/main/kotlin/splice/server/relay/TurnAdmission.kt
 TurnPreparation	features/turns/src/main/kotlin/splice/head/turn/TurnPreparation.kt
-TurnSlot	features/server/src/main/kotlin/splice/server/PersonLimits.kt
+TurnSlot	features/server/src/main/kotlin/splice/server/profile/PersonLimits.kt
 TurnSlot	features/turns/src/main/kotlin/splice/head/turn/TurnInputs.kt
 TurnUsage	features/turns/src/main/kotlin/splice/head/usage/UsageJson.kt
 TurnUsage	features/usage/src/main/kotlin/splice/usage/perf/TurnUsage.kt

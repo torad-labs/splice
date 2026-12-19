@@ -72,7 +72,7 @@ import splice.head.RequestBodyRead
 import splice.head.RequestBodyReader
 import splice.head.RequestReadBudgetMs
 import splice.head.TestResponsesProvider
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionReplay
 import splice.head.headStores
 import splice.head.noQuota
 import splice.head.testHeadVoice

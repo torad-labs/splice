@@ -22,9 +22,9 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
-import splice.server.ServerCredentials
-import splice.share.CappedBodies
-import splice.share.RefusalVoice
+import splice.http.CappedBodies
+import splice.http.RefusalVoice
+import splice.server.profile.ServerCredentials
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient

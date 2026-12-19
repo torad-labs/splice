@@ -14,11 +14,10 @@ import splice.core.turn.ToolSurfaceEventTee
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
-import splice.server.ChatAsk
-import splice.share.RefusalVoice
-import splice.share.WholeAnswer
-import splice.share.WholeEdit
-
+import splice.http.RefusalVoice
+import splice.server.relay.ChatAsk
+import splice.share.relay.WholeAnswer
+import splice.share.relay.WholeEdit
 internal const val TOOL_CALLS = "tool_calls"
 internal const val CHAT_FUNCTION_CALL = "function_call"
 internal const val FINISH_REASON = "finish_reason"

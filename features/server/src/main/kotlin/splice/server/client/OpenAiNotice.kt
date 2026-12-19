@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.util.JsonScalars
+import splice.http.SseFraming
 
 internal class OpenAiNotice {
     /** Answers [call], whose request body was [sent], with [told] as the assistant's answer. */
@@ -24,7 +25,10 @@ internal class OpenAiNotice {
         val streamed = (asked?.get(ASKED_STREAM_FIELD) as? JsonPrimitive)?.content == "true"
         if (!streamed) return call.respondText(whole(model, told).toString(), ContentType.Application.Json)
         val chunk = completion(model, CHUNK_OBJECT, DELTA_FIELD, told)
-        call.respondText("data: $chunk\n\ndata: [DONE]\n\n", ContentType.Text.EventStream)
+        call.respondText(
+            "data: $chunk${SseFraming.FRAME_SUFFIX}data: [DONE]${SseFraming.FRAME_SUFFIX}",
+            ContentType.Text.EventStream,
+        )
     }
 
     private fun whole(model: String, told: String): JsonObject = completion(model, WHOLE_OBJECT, MESSAGE_FIELD, told)

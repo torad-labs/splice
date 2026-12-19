@@ -33,8 +33,8 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.compaction.CompactionTail
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.CompactionTail
+import splice.head.compact.SessionProjectLookup
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.io.AsyncFileIo
 import splice.upstream.BuiltTurn

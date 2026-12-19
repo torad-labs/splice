@@ -13,9 +13,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.PeerSender
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.registry.SessionClient
 
 // why: a peer's text is a message, not a file; the spec caps it at 32 KiB after defusing (1.1), in UTF-8 bytes.

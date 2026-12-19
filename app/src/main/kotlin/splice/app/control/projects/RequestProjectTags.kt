@@ -7,7 +7,7 @@ package splice.app.control.projects
 
 import kotlinx.serialization.json.JsonObject
 import splice.sessions.http.SessionsRoutes
-import splice.sessions.http.TeamSource
+import splice.sessions.http.teams.TeamSource
 import splice.sessions.projects.ProjectWire
 import splice.sessions.registry.ProjectRef
 import splice.sessions.registry.SessionRecord

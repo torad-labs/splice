@@ -10,8 +10,8 @@ import splice.core.turn.TurnLifecycleKind
 import splice.core.turn.TurnLifecycleObserver
 import splice.core.turn.TurnLifecycleSource
 import splice.core.turn.TurnLifecycleStart
-import splice.server.OpenAiRoute
 import splice.server.chat.OpenAiToolSurfaceEdits
+import splice.server.routes.OpenAiRoute
 
 /** Set before opening the listener. Observation is optional and never changes policy or admission. */
 public class NativeChatAccess {

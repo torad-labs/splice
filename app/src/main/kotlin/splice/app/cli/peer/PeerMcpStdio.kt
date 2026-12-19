@@ -18,9 +18,8 @@ import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.OwnedHarness
-import splice.sessions.peer.owner.PeerOwnerProcesses
-
+import splice.sessions.peer.store.OwnedHarness
+import splice.sessions.peer.store.PeerOwnerProcesses
 /** Owner ancestry and liveness source for [PeerMcpStdio]. */
 internal interface PeerStdioProcesses {
     fun ancestors(): List<NativeProcess>

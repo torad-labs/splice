@@ -7,8 +7,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.peer.PeerLabel
-import splice.sessions.peer.owner.PeerOwnerProcesses
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -31,6 +31,8 @@ import splice.server.chat.CHAT_CHOICES
 import splice.server.chat.CHAT_FUNCTION_CALL
 import splice.server.chat.FINISH_REASON
 import splice.server.chat.TOOL_CALLS
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 

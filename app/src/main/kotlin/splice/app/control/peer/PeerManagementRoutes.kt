@@ -15,9 +15,9 @@ import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.http.JsonBody
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord

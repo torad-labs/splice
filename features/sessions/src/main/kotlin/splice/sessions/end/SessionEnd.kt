@@ -27,8 +27,8 @@ import splice.sessions.http.PaneTurns
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
 import splice.sessions.http.SessionDrive
-import splice.sessions.http.SessionDriver
-import splice.sessions.http.SessionHandover
+import splice.sessions.http.moves.SessionHandover
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource

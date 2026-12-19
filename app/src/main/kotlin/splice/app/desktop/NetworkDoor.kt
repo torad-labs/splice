@@ -19,12 +19,11 @@ import splice.core.model.ModelTierSuffix
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.wire.HttpStatus
 import splice.http.JsonReply
-import splice.share.DOOR_STARTING
-import splice.share.RefusalVoice
-import splice.share.ShareDoor
-import splice.share.SharedDoorLaunch
-import splice.share.SharedDoorRow
-
+import splice.http.RefusalVoice
+import splice.share.server.DOOR_STARTING
+import splice.share.server.ShareDoor
+import splice.share.server.SharedDoorLaunch
+import splice.share.server.SharedDoorRow
 internal class NetworkCaller(private val lane: ClaudeLane, machine: String) :
     DoorCaller(RefusalVoice(NETWORK_ERROR_PREFIX), TERMINAL_DOOR) {
     private val windows = NetworkDoorWindow()

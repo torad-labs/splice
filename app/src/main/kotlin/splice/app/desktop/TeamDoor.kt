@@ -25,13 +25,13 @@ import splice.core.wire.HttpStatus
 import splice.head.GatewayRead
 import splice.head.GatewayTurn
 import splice.head.ListenerSays
+import splice.http.CappedBodies
 import splice.http.JsonReply
-import splice.server.ProviderFilter
-import splice.server.RoutedTeamTurn
-import splice.server.TeamGateway
-import splice.server.TeamTurnMeta
-import splice.share.CappedBodies
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
+import splice.server.relay.ProviderFilter
+import splice.server.relay.RoutedTeamTurn
+import splice.server.relay.TeamGateway
+import splice.server.relay.TeamTurnMeta
 
 internal class TeamDoor : TeamGateway {
     private val json = Json { ignoreUnknownKeys = true }

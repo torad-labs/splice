@@ -7,7 +7,7 @@ import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.record.DesktopLastTurn
 import splice.app.desktop.record.DesktopPickerRow
 import splice.core.model.ClientWindow
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 internal abstract class DoorCaller(
     /** How the door refuses this caller, in Anthropic's error shape, with its own prefix. */

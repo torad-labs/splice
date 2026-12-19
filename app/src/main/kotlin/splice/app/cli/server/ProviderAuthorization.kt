@@ -13,8 +13,8 @@ import splice.core.util.SafeFailureText
 import splice.oauth.BrowserOpener
 import splice.oauth.BrowserSignIn
 import splice.oauth.LoopbackCallback
-import splice.share.ServerSigninConfig
-import splice.share.SigninTrade
+import splice.share.server.ServerSigninConfig
+import splice.share.server.SigninTrade
 import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom

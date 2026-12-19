@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.registry.PidIdentity
 import splice.sessions.registry.ProcPidIdentity
 import splice.storage.io.SecureFile

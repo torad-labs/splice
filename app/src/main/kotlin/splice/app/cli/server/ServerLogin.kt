@@ -19,13 +19,13 @@ import splice.core.util.LogSink
 import splice.oauth.BrowserOpener
 import splice.oauth.OAuthLoginFlow
 import splice.oauth.SystemBrowserOpener
-import splice.share.Asked
-import splice.share.LaptopLogins
-import splice.share.ProfileKey
-import splice.share.ServerProfiles
-import splice.share.ServerSignedIn
-import splice.share.ServerSignins
-import splice.share.ShareMachine
+import splice.share.client.Asked
+import splice.share.server.LaptopLogins
+import splice.share.server.ProfileKey
+import splice.share.server.ServerProfiles
+import splice.share.server.ServerSignedIn
+import splice.share.server.ServerSignins
+import splice.share.server.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 
 internal class ServerLogin(

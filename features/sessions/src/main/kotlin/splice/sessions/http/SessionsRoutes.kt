@@ -38,9 +38,9 @@ import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.core.session.transcript.SessionTranscripts
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
-import splice.sessions.http.transcript.SessionTranscriptReply
-import splice.sessions.listing.GoneSessionRows
-import splice.sessions.listing.ListedRow
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.list.GoneSessionRows
+import splice.sessions.list.ListedRow
 import splice.sessions.note.PeerVersions
 import splice.sessions.projects.SessionProjects
 import splice.sessions.registry.RepoResolver

@@ -1,7 +1,7 @@
 package splice.server.keys
 
-import splice.server.SIGNIN_SOURCE
-import splice.server.ServerKey
+import splice.server.profile.SIGNIN_SOURCE
+import splice.server.profile.ServerKey
 import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong

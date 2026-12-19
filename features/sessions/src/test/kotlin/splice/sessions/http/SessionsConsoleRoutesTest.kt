@@ -28,7 +28,7 @@ import splice.core.session.transcript.TranscriptToolUse
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.MessageEdge
-import splice.sessions.query.SessionHead
+import splice.sessions.projects.SessionHead
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.io.AsyncFileIo

@@ -17,6 +17,9 @@ import splice.core.session.transcript.SentTexts
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.MessageEdge
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamsRoutes
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.teams.Team

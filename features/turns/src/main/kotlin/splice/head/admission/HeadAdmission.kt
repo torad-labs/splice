@@ -175,7 +175,7 @@ internal class HeadAdmission(
         // V4-174: the trace begins HERE, before the two local refusals, because a refused turn is a
         // request the head received and answered — a trace that skipped it would show a client
         // retrying for no visible reason. Null for every head whose trace is off.
-        val trace = prepared.takeInbound()?.let { deps.stores.captures.trace?.begin(prepared.built.meta, it) }
+        val trace = prepared.inbound?.let { deps.stores.captures.trace?.begin(prepared.built.meta, it) }
         RequestObservation.turn(admitted.perf, trace?.turnId)
         // reply-stream: begun beside the trace, so the turn's followers see it once its response begins.
         admitted.follow(deps.stores.captures.replies?.begin(prepared, preparation.provider.key))

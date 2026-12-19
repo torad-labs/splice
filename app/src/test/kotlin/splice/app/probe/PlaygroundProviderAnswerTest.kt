@@ -34,7 +34,7 @@ import splice.core.auth.RefreshableAuthProvider
 import splice.core.topology.AuthKind
 import splice.diagnostics.playground.PlaygroundResult
 import splice.head.usage.ProviderReplyObserver
-import splice.heads.HeadStatus
+import splice.lifecycle.heads.HeadStatus
 import splice.oauth.OAuthAccountFiles
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile

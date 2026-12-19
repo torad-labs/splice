@@ -17,6 +17,8 @@ import splice.core.testing.TestPorts
 import splice.core.topology.ServerLimits
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.net.http.HttpResponse
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch

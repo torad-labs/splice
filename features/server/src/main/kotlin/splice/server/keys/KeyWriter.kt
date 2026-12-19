@@ -2,7 +2,7 @@ package splice.server.keys
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import splice.server.ServerKey
+import splice.server.profile.ServerKey
 import splice.storage.io.FileStateFile
 import java.nio.file.Path
 

@@ -15,9 +15,9 @@ import splice.app.peer.owner.PeerOwnerRetirement
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.control.mcp.McpPolicyLookup
 import splice.control.mcp.inprocess.InProcessMcpHost
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerPrincipal
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerSnapshot
 
 internal const val PEER_MCP_ENDPOINT = "/mcp/$PEER_MCP_SERVER"

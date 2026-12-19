@@ -11,8 +11,8 @@ import kotlinx.coroutines.launch
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.head.compaction.CompactionReplay
-import splice.head.compaction.HeldReply
+import splice.head.compact.CompactionReplay
+import splice.head.compact.HeldReply
 import splice.head.turn.SealedDrive
 import splice.head.turn.TurnDrive
 import splice.head.turn.TurnInputs

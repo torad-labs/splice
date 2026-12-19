@@ -10,8 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import splice.app.cli.peer.ControlRequest
 import splice.app.cli.peer.PeerArgsParser
 import splice.app.cli.peer.PeerAsk
-import splice.server.COMMANDS_FIELD
-
+import splice.server.routes.COMMANDS_FIELD
 internal class ServerTeamVerbs(private val ask: PeerAsk) {
     private val lines = ServerLines()
 

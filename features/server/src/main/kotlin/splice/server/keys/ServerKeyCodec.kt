@@ -8,8 +8,7 @@ import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonEncoder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import splice.server.ServerKey
-
+import splice.server.profile.ServerKey
 /** The two typed parts still occupy one flat row on disk; old keys need no rewrite to decode. */
 internal object ServerKeyCodec : KSerializer<ServerKey> {
     override val descriptor: SerialDescriptor = JsonObject.serializer().descriptor

@@ -29,10 +29,10 @@ import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.core.wire.AutoModeReviewMarker
 import splice.core.wire.HttpStatus
+import splice.http.CappedBodies
 import splice.http.JsonReply
+import splice.http.RefusalVoice
 import splice.provider.antigravity.door.DoorAgyGuard
-import splice.share.CappedBodies
-import splice.share.RefusalVoice
 import splice.storage.speed.SessionSpeeds
 
 internal class DesktopDoor(

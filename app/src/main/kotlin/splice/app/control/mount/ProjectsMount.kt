@@ -13,7 +13,7 @@ import splice.sessions.http.ProjectFolders
 import splice.sessions.http.ProjectLookup
 import splice.sessions.http.ProjectOf
 import splice.sessions.http.ProjectsRoutes
-import splice.sessions.http.TeamSource
+import splice.sessions.http.teams.TeamSource
 import splice.sessions.registry.SessionSource
 import splice.storage.config.ConfigService
 

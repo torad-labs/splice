@@ -24,6 +24,9 @@ import splice.core.testing.TestPorts
 import splice.core.topology.ServerTeams
 import splice.core.topology.ServerTelemetry
 import splice.server.keys.KeyImport
+import splice.server.profile.PersonSettings
+import splice.server.profile.ServerKeys
+import splice.server.profile.ServerPeople
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.net.URI

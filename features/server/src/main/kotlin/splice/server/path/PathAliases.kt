@@ -6,8 +6,7 @@
 package splice.server.path
 
 import splice.core.topology.ServerConfig
-import splice.share.HEAD_API_ROOT
-
+import splice.share.server.HEAD_API_ROOT
 internal class PathAliases(server: ServerConfig) {
     /** Each alias's one segment, to the command or door it stands for. */
     private val aliases = server.aliasSegments

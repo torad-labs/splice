@@ -23,9 +23,9 @@ import splice.sessions.note.PEER_MAX_LINE_BYTES
 import splice.sessions.note.PeerAuthLine
 import splice.sessions.note.PeerTargets
 import splice.sessions.note.PeerWire
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.InboxHandler
 import splice.sessions.peer.journal.PeerInbox
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.InboxHandler
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.ServerSocketChannel

@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.net.http.HttpResponse
 import java.nio.file.Path
 

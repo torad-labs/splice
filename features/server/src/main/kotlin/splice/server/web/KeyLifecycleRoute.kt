@@ -15,15 +15,15 @@ import kotlinx.serialization.json.Json
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.identity.ServerOwnerIds
 import splice.core.wire.HttpStatus
+import splice.http.RefusalVoice
 import splice.http.SseChannelResponse
 import splice.http.SseFrameFormat
 import splice.http.SseFraming
-import splice.server.ServerKeys
 import splice.server.caller.AdminAccess
 import splice.server.caller.KeyAdmission
 import splice.server.keys.KeyRevocations
 import splice.server.load.DrainGate
-import splice.share.RefusalVoice
+import splice.server.profile.ServerKeys
 
 /** Authenticated read routes; dispatch before the consuming key gate. The feed never promises historical replay. */
 internal class KeyLifecycleRoute(

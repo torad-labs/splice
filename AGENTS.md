@@ -22,7 +22,7 @@ fixtures — `npm run oracle:replay`). Do not weaken either.
    wire behavior when enabled. `prompt_cache_key` (keyed on the first user
    message) warms the INPUT cache independently of replay.
 2. **L2 — the mirror never regresses.** ONE `mirrorInto()`, a member of `Mirror` in
-   `features/turns/src/main/kotlin/splice/head/reasoning/Mirror.kt` (wall
+   `features/turns/src/main/kotlin/splice/head/Mirror.kt` (wall
    `kt-l2-single-mirror-definition`; `kt-l2-mirror-delegates-to-predicate` makes it ask the one
    `willMirror` predicate instead of re-deriving the gate). It has ONE call site,
    `StreamHonesty.mirrorGated` in `.../head/pipeline/StreamHonesty.kt`, which `StreamFinish` runs for
@@ -78,7 +78,7 @@ fixtures — `npm run oracle:replay`). Do not weaken either.
 > **Wire contract, Kotlin implementation.** The behaviour below is the contract; the `server/`
 > Node tree that first implemented it was **deleted on 2026-08-10** (P8-CUT). The live sources are
 > `app/.../control/ControlServer.kt`, `features/turns/.../wire/SseEmitter.kt` and
-> `features/turns/.../reasoning/Mirror.kt`. Where this section still reads as prose about a
+> `features/turns/.../Mirror.kt`. Where this section still reads as prose about a
 > `.mjs` file, treat the contract as authoritative and the filename as history — the 11 byte-exact
 > oracle fixtures pin the wire itself.
 
@@ -206,10 +206,10 @@ routes the old aggregate served; the full set is whatever the mounts under
 | GET /api/auth · POST /api/auth/:head/{refresh,login} | per-head auth; codex browser login |
 | GET /api/compact · GET /api/logs/:head | compact stats, per-head log tail |
 
-- **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/lifecycle/`):
+- **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/`):
   every head runs inside the daemon's one JVM, so start, drain, stop and restart exist once per head,
   serialized under one mutex, behind the `Head` contract in `core/.../head/Head.kt`. The console's
-  `POST /api/heads/:head/{start,stop,restart}` (`FleetMount` → `HeadOperations`, `features/heads`) and
+  `POST /api/heads/:head/{start,stop,restart}` (`FleetMount` → `HeadOperations`, `features/lifecycle`) and
   the daemon's own drain-and-stop reach that same object, never a forked copy. The CLI launcher holds no
   head code: `app/src/main/dist/bin/splice-launch` cold-starts the daemon if it is down and POSTs
   `/launch`, and `LaunchService` (`features/launch/.../recipe/`) returns the exec recipe. No head is

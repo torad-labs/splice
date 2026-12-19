@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.core.perf.TurnPerf
 import splice.core.util.ElapsedClock
+import splice.head.live.LiveReply
 import splice.head.wire.ClientChannel
 import splice.head.wire.DeltaFacts
 import splice.head.wire.FrameRecording
@@ -25,6 +26,7 @@ internal class PendingSseWriter(
     trace: TurnTrace?,
     recording: FrameRecording?,
     private val choice: CompletableDeferred<PendingSse.Decision>,
+    live: LiveReply?,
 ) {
     private enum class Kind { MODEL, PROGRESS, RAW }
     private data class Frame(val text: String, val kind: Kind)
@@ -60,6 +62,7 @@ internal class PendingSseWriter(
         clientGone = AtomicBoolean(false),
         recording = recording,
         trace = trace,
+        live = live,
         statusGate = object : StatusGate {
             override fun open() {
                 choice.complete(PendingSse.Decision.Stream)

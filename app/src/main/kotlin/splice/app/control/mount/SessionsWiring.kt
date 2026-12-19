@@ -27,14 +27,14 @@ import splice.sessions.http.ActivitySource
 import splice.sessions.http.ConfigSessionSettings
 import splice.sessions.http.LaunchedTerminal
 import splice.sessions.http.LaunchedTerminals
-import splice.sessions.http.MoveLedger
 import splice.sessions.http.ProjectSessions
 import splice.sessions.http.SessionActed
 import splice.sessions.http.SessionDrive
 import splice.sessions.http.SessionsRoutes
-import splice.sessions.http.TeamSource
-import splice.sessions.http.TerminalSource
 import splice.sessions.http.TranscriptRoots
+import splice.sessions.http.moves.MoveLedger
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.registry.FeedbackDrafts
 import splice.sessions.registry.RecordedSessions

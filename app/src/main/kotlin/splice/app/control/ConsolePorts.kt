@@ -18,7 +18,7 @@ import splice.models.list.LocalRuntimes
 import splice.models.roster.DeclaredHeads
 import splice.onboarding.AddConsole
 import splice.sessions.activity.ActivityStores
-import splice.sessions.http.SessionDriver
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.teams.TeamStore
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.config.KeyStore

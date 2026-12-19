@@ -10,11 +10,11 @@ import io.ktor.server.plugins.origin
 import splice.core.auth.BearerScheme
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
-import splice.server.KeyVerdict
-import splice.server.ServerKey
-import splice.server.ServerKeys
+import splice.http.RefusalVoice
 import splice.server.load.DrainGate
-import splice.share.RefusalVoice
+import splice.server.profile.KeyVerdict
+import splice.server.profile.ServerKey
+import splice.server.profile.ServerKeys
 import java.time.Instant
 
 internal class KeyAdmission(

@@ -15,6 +15,8 @@ import splice.core.session.SessionKey
 import splice.core.session.SessionPane
 import splice.core.session.SessionTerminal
 import splice.http.JsonReply
+import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.prompt.trustScreen
 import java.io.IOException
 

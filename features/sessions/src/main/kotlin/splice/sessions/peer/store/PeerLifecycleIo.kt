@@ -2,7 +2,6 @@ package splice.sessions.peer.store
 
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.sessions.peer.PeerLabel
 import splice.sessions.peer.codex.NativeProcess
 import java.nio.file.Files
 import java.nio.file.Path

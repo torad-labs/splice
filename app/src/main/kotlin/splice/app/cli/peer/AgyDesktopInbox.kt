@@ -1,7 +1,7 @@
 package splice.app.cli.peer
 
 import splice.core.mcp.McpHarness
-import splice.sessions.peer.owner.OwnedHarness
+import splice.sessions.peer.store.OwnedHarness
 import splice.sessions.peer.store.PeerStore
 
 /** Both attach paths use the registered native inbox of the direct launcher, never an inherited peer name. */

@@ -23,9 +23,9 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import splice.app.control.mount.ControlGuard
 import splice.http.JsonBody
-import splice.server.ServerAnswer
-import splice.server.ServerMode
 import splice.server.audit.DEFAULT_AUDIT_TAIL
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 
 internal class ServerModeRoutes(private val replies: ServerModeReplies, private val guard: ControlGuard) {
     private val jsonBody = JsonBody()

@@ -6,11 +6,11 @@ package splice.app.control.mount
 
 import splice.accounts.pool.HeadAccountPinSource
 import splice.app.control.ManagedHead
-import splice.sessions.http.AccountPins
-import splice.sessions.http.SessionArrival
-import splice.sessions.http.SessionHandover
-import splice.sessions.http.StartCommand
-import splice.sessions.http.StartCommands
+import splice.sessions.http.moves.SessionHandover
+import splice.sessions.http.teams.AccountPins
+import splice.sessions.http.teams.SessionArrival
+import splice.sessions.http.teams.StartCommand
+import splice.sessions.http.teams.StartCommands
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
 import splice.storage.config.InstallPaths

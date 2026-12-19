@@ -61,7 +61,6 @@
 # splice.toml.
 :features-sessions -> :core :integrations-http :integrations-topology :integrations-storage
 :features-models -> :core :integrations-storage
-:features-heads -> :core
 # sign-in, refresh, the account pool and their console routes; the pool is a read model every
 # operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
 :features-accounts -> :core :integrations-http :integrations-storage

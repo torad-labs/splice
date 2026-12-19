@@ -19,8 +19,8 @@ import splice.core.util.LogSink
 import splice.daemonclient.ControlReply
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.OwnedHarness
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.OwnedHarness
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore

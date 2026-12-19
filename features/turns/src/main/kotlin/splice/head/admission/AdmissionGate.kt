@@ -15,9 +15,9 @@ import splice.core.memory.HeapLease
 import splice.core.perf.OutcomeTag
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.head.CompactionPreflight
 import splice.head.GatewayBody
 import splice.head.HeadDeps
+import splice.head.compact.CompactionPreflight
 import splice.head.turn.Materialized
 import splice.head.turn.MaterializedRequest
 import splice.upstream.Provider

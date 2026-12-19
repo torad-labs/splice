@@ -9,7 +9,7 @@ import splice.core.storage.StateFile
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
-import splice.server.ServerTlsPreflight
+import splice.server.profile.ServerTlsPreflight
 import splice.storage.config.StatePaths
 import splice.storage.io.FileStateFile
 import java.nio.file.Files

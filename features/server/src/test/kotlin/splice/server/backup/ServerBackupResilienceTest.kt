@@ -17,7 +17,7 @@ import splice.core.topology.ServerBackup
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.server.ServerAnswer
+import splice.server.routes.ServerAnswer
 import splice.upstream.codemode.ProcessWaiter
 import java.io.IOException
 import java.net.InetSocketAddress

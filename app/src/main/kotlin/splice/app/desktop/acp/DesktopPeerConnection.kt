@@ -22,10 +22,10 @@ import splice.sessions.note.PEER_MAX_LINE_BYTES
 import splice.sessions.note.PEER_MAX_TEXT_BYTES
 import splice.sessions.note.PeerAuthLine
 import splice.sessions.note.PeerWire
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel

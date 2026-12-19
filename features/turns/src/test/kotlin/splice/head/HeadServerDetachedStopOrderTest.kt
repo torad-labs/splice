@@ -31,7 +31,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.dialect.responses.ReasoningSettings
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionReplay
 import splice.head.turn.TurnDriveFactory
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnStreamer

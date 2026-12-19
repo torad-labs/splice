@@ -13,9 +13,9 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.PeerConfig
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.journal.PeerInbox
+import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerStore
 import splice.storage.io.SecureFile
 import java.nio.channels.FileChannel

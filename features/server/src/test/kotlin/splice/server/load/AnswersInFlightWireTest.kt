@@ -16,10 +16,10 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.topology.ServerLimits
+import splice.http.RefusalVoice
 import splice.http.listen.HttpListenerThreads
-import splice.server.HeadUpstreams
-import splice.server.UpstreamApi
-import splice.share.RefusalVoice
+import splice.server.relay.HeadUpstreams
+import splice.server.relay.UpstreamApi
 import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit

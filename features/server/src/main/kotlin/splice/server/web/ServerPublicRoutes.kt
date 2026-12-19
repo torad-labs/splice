@@ -4,8 +4,8 @@ package splice.server.web
 
 import io.ktor.server.application.ApplicationCall
 import splice.core.topology.ServerConfig
+import splice.http.RefusalVoice
 import splice.server.caller.ClientAddresses
-import splice.share.RefusalVoice
 
 internal class ServerPublicRoutes(
     server: ServerConfig,

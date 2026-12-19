@@ -14,10 +14,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.server.BoxServer
 import splice.server.CHAT
-import splice.server.ChatServer
-import splice.server.HeadUpstreams
 import splice.server.OpenAiRig
 import splice.server.ScriptedBox
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.nio.file.Files
 import java.nio.file.Path
 

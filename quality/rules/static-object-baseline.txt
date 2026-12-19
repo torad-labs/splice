@@ -310,7 +310,7 @@ features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DaemonReads.kt::D
 features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/AccountHealthChecks.kt::AccountHealthChecks
 features/harness/src/main/kotlin/splice/harness/workers/GathererDeadline.kt::GathererDeadline
 features/harness/src/main/kotlin/splice/harness/workers/GatheringPrompt.kt::GatheringPrompt
-features/heads/src/main/kotlin/splice/heads/HeadStatus.kt::HeadStatus
+features/lifecycle/src/main/kotlin/splice/lifecycle/heads/HeadStatus.kt::HeadStatus
 features/launch/src/main/kotlin/splice/launch/LaunchModelSelection.kt::LaunchModelSelection
 features/launch/src/main/kotlin/splice/launch/LaunchReplies.kt::LaunchReplies
 features/launch/src/main/kotlin/splice/launch/recipe/LaunchAliasSlots.kt::LaunchAliasSlots
@@ -335,7 +335,7 @@ features/models/src/main/kotlin/splice/models/list/ModelList.kt::ModelList
 features/models/src/main/kotlin/splice/models/list/ModelMessagesInput.kt::ModelMessagesInput
 features/models/src/main/kotlin/splice/models/list/ModelMessagesOrder.kt::ModelMessagesOrder
 features/models/src/main/kotlin/splice/models/list/ModelsHttp.kt::RosterRequestKey
-features/server/src/main/kotlin/splice/server/PemTls.kt::ServerTlsPreflight
+features/server/src/main/kotlin/splice/server/profile/PemTls.kt::ServerTlsPreflight
 features/server/src/main/kotlin/splice/server/caller/TurnIdentity.kt::TurnIdentity
 features/server/src/main/kotlin/splice/server/export/BucketTarget.kt::BucketWords
 features/server/src/main/kotlin/splice/server/export/SigV4.kt::Paths
@@ -353,8 +353,8 @@ features/server/src/main/kotlin/splice/server/web/ServerReadinessView.kt::Readin
 features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt::Refusals
 features/sessions/src/main/kotlin/splice/sessions/http/SessionEdges.kt::HandedText
 features/sessions/src/main/kotlin/splice/sessions/http/SessionHistoryRoute.kt::HistoryRequestParser
-features/sessions/src/main/kotlin/splice/sessions/http/transcript/SessionTranscriptReply.kt::MessageWire
-features/sessions/src/main/kotlin/splice/sessions/http/transcript/SessionTranscriptReply.kt::MoveWire
+features/sessions/src/main/kotlin/splice/sessions/http/SessionTranscriptReply.kt::MessageWire
+features/sessions/src/main/kotlin/splice/sessions/http/SessionTranscriptReply.kt::MoveWire
 features/sessions/src/main/kotlin/splice/sessions/list/SessionAccounts.kt::SessionAccountKeys
 features/sessions/src/main/kotlin/splice/sessions/note/PeerNoteFrame.kt::PeerNoteFrame
 features/sessions/src/main/kotlin/splice/sessions/note/PeerWire.kt::PeerVersions
@@ -373,8 +373,8 @@ features/sessions/src/main/kotlin/splice/sessions/registry/SessionRouteWire.kt::
 features/sessions/src/main/kotlin/splice/sessions/transcript/AskedQuestions.kt::AskedQuestions
 features/sessions/src/main/kotlin/splice/sessions/transcript/CallSummary.kt::CallSummary
 features/sessions/src/main/kotlin/splice/sessions/transcript/SessionActivity.kt::SessionActivity
-features/share/src/main/kotlin/splice/share/AnsweredStatus.kt::AnsweredStatus
-features/share/src/main/kotlin/splice/share/ShareErrors.kt::ShareErrors
+features/share/src/main/kotlin/splice/share/server/AnsweredStatus.kt::AnsweredStatus
+features/share/src/main/kotlin/splice/share/server/ShareErrors.kt::ShareErrors
 features/turns/src/main/kotlin/splice/head/ClientAuth.kt::HeldLoginVerdict
 features/turns/src/main/kotlin/splice/head/GatewayTurn.kt::GatewayBody
 features/turns/src/main/kotlin/splice/head/GatewayTurn.kt::GatewayTurns

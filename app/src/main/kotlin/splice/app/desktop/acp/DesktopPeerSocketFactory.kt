@@ -25,12 +25,12 @@ import splice.provider.antigravity.peer.DesktopPeerInbox
 import splice.provider.antigravity.peer.DesktopPeerInboxFactory
 import splice.provider.antigravity.peer.DesktopPeerMessage
 import splice.sessions.note.PeerNoteSocket
-import splice.sessions.peer.PeerSender
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.HelperIdentity
 import splice.sessions.peer.helper.PeerRegistryFiles
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.helper.SocketBind
+import splice.sessions.peer.store.PeerSender
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files

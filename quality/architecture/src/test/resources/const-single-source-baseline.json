@@ -20,7 +20,7 @@
     ],
     "COLLISION DEFAULT_CAPACITY": [
       "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt",
-      "features/turns/src/main/kotlin/splice/head/compaction/CompactionReplay.kt"
+      "features/turns/src/main/kotlin/splice/head/compact/CompactionReplay.kt"
     ],
     "COLLISION DEFAULT_CLIENT_ID": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexOAuthEndpoints.kt",
@@ -182,7 +182,7 @@
     ],
     "COPY CITATIONS": [
       "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
-      "features/turns/src/main/kotlin/splice/head/compaction/RecordedAnswer.kt"
+      "features/turns/src/main/kotlin/splice/head/compact/RecordedAnswer.kt"
     ],
     "COPY CONTENT": [
       "features/harness/src/main/kotlin/splice/harness/agent/AgentWire.kt",
@@ -208,7 +208,7 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesInputParts.kt"
     ],
     "COPY DAY_MS": [
-      "features/sessions/src/main/kotlin/splice/sessions/http/TeamsReads.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/http/teams/TeamsReads.kt",
       "features/turns/src/main/kotlin/splice/head/perf/PerfStats.kt"
     ],
     "COPY DEFAULT_INTERVAL_S": [
@@ -226,7 +226,7 @@
     ],
     "COPY ERROR": [
       "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
-      "features/share/src/main/kotlin/splice/share/ShareErrors.kt"
+      "integrations/http/src/main/kotlin/splice/http/RefusalVoice.kt"
     ],
     "COPY EXECUTION_CLIENT": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsIdentity.kt",
@@ -623,7 +623,7 @@
       "app/src/main/kotlin/splice/app/peer/codex/CodexAppServer.kt",
       "features/harness/src/main/kotlin/splice/harness/agent/AgentWire.kt",
       "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
-      "features/share/src/main/kotlin/splice/share/ShareErrors.kt",
+      "integrations/http/src/main/kotlin/splice/http/RefusalVoice.kt",
       "features/turns/src/main/kotlin/splice/head/port/HarnessRequest.kt",
       "features/turns/src/main/kotlin/splice/head/wire/MessageStart.kt",
       "features/turns/src/main/kotlin/splice/head/wire/SseEmitter.kt",

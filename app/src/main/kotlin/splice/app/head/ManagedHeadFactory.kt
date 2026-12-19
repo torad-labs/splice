@@ -41,7 +41,7 @@ import splice.core.perf.KeptHistory
 import splice.core.topology.DialectWires
 import splice.core.util.LogSink
 import splice.diagnostics.logs.LogFileSource
-import splice.head.turn.fallback.SessionFallbacks
+import splice.head.turn.SessionFallbacks
 import splice.head.usage.CredentialQuotaFiles
 import splice.launch.LaunchSpec
 import splice.oauth.AuthHttpClientFactory
@@ -142,10 +142,15 @@ internal class ManagedHeadFactory(
 
     private fun buildSharedPool(ctx: ProviderBuild, wired: Wired): Pair<HeadStores, SharedPool> {
         val key = ctx.key
-        val accountQuotas = providerStores.accountQuotas(key, wired)
+        val primaryCredential = if (wired.auth is ClientAuthProvider) {
+            CredentialQuotaFiles(statePaths.quotaFile(key), log)
+        } else {
+            null
+        }
+        val accountQuotas = providerStores.accountQuotas(key, wired, primaryCredential)
         val primaryQuota = wired.accounts.singleOrNull { it.primary && it.nativePlace == null }
             ?.let { accountQuotas.getValue(it.label) }
-            ?: providerStores.ownQuota(key)
+            ?: providerStores.ownQuota(key, primaryCredential)
         val pool = accountPools.build(wired, accountQuotas, providerHolds.forPool(key, wired), primaryQuota)
         sharedPools.syncInitialMembers(key, wired, pool, accountQuotas)
         if (pool != null) {
@@ -168,9 +173,6 @@ internal class ManagedHeadFactory(
                 providerHolds,
                 log,
             ).bind(polling)
-        }
-        if (wired.auth is ClientAuthProvider) {
-            primaryQuota.credentialListener = CredentialQuotaFiles(statePaths.quotaFile(key), log)
         }
         return stores to seed.copy(pollers = pollers)
     }

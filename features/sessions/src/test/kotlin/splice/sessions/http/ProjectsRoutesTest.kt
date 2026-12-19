@@ -16,7 +16,10 @@ import splice.core.compaction.CompactionProjectConfig
 import splice.core.config.UserHome
 import splice.core.session.transcript.SentTexts
 import splice.core.util.EnvReader
-import splice.sessions.query.SessionHead
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamsRoutes
+import splice.sessions.projects.SessionHead
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths

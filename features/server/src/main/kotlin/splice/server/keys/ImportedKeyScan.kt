@@ -3,9 +3,8 @@ package splice.server.keys
 import splice.core.topology.PRESENTED_KEY_MAX_LENGTH
 import splice.core.topology.PRESENTED_KEY_MIN_LENGTH
 import splice.core.topology.ServerKeyFormat
-import splice.server.IMPORT_SOURCE
-import splice.server.ServerKey
-
+import splice.server.profile.IMPORT_SOURCE
+import splice.server.profile.ServerKey
 /** Immutable snapshot of the server's stored keys by hash, paired with a prefix-anchored leak scanner for imported
  *  keys of arbitrary shape.
  *

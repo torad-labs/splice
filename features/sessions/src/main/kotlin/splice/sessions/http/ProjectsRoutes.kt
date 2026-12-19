@@ -30,8 +30,9 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.http.JsonReply
+import splice.sessions.http.teams.TeamSource
 import splice.sessions.projects.ProjectFiles
-import splice.sessions.query.SessionHead
+import splice.sessions.projects.SessionHead
 import splice.sessions.registry.ProjectRef
 import splice.sessions.registry.SessionSource
 import splice.storage.config.ProjectFolderCheck

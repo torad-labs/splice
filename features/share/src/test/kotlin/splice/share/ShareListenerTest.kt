@@ -16,6 +16,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.testing.TestPorts
 import splice.core.topology.ShareConfig
+import splice.share.server.ShareDoor
+import splice.share.server.ShareListener
+import splice.share.server.SharedDoorLaunch
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

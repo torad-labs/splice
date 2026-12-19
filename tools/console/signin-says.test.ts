@@ -2,9 +2,10 @@
 // displays "Signed in as <label>" without reloading the page, and when the provider's tab is closed
 // early, the glass displays PAGE_CLOSED and offers a button to reopen the sign-in page.
 import { afterAll, beforeAll, expect as bunExpect, setDefaultTimeout, test } from "bun:test";
-import { chromium, expect, type Browser } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { launchBrowser } from "../lib/browser.ts";
 import { provider, served } from "./deck-stub.ts";
 
 setDefaultTimeout(60_000);
@@ -83,10 +84,7 @@ const server = Bun.serve({
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({
-    executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-    args: ["--no-sandbox", "--disable-background-networking"],
-  });
+  browser = await launchBrowser();
 }, 30_000);
 afterAll(async () => {
   await browser?.close();

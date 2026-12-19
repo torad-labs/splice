@@ -15,10 +15,11 @@ import {
 import { dirname, join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
+import { startDaemon as launchDaemon, type StartedDaemon } from "../../lib/daemon.ts";
 import { makeSandbox, sandboxEnv, writeStub, type Sandbox } from "../../release/src/lib/sandbox.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../release/test/seatd-fixture.ts";
-import { installOwnedNohup, stopChild } from "../fixtures/owned-nohup.ts";
+import { installOwnedNohup } from "../fixtures/owned-nohup.ts";
 
 export interface PtyStep {
   /** Substring or regex matched against newly arrived ANSI-stripped PTY output. */
@@ -453,7 +454,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   const controlPort = allocateFreePort();
   const headPort = allocateFreePort();
   const javaBinDir = resolveJavaBinDir();
-  const trackedProcs = new Set<ReturnType<typeof Bun.spawn>>();
+  const trackedDaemons = new Set<StartedDaemon>();
   const hostToolsDir = buildToolOnlyShimDir(join(box.dir, "host-tools"), javaBinDir);
 
   const stopDetached = installOwnedNohup(tools);
@@ -678,40 +679,27 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const stopDaemon = async () => {
-    await Promise.all([stopDetached(), ...Array.from(trackedProcs, stopChild)]);
-    trackedProcs.clear();
+    await Promise.all([stopDetached(), ...Array.from(trackedDaemons, (daemon) => daemon.stop())]);
+    trackedDaemons.clear();
   };
 
   const startDaemon = async (extraEnv: Record<string, string> = {}): Promise<number> => {
     const daemonEnv = env({ E2E_MOCK_KEY: "test-key-value", ...extraEnv });
-    const proc = Bun.spawn([join(box.bin, "splice"), "daemon"], {
+    const started = await launchDaemon({
+      command: [join(box.bin, "splice"), "daemon"],
       cwd: box.work,
       env: daemonEnv,
-      stdout: "ignore",
-      stderr: "pipe",
+      stdio: ["ignore", "ignore", "pipe"],
+      controlPort,
+      checkHealth: (body, proc) => Boolean(body.ok && (body.pid ?? body.process?.pid) === proc.pid),
+      timeoutMs: 25_000,
+      pollIntervalMs: 150,
+      probeTimeoutMs: 500,
+      errorTag: "e2e.env-harness.start-daemon-health",
+      label: `sandbox daemon on :${controlPort}`,
     });
-    trackedProcs.add(proc);
-    const deadline = Date.now() + 25_000;
-    while (Date.now() < deadline) {
-      if (proc.exitCode !== null) {
-        const stderr = await new Response(proc.stderr).text();
-        throw new Error(
-          `sandbox daemon on :${controlPort} exited (${proc.exitCode}) before becoming healthy: ${stderr.trim()}`,
-        );
-      }
-      try {
-        const res = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(500) });
-        if (res.ok) {
-          const body = (await res.json()) as { ok?: boolean; pid?: number; process?: { pid?: number } };
-          const pid = body.pid ?? body.process?.pid;
-          if (body.ok && pid === proc.pid) return proc.pid;
-        }
-      } catch (err) {
-        recordHandledError("e2e.env-harness.start-daemon-health", err);
-      }
-      await Bun.sleep(150);
-    }
-    throw new Error(`sandbox daemon on :${controlPort} did not become healthy within 25s`);
+    trackedDaemons.add(started);
+    return started.pid;
   };
 
   const cleanup = async () => {

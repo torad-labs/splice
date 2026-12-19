@@ -5,10 +5,11 @@
 // daemon, which holds two unnamed logins on one command and a third on another provider, so a page that numbers per provider
 // or per list reads differently from one that numbers over the whole roster.
 import { afterAll, beforeAll, test } from "bun:test";
-import { chromium, expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { layout } from "../gate/src/lib/repo.ts";
+import { launchBrowser } from "../lib/browser.ts";
 import { servedFamilies } from "./deck-stub.ts";
 
 const consoleDir = join(layout().repoRoot, "app/src/main/resources/console");
@@ -66,7 +67,7 @@ let goneRefs: string[] | null = null; // refs the daemon read requests for that 
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({ executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined, args: ["--no-sandbox", "--disable-background-networking"] });
+  browser = await launchBrowser();
 }, 60_000);
 afterAll(async () => {
   await browser.close();

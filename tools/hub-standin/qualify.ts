@@ -9,6 +9,7 @@ import { performance } from "node:perf_hooks";
 import { failureCode, Probe, type Sample } from "./probe";
 import { CaptureFailure, CaptureProbe, type ReaderMode } from "./capture";
 import { recordHandledError } from "../gate/src/lib/handled-error";
+import { DaemonStartError, probeHealth, startDaemon as launchDaemon } from "../lib/daemon";
 
 const OLD_HASHES = {
   front: "52c4b8c308fb1268e0e16fcf995396997056f9b9f87c1a3757a8e555025988af",
@@ -211,30 +212,49 @@ async function main(): Promise<void> {
   const keepLog = (chunk: Buffer): void => { daemonLog = (daemonLog + chunk.toString()).slice(-2 * 1024 * 1024); };
   const startDaemon = async (): Promise<ChildProcess> => {
     const retainedNamespace = daemonNamespace;
-    const child = spawn("/usr/bin/bwrap", ["--die-with-parent", ...(retainedNamespace ? ["--userns", "3"] : []),
-      "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc", "--bind", join(bin, "systemd-run"), "/usr/bin/systemd-run",
-      java, `-Duser.home=${desk}`, "-Xmx512m", "-jar", join(bin, "splice.jar"), "daemon"],
-    { env: environment, stdio: retainedNamespace ? ["ignore", "pipe", "pipe", retainedNamespace.fd] : ["ignore", "pipe", "pipe"] });
-    daemons.push(child);
-    child.stdout?.on("data", keepLog);
-    child.stderr?.on("data", keepLog);
-    child.once("error", () => { /* readiness fails without logging an environment or credential */ });
-    await waitFor(async () => {
-      const candidates = child.pid ? [child.pid] : [];
-      for (let index = 0; index < candidates.length && index < 16; index++) {
-        const pid = candidates[index]!;
-        try {
-          const argv = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
-          if (argv[0] === java && argv.includes(`-Duser.home=${desk}`) && argv.includes(join(bin, "splice.jar"))) { daemonPids.set(child, pid); break; }
-          const children = (await readFile(`/proc/${pid}/task/${pid}/children`, "utf8")).trim().split(/\s+/).filter(Boolean).map(Number);
-          candidates.push(...children);
-        } catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error; }
+    let started: Awaited<ReturnType<typeof launchDaemon>>;
+    try {
+      started = await launchDaemon({
+        command: [
+          "/usr/bin/bwrap", "--die-with-parent", ...(retainedNamespace ? ["--userns", "3"] : []),
+          "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
+          "--bind", join(bin, "systemd-run"), "/usr/bin/systemd-run",
+          java, `-Duser.home=${desk}`, "-Xmx512m", "-jar", join(bin, "splice.jar"), "daemon",
+        ],
+        env: environment,
+        stdio: retainedNamespace ? ["ignore", "pipe", "pipe", retainedNamespace.fd] : ["ignore", "pipe", "pipe"],
+        onOutput: (chunk) => keepLog(chunk),
+        onSpawn: (child) => { daemons.push(child); },
+        beforePoll: () => { invariant(cleaning || !interrupted, "The stand-in was interrupted"); },
+        isReady: async (child) => {
+          const candidates = child.pid ? [child.pid] : [];
+          for (let index = 0; index < candidates.length && index < 16; index++) {
+            const pid = candidates[index]!;
+            try {
+              const argv = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
+              if (argv[0] === java && argv.includes(`-Duser.home=${desk}`) && argv.includes(join(bin, "splice.jar"))) { daemonPids.set(child, pid); break; }
+              const children = (await readFile(`/proc/${pid}/task/${pid}/children`, "utf8")).trim().split(/\s+/).filter(Boolean).map(Number);
+              candidates.push(...children);
+            } catch (error) { if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error; }
+          }
+          if (!daemonPids.has(child)) return false;
+          return (await probeHealth(controlPort, 1500, "hub-standin.qualify.health-probe")) !== null;
+        },
+        timeoutMs: 30_000,
+        pollIntervalMs: 100,
+        stopOnFailure: false,
+      });
+    } catch (error) {
+      if (error instanceof QualificationFailure) throw error;
+      if (error instanceof DaemonStartError) {
+        if (error.reason === "early_exit" || error.reason === "spawn") {
+          throw new QualificationFailure("The isolated daemon exited before readiness");
+        }
+        throw new QualificationFailure("Timed out waiting for isolated daemon readiness");
       }
-      if (child.exitCode !== null || child.signalCode !== null) throw new QualificationFailure("The isolated daemon exited before readiness");
-      if (!daemonPids.has(child)) return false;
-      try { const response = await fetch(`http://127.0.0.1:${controlPort}/health`, { signal: AbortSignal.timeout(1500) }); return response.ok; }
-      catch (err) { recordHandledError("hub-standin.qualify.health-probe", err); return false; }
-    }, "isolated daemon readiness");
+      throw error;
+    }
+    const child = started.proc;
     const namespace = `/proc/${daemonPids.get(child)}/ns/user`;
     if (retainedNamespace) {
       invariant((await retainedNamespace.stat()).ino === (await stat(namespace)).ino, "The replacement daemon escaped the fixture user namespace");

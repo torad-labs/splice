@@ -15,7 +15,8 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
+import { isProcessAlive, startDaemon as launchDaemon, stopProcessSync } from "../../lib/daemon.ts";
+import { readMgmtKey } from "../../lib/state.ts";
 import { assertSafeSandboxRoot } from "./paths.ts";
 
 export const DESKTOP_BIN = "/usr/lib/claude-desktop/claude-desktop";
@@ -151,46 +152,8 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-function alive(pid: number | null | undefined): boolean {
-  if (!pid || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    if (isErrno(err, "ESRCH")) return false;
-    if (isErrno(err, "EPERM")) return true;
-    throw err;
-  }
-}
-
 export function stopProcess(pid: number | null | undefined): void {
-  if (!alive(pid)) return;
-  try {
-    process.kill(-pid!, "SIGTERM");
-  } catch (groupErr) {
-    if (!isErrno(groupErr, "ESRCH", "EPERM")) recordHandledError("desktop-sandbox.sigtermGroup", groupErr);
-    try {
-      process.kill(pid!, "SIGTERM");
-    } catch (procErr) {
-      if (!isErrno(procErr, "ESRCH")) recordHandledError("desktop-sandbox.sigtermProcess", procErr);
-    }
-  }
-  const deadline = Date.now() + 3_000;
-  while (Date.now() < deadline && alive(pid)) {
-    Bun.sleepSync(50);
-  }
-  if (alive(pid)) {
-    try {
-      process.kill(-pid!, "SIGKILL");
-    } catch (groupErr) {
-      if (!isErrno(groupErr, "ESRCH", "EPERM")) recordHandledError("desktop-sandbox.sigkillGroup", groupErr);
-      try {
-        process.kill(pid!, "SIGKILL");
-      } catch (procErr) {
-        if (!isErrno(procErr, "ESRCH")) recordHandledError("desktop-sandbox.sigkillProcess", procErr);
-      }
-    }
-  }
+  stopProcessSync(pid, 3_000);
 }
 
 function startDisplay(root: string, watch: boolean): { display: string; pid: number } {
@@ -212,7 +175,7 @@ async function waitForDisplay(display: string, pid: number): Promise<void> {
   const sock = `/tmp/.X11-unix/X${num}`;
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    if (!alive(pid)) throw new Error(`display server on ${display} exited early`);
+    if (!isProcessAlive(pid)) throw new Error(`display server on ${display} exited early`);
     if (existsSync(sock)) return;
     await sleep(100);
   }
@@ -264,33 +227,21 @@ async function startDaemon(
     "",
   ].join("\n");
   writeFileSync(join(cfgDir, "splice.toml"), toml, "utf8");
-  const logFd = openSync(join(root, "logs", "daemon.log"), "a");
-  const child = spawn("java", [...policyJavaArgs(root), "-jar", jar, "daemon", "--foreground"], {
+  const started = await launchDaemon({
+    jar,
+    jvmArgs: policyJavaArgs(root),
+    daemonArgs: ["--foreground"],
     env: { ...sandboxEnv(root), SPLICE_SANDBOX_KEY: "sandbox-key" },
     detached: true,
-    stdio: ["ignore", logFd, logFd],
+    logFile: join(root, "logs", "daemon.log"),
+    logMode: "a",
+    controlPort,
+    timeoutMs: 30_000,
+    pollIntervalMs: 150,
+    errorTag: "desktop-sandbox.daemonHealthPoll",
+    logTailChars: 2_000,
   });
-  closeSync(logFd);
-  child.unref();
-  if (!child.pid) throw new Error("failed to spawn splice daemon");
-
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (!alive(child.pid)) {
-      const log = existsSync(join(root, "logs", "daemon.log"))
-        ? readFileSync(join(root, "logs", "daemon.log"), "utf8").slice(-2000)
-        : "";
-      throw new Error(`splice daemon exited early:\n${log}`);
-    }
-    try {
-      const res = await fetch(`http://127.0.0.1:${controlPort}/health`);
-      if (res.ok) return child.pid;
-    } catch (err) {
-      recordHandledError("desktop-sandbox.daemonHealthPoll", err);
-    }
-    await sleep(150);
-  }
-  throw new Error(`timed out waiting for splice daemon on :${controlPort}`);
+  return started.pid;
 }
 
 export function launchDesktop(root: string, display: string): number {
@@ -396,7 +347,7 @@ export function stopSandbox(root: string, removeRoot = false): void {
 /** Put the sandbox's Desktop on splice through its own daemon's route, the way the CLI's "Continue without seatd" does.
  *  The CLI cannot do it here: it asks about seatd on a terminal, and a sandbox HOME has no seatd. */
 export async function desktopOn(state: SandboxState, model: string): Promise<void> {
-  const key = readFileSync(join(state.root, "splice-state", "mgmt-key"), "utf8").trim();
+  const key = readMgmtKey(join(state.root, "splice-state"));
   const res = await fetch(`http://127.0.0.1:${state.controlPort}/api/desktop/on`, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },

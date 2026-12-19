@@ -44,20 +44,20 @@
     },
     {
       "task": "envE2eMatrix",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","tools/release/seatd.json","install.sh","app/src/main/dist/bin/splice-launch"],
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","tools/release/seatd.json","install.sh","app/src/main/dist/bin/splice-launch"],
       "why": "Hermetic Tier 1 Environment + fresh-user E2E matrix over real install.sh, real packaged splice.jar, real splice-launch, real ManagedSettingsInstaller, real PTYs, and a loopback R2 HTTP server: clean piped/interactive install, default claude-splice launch preserving user settings/hooks/MCPs/skills without touching default claude, Cloudflare-only SHA-256 fallback, seatd bundle install/decline/corrupt-SHA recovery, 0.6.4 multi-head upgrade preservation, stale Desktop self-healing to UUID app mode, managed-policy backup/merge via sudo, side-by-side seatd prompt, and org MDM block recovery.",
       "command": ["bun", "test", "tools/e2e/test/env-e2e.test.ts", "tools/e2e/test/fresh-user-e2e.test.ts"],
       "dependsOn": [":app:shadowJar"]
     },
     {
       "task": "e2eTypecheck",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","package.json","bun.lock"],
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","tools/release/src/lib/sandbox.ts","tools/release/src/lib/seatd.ts","tools/release/src/lib/shim.ts","tools/release/test/seatd-fixture.ts","package.json","bun.lock"],
       "why": "94 strict TypeScript errors accumulated in tools/e2e because its older per-file debt baseline masked the project. Check the whole project without a baseline so new drift fails CI immediately.",
       "command": ["bun", "node_modules/@typescript/native/bin/tsc", "--noEmit", "--project", "tools/e2e/tsconfig.json"]
     },
     {
       "task": "codeModePackagedMock",
-      "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","fixtures/conformance/**"],
+      "inputs": ["tools/e2e/**","tools/lib/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","fixtures/conformance/**"],
       "why": "Exercises the fat JAR the build produced, with synthetic auth and loopback-only tools. The receipt goes under app/build/ — never the tree. The leg owns its receipt and removes it when it starts, so a rerun writes its own; the mock still refuses any receipt that is there and was not removed by this leg.",
       "command": ["bun", "tools/e2e", "code-mode", "mock", "--artifact", "app/build/libs/app-all.jar", "--receipt", "app/build/receipts/code-mode-mock.json"],
       "dependsOn": [":app:shadowJar"],
@@ -93,13 +93,19 @@
     },
     {
       "task": "consoleTests",
-      "inputs": ["app/src/main/resources/console/**","tools/console/**","tools/console-own/**","tools/gate/src/lib/repo.ts","package.json","bun.lock"],
+      "inputs": ["app/src/main/resources/console/**","tools/console/**","tools/console-own/**","tools/lib/**","tools/gate/src/lib/repo.ts","package.json","bun.lock"],
       "why": "The console's own tests, through the real pages in Chromium against a stub daemon (tools/console): every page loads its nine classic scripts without an error, the pilot's ticking rule, and each page's reads, controls and words as a person sees them. Until Nov 3, 2026 no row ran them: a console script reached dev checked by `node --check` alone, and kit.js shipped a regex tag-stripper CodeQL then flagged (PR 450). Every job that runs the gate installs Playwright's Chromium for this row (ci.yml's ladder, release.yml's build, and tools/gate/test/console-browser.test.ts holds them to it); locally the tests use the browser Playwright installed, or SCREEN_REVIEW_BROWSER.",
       "command": ["bun", "test", "tools/console"]
     },
     {
+      "task": "toolsLibTests",
+      "inputs": ["tools/lib/**","tools/gate/src/lib/handled-error.ts","package.json","bun.lock"],
+      "why": "Unit tests for the shared TypeScript harness library under tools/lib/ (daemon startup/health polling, live state-root and management-key resolution, and Playwright Chromium launch options).",
+      "command": ["bun", "test", "tools/lib"]
+    },
+    {
       "task": "gateTests",
-      "inputs": ["tools/gate/**","tools/e2e/**/*.ts","tools/probes/**/*.ts","tools/release/**/*.ts","tools/screen-review/**/*.ts","tools/console/**/*.ts","tools/console-own/**/*.ts","sgconfig.yml","quality/rules/**","quality/detekt/detekt.yml",".github/**",".claude/**","build.gradle.kts","build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts","settings.gradle.kts","package.json",".gitignore"],
+      "inputs": ["tools/gate/**","tools/lib/**/*.ts","tools/e2e/**/*.ts","tools/probes/**/*.ts","tools/release/**/*.ts","tools/screen-review/**/*.ts","tools/console/**/*.ts","tools/console-own/**/*.ts","sgconfig.yml","quality/rules/**","quality/detekt/detekt.yml",".github/**",".claude/**","build.gradle.kts","build-logic/src/main/kotlin/splice.gate-ladder.gradle.kts","settings.gradle.kts","package.json",".gitignore"],
       "why": "Every red-green arm of the gate CLI: the slot, the JDK resolver, the title preflight, rule routing, the config guard, the no-python wall (every census RED on its mutation, and the write guard still refusing a synthetic event), the write-time hook and the coverage proof.",
       "command": ["bun", "test", "tools/gate"]
     },

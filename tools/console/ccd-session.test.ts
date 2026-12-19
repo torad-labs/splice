@@ -1,10 +1,11 @@
 // ccd-session console test: verifies suggested tasks (Start / Do it here / Dismiss) and chapters
 // render in the open session inspector rail on Night Deck sessions.html.
 import { afterAll, beforeAll, expect as bunExpect, setDefaultTimeout, test } from "bun:test";
-import { chromium, expect, type Browser } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { recordHandledError } from "../gate/src/lib/handled-error.ts";
+import { launchBrowser } from "../lib/browser.ts";
 
 setDefaultTimeout(60_000);
 
@@ -92,10 +93,7 @@ const server = Bun.serve({
 
 let browser: Browser;
 beforeAll(async () => {
-  browser = await chromium.launch({
-    executablePath: process.env.SCREEN_REVIEW_BROWSER || undefined,
-    args: ["--no-sandbox", "--disable-background-networking"],
-  });
+  browser = await launchBrowser();
 }, 30_000);
 afterAll(async () => {
   await browser?.close();

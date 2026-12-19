@@ -304,12 +304,12 @@ features/accounts/src/main/kotlin/splice/accounts/availability/AccountEvaluator.
 features/accounts/src/main/kotlin/splice/accounts/availability/AvailabilityJsonRead.kt::AvailabilityJsonRead
 features/accounts/src/main/kotlin/splice/accounts/pool/AccountPoolJson.kt::AccountAnswerJson
 features/accounts/src/main/kotlin/splice/accounts/signin/LoginRoutes.kt::LoginStatusJson
-features/configuration/src/main/kotlin/splice/configuration/add/AddModelChecks.kt::AddModelChecks
+features/onboarding/src/main/kotlin/splice/onboarding/AddModelChecks.kt::AddModelChecks
 features/configuration/src/main/kotlin/splice/configuration/topology/OperatorTelemetrySecrets.kt::OperatorTelemetrySecrets
 features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DaemonReads.kt::DoctorTierChecks
 features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/AccountHealthChecks.kt::AccountHealthChecks
-features/harness/src/main/kotlin/splice/harness/GathererDeadline.kt::GathererDeadline
-features/harness/src/main/kotlin/splice/harness/GatheringPrompt.kt::GatheringPrompt
+features/harness/src/main/kotlin/splice/harness/workers/GathererDeadline.kt::GathererDeadline
+features/harness/src/main/kotlin/splice/harness/workers/GatheringPrompt.kt::GatheringPrompt
 features/lifecycle/src/main/kotlin/splice/lifecycle/heads/HeadStatus.kt::HeadStatus
 features/launch/src/main/kotlin/splice/launch/LaunchModelSelection.kt::LaunchModelSelection
 features/launch/src/main/kotlin/splice/launch/LaunchReplies.kt::LaunchReplies

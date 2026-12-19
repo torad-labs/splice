@@ -20,7 +20,6 @@ import splice.app.cli.status.CONSOLE_NO_BROWSER
 import splice.app.cli.status.ConsoleCommand
 import splice.app.cli.status.ConsolePilotCommand
 import splice.app.cli.status.StatusCommand
-import splice.configuration.add.AddModelsResult
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
@@ -28,6 +27,7 @@ import splice.core.util.EnvReader
 import splice.diagnostics.logs.LogsCommand
 import splice.diagnostics.wire.WireCommand
 import splice.launch.install.InstallResult
+import splice.onboarding.AddModelsResult
 import splice.sessions.list.LocalSessions
 import splice.sessions.list.SessionsCommand
 import splice.sessions.list.SessionsJson

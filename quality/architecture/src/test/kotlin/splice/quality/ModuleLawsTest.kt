@@ -133,11 +133,9 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // own head, and on the Chat provider that is the one dialect no fixture of the turn serves.
     ":features-harness" to ADAPTER_BASE + DIALECTS + setOf(
         ":features-turns",
-        ":features-sessions",
         ":features-launch",
         ":integrations-claude-code",
         ":integrations-http",
-        ":integrations-mcp",
         ":integrations-providers-openai",
         ":integrations-storage",
     ),
@@ -146,9 +144,8 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     ":features-sessions" to setOf(":core", ":integrations-http", ":integrations-topology", ":integrations-storage"),
     ":features-models" to setOf(":core", ":integrations-storage"),
     // sign-in, refresh, the account pool and their console routes; the pool is a read model every
-    // operator surface renders. Whether a head's credential is configured reads its file path the way
-    // splice.toml's loader expands it.
-    ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-topology", ":integrations-storage"),
+    // operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
+    ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-storage"),
     // usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
     // loop ticks on the upstream runtime's Ticker.
     ":features-usage" to setOf(
@@ -192,17 +189,25 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-topology",
         ":integrations-storage",
     ),
-    // the daemon's knobs and splice.toml, read and written as data, and `splice add`, which appends a
-    // provider and a head to it after the operator signs in and the checks pass.
+    // the daemon's knobs and splice.toml, read and written as data.
     ":features-configuration" to setOf(
         ":core",
         ":integrations-http",
+        ":integrations-storage",
+        ":integrations-topology",
+    ),
+    // `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass,
+    // and its console routes. Split from :features-configuration so the daemon-config module never carries
+    // the CLI's oauth, terminal, daemon-client and accounts edges.
+    ":features-onboarding" to setOf(
+        ":core",
+        ":integrations-http",
+        ":integrations-storage",
         ":integrations-topology",
         ":integrations-terminal",
         ":integrations-oauth",
         ":integrations-daemon-client",
         ":features-accounts",
-        ":integrations-storage",
     ),
     // LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its
     // other machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its

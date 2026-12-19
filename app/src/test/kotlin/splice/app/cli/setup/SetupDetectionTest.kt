@@ -16,11 +16,11 @@ import splice.app.capability.WrapperSettings
 import splice.app.desktop.setup.DesktopMode
 import splice.client.ManagedFile
 import splice.client.ManagedReading
-import splice.configuration.add.AddProfiles
-import splice.configuration.add.DaemonUpProbe
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.EnvReader
+import splice.onboarding.AddProfiles
+import splice.onboarding.DaemonUpProbe
 import splice.terminal.WizardFrame
 import java.nio.file.Files
 import java.nio.file.Path

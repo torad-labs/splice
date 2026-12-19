@@ -74,7 +74,7 @@ Source: the verb table in `CommandParser.kt`; flags are each verb's own parser:
 `features/diagnostics/.../doctor/report/DoctorReportOptions.kt` (doctor), `features/diagnostics/.../logs/LogsCommand.kt`
 (logs), `features/models/.../ModelsCommand.kt`, `features/usage/.../PerfCommand.kt`,
 `features/diagnostics/.../wire/WireArgs.kt`, `features/turns/.../trace/TraceCommand.kt`,
-`features/configuration/.../add/AddArgs.kt`, `features/lifecycle/.../upgrade/UpgradeArgs.kt`,
+`features/onboarding/src/main/kotlin/splice/onboarding/AddArgs.kt`, `features/lifecycle/.../upgrade/UpgradeArgs.kt`,
 `app/.../cli/auth/KeyCommand.kt`. The "Daemon" and "Key" columns are read from each verb's code; `add`'s
 daemon use is the restart and probe it offers at the end (`AddCommand.kt`). `start` and `daemon` are in
 `Main.kt`, not in the verb table, so `splice start --help` is not a documented form (unverified beyond Main.kt).
@@ -411,7 +411,7 @@ and asks nothing, and it restarts the running daemon (`AddCommand.kt:finish`). A
 This verb is the quickest route for any head a profile covers. For an endpoint with no profile, see
 heads-and-backends.md. It changes `splice.toml`, so it is the person's, not yours.
 
-Source: `features/configuration/.../add/AddArgs.kt`, `AddProfileCatalog.kt` (profile names), `AddCommand.kt:1-60`,
+Source: `features/onboarding/src/main/kotlin/splice/onboarding/AddArgs.kt`, `AddProfileCatalog.kt` (profile names), `AddCommand.kt:1-60`,
 `docs/wiki/getting-started.md#subscription-setup-chatgpt-grok-kimi-or-muse` and
 `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`.
 

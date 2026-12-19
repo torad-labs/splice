@@ -81,6 +81,7 @@ dependencies {
     implementation(project(":features-diagnostics"))
     implementation(project(":features-launch"))
     implementation(project(":features-configuration"))
+    implementation(project(":features-onboarding"))
     implementation(project(":features-share"))
     implementation(project(":features-server"))
     implementation(project(":integrations-http"))

@@ -31,7 +31,6 @@ import splice.accounts.signin.LoginPrompt
 import splice.accounts.signin.LoginRestart
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
-import splice.configuration.add.AddSignIn
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
@@ -42,6 +41,7 @@ import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
 import splice.oauth.LoginAnnouncement
 import splice.oauth.LoginObserver
+import splice.onboarding.AddSignIn
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.UUID

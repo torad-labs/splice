@@ -6,7 +6,7 @@ package splice.harness.hook
 import kotlinx.serialization.json.JsonObject
 import splice.core.index.WireBlockIndex
 import splice.core.turn.Usage
-import splice.harness.MessageAssembly
+import splice.harness.threads.MessageAssembly
 import splice.upstream.sse.BlockDeltas
 import splice.upstream.sse.BlockEnding
 import splice.upstream.sse.CustomToolSource

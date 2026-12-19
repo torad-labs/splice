@@ -226,7 +226,7 @@ Use it for a second account or key, another default model, or other knobs on the
    It is the person's to run.
 4. Verify with section 5.
 
-Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`; features/configuration/src/main/kotlin/splice/configuration/add/AddArgs.kt (usage line).
+Source: app/src/main/resources/splice.example.toml (lines 491-501, 571-632); `docs/wiki/providers-and-accounts.md#a-second-head-on-the-same-provider`; features/onboarding/src/main/kotlin/splice/onboarding/AddArgs.kt (usage line).
 
 ### 6.2 An OpenAI-compatible vendor with an API key (move 1, maybe 3)
 
@@ -305,7 +305,7 @@ Source: app/src/main/resources/splice.example.toml (lines 255-260, 369-381, 620-
 Source: app/src/main/resources/splice.example.toml (lines 674-730, 399-427);
 app/src/main/kotlin/splice/app/provider/PassthroughArm.kt (lines 50-62, the neutral profile);
 features/turns/src/main/kotlin/splice/head/turn/TurnPreparation.kt (lines 234-241, client headers forwarded only on
-`client` heads); features/configuration/src/main/kotlin/splice/configuration/add/AddProfileCatalog.kt (lines 509-524).
+`client` heads); features/onboarding/src/main/kotlin/splice/onboarding/AddProfileCatalog.kt (lines 509-524).
 
 ### 6.4 A local runtime: Ollama, LM Studio, vLLM, llama-server
 

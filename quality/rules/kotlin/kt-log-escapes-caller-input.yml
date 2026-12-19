@@ -84,6 +84,7 @@ files:
   - features/models/src/main/kotlin/splice/models/roster/ModelsRoute.kt
   - features/launch/src/main/**/*.kt
   - features/configuration/src/main/**/*.kt
+  - features/onboarding/src/main/**/*.kt
   - app/src/main/kotlin/splice/app/control/**/*.kt
   - "build-logic/src/main/**/*.kt"
   - "build-logic/src/main/**/*.kts"

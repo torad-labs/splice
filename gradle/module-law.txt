@@ -56,15 +56,14 @@
 # the capabilities splice.toml declares, their rule and their workers, the Context Getter and the agent's call
 # (docs/specs/harness.md, decision 11). It implements the port :features-turns owns, so it depends on the turn and the
 # turn never on it; :app wires the two.
-:features-harness -> :core :features-turns :features-launch :integrations-claude-code :integrations-upstream :integrations-storage
+:features-harness -> :core :features-turns :features-launch :integrations-claude-code :integrations-http :integrations-upstream :integrations-storage
 # the session registry and its routes, and `splice sessions`, which names each session's head from
 # splice.toml.
 :features-sessions -> :core :integrations-http :integrations-topology :integrations-storage
 :features-models -> :core :integrations-storage
 # sign-in, refresh, the account pool and their console routes; the pool is a read model every
-# operator surface renders. Whether a head's credential is configured reads its file path the way
-# splice.toml's loader expands it.
-:features-accounts -> :core :integrations-http :integrations-topology :integrations-storage
+# operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
+:features-accounts -> :core :integrations-http :integrations-storage
 # usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
 # loop ticks on the upstream runtime's Ticker.
 :features-usage -> :core :integrations-http :features-accounts :integrations-topology :integrations-upstream :integrations-storage :integrations-observability
@@ -78,9 +77,12 @@
 # launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
 # and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
 :features-launch -> :core :integrations-claude-code :integrations-http :integrations-topology :integrations-storage
-# the daemon's knobs and splice.toml, read and written as data, and `splice add`, which appends a
-# provider and a head to it after the operator signs in and the checks pass.
-:features-configuration -> :core :integrations-http :integrations-topology :integrations-terminal :integrations-oauth :integrations-daemon-client :features-accounts :integrations-storage
+# the daemon's knobs and splice.toml, read and written as data.
+:features-configuration -> :core :integrations-http :integrations-storage :integrations-topology
+# `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass, and
+# its console routes. Split from :features-configuration so the daemon-config module never carries the CLI's
+# oauth, terminal, daemon-client and accounts edges.
+:features-onboarding -> :core :integrations-http :integrations-storage :integrations-topology :integrations-terminal :integrations-oauth :integrations-daemon-client :features-accounts
 # LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its other
 # machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its relay keeps
 # a server's client alive through a silent head, and waits those silences out on the upstream runtime's Waiter.

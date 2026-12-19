@@ -42,9 +42,9 @@ internal object QuirksKeysDocumented {
     const val SOURCE_IN_CORE = "splice/core/topology/QuirksConfig.kt"
 
     /** The two files an operator reads to write a quirk: the copyable example config (repository
-     *  root) and the `splice add PROFILE` emitter (:features-configuration's main sources). */
+     *  root) and the `splice add` profile catalogue's vendor rows (:features-onboarding's resources). */
     const val EXAMPLE_CONFIG = "app/src/main/resources/splice.example.toml"
-    const val PROFILE_EMITTER_IN_CONFIGURATION = "splice/configuration/add/AddProfileCatalog.kt"
+    const val PROFILE_CATALOG_RESOURCE = "features/onboarding/src/main/resources/add-profiles.json"
 
     private val DATA_CLASS = Regex("(?:public\\s+)?data class\\s+(\\w+)\\s*\\(")
     private val SERIAL_NAME = Regex("@SerialName\\(\\s*\"([^\"]+)\"\\s*\\)")
@@ -180,8 +180,7 @@ internal object QuirksKeysDocumented {
     /** The live surfaces, spelled through the map. */
     fun liveSurfaces(map: ProjectMap): List<Surface> = listOf(
         Surface(EXAMPLE_CONFIG, File(map.root, EXAMPLE_CONFIG)),
-        File(map.mainSources(":features-configuration"), PROFILE_EMITTER_IN_CONFIGURATION)
-            .let { Surface(KotlinText.rel(map, it), it) },
+        Surface(PROFILE_CATALOG_RESOURCE, File(map.root, PROFILE_CATALOG_RESOURCE)),
     )
 }
 
@@ -205,8 +204,7 @@ class QuirksKeysDocumentedLawTest {
     private class Tree(root: File) {
         val source = File(root, "core/src/main/kotlin/${QuirksKeysDocumented.SOURCE_IN_CORE}")
         val doc = File(root, QuirksKeysDocumented.EXAMPLE_CONFIG)
-        private val emitterRel = "features/configuration/src/main/kotlin/" +
-            QuirksKeysDocumented.PROFILE_EMITTER_IN_CONFIGURATION
+        private val emitterRel = QuirksKeysDocumented.PROFILE_CATALOG_RESOURCE
         val emitter = File(root, emitterRel)
         val surfaces = listOf(
             QuirksKeysDocumented.Surface(QuirksKeysDocumented.EXAMPLE_CONFIG, doc),

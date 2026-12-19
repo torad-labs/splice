@@ -11,6 +11,7 @@
   ":features-lifecycle:lawTest": 3.818,
   ":features-lifecycle:test": 44.565,
   ":features-models:test": 8.377,
+  ":features-onboarding:test": 7.0,
   ":features-server:test": 356.74,
   ":features-sessions:test": 10.996,
   ":features-share:test": 36.993,

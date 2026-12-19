@@ -61,7 +61,7 @@
       "integrations/dialects/openai-chat/src/main/kotlin/splice/dialect/chat/ChatEffortTiers.kt"
     ],
     "COLLISION LIVE_MAX_TOKENS": [
-      "features/configuration/src/main/kotlin/splice/configuration/add/AddChecks.kt",
+      "features/onboarding/src/main/kotlin/splice/onboarding/AddChecks.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/local/LocalRuntimeProbe.kt"
     ],
     "COLLISION LOCK_WAIT_MS": [
@@ -104,7 +104,7 @@
       "integrations/daemon-client/src/main/kotlin/splice/daemonclient/DaemonHealth.kt"
     ],
     "COLLISION PROBE_TIMEOUT_S": [
-      "features/configuration/src/main/kotlin/splice/configuration/add/AddHttp.kt",
+      "features/onboarding/src/main/kotlin/splice/onboarding/AddHttp.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt",
       "app/src/main/kotlin/splice/app/provider/local/JdkLocalHttp.kt"
     ],
@@ -144,7 +144,7 @@
     ],
     "COPY API_KEY": [
       "app/src/main/kotlin/splice/app/auth/SignInPlan.kt",
-      "features/configuration/src/main/kotlin/splice/configuration/add/AddProfileCatalog.kt"
+      "features/onboarding/src/main/kotlin/splice/onboarding/AddProfileCatalog.kt"
     ],
     "COPY BASE64_SEPARATOR": [
       "integrations/dialects/openai-chat/src/main/kotlin/splice/dialect/chat/ChatWireMapper.kt",
@@ -181,7 +181,7 @@
       "integrations/upstream/src/main/kotlin/splice/upstream/retry/ProviderHoldStore.kt"
     ],
     "COPY CITATIONS": [
-      "features/harness/src/main/kotlin/splice/harness/MessageAssembly.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
       "features/turns/src/main/kotlin/splice/head/compact/RecordedAnswer.kt"
     ],
     "COPY CONTENT": [
@@ -225,7 +225,7 @@
       "features/usage/src/main/kotlin/splice/usage/statusline/StatuslineRenderer.kt"
     ],
     "COPY ERROR": [
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/http/src/main/kotlin/splice/http/RefusalVoice.kt"
     ],
     "COPY EXECUTION_CLIENT": [
@@ -234,7 +234,7 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt"
     ],
     "COPY FAILED": [
-      "features/harness/src/main/kotlin/splice/harness/ThreadRecords.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt",
       "features/usage/src/main/kotlin/splice/usage/perf/TurnsFilter.kt"
     ],
     "COPY FIELD_ACCESS_TOKEN": [
@@ -352,7 +352,7 @@
     ],
     "COPY HTTP_OK": [
       "integrations/oauth/src/main/kotlin/splice/oauth/OAuthCallbackPage.kt",
-      "features/configuration/src/main/kotlin/splice/configuration/add/AddChecks.kt",
+      "features/onboarding/src/main/kotlin/splice/onboarding/AddChecks.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/restart/DaemonStop.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeFetch.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt",
@@ -364,7 +364,7 @@
     "COPY ID": [
       "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
       "features/harness/src/main/kotlin/splice/harness/agent/AgentWire.kt",
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt"
     ],
     "COPY INACTIVE_PAD": [
@@ -372,14 +372,14 @@
       "integrations/terminal/src/main/kotlin/splice/terminal/SelectPrompt.kt"
     ],
     "COPY INDEX": [
-      "features/harness/src/main/kotlin/splice/harness/MessageAssembly.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
       "features/turns/src/main/kotlin/splice/head/wire/WireBlockWriter.kt"
     ],
     "COPY INPUT": [
-      "features/harness/src/main/kotlin/splice/harness/AgentBeside.kt",
-      "features/harness/src/main/kotlin/splice/harness/AgentRounds.kt",
-      "features/harness/src/main/kotlin/splice/harness/CapabilityCall.kt",
-      "features/harness/src/main/kotlin/splice/harness/MessageAssembly.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/AgentBeside.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/AgentRounds.kt",
+      "features/harness/src/main/kotlin/splice/harness/capabilities/CapabilityCall.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesSystemPrompt.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/usertext/ResponsesFirstUserText.kt"
     ],
@@ -426,12 +426,12 @@
     ],
     "COPY METHOD": [
       "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt"
     ],
     "COPY METHOD_NOT_FOUND": [
       "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt"
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt"
     ],
     "COPY MILLIS": [
       "features/usage/src/main/kotlin/splice/usage/quota/CodexQuotaProbe.kt",
@@ -456,7 +456,7 @@
       "integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/PassthroughWireKeys.kt"
     ],
     "COPY MODELS": [
-      "features/configuration/src/main/kotlin/splice/configuration/add/AddViews.kt",
+      "features/onboarding/src/main/kotlin/splice/onboarding/AddViews.kt",
       "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorReportShape.kt"
     ],
     "COPY MS_PER_MIN": [
@@ -497,7 +497,7 @@
     ],
     "COPY PARAMS": [
       "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt"
     ],
@@ -515,7 +515,7 @@
       "integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthProvider.kt"
     ],
     "COPY PROTOCOL_HEADER": [
-      "features/harness/src/main/kotlin/splice/harness/wire/McpHttpWire.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpHttpWire.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/McpRoutes.kt"
     ],
     "COPY READ_TAIL_BYTES": [
@@ -546,8 +546,8 @@
     ],
     "COPY RESULT": [
       "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
-      "features/harness/src/main/kotlin/splice/harness/GathererRun.kt",
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt"
+      "features/harness/src/main/kotlin/splice/harness/workers/GathererRun.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt"
     ],
     "COPY ROLE": [
       "features/harness/src/main/kotlin/splice/harness/agent/AgentWire.kt",
@@ -583,7 +583,7 @@
     ],
     "COPY SMALL_TIER": [
       "app/src/main/kotlin/splice/app/desktop/DoorRouting.kt",
-      "features/harness/src/main/kotlin/splice/harness/ContextGetter.kt"
+      "features/harness/src/main/kotlin/splice/harness/workers/ContextGetter.kt"
     ],
     "COPY STALE_FLOOR_MS": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthProvider.kt",
@@ -622,7 +622,7 @@
     "COPY TYPE": [
       "app/src/main/kotlin/splice/app/peer/codex/CodexAppServer.kt",
       "features/harness/src/main/kotlin/splice/harness/agent/AgentWire.kt",
-      "features/harness/src/main/kotlin/splice/harness/MessageAssembly.kt",
+      "features/harness/src/main/kotlin/splice/harness/threads/MessageAssembly.kt",
       "integrations/http/src/main/kotlin/splice/http/RefusalVoice.kt",
       "features/turns/src/main/kotlin/splice/head/port/HarnessRequest.kt",
       "features/turns/src/main/kotlin/splice/head/wire/MessageStart.kt",
@@ -666,7 +666,7 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/usertext/ResponsesFirstUserText.kt"
     ],
     "COPY VERSION_KEY": [
-      "features/harness/src/main/kotlin/splice/harness/McpConversation.kt",
+      "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt"
     ],
     "COPY XHIGH": [

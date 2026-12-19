@@ -18,6 +18,7 @@ import splice.core.capability.CapabilityFailure
 import splice.core.capability.CapabilityField
 import splice.core.capability.CapabilityWork
 import splice.core.capability.CapabilityWorker
+import splice.harness.capabilities.WorkerMcpServers
 import java.nio.file.Files
 import java.nio.file.Path
 

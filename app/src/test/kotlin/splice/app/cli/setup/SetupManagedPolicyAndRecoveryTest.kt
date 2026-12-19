@@ -33,7 +33,6 @@ import splice.app.desktop.setup.TerminalClaudeFallback
 import splice.app.seatd.SeatdAdvice
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
-import splice.configuration.add.DaemonRestart
 import splice.core.config.UserHome
 import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
@@ -42,6 +41,7 @@ import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
+import splice.onboarding.DaemonRestart
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.terminal.ConfirmPrompt

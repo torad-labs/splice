@@ -5,17 +5,17 @@ package splice.app.cli.setup
 
 import splice.app.AddWiring
 import splice.app.ConsolePrompter
-import splice.configuration.add.AddLiveTurn
-import splice.configuration.add.AddModelChoice
-import splice.configuration.add.AddProfile
-import splice.configuration.add.AddProfiles
-import splice.configuration.add.WINDOW_ATTEMPTS
 import splice.core.head.ConfiguredHeadSelector
 import splice.core.topology.AuthKind
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.onboarding.AddLiveTurn
+import splice.onboarding.AddModelChoice
+import splice.onboarding.AddProfile
+import splice.onboarding.AddProfiles
+import splice.onboarding.WINDOW_ATTEMPTS
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.SelectOption
 

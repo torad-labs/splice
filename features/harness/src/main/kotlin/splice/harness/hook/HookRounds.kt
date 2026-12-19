@@ -8,10 +8,10 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.turn.TurnOutcome
-import splice.harness.AgentTyped
 import splice.harness.agent.AgentAsk
 import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentWire
+import splice.harness.threads.AgentTyped
 import splice.upstream.InterceptedRoundPost
 import splice.upstream.RedirectableRoundPost
 import splice.upstream.RoundBody

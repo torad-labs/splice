@@ -17,6 +17,7 @@ export const JVM_COVERAGE_MODULES = [
   "integrations-codemode",
   "integrations-oauth",
   "integrations-observability",
+  "integrations-storage",
   "integrations-terminal",
   "integrations-tmux",
   "integrations-daemon-client",
@@ -65,7 +66,7 @@ const SHARD_MODULES = [
     "features-usage",
     "features-diagnostics",
   ],
-  ["quality-architecture", "integrations-claude-code", "features-heads"],
+  ["quality-architecture", "integrations-claude-code", "features-heads", "integrations-storage"],
   [
     "integrations-mcp",
     "integrations-http",

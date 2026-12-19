@@ -5,20 +5,18 @@
 //
 // Every one is cut by its last activity, never by whether it could still be resumed: nearly
 // everything is resumable while its file exists, so that exception would keep months of data after "Today only".
-// Each is aged by its files' last write.
 //
-// Code mode's files are the one store a running head's files are spared from (InUseFileStamp): its journal is appended
-// to from memory, and a restart fails on one that begins mid-history. The phase files are cut whether or not a head
-// holds them. A Responses head keeps every conversation it restored in memory until it compacts or is evicted, so
-// sparing those would spare them all and the cut would reach nothing; and a phase file that lost its early records
-// fails nothing, since a phase is used only when the transcript matches it (ResponsesAssistantPhaseHistory) and an
-// absent one reads as no phase. The head goes on serving the conversation from memory; its next record starts a file.
+// Code mode work is trimmed through repository-level operations (CodeModeKept -> live CodeModeKeptStore /
+// closed CodeModeClosedStore) rather than raw file aging, so open stores trim rows/conversations safely
+// without external unlink races and closed stores keep DB sidecars and handover locks intact. The phase files
+// are cut whether or not a head holds them: a phase is used only when the transcript matches it
+// (ResponsesAssistantPhaseHistory), an absent one reads as no phase, and the next record starts a new file.
 package splice.app.control.mount
 
-import splice.app.control.kept.CodeModeFilesInUse
-import splice.app.control.kept.InUseFileStamp
+import splice.app.control.kept.CodeModeKept
+import splice.app.control.kept.CodeModeLiveStores
+import splice.app.control.kept.NoLiveCodeModeStores
 import splice.core.config.ASSISTANT_PHASES_DIR
-import splice.core.config.CODE_MODE_DIR
 import splice.core.config.REASONING_DIR
 import splice.core.config.StatePaths
 import splice.core.util.AgedFiles
@@ -33,13 +31,16 @@ private const val COMPACTION_SUMMARIES = "compaction_summaries"
 
 internal class KeptHistoryStores(
     private val paths: StatePaths,
-    /** The code-mode files the running heads hold now, which no cut removes (InUseFileStamp says why). */
-    private val inUse: CodeModeFilesInUse = CodeModeFilesInUse { emptySet() },
+    /** Open Code Mode repositories by head key; trimmed via repository-level operations instead of AgedFiles. */
+    private val liveCodeMode: CodeModeLiveStores = NoLiveCodeModeStores(),
 ) {
 
     /** Clears what the cut reaches, every store whatever an earlier one did, and names the first that could not be. */
-    fun trimBefore(momentMs: Long): String? =
-        listOfNotNull(summariesCleared(momentMs), filedCleared(momentMs)).firstOrNull()
+    fun trimBefore(momentMs: Long): String? = listOfNotNull(
+        summariesCleared(momentMs),
+        filedCleared(momentMs),
+        CodeModeKept(paths, liveCodeMode).trimBefore(momentMs),
+    ).firstOrNull()
 
     private fun summariesCleared(momentMs: Long): String? =
         Cancellables.runCatchingCancellable { summaries().forEach { it.deleteBefore(momentMs) } }
@@ -70,7 +71,6 @@ internal class KeptHistoryStores(
     private fun filed(): Map<String, List<AgedFiles>> = mapOf(
         "reasoning" to headDirs(REASONING_DIR).map { AgedFiles(it) },
         "assistant_phases" to headDirs(ASSISTANT_PHASES_DIR).map { AgedFiles(it) },
-        "code_mode" to InUseFileStamp(inUse()).let { stamp -> headDirs(CODE_MODE_DIR).map { AgedFiles(it, stamp) } },
         // the record of sessions seen, each file dated by its session's last activity (SeenSessions)
         SEEN_SESSIONS_KEY to listOf(AgedFiles(paths.stateDir.resolve(SEEN_SESSIONS_DIR))),
     )

@@ -40,7 +40,7 @@ internal class CodeModeStateDirectory(
     data class Loaded(val state: CodeModePersistedState, val checkpoint: Boolean)
 
     /** #525: the conversations a retiring daemon still held when this one listed the directory. */
-    val held = CodeModeHeldJournals(dir, log)
+    val held = CodeModeHeldJournals(log)
 
     /** #525 (2026-11-12): the conversations this daemon may write. All of them until its head retires; after it,
      *  only those it still holds. Every write, rename and delete of a conversation's files passes here

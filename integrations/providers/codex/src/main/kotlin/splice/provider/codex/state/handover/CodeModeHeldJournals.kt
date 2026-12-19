@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  *  directory at boot. Such a journal is not read, rewritten or deleted here, and neither is its lock file, until the
  *  hold is free; the conversation's next turn then reads it from the disk ([CodeModeAdoption]). A daemon that never
  *  found a held journal pays one empty-set check per turn and nothing else. */
-internal class CodeModeHeldJournals(private val dir: Path, private val log: LogSink) {
+internal class CodeModeHeldJournals(private val log: LogSink) {
     private val names: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     val isEmpty: Boolean get() = names.isEmpty()
@@ -49,11 +49,8 @@ internal class CodeModeHeldJournals(private val dir: Path, private val log: LogS
         names -= CodeModeHoldFiles.name(journal)
     }
 
-    /** The files of the held conversations, which a Settings clear must leave on the disk. */
-    fun inUse(): Set<Path> = names.flatMapTo(HashSet()) { name ->
-        listOf(".jsonl", ".jsonl.lock", ".json", ".json.lock", CodeModeHoldFiles.HELD_SUFFIX)
-            .map { dir.resolve(name + it).toAbsolutePath().normalize() }
-    }
+    /** The digests of the conversations another daemon still holds. */
+    fun digests(): Set<String> = names.toSet()
 
     private fun drop(hold: Path) {
         try {

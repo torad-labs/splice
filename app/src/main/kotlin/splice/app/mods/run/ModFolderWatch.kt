@@ -3,6 +3,7 @@ package splice.app.mods.run
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import splice.app.mods.MOD_MANIFEST_PATH
 import splice.app.mods.install.InstalledMod
@@ -42,11 +43,15 @@ internal class ModFolderWatch(
     /** Completes after the first look at the folder, with every package it found starting. */
     val scanned = CompletableDeferred<Unit>()
 
+    /** Incremented after every scan pass completes, so a project woken from idle can await a fresh pass. */
+    val scans = MutableStateFlow(0L)
+
     fun start(scope: CoroutineScope) {
         job = scope.launch {
             do {
                 Cancellables.runCatchingBestEffort { scan() }
                     .onFailure { log("[mods] folder discovery: ${SafeFailureText.render(it)}\n") }
+                scans.value++
                 scanned.complete(Unit)
             } while (ticker.awaitTick(FOLDER_SCAN_MS))
         }

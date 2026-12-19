@@ -53,5 +53,8 @@ public interface InProcessMcpServer {
  *  when its entry says nothing), or null when there is none for that client: the name is then a hosted server's, or
  *  nobody's, and the host answers as it always has. */
 public fun interface InProcessMcp {
+    /** Called before [server] on a suspending request so an on-demand server can wake up. */
+    public suspend fun prepare(name: String, head: String?, caller: String?) {}
+
     public fun server(name: String, head: String?, caller: String?): InProcessMcpServer?
 }

@@ -1,6 +1,7 @@
 # splice architecture walls
 
-Write-time policy lives in `quality/rules/kotlin/`. There are NO per-rule
+Write-time policy lives in `quality/rules/kotlin/`, `quality/rules/console/`, and
+`quality/rules/ts/` (declared in `sgconfig.yml`). There are NO per-rule
 Python hooks — `bun tools/gate rules --stdin pretooluse` (tools/gate/src/lib/hook.ts) is the single router (operator
 design constraint, 2026-07-13).
 

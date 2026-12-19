@@ -130,8 +130,11 @@ tasks.withType<Test>().configureEach {
     // was graded and never fingerprinted. The class is empty today; a fingerprint narrower than the
     // walk is the shape that comes back UP-TO-DATE-green over a law that did not run.
     inputs.files(
-        moduleDirectories.values.map { dir ->
-            repoRoot.dir("$dir/src/main").asFileTree.matching { include("**/*.kt") }
+        moduleDirectories.values.flatMap { dir ->
+            listOf(
+                repoRoot.dir("$dir/src/main").asFileTree.matching { include("**/*.kt") },
+                repoRoot.dir("$dir/src/linuxX64Main").asFileTree.matching { include("**/*.kt") },
+            )
         },
     ).withPropertyName("scannedProductionSources")
     // The census: production Kotlin ANYWHERE under the root. A file that appears in a tree the

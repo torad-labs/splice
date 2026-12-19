@@ -256,7 +256,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             round.start(scope, CodeModeRedirectablePost(post, state.wire), state.wire.body(RoundBody.Text("{}"))) {}
             val localStep = Usage(origin = UsageOrigin(localStep = true))
             assertNull(round.billing.claim(state.record, TurnOutcome.Success(true, false, localStep)))
-            state.record.sourceEnd = CodeModeSourceLease(state.record.id, round, ConcurrentHashMap())
+            state.record.live.sourceEnd = CodeModeSourceLease(state.record.id, round, ConcurrentHashMap())
             state.registry.retainedCells.release(state.record)
             assertSame(state.record, state.registry.evictIdleCell(), "the ended session's parked cell is reclaimed")
             runCurrent()

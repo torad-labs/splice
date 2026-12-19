@@ -108,7 +108,7 @@ class CodeModeConversationIdentityTest {
         store().also { it.load() }.save(listOf(record), emptyList())
         val journal = Files.list(location().dir).use { it.toList().single() }
         val legacy = journal.resolveSibling(journal.fileName.toString().removeSuffix("l"))
-        val newer = record.snapshot().also { it.conversationId = "synthetic-new-conversation" }
+        val newer = record.snapshot().copy(conversationId = "synthetic-new-conversation")
         Files.writeString(legacy, codec.encodeToString(CodeModePersistedState(records = listOf(newer))))
         Files.setLastModifiedTime(journal, FileTime.fromMillis(1_000))
         Files.setLastModifiedTime(legacy, FileTime.fromMillis(2_000))
@@ -365,9 +365,9 @@ class CodeModeJournalRecoveryTest {
         knownEmptyTail: Boolean,
     ) {
         val file = dir.resolve("all-fields.json")
-        val empty = CodeModeRecords.of("alpha", 1).snapshot().also {
-            it.nativeAfterExec = if (knownEmptyTail) emptyList() else null
-        }
+        val empty = CodeModeRecords.of("alpha", 1).snapshot().copy(
+            nativeAfterExec = if (knownEmptyTail) emptyList() else null,
+        )
         val full = populated(empty)
         val prior = CodeModePersistedState(records = listOf(full))
         CodeModeStateJournal.write(file, CodeModeStateJournal.encode("alpha", null, prior, codec))
@@ -398,20 +398,12 @@ class CodeModeJournalRecoveryTest {
         val file = dir.resolve("mixed-journal.json")
         val original = populated(CodeModeRecords.of("alpha", 1).snapshot())
         CodeModeStateJournal.write(file, pretty.encodeToString(CodeModePersistedState(records = listOf(original))))
-        val old = original.copy(source = "legacy source").also { it.nativeAfterExec = original.nativeAfterExec }
+        val old = original.copy(source = "legacy source")
         val delta = CodeModeStateDelta("alpha", listOf(old), emptySet(), emptyList())
         CodeModeStateJournal.write(file, codec.encodeToString(delta))
         val prior = CodeModeStateJournal.read(file, codec)
         CodeModeStateJournal.liveBytes(prior, codec)
-        val changed = prior.records.single().copy(source = "patch source").also {
-            it.issued = original.issued
-            it.sessionId = original.sessionId
-            it.conversationId = original.conversationId
-            it.nativeBaseId = original.nativeBaseId
-            it.replayAnchors = original.replayAnchors
-            it.sourceState = original.sourceState
-            it.nativeAfterExec = original.nativeAfterExec
-        }
+        val changed = prior.records.single().copy(source = "patch source")
         val next = CodeModePersistedState(records = listOf(changed))
         CodeModeStateJournal.write(file, CodeModeStateJournal.encode("alpha", prior, next, codec, file))
         assertEquals(codec.encodeToJsonElement(next), codec.encodeToJsonElement(CodeModeStateJournal.read(file, codec)))
@@ -422,7 +414,7 @@ class CodeModeJournalRecoveryTest {
         val original = populated(CodeModeRecords.of("alpha", 1).snapshot())
         val prior = CodeModePersistedState(records = listOf(original))
         val checkpoint = CodeModeStateJournal.encode("alpha", null, prior, codec)
-        val changed = original.copy(output = "café").also { it.nativeAfterExec = original.nativeAfterExec }
+        val changed = original.copy(output = "café")
         val next = CodeModePersistedState(records = listOf(changed))
         val patch = CodeModeStateJournal.encode("alpha", prior, next, codec)
         patch.indices.drop(1).forEach { prefix ->
@@ -593,7 +585,7 @@ class CodeModeJournalValidationTest(@param:TempDir private val dir: Path) {
     @Test
     fun `patches can add and clear optional payloads in a journal larger than the restore budget`() {
         val file = dir.resolve("bounded-patches.jsonl")
-        val cell = CodeModeRecords.of("alpha", 1).snapshot().also { it.sessionId = "kept" }
+        val cell = CodeModeRecords.of("alpha", 1).snapshot().copy(sessionId = "kept")
         val state = CodeModePersistedState(records = listOf(cell))
         val payload = JsonArray(listOf(JsonPrimitive("x".repeat(8 * 1024))))
         fun patch(value: JsonArray): String {
@@ -615,8 +607,10 @@ class CodeModeJournalValidationTest(@param:TempDir private val dir: Path) {
         val heap = HeapBudget(Long.MAX_VALUE, 512 * 1024)
         assertTrue(Files.size(file) > heap.limitBytes)
         val loaded = CodeModeStateJournal.read(file, codec, heap)
-        cell.nativeNotifications = payload
-        assertEquals(codec.encodeToJsonElement(state), codec.encodeToJsonElement(loaded))
+        val expected = codec.encodeToJsonElement(
+            state.copy(records = listOf(cell.copy(nativeNotifications = payload))),
+        )
+        assertEquals(expected, codec.encodeToJsonElement(loaded))
     }
 
     @Test

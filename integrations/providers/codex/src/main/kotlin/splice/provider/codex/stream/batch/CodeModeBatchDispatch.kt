@@ -35,16 +35,16 @@ internal class CodeModeBatchDispatch(private val registry: CodexCodeModeRegistry
         val batch = record.nativeBatch ?: return null
         val records = registry.recordsFor(record.key)
         CodeModeBatchLinks.link(records)
-        val owner = checkNotNull(record.nativeBatchOwner) { "native response owner is unavailable" }
-        val members = owner.nativeBatchMembers
+        val owner = checkNotNull(record.live.nativeBatchOwner) { "native response owner is unavailable" }
+        val members = owner.live.nativeBatchMembers
         check(members.size == owner.nativeBatch?.size) { "native response queue is incomplete" }
         check(members.map { it.nativeBatch?.ordinal } == members.indices.toList()) { "native item order is invalid" }
         return members.firstOrNull { CodeModeBatchLinks.pending(it) && it.nativeBatch?.ordinal != batch.ordinal }
     }
 
     fun settle(record: CodeModeRecord) {
-        val owner = record.nativeBatchOwner ?: return
-        val members = owner.nativeBatchMembers
+        val owner = record.live.nativeBatchOwner ?: return
+        val members = owner.live.nativeBatchMembers
         check(members.all { it.phase == CodeModePhase.COMPLETED }) { "native response still owns an unfinished item" }
         members.forEach { member ->
             registry.changes.save(member) { it.nativeBatch = checkNotNull(it.nativeBatch).copy(settled = true) }

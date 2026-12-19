@@ -62,7 +62,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
             state.record.phase,
             "a retry ownership read must never reap the dead session",
         )
-        assertTrue(state.record.sourceEnd != null, "the read must not end a source lease")
+        assertTrue(state.record.live.sourceEnd != null, "the read must not end a source lease")
     }
 
     @Test
@@ -200,7 +200,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
         assertNull(endingError.get())
         assertNull(readerError.get(), "disposed capture must discard the delta without tearing the response")
         assertEquals("", state.record.origin.source)
-        assertNull(state.record.sourceEnd)
+        assertNull(state.record.live.sourceEnd)
     }
 
     private inner class LiveState(
@@ -249,7 +249,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
             }
             val rounds = ConcurrentHashMap<String, CodeModeLiveRound>()
             rounds[record.id] = round
-            record.sourceEnd = CodeModeSourceLease(record.id, round, rounds, beforeEnd)
+            record.live.sourceEnd = CodeModeSourceLease(record.id, round, rounds, beforeEnd)
         }
     }
 

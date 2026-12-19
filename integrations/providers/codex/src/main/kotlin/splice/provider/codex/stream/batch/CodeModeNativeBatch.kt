@@ -22,13 +22,13 @@ internal object CodeModeBatchLinks {
         records.filter { it.nativeBatch != null }.groupBy { it.nativeBatch?.ownerId }.values.forEach { members ->
             val ordered = members.sortedBy { it.nativeBatch?.ordinal }
             val owner = ordered.firstOrNull { it.id == it.nativeBatch?.ownerId }
-            ordered.forEach { it.nativeBatchOwner = owner }
-            if (owner != null) owner.nativeBatchMembers = ordered
+            ordered.forEach { it.live.nativeBatchOwner = owner }
+            if (owner != null) owner.live.nativeBatchMembers = ordered
         }
     }
 
     fun multiple(record: CodeModeRecord): Boolean =
-        (record.nativeBatchOwner ?: record).nativeBatch?.size?.let { it > 1 } == true
+        (record.live.nativeBatchOwner ?: record).nativeBatch?.size?.let { it > 1 } == true
 
     fun accepted(record: CodeModeRecord): Boolean =
         record.dispatchStarted || record.sourceState?.itemComplete != false ||
@@ -37,7 +37,7 @@ internal object CodeModeBatchLinks {
     fun pending(record: CodeModeRecord): Boolean = record.nativeBatch?.dispatched == false
 
     fun retained(record: CodeModeRecord): Boolean {
-        val members = record.nativeBatchOwner?.nativeBatchMembers.orEmpty().ifEmpty { listOf(record) }
+        val members = record.live.nativeBatchOwner?.live?.nativeBatchMembers.orEmpty().ifEmpty { listOf(record) }
         return members.any {
             it.phase == CodeModePhase.ACTIVE || it.phase == CodeModePhase.STARTING
         }

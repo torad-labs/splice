@@ -78,8 +78,8 @@ internal class CodeModeSourceRecords(
     /** A live reader's raw receipt remains owned after its stream lease ends, until delivery can certify its tail. */
     fun holdPayload(record: CodeModeRecord, items: Map<JsonObject, Long>): Boolean = access.withKey(record.key) {
         if (record !in records || record.error != null) return@withKey false
-        CodeModeHeap.grow(record, record.sourceClaims.additional(items, record.carry.nativeAfterExec))
-        record.sourceClaims.retain(items, record.carry.nativeAfterExec)
+        CodeModeHeap.grow(record, record.live.sourceClaims.additional(items, record.carry.nativeAfterExec))
+        record.live.sourceClaims.retain(items, record.carry.nativeAfterExec)
         true
     }
 
@@ -119,7 +119,7 @@ internal class CodeModeSourceRecords(
         val before = STORED.json(record.origin.outer) + STORED.text(record.origin.source) +
             record.carry.continuity.sumOf(STORED::json) + record.carry.replay.sumOf(STORED::segment) +
             record.carry.nativeAfterExec.orEmpty().sumOf(STORED::json)
-        val credit = record.sourceClaims.credit(continuity.nativeAfterExec, record.carry.nativeAfterExec)
+        val credit = record.live.sourceClaims.credit(continuity.nativeAfterExec, record.carry.nativeAfterExec)
         CodeModeHeap.grow(record, (next - before - credit).coerceAtLeast(0L)) { kept ->
             replaced(kept, record, continuity, call)
         }
@@ -128,7 +128,7 @@ internal class CodeModeSourceRecords(
         record.carry.continuity = continuity.logicalItems
         record.carry.replay = continuity.replayItems
         record.carry.nativeAfterExec = continuity.nativeAfterExec
-        record.sourceClaims.transferred(continuity.nativeAfterExec)
+        record.live.sourceClaims.transferred(continuity.nativeAfterExec)
     }
 
     private fun sourceUsage(usage: Usage): CodeModeSourceUsage = CodeModeSourceUsage(
@@ -157,11 +157,11 @@ internal class CodeModeSourceRecords(
         val usage = state.usage ?: return@withKey null
         record.sourceState = state.copy(consumed = true)
         if (record !in records) return@withKey usage.value()
-        val generation = record.saveGeneration + 1
+        val generation = record.live.saveGeneration + 1
         try {
             store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
         } catch (error: CodeModePersistenceException) {
-            if (record.saveGeneration <= generation) record.sourceState = state
+            if (record.live.saveGeneration <= generation) record.sourceState = state
             throw error
         }
         usage.value()

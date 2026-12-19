@@ -308,8 +308,8 @@ internal class CodexCodeModeRegistry(
         fun publishEvictions(key: String) {
             if (key in evictedKeys) {
                 records.filter { it.key == key && it.id in evicted }.forEach { record ->
-                    CodeModeSourceEnds.defer(record.sourceEnd)
-                    record.sourceEnd = null
+                    CodeModeSourceEnds.defer(record.live.sourceEnd)
+                    record.live.sourceEnd = null
                 }
                 val removed = records.removeAll { it.key == key && it.id in evicted }
                 if (removed && records.none { it.key == key }) endSession(key)

@@ -46,7 +46,7 @@ internal class CodeModeRuntimeStarter(
             ),
         ) {
             try {
-                record.runtimeDispatching = true
+                record.live.runtimeDispatching = true
                 if (stream == null) {
                     starting(record, context, null)
                 } else {
@@ -159,7 +159,7 @@ internal class CodeModeRuntimeStarter(
         // LOST without an error is admission's no-rerun proof until the cell attaches.
         val admitted = record.phase == CodeModePhase.LOST && record.error == null
         if (record.phase != CodeModePhase.ACTIVE && !admitted) return
-        if (record.nativeRuntime && registry.cell(record) != null) return
+        if (record.live.nativeRuntime && registry.cell(record) != null) return
         registry.lose(record, "code-mode runtime start cancelled; source was not rerun", error)
     }
 

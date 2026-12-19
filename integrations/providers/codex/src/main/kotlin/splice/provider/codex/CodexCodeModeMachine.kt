@@ -87,7 +87,7 @@ internal class CodexCodeModeMachine(
             }
                 ?: when {
                     source?.sourceInterrupted == true -> {
-                        record.cellStartedAt = null
+                        record.live.cellStartedAt = null
                         source.outcome()
                     }
                     // The round closed this live cell and removed it before the step could take it.
@@ -150,8 +150,8 @@ internal class CodexCodeModeMachine(
     /** The script's wall time so far; its stamp goes with it, since the record is terminal after this. */
     private fun wallMillis(record: CodeModeRecord): Long {
         val now = config.clock.millis()
-        val began = record.cellStartedAt ?: now
-        record.cellStartedAt = null
+        val began = record.live.cellStartedAt ?: now
+        record.live.cellStartedAt = null
         return now - began
     }
 
@@ -181,7 +181,7 @@ internal class CodexCodeModeMachine(
     }
 
     private suspend fun cancelled(record: CodeModeRecord, cell: CodeModeCell, cancellation: CancellationException) {
-        record.cellStartedAt = null
+        record.live.cellStartedAt = null
         val native = nativeSteps.observation(cell)
         if (native == null) {
             registry.lose(record, "code-mode cell cancelled: ${lostMessage(record)}", cancellation)

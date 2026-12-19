@@ -94,7 +94,7 @@ internal object CodeModeNativeCopies {
         return withNatives(record, segments, native)
     }
 
-    // The fields outside the constructor are not carried by copy(); each is carried here by name.
+    // Every durable field lives in the constructor, so copy() carries all of them unchanged.
     private fun withNatives(
         record: CodeModeRecordSnapshot,
         segments: List<CodeModeNativeSegment>,
@@ -102,22 +102,6 @@ internal object CodeModeNativeCopies {
     ): CodeModeRecordSnapshot = record.copy(
         nativeSegments = segments,
         output = if (native === record.nativeOutput) record.output else native?.let(JsonWire::string),
-    ).also {
-        it.completionError = record.completionError
-        it.issued = record.issued
-        it.sessionId = record.sessionId
-        it.conversationId = record.conversationId
-        it.nativeBaseId = record.nativeBaseId
-        it.postedOn = record.postedOn
-        it.nativeCellId = record.nativeCellId
-        it.nativeCompleted = record.nativeCompleted
-        it.dispatchStarted = record.dispatchStarted
-        it.nativeBatch = record.nativeBatch
-        it.deliveredOnly = record.deliveredOnly
-        it.nativeOutput = native
-        it.nativeNotifications = record.nativeNotifications
-        it.replayAnchors = record.replayAnchors
-        it.sourceState = record.sourceState
-        it.nativeAfterExec = record.nativeAfterExec
-    }
+        nativeOutput = native,
+    )
 }

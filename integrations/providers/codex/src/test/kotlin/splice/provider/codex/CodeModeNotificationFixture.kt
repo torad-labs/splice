@@ -29,7 +29,7 @@ internal class CodeModeNotificationFixture(directory: Path) : AutoCloseable {
         it.sessionId = first.turn.sessionId
         it.conversationId = conversation
         it.nativeCellId = "cell-1"
-        it.nativeRuntime = true
+        it.live.nativeRuntime = true
     }
 
     init {

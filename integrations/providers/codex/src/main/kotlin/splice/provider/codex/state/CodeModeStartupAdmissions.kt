@@ -46,12 +46,12 @@ internal class CodeModeStartupAdmissions(
     private fun dispatch(record: CodeModeRecord): Boolean {
         val admittedGeneration = generation
         record.phase = CodeModePhase.LOST
-        val snapshotGeneration = record.saveGeneration + 1
+        val snapshotGeneration = record.live.saveGeneration + 1
         try {
             store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
         } catch (error: CodeModePersistenceException) {
             // No dispatch occurred. Preserve the earlier proof unless a newer transition owns it.
-            if (record.saveGeneration <= snapshotGeneration) record.phase = CodeModePhase.STARTING
+            if (record.live.saveGeneration <= snapshotGeneration) record.phase = CodeModePhase.STARTING
             throw error
         }
         entries[record.id] = admittedGeneration

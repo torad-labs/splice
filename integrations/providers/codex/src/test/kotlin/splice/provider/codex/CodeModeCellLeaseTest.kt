@@ -175,11 +175,11 @@ class CodeModeCellLeaseTest {
         // Explicit multi-cell state makes insertion order disagree with the eligible idle order.
         val older = CodeModeRecords.of("same", 0).apply {
             phase = CodeModePhase.ACTIVE
-            cellIdleSince = 1_000
+            live.cellIdleSince = 1_000
         }
         val newer = CodeModeRecords.of("same", 1).apply {
             phase = CodeModePhase.ACTIVE
-            cellIdleSince = 2_000
+            live.cellIdleSince = 2_000
         }
         val access = CodeModeRegistryAccess(java.util.concurrent.locks.ReentrantLock(), CodeModeKeyLocks())
         val cells = mutableMapOf<String, CodeModeCell>(older.id to LeaseCell(), newer.id to LeaseCell())

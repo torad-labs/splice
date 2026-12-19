@@ -288,7 +288,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         val record = CodeModeRecords.of("synthetic", 1)
         val registry = registry(record, roomy, writer)
         try {
-            val before = checkNotNull(record.heapLease).bytes
+            val before = checkNotNull(record.live.heapLease).bytes
             val message = "x".repeat(200_000) + "ā"
             val growth = CodeModeWeight.STORED.text(message) - CodeModeWeight.STORED.text("")
             val hold = checkNotNull(roomy.reserve(roomy.available.value - growth))
@@ -296,7 +296,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
                 capacityRefused { registry.lose(record, message) }
                 assertEquals(message, record.error)
                 assertEquals(CodeModePhase.LOST, record.phase)
-                assertEquals(before + growth, checkNotNull(record.heapLease).bytes)
+                assertEquals(before + growth, checkNotNull(record.live.heapLease).bytes)
             } finally {
                 hold.close()
             }
@@ -313,7 +313,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         val cell = ClosingCell()
         assertTrue(registry.attach(record, cell))
         try {
-            val before = checkNotNull(record.heapLease).bytes
+            val before = checkNotNull(record.live.heapLease).bytes
             val lastUse = record.progress.updatedAt
             val message = "completed client call ids=[]; source was not rerun"
             val growth = CodeModeWeight.STORED.text(message) - CodeModeWeight.STORED.text("")
@@ -324,7 +324,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
                 assertEquals(CodeModePhase.LOST, record.phase)
                 assertTrue(cell.closed)
                 assertEquals(lastUse, record.progress.updatedAt)
-                assertEquals(before + growth, checkNotNull(record.heapLease).bytes)
+                assertEquals(before + growth, checkNotNull(record.live.heapLease).bytes)
             } finally {
                 hold.close()
             }
@@ -341,11 +341,11 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         val record = CodeModeRecords.of("synthetic", 1).apply { error = saved }
         val registry = registry(record, roomy)
         try {
-            val first = record.heapSnapshots.mapNotNull { it.get() }
+            val first = record.live.heapSnapshots.mapNotNull { it.get() }
             assertTrue(first.isNotEmpty(), "the control must retain a real saved snapshot")
             record.progress.updatedAt++
             registry.save()
-            val snapshots = record.heapSnapshots.mapNotNull { it.get() }.filter { it.error === saved }
+            val snapshots = record.live.heapSnapshots.mapNotNull { it.get() }.filter { it.error === saved }
             assertTrue(snapshots.size >= 2, "each separately retained snapshot must be admitted")
             java.lang.ref.Reference.reachabilityFence(first)
             val replacement = "s".repeat(200_000) + "ā"
@@ -373,7 +373,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         val cell = ClosingCell()
         assertTrue(registry.attach(record, cell))
         try {
-            val before = checkNotNull(record.heapLease).bytes
+            val before = checkNotNull(record.live.heapLease).bytes
             val hold = checkNotNull(heap.reserve(heap.available.value))
             try {
                 capacityRefused { registry.lose(record, "lost".repeat(200_000)) }
@@ -382,7 +382,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
                 assertTrue(record.terminal())
                 assertTrue(cell.closed)
                 assertEquals(null, registry.cell(record))
-                assertEquals(before, checkNotNull(record.heapLease).bytes)
+                assertEquals(before, checkNotNull(record.live.heapLease).bytes)
             } finally {
                 hold.close()
             }
@@ -399,7 +399,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         val cell = ClosingCell()
         assertTrue(registry.attach(record, cell))
         try {
-            val before = checkNotNull(record.heapLease).bytes
+            val before = checkNotNull(record.live.heapLease).bytes
             val lastUse = record.progress.updatedAt
             val hold = checkNotNull(heap.reserve(heap.available.value))
             try {
@@ -410,7 +410,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
                 assertTrue(cell.closed)
                 assertEquals(null, registry.cell(record))
                 assertEquals(lastUse, record.progress.updatedAt)
-                assertEquals(before, checkNotNull(record.heapLease).bytes)
+                assertEquals(before, checkNotNull(record.live.heapLease).bytes)
             } finally {
                 hold.close()
             }
@@ -509,7 +509,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
                 registry.lose(record, "source was not rerun", cancellation)
                 assertEquals(CodeModePhase.LOST, record.phase)
                 assertTrue(cell.closed)
-                assertTrue(checkNotNull(record.heapLease).bytes >= CodeModeWeight.STORED.record(record))
+                assertTrue(checkNotNull(record.live.heapLease).bytes >= CodeModeWeight.STORED.record(record))
                 assertTrue(cancellation.suppressed.single() is CodeModePersistenceException)
             } finally {
                 refuseWrite = false
@@ -523,7 +523,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             val record = CodeModeRecords.of("synthetic", 1).apply { error = saved }
             val registry = registry(record)
             try {
-                val snapshots = record.heapSnapshots.mapNotNull { it.get() }
+                val snapshots = record.live.heapSnapshots.mapNotNull { it.get() }
                 assertTrue(snapshots.any { it.error === saved })
                 val hold = checkNotNull(heap.reserve(heap.available.value))
                 try {
@@ -545,15 +545,15 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             val record = CodeModeRecords.of("synthetic", 1).apply { error = saved }
             val registry = registry(record)
             try {
-                val snapshots = record.heapSnapshots.mapNotNull { it.get() }
+                val snapshots = record.live.heapSnapshots.mapNotNull { it.get() }
                 assertTrue(snapshots.any { it.error === saved })
-                val before = checkNotNull(record.heapLease).bytes
+                val before = checkNotNull(record.live.heapLease).bytes
                 val hold = checkNotNull(heap.reserve(heap.available.value))
                 try {
                     registry.lose(record, "short", CancellationException("synthetic cancellation"))
                     assertEquals("", record.error, "zero record growth still admits retained snapshot ownership")
                     assertEquals(CodeModePhase.LOST, record.phase)
-                    assertEquals(before, checkNotNull(record.heapLease).bytes)
+                    assertEquals(before, checkNotNull(record.live.heapLease).bytes)
                     assertTrue(snapshots.all { it.error === saved })
                 } finally {
                     hold.close()

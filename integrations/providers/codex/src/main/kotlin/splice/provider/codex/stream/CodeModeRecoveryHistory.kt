@@ -234,22 +234,10 @@ internal class CodeModeRecoveryHistory(baseline: CodeModeBody) {
             nativeSegments = history.native.segments,
             continuity = history.continuity.logicalItems,
             continuityReplay = history.continuity.replayItems,
-        ).also {
-            it.issued = state.issued
-            it.sessionId = state.sessionId
-            it.conversationId = state.conversationId
-            it.nativeBaseId = history.native.parent?.id
-            it.postedOn = state.postedOn
-            it.nativeBatch = state.nativeBatch
-            it.nativeCellId = state.nativeCellId
-            it.nativeCompleted = state.nativeCompleted
-            it.dispatchStarted = state.dispatchStarted
-            it.deliveredOnly = state.deliveredOnly
-            it.nativeOutput = state.nativeOutput
-            it.nativeNotifications = state.nativeNotifications
-            it.replayAnchors = history.boundary.replayAnchors
-            it.sourceState = state.sourceState
-            it.nativeAfterExec = history.continuity.nativeAfterExec
-        }.restore().also { it.nativeParent = history.native.parent }
+            completionError = null,
+            nativeBaseId = history.native.parent?.id,
+            replayAnchors = history.boundary.replayAnchors,
+            nativeAfterExec = history.continuity.nativeAfterExec,
+        ).restore().also { it.nativeParent = history.native.parent }
     }
 }

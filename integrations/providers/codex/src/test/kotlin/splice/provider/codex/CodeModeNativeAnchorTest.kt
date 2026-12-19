@@ -319,7 +319,7 @@ internal class CodeModeNativeAnchorTest {
                 )
             }
         }
-        val saved = active.snapshot().apply { replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap()) }
+        val saved = active.snapshot().copy(replayAnchors = active.replayAnchors?.copy(nativeFollowing = emptyMap()))
         val file = dir.resolve("owned-legacy.jsonl")
         Files.writeString(file, Json.encodeToString(CodeModePersistedState(records = listOf(saved))) + "\n")
         val legacy = CodeModeStateJournal.read(file, Json).records.single().restore()

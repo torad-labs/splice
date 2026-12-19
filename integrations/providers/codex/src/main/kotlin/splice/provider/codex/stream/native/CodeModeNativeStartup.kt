@@ -25,7 +25,7 @@ internal class CodeModeNativeStartup(private val registry: CodexCodeModeRegistry
         context: CodeModeRunContext,
         stream: CodeModeLiveRound?,
     ): CodeModeCell {
-        record.nativeRuntime = true
+        record.live.nativeRuntime = true
         val owner = record.conversationId ?: splice.provider.codex.state.CodeModeTurnIdentity().conversationId(
             context.turn,
         )

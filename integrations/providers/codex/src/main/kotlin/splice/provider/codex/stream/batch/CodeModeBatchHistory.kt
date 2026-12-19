@@ -15,32 +15,34 @@ internal object CodeModeBatchHistory {
 
     fun outputs(record: CodeModeRecord, codec: CodexCodeModeHistoryCodec): List<JsonElement>? {
         if (!CodeModeBatchLinks.multiple(record)) return null
-        val owner = checkNotNull(record.nativeBatchOwner)
+        val owner = checkNotNull(record.live.nativeBatchOwner)
         if (record.id != owner.id) return emptyList()
-        val members = owner.nativeBatchMembers
+        val members = owner.live.nativeBatchMembers
         return members.flatMap { listOf(codec.customOutput(it)) + it.accepted.durableMedia() } +
             members.flatMap { it.progress.nativeNotifications }
     }
 
     fun finished(record: CodeModeRecord): Boolean? {
         if (!CodeModeBatchLinks.multiple(record)) return null
-        val owner = record.nativeBatchOwner ?: return false
-        return owner.nativeBatchMembers.size == owner.nativeBatch?.size && owner.nativeBatchMembers.all {
+        val owner = record.live.nativeBatchOwner ?: return false
+        return owner.live.nativeBatchMembers.size == owner.nativeBatch?.size && owner.live.nativeBatchMembers.all {
             it.phase == CodeModePhase.COMPLETED && it.progress.output != null
         }
     }
 
     fun callbacks(record: CodeModeRecord): Set<String> = if (CodeModeBatchLinks.multiple(record)) {
-        checkNotNull(record.nativeBatchOwner).nativeBatchMembers.flatMapTo(mutableSetOf(), CodeModeRecord::clientIds)
+        checkNotNull(record.live.nativeBatchOwner).live.nativeBatchMembers
+            .flatMapTo(mutableSetOf(), CodeModeRecord::clientIds)
     } else {
         record.clientIds()
     }
 
     fun media(record: CodeModeRecord, id: String): List<JsonElement> =
-        record.accepted.media(id) ?: record.nativeBatchMembers.firstNotNullOfOrNull { it.accepted.media(id) }.orEmpty()
+        record.accepted.media(id)
+            ?: record.live.nativeBatchMembers.firstNotNullOfOrNull { it.accepted.media(id) }.orEmpty()
 
     fun owner(record: CodeModeRecord): CodeModeRecord =
-        record.nativeBatchOwner?.takeIf { CodeModeBatchLinks.multiple(record) } ?: record
+        record.live.nativeBatchOwner?.takeIf { CodeModeBatchLinks.multiple(record) } ?: record
 
     fun unclaimed(record: CodeModeRecord): Boolean {
         val state = record.sourceState ?: return false
@@ -49,7 +51,7 @@ internal object CodeModeBatchHistory {
 
     fun placed(record: CodeModeRecord, items: List<JsonElement>, codec: CodexCodeModeHistoryCodec): Boolean =
         if (CodeModeBatchLinks.multiple(record)) {
-            checkNotNull(record.nativeBatchOwner).nativeBatchMembers.all { codec.customOutput(it) in items }
+            checkNotNull(record.live.nativeBatchOwner).live.nativeBatchMembers.all { codec.customOutput(it) in items }
         } else {
             items.any { codec.callId(it) == record.origin.outerCallId }
         }

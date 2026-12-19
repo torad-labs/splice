@@ -29,8 +29,8 @@ internal class CodeModeCellEncoding(
         values.forEach { (name, field) ->
             if (name in changed || sizes[name] == null) sizes[name] = field.text.bytes()
         }
-        snapshot.encodedFieldBytes = sizes
-        snapshot.retainedBytes = 2L + (values.size - 1).coerceAtLeast(0) + values.keys.sumOf { name ->
+        snapshot.live.encodedFieldBytes = sizes
+        snapshot.live.retainedBytes = 2L + (values.size - 1).coerceAtLeast(0) + values.keys.sumOf { name ->
             JsonWire.byteSize(JsonPrimitive(name)) + 1L + checkNotNull(sizes[name])
         }
     }

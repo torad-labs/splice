@@ -27,7 +27,7 @@ internal class CodeModeCompletedSources {
     private fun dispatched(
         record: CodeModeRecord,
     ): Boolean = record.dispatchStarted || record.nativeBatch?.dispatched == true ||
-        record.runtimeDispatching || record.nativeRuntime || record.phase == CodeModePhase.ACTIVE ||
+        record.live.runtimeDispatching || record.live.nativeRuntime || record.phase == CodeModePhase.ACTIVE ||
         record.phase == CodeModePhase.COMPLETED
 }
 

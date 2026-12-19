@@ -37,7 +37,7 @@ internal class CodeModeColdRecords(
 
     /** An unwritten mutation invalidates its cached size; expired keys must release their old snapshot owners. */
     fun changedWithoutJournal(keys: Set<String>, records: List<CodeModeRecord>) {
-        records.filter { it.key in keys }.forEach { it.retainedBytes = null }
+        records.filter { it.key in keys }.forEach { it.live.retainedBytes = null }
         val liveKeys = records.mapTo(HashSet(), CodeModeRecord::key)
         (keys - liveKeys).forEach(kept::remove)
     }

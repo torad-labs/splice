@@ -12,11 +12,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
-import splice.harness.HttpWorker
-import splice.harness.McpWorker
-import splice.harness.WorkerKeys
-import splice.harness.WorkerMcpServers
 import splice.harness.agent.AgentSession
+import splice.harness.capabilities.WorkerKeys
+import splice.harness.capabilities.WorkerMcpServers
+import splice.harness.workers.HttpWorker
+import splice.harness.workers.McpWorker
 import java.net.InetSocketAddress
 import java.net.http.HttpClient
 import java.nio.charset.StandardCharsets

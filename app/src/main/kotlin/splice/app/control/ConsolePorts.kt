@@ -7,7 +7,6 @@ import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.head.SessionFallbackStore
 import splice.app.sources.mcp.McpAttached
-import splice.configuration.add.AddConsole
 import splice.core.mcp.McpInventory
 import splice.core.mcp.McpSharing
 import splice.core.usage.QuotaReadFailureSource
@@ -17,6 +16,7 @@ import splice.diagnostics.playground.PlaygroundProbe
 import splice.head.wire.WireTaps
 import splice.models.list.LocalRuntimes
 import splice.models.roster.DeclaredHeads
+import splice.onboarding.AddConsole
 import splice.sessions.activity.ActivityStores
 import splice.sessions.http.SessionDriver
 import splice.sessions.teams.TeamStore

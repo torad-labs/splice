@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
-import splice.harness.WorkerMcpServers
+import splice.harness.capabilities.WorkerMcpServers
 import splice.storage.config.StatePaths
 import java.nio.file.Path
 

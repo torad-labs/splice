@@ -50,8 +50,6 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
-import splice.configuration.add.AddConsole
-import splice.configuration.add.AddSignIn
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.GateHealth
@@ -68,6 +66,8 @@ import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.lifecycle.restart.DaemonSupervised
+import splice.onboarding.AddConsole
+import splice.onboarding.AddSignIn
 import splice.storage.config.ConfigService
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath

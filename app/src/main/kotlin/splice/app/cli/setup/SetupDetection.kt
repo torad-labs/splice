@@ -5,13 +5,13 @@ import splice.app.auth.claude.ClaudeLoginFactsReader
 import splice.app.capability.Capabilities
 import splice.app.capability.CapabilityLook
 import splice.app.cli.AdminSupport
-import splice.configuration.add.DaemonUpProbe
 import splice.core.config.UserHome
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.onboarding.DaemonUpProbe
 import java.nio.file.Path
 
 /** Presence of a credential file: exists and non-empty. Never reads a byte of the file. */

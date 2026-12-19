@@ -57,6 +57,7 @@ include(
     ":features-diagnostics",
     ":features-launch",
     ":features-configuration",
+    ":features-onboarding",
     ":features-share",
     ":features-server",
     ":app",
@@ -106,6 +107,7 @@ project(":features-lifecycle").projectDir = file("features/lifecycle")
 project(":features-diagnostics").projectDir = file("features/diagnostics")
 project(":features-launch").projectDir = file("features/launch")
 project(":features-configuration").projectDir = file("features/configuration")
+project(":features-onboarding").projectDir = file("features/onboarding")
 project(":features-share").projectDir = file("features/share")
 project(":features-server").projectDir = file("features/server")
 project(":app").projectDir = file("app")

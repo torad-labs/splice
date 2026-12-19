@@ -5,8 +5,8 @@ package splice.app.head
 
 import splice.app.control.LaunchHeadAdapter
 import splice.app.control.ManagedHead
-import splice.harness.GathererHead
-import splice.harness.GathererHeads
+import splice.harness.workers.GathererHead
+import splice.harness.workers.GathererHeads
 import splice.launch.recipe.HeadlessLaunch
 import splice.launch.recipe.LaunchService
 

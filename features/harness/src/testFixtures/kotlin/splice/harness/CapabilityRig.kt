@@ -44,6 +44,10 @@ import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.harness.agent.AgentToolPort
 import splice.harness.agent.NoAgentTools
+import splice.harness.capabilities.HarnessInputs
+import splice.harness.capabilities.HeadHarness
+import splice.harness.capabilities.WorkerKeys
+import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
 import splice.head.HeadDeps

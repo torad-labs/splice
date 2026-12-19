@@ -4,8 +4,8 @@
 package splice.provider.codex.state.repository
 
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.provider.codex.CodeModeStorageException
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException

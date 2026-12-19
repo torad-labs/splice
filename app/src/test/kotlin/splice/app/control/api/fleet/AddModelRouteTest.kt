@@ -36,14 +36,14 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
-import splice.configuration.add.AddConsole
-import splice.configuration.add.AddSignIn
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.lifecycle.restart.DaemonSupervised
+import splice.onboarding.AddConsole
+import splice.onboarding.AddSignIn
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

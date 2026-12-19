@@ -14,6 +14,7 @@ dependencies {
     // session (launch, claude-code) and the upstream runtime (upstream) for the items of this feature that build them.
     implementation(project(":features-launch"))
     implementation(project(":integrations-claude-code"))
+    implementation(project(":integrations-http"))
     implementation(project(":integrations-upstream"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.cio)

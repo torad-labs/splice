@@ -8,6 +8,7 @@ dependencies {
     implementation(project(":integrations-upstream"))
     implementation(project(":integrations-dialects-openai-responses"))
     implementation(project(":integrations-providers-openai-structured-output"))
+    implementation(libs.sqlite.jdbc)
     testImplementation(testFixtures(project(":integrations-dialects-openai-responses")))
     implementation(libs.ktor.client.core)
     implementation(libs.kotlinx.coroutines.core)

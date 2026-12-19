@@ -25,6 +25,8 @@ protobuf = "3.25.9"
 opentelemetry = "1.68.0"
 # Self-contained code-mode feasibility probe; community artifacts, no Codex/Node installation.
 graaljs = "25.6.5.1"
+# Scoped SQLite WAL trial for per-head Code Mode durable state (SQLite 3.55.0, includes the 3.51.3 WAL-reset fix).
+sqlite = "3.55.0.0"
 # slf4j-api arrives under ktor; this pins the no-op provider that rides beside it (2026-09-25). Keep it
 # on the API's own version: without a provider SLF4J prints three warning lines on a user's terminal.
 slf4j = "2.0.20"
@@ -71,6 +73,7 @@ graaljs-polyglot = { module = "org.graalvm.polyglot:polyglot", version.ref = "gr
 graaljs-community = { module = "org.graalvm.polyglot:js-community", version.ref = "graaljs" }
 zstd-jni = { module = "com.github.luben:zstd-jni", version = "1.6.0-1" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
+sqlite-jdbc = { module = "org.xerial:sqlite-jdbc", version.ref = "sqlite" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }

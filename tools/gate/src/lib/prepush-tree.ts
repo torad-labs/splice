@@ -1,11 +1,12 @@
-// The pre-push build tree: ONE detached worktree of the repository, made under the git directory for the pushed sha and
-// removed when its gate ends. Pre-push judges the pushed commit there, never the shared checkout, so a session's
-// half-finished edit cannot redden another session's push. A gate leaves nothing on the disk once it has its verdict:
-// kept between pushes, the two trees held gigabytes of build output that only the next gate would read. What a later
-// gate can reuse comes from Gradle's build cache, which Gradle trims by itself. A tree a killed gate left behind is
-// moved to the next sha, without its untracked source, and goes when that gate ends. One lock serialises users of the
-// tree. Node modules are linked from the shared checkout (the pinned ast-grep and the gate's own dependencies); every
-// tracked file comes from the commit.
+// The pre-push build trees: ONE detached worktree per git worktree, made under that worktree's own git directory for the
+// pushed sha and removed when its gate ends. Pre-push judges the pushed commit there, never the shared checkout, so a
+// session's half-finished edit cannot redden another session's push. A gate leaves nothing on the disk once it has its
+// verdict: kept between pushes, the trees held gigabytes of build output that only the next gate would read. What a
+// later gate can reuse comes from Gradle's build cache, which Gradle trims by itself. A tree a killed gate left behind is
+// moved to the next sha, without its untracked source, and goes when that gate ends. Each worktree's tree has its own
+// lock, so pushes from different worktrees run side by side; only a second push in the same worktree waits. The push
+// lane stays under the shared common git directory. Node modules are linked from the worktree (the pinned ast-grep and
+// the gate's own dependencies); every tracked file comes from the commit.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -49,7 +50,8 @@ export const PRE_PUSH_TREE = "tree";
 /** The tree a local `gate run` judges HEAD in. It is not the pre-push tree, so a half-hour gate never makes a push wait. */
 export const GATE_TREE = "gate";
 
-/** Where the build trees, their locks and the push lane live: under the git directory every worktree shares. */
+/** Where the push lane lives: under the git common directory every worktree shares, so pushes of one branch from different
+ *  worktrees still see each other. */
 export function prePushHome(repoRoot: string): string {
   const common = must(repoRoot, ["rev-parse", "--git-common-dir"]);
   const home = join(isAbsolute(common) ? common : resolve(repoRoot, common), "splice-prepush");
@@ -57,9 +59,18 @@ export function prePushHome(repoRoot: string): string {
   return home;
 }
 
+/** Where this worktree's build trees and their locks live: under its own git directory, so linked worktrees judge their
+ *  pushes side by side instead of queueing on one repository-wide lock. */
+export function prePushTreesHome(repoRoot: string): string {
+  const dir = must(repoRoot, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+  const home = join(isAbsolute(dir) ? dir : resolve(repoRoot, dir), "splice-prepush");
+  mkdirSync(home, { recursive: true });
+  return home;
+}
+
 /** Makes the tree [name] at [sha] and returns it, locked. Throws when git cannot, or when the lock stays busy. */
 export function preparePrePushTree(repoRoot: string, sha: string, waitMs: number = LOCK_WAIT_MS, name: string = PRE_PUSH_TREE): PrePushTree {
-  const home = prePushHome(repoRoot);
+  const home = prePushTreesHome(repoRoot);
   const slot = takeExclusive(join(home, `${name}.lock`), waitMs);
   if (slot === undefined) throw new Error(`the ${name === PRE_PUSH_TREE ? "pre-push" : name} build tree stayed busy for ${Math.round(waitMs / 1000)} s`);
   return moveTree(repoRoot, home, name, sha, slot);
@@ -68,7 +79,7 @@ export function preparePrePushTree(repoRoot: string, sha: string, waitMs: number
 /** The pre-push tree made at [sha] and locked, when no one holds it now; undefined, at once, when someone does. Throws when git
  *  cannot make it. A caller that waits does so between calls, so its process keeps running while it waits. */
 export function takePrePushTreeNow(repoRoot: string, sha: string): PrePushTree | undefined {
-  const home = prePushHome(repoRoot);
+  const home = prePushTreesHome(repoRoot);
   const slot = takeExclusive(join(home, `${PRE_PUSH_TREE}.lock`), 0);
   return slot === undefined ? undefined : moveTree(repoRoot, home, PRE_PUSH_TREE, sha, slot);
 }

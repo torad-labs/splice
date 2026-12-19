@@ -4,10 +4,10 @@ import splice.app.sources.PerfRowsFileSource
 import splice.app.sources.observability.PerfAggregateStore
 import splice.app.sources.observability.PerfEvidenceFileSource
 import splice.core.GATEWAY_VERSION
-import splice.core.config.StatePaths
 import splice.core.perf.observation.PerfIdentity
 import splice.core.util.Cancellables
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import splice.usage.perf.objectives.PerfObjectiveStore
 import splice.usage.perf.query.PerfQuerySources
 

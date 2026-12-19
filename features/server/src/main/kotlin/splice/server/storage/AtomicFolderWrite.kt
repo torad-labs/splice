@@ -4,7 +4,7 @@ package splice.server.storage
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

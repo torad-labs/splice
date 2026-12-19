@@ -62,11 +62,11 @@ internal object UpstreamRules {
 /** What `[[providers.<p>.upstreams]]` and `health_seconds` hold that no pool could serve. [dynamic] names providers
  *  whose servers come from `[server.upstreams.<provider>]` at runtime, which may omit both `base_url` and static
  *  `upstreams`. */
-internal class UpstreamChecks(
+public class UpstreamChecks(
     private val providers: Map<String, ProviderConfig>,
     private val dynamic: Set<String> = emptySet(),
 ) {
-    fun findings(): List<TopologyFinding> = providers.flatMap { (key, provider) -> of(key, provider) }
+    public fun findings(): List<TopologyFinding> = providers.flatMap { (key, provider) -> of(key, provider) }
 
     private fun of(key: String, provider: ProviderConfig): List<TopologyFinding> {
         val table = "providers.$key"

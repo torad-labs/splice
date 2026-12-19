@@ -5,11 +5,11 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapLease
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayFiles
-import splice.core.storage.DayLine
-import splice.core.storage.LineFile
 import splice.core.util.HandledFailures
+import splice.storage.ActivityDays
+import splice.storage.DayFiles
+import splice.storage.DayLine
+import splice.storage.LineFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

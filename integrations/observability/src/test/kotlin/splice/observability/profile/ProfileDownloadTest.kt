@@ -12,9 +12,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.runtime.PerfProfileRequest
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.observability.runtime.PerfProfileRequest
+import splice.storage.io.PerfWorkBudget
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration

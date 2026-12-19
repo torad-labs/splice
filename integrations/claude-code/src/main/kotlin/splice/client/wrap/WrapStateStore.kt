@@ -7,12 +7,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
-import splice.core.util.FileTightening
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.FileTightening
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.charset.CharacterCodingException
 import java.nio.file.AccessDeniedException

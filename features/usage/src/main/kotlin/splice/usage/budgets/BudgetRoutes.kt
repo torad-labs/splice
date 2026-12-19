@@ -34,18 +34,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.http.JsonReply
+import splice.storage.config.ConfigService
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeads
 import splice.usage.economics.UNPRICED_REASON
 import splice.usage.perf.HeadPriceGap
 
 /** The daemon's budget store, read per request because ControlPlane assigns it after
- *  construction — the same discipline [TeamSource] and [splice.core.topology.TopologyWriterSource] keep. */
+ *  construction — the same discipline [TeamSource] and [splice.topology.TopologyWriterSource] keep. */
 public fun interface BudgetSource {
     public operator fun invoke(): BudgetStore?
 }

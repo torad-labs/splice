@@ -5,8 +5,8 @@ package splice.app.cli.setup
 import splice.app.capability.Capabilities
 import splice.app.capability.DesktopFacts
 import splice.app.desktop.setup.DesktopMode
-import splice.configuration.add.AddProfiles
 import splice.core.topology.AuthKindRegistry
+import splice.onboarding.AddProfiles
 import splice.terminal.WizardFrame
 import java.nio.file.Files
 import java.nio.file.Path

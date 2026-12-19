@@ -9,13 +9,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.perf.TurnPerf
 import splice.core.prompt.EffectiveSystemPrompt
+import splice.core.prompt.SLOT_PROMPT_CHANGED
 import splice.core.prompt.SYSTEM_PROMPT_APPLIED
 import splice.core.prompt.SYSTEM_PROMPT_CWD_UNRESOLVED
 import splice.core.prompt.SYSTEM_PROMPT_LAYERS
 import splice.core.prompt.SystemPromptMode
 import splice.core.turn.TurnSystemPrompt
 import splice.head.HeadDeps
-import splice.sessions.prompt.SLOT_PROMPT_CHANGED
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 

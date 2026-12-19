@@ -9,7 +9,6 @@ import splice.app.plugin.PluginLayResult
 import splice.app.plugin.SplicePlugin
 import splice.app.seatd.SeatdAdvice
 import splice.core.config.UserHome
-import splice.core.mcp.McpUserRegistry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
@@ -24,6 +23,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.upgrade.aftercare.AftercareGaps
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.lifecycle.upgrade.aftercare.UpgradeAftercare
+import splice.storage.mcp.McpUserRegistry
 import splice.topology.TopologyStatePaths
 
 /** [hub] lays the MCP hub's units and `mcp-front.env` again where they differ (InstallWiring.refreshHub), handed in by

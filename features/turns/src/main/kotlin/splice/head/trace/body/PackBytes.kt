@@ -7,10 +7,10 @@ import com.github.luben.zstd.Zstd
 import com.github.luben.zstd.ZstdException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.core.storage.DAY_BODY_SUFFIX
-import splice.core.storage.DAY_BODY_V2_SUFFIX
-import splice.core.storage.DayGenerations
 import splice.core.util.HandledFailures
+import splice.storage.DAY_BODY_SUFFIX
+import splice.storage.DAY_BODY_V2_SUFFIX
+import splice.storage.DayGenerations
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel

@@ -17,8 +17,8 @@ import splice.core.client.ClaudeProjectFolder
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.core.util.JsonlSink
 import splice.core.util.WallClock
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path

@@ -18,13 +18,13 @@ import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
 import splice.core.client.NO_HOLD_HEADER
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.process.LaunchMarker
 import splice.core.util.EnvReader
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
 import splice.launch.LaunchOutcome
-import splice.sessions.registry.LaunchMarker
+import splice.storage.config.StatePaths
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.isSymbolicLink

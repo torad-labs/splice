@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.testing.LawReadSet
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit

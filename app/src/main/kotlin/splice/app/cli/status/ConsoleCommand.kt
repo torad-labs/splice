@@ -15,18 +15,18 @@ package splice.app.cli.status
 import kotlinx.serialization.json.Json
 import splice.app.LifecycleWiring
 import splice.app.cli.AdminSupport
-import splice.core.config.CONSOLE_LAUNCH_PAGE
-import splice.core.config.DASHBOARD_PAGE
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
 import splice.oauth.BrowserOpener
 import splice.oauth.SystemBrowserOpener
+import splice.storage.config.CONSOLE_LAUNCH_PAGE
+import splice.storage.config.DASHBOARD_PAGE
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

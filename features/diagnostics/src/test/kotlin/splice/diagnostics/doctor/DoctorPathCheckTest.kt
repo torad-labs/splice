@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.wrap.WrappedHead
-import splice.core.config.RunningJar
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.diagnostics.doctor.report.DoctorRedaction
+import splice.storage.config.RunningJar
 import java.nio.file.Files
 import java.nio.file.Path
 

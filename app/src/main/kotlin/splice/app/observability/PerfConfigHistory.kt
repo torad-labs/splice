@@ -10,8 +10,8 @@ import kotlinx.serialization.json.put
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.core.util.PerfWorkBudget
-import splice.core.util.SecureFile
+import splice.storage.io.PerfWorkBudget
+import splice.storage.io.SecureFile
 import splice.usage.perf.query.PerfConfigComparisonScope
 import splice.usage.perf.query.PerfConfigInterval
 import splice.usage.perf.query.PerfConfigProvenance

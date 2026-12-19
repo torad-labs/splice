@@ -18,12 +18,12 @@ public object BoolKnobWords {
 }
 
 /** Only scalar values reach the layer parsers. JSON null is absence, never the literal string "null". */
-internal object ConfigCoercion {
-    fun jsonScalar(el: JsonElement): Any? = when (el) {
+public object ConfigCoercion {
+    public fun jsonScalar(el: JsonElement): Any? = when (el) {
         is JsonNull -> null
         is JsonPrimitive -> el.booleanOrNull ?: el.longOrNull ?: el.content
         is JsonObject, is JsonArray -> null
     }
 
-    fun coerce(knob: Knob, raw: String?): Any? = raw?.trim()?.let(knob.rule::parse)
+    public fun coerce(knob: Knob, raw: String?): Any? = raw?.trim()?.let(knob.rule::parse)
 }

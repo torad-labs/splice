@@ -10,7 +10,6 @@ import splice.app.provider.Wired
 import splice.app.provider.WiredAccounts
 import splice.app.provider.WiredAccountsRead
 import splice.core.GATEWAY_VERSION
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.dialect.responses.CacheKeyStrategy
 import splice.dialect.responses.PromptCachePolicy
@@ -34,6 +33,7 @@ import splice.provider.muse.MUSE_TAKES_INLINE_TOOL_CHANGES
 import splice.provider.muse.MuseGatewayRoutes
 import splice.provider.muse.MuseHeaderWait
 import splice.provider.muse.MuseKeyMintCall
+import splice.storage.config.StatePaths
 import splice.upstream.CredentialHeaders
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName

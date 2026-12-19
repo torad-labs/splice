@@ -20,9 +20,6 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -40,6 +37,9 @@ import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.head.usage.QuotaTracker
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.QuotaCadence
 import splice.usage.quota.QuotaClocks
 import splice.usage.quota.QuotaPoller

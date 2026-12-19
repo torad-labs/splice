@@ -4,11 +4,11 @@
 // removed with heads; set up is what the gateway serves.
 package splice.diagnostics.doctor
 
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayRead
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

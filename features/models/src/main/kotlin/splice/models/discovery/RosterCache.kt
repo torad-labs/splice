@@ -11,7 +11,6 @@ package splice.models.discovery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelListing
 import splice.core.model.ModelRates
@@ -21,7 +20,8 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.time.Instant
 

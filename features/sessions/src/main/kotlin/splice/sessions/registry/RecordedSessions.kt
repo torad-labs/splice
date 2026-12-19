@@ -1,10 +1,10 @@
 // NEW: Oct 10, 2026 — the session listing with the sessions Claude Code has already forgotten put back as ended.
 package splice.sessions.registry
 
-import splice.core.config.StatePaths
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 
 /** [source]'s listing, every session it names noted in [seen], and every recorded session it no longer names
  *  added as GONE: a card to open on Sessions' Ended fold, and a name for Requests' rows. A recorded session carries

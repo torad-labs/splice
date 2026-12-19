@@ -8,7 +8,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 
 class SessionEndingsTest {

@@ -25,6 +25,8 @@ sourceSets.main { resources.srcDir(nativeHostResources.flatMap { it.destination 
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
+    implementation(project(":integrations-observability"))
     // JvmCodeModeRuntime implements the upstream-owned CodeModeRuntime port, so the port is API.
     api(project(":integrations-upstream"))
     implementation(libs.kotlinx.serialization.json)

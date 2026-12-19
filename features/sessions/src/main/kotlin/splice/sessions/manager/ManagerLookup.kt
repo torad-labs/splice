@@ -9,12 +9,12 @@
 package splice.sessions.manager
 
 import kotlinx.serialization.json.Json
-import splice.core.util.FilesListing
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.sessions.http.Refusal
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
+import splice.storage.io.FilesListing
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
 

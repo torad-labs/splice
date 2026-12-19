@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
@@ -18,6 +17,7 @@ import splice.core.topology.ProviderConfig
 import splice.models.list.ModelCredentialSource
 import splice.models.list.ProbedProvider
 import splice.models.list.UpstreamRosterParser
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

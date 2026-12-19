@@ -4,7 +4,7 @@ import splice.core.topology.mods.ModJar
 import splice.core.topology.mods.ModsConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI

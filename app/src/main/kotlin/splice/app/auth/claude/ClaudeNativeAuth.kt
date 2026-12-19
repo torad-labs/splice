@@ -12,7 +12,6 @@ import splice.accounts.claude.TOKEN_RENEWS_FIELD
 import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AccountRef
 import splice.core.auth.AuthDescription
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.REFUSAL_FIELD
@@ -21,6 +20,7 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.credentials.AccountCredentialIdentitySource
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvidence
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader

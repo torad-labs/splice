@@ -6,9 +6,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.transcript.KIND_TAKEN_BACK
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
+import splice.core.session.transcript.KIND_TAKEN_BACK
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -13,10 +13,7 @@ import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.seatd.SeatdAdvice
-import splice.configuration.add.AddProfiles
-import splice.configuration.add.DaemonRestart
 import splice.core.config.UserHome
-import splice.core.head.DeprecatedHeads
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
@@ -29,6 +26,9 @@ import splice.core.util.EnvReader
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
+import splice.onboarding.AddProfiles
+import splice.onboarding.DaemonRestart
+import splice.storage.config.DeprecatedHeads
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner

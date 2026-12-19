@@ -19,7 +19,6 @@ import splice.client.ClaudePolicy
 import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
-import splice.core.config.StatePaths
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
@@ -28,6 +27,7 @@ import splice.launch.LaunchRecipe
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.launch
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

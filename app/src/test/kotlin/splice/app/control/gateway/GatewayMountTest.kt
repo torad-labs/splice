@@ -61,9 +61,6 @@ import splice.app.provider.ServingProviders
 import splice.client.ManagedFile
 import splice.client.ManagedReading
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -78,6 +75,9 @@ import splice.models.catalog.CatalogBuild
 import splice.models.catalog.CatalogSource
 import splice.models.catalog.GatewayModelPolicy
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files

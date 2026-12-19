@@ -21,12 +21,12 @@ import splice.app.cli.server.ServerCommand
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
 import splice.core.client.SPLICE_CLIENT_HEADER
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.URI
 import java.net.http.HttpClient

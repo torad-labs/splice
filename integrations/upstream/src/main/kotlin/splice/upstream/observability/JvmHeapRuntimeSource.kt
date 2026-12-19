@@ -5,8 +5,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.runtime.PerfRuntimeSource
-import splice.core.util.AsyncFileIo
+import splice.observability.runtime.PerfRuntimeSource
+import splice.storage.io.AsyncFileIo
 import splice.upstream.memory.JvmHeap
 
 /** App composes existing owners through the core port; observability never depends on upstream. */

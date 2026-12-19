@@ -33,8 +33,8 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random

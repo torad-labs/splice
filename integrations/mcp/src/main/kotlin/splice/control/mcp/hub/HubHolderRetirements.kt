@@ -7,7 +7,7 @@ import splice.control.mcp.JsonRpcCodec
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files

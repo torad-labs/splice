@@ -21,7 +21,6 @@ import kotlinx.serialization.json.put
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayFiles
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
@@ -29,6 +28,7 @@ import splice.core.util.WallClock
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.http.JsonReply
+import splice.storage.DayFiles
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 

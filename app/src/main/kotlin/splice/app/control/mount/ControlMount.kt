@@ -11,7 +11,7 @@ import splice.app.control.gateway.GatewayMount
 import splice.app.control.server.ServerMount
 import splice.app.modes.ModesMount
 import splice.app.mods.ModsMount
-import splice.core.config.ConfigService
+import splice.storage.config.ConfigService
 
 internal fun interface ControlMount {
     fun register(route: Route)

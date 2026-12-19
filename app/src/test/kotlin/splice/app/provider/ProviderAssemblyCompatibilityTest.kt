@@ -21,8 +21,6 @@ import splice.app.provider.muse.MuseResponsesArm
 import splice.core.GATEWAY_VERSION
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -42,6 +40,8 @@ import splice.provider.muse.MuseMintAttempt
 import splice.provider.openai.ApiKeyAuthProvider
 import splice.provider.openai.OpenAiChatProvider
 import splice.provider.openai.OpenAiResponsesProvider
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds

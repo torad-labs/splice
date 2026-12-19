@@ -9,18 +9,18 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.client.mcp.McpLaunchPlan
 import splice.client.mcp.McpLaunchPlanner
-import splice.client.mcp.McpPlan
 import splice.client.mcp.McpPlanScope
-import splice.client.mcp.McpServerInput
 import splice.client.mcp.McpServiceRegistry
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.McpPlan
+import splice.core.mcp.McpServerInput
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
+import splice.storage.config.StatePaths
+import splice.storage.io.PathProbe
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path
 
 /** One launch the plan covers: the config home a session runs under and the folder it started in. */
@@ -139,7 +139,7 @@ internal class McpLaunchFolders(
         val json = plan.json()
         val decided = classes?.plan(
             plan.servers.map { server ->
-                splice.client.mcp.McpServerInput(server.name, server.entry, server.provenance)
+                splice.core.mcp.McpServerInput(server.name, server.entry, server.provenance)
             },
         ) ?: return json
         val servers = (json[SERVERS_KEY] as? JsonArray).orEmpty().map { server ->

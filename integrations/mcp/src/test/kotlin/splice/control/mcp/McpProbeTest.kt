@@ -13,8 +13,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 

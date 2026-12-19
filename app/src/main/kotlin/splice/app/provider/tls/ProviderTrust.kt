@@ -1,9 +1,9 @@
 package splice.app.provider.tls
 
-import splice.core.topology.ProviderCaFile
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.topology.ProviderCaFile
 import splice.upstream.transport.tls.TrustRoots
 import java.nio.file.Path
 import java.security.cert.X509Certificate

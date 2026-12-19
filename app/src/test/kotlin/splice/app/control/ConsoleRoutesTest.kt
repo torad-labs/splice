@@ -39,9 +39,6 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.model.ModelCatalog
@@ -55,6 +52,9 @@ import splice.head.compact.HeadCompactSource
 import splice.lifecycle.upgrade.UpgradeStatus
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.PerfRowsWindow

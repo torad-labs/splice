@@ -11,10 +11,10 @@ import splice.core.budget.HeadBudget
 import splice.core.config.Knob
 import splice.core.config.ProgressLineOn
 import splice.core.config.RequestByteCap
-import splice.core.model.ClientWindows
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfRecorders
 import splice.core.prompt.HeadSystemPrompt
+import splice.core.prompt.SlotInstructions
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServedTurns
@@ -45,7 +45,7 @@ import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
 import splice.head.wire.WireTap
-import splice.sessions.prompt.SlotInstructions
+import splice.storage.model.ClientWindows
 import splice.upstream.Provider
 import splice.upstream.Ticker
 import splice.upstream.Waiter

@@ -2,7 +2,7 @@ package splice.app.instrumentation
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /**
  * The work budget as a test found it, and whether the test gave back everything it took.

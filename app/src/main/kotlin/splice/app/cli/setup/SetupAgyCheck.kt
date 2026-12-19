@@ -3,7 +3,6 @@
 package splice.app.cli.setup
 
 import splice.client.ManagedSettings
-import splice.configuration.add.DaemonRestart
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -12,6 +11,7 @@ import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.onboarding.DaemonRestart
 import java.nio.file.Files
 import java.nio.file.Path
 

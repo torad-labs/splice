@@ -16,8 +16,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger

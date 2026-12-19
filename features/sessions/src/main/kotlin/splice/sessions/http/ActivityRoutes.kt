@@ -6,12 +6,12 @@ package splice.sessions.http
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.storage.DayInventory
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.KeptState
+import splice.storage.DayInventory
 
 internal const val EDGES_UNWIRED = "the activity stores are not wired into this control plane"
 

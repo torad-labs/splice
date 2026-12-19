@@ -3,13 +3,13 @@
 // concentration band HIGH).
 package splice.app.control
 
-import splice.core.config.ConfigService
+import splice.core.session.transcript.SessionTranscripts
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
 import splice.sessions.http.TranscriptRoots
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.SessionTranscripts
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
+import splice.storage.config.ConfigService
 
 // why: Claude Code writes a turn's limit as its own API error record, which the reader pages as a system message
 // opening with these words; the perf row already says the ending was the limit.

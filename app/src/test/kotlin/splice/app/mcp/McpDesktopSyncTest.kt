@@ -17,11 +17,11 @@ import splice.app.desktop.setup.DesktopOwnMcp
 import splice.app.mcp.stdio.McpStdioResolution
 import splice.app.mcp.stdio.McpStdioTargets
 import splice.client.mcp.OwnMcpServers
-import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files

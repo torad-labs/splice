@@ -47,13 +47,13 @@ import splice.core.perf.PerfModelGaps
 import splice.core.perf.PerfModelTotal
 import splice.core.perf.PerfSessionTotal
 import splice.core.util.Cancellables
-import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.CoalescedFlush
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException

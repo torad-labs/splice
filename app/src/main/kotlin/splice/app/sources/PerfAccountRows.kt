@@ -2,9 +2,9 @@
 package splice.app.sources
 
 import splice.core.util.HandledFailures
-import splice.core.util.JsonlAppendProof
-import splice.core.util.JsonlAppendReceipt
-import splice.core.util.JsonlFileVersion
+import splice.storage.io.JsonlAppendProof
+import splice.storage.io.JsonlAppendReceipt
+import splice.storage.io.JsonlFileVersion
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel

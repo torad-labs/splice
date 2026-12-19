@@ -6,9 +6,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.ChangeClock
-import splice.core.util.AsyncFileIo
-import splice.core.util.JsonlAppendProof
-import splice.core.util.JsonlSink
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.JsonlAppendProof
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -8,8 +8,6 @@ import splice.app.desktop.setup.DesktopRetire
 import splice.app.desktop.setup.SideBySideLaunchers
 import splice.app.manager.ManagerHome
 import splice.client.login.DoorLogin
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
@@ -24,6 +22,8 @@ import splice.lifecycle.units.DaemonUnit
 import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.units.SpliceUnits
 import splice.lifecycle.units.UninstallUnits
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files

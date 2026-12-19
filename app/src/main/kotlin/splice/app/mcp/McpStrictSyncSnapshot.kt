@@ -5,13 +5,13 @@ package splice.app.mcp
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.McpServerInput
 import splice.client.mcp.McpServiceRegistry
-import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.McpServerInput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

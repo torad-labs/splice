@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     api(project(":integrations-http"))
     // `splice sessions` reads splice.toml's head ports to name each session's head; never materializes it.
     implementation(project(":integrations-topology"))

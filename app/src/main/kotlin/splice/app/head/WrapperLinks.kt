@@ -3,10 +3,10 @@
 // command.
 package splice.app.head
 
-import splice.core.config.InstallPaths
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.isSymbolicLink

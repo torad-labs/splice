@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 
 private val POSIX_SHELL_RUNNERS = setOf("sh", "bash", "zsh")

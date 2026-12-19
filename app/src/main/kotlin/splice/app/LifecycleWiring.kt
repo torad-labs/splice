@@ -10,8 +10,6 @@ import splice.app.cli.ConfigFixOffer
 import splice.app.modes.ModeBoot
 import splice.app.provider.local.LocalRowBootFindings
 import splice.core.GATEWAY_VERSION
-import splice.core.config.RunningJar
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -34,6 +32,8 @@ import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
 import splice.lifecycle.upgrade.aftercare.AftercareStep
+import splice.storage.config.RunningJar
+import splice.storage.config.StatePaths
 import splice.topology.BootSettings
 import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfTotalsSource
 import java.net.InetSocketAddress

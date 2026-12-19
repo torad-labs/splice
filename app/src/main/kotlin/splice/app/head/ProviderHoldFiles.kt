@@ -5,10 +5,10 @@ package splice.app.head
 
 import splice.app.auth.claude.ClaudeNativeAuth
 import splice.app.provider.Wired
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import splice.upstream.retry.FileLoginHoldStore
 import splice.upstream.retry.FileProviderHoldStore
 import splice.upstream.retry.ProviderHoldStore

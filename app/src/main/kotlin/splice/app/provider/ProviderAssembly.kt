@@ -9,11 +9,11 @@ import kotlinx.coroutines.CoroutineScope
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
 import splice.app.server.UpstreamPools
-import splice.core.config.StatePaths
 import splice.core.topology.AuthCompatibility
 import splice.core.topology.Dialect
 import splice.core.util.LogSink
 import splice.oauth.grok.GrokRefresh
+import splice.storage.config.StatePaths
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -32,7 +32,7 @@ internal class ProviderAssembly(
 ) {
     /** gpt-speed: each Claude Code session's speed, kept across restarts, read by every ChatGPT head's turns and set by
      *  the speed hook (the daemon's one record). */
-    internal val sessionSpeeds = splice.core.speed.SessionSpeeds(statePaths.sessionSpeedsFile, log)
+    internal val sessionSpeeds = splice.storage.speed.SessionSpeeds(statePaths.sessionSpeedsFile, log)
 
     private val kimiArm = KimiPassthroughArm(probeScope, log)
     private val grokRefresh = GrokRefresh(log)

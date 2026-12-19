@@ -15,16 +15,21 @@ internal sealed class KnobSetting {
     data class Flag(override val value: Boolean, override val source: KnobSource) : KnobSetting()
 }
 
+/** The layer source of one head's override of a knob. */
+public fun interface KnobOverrideSource {
+    public operator fun invoke(layer: String, knob: Knob): KnobSource
+}
+
 /** A snapshot owns typed values and their sources, not references to other commands' layers. */
-internal class KnobValues(
+public class KnobValues(
     layers: ConfigLayers,
-    inputs: ConfigSnapshotCache.Inputs,
     head: String?,
+    private val testIdleFloor: Boolean,
+    private val envNames: Map<String, String>,
+    private val overrideSource: KnobOverrideSource,
 ) {
-    private val testIdleFloor = inputs.testIdleFloor
-    private val envNames = inputs.environment.names
     private val settings: Array<KnobSetting>
-    val scalars: Map<String, Any?>
+    public val scalars: Map<String, Any?>
 
     init {
         val overrides = head?.let(layers.perHead::get).orEmpty()
@@ -33,7 +38,7 @@ internal class KnobValues(
             val key = knob.key
             // One precedence decision supplies the value, the API's provenance and "explicitly set" semantics.
             when {
-                head != null && key in overrides -> setting(knob, overrides, inputs.overrides.source(head, knob))
+                head != null && key in overrides -> setting(knob, overrides, overrideSource(head, knob))
                 key in layers.runtime -> setting(knob, layers.runtime, KnobSource.RUNTIME)
                 key in layers.env -> setting(knob, layers.env, KnobSource.ENV)
                 key in layers.file -> setting(knob, layers.file, KnobSource.FILE)
@@ -58,10 +63,10 @@ internal class KnobValues(
         }
     }
 
-    fun source(knob: Knob): KnobSource = settings[knob.ordinal].source
-    fun envName(knob: Knob): String? = envNames[knob.key].takeIf { source(knob) == KnobSource.ENV }
-    fun minimum(knob: Knob): Long? = (knob.rule as? CountRule)?.minimum(testIdleFloor)
-    fun count(knob: Knob): Long? = checkNotNull(settings[knob.ordinal] as? KnobSetting.Count).value
-    fun text(knob: Knob): String? = checkNotNull(settings[knob.ordinal] as? KnobSetting.Text).value
-    fun flag(knob: Knob): Boolean = checkNotNull(settings[knob.ordinal] as? KnobSetting.Flag).value
+    public fun source(knob: Knob): KnobSource = settings[knob.ordinal].source
+    public fun envName(knob: Knob): String? = envNames[knob.key].takeIf { source(knob) == KnobSource.ENV }
+    public fun minimum(knob: Knob): Long? = (knob.rule as? CountRule)?.minimum(testIdleFloor)
+    public fun count(knob: Knob): Long? = checkNotNull(settings[knob.ordinal] as? KnobSetting.Count).value
+    public fun text(knob: Knob): String? = checkNotNull(settings[knob.ordinal] as? KnobSetting.Text).value
+    public fun flag(knob: Knob): Boolean = checkNotNull(settings[knob.ordinal] as? KnobSetting.Flag).value
 }

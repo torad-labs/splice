@@ -31,13 +31,13 @@ import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.e2e.AnthropicFrames
 import splice.app.e2e.RecordingAnthropic
 import splice.core.client.LAUNCH_OWNER_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
 import splice.core.testing.TestPorts
-import splice.core.util.AsyncFileIo
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
+import splice.storage.io.AsyncFileIo
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

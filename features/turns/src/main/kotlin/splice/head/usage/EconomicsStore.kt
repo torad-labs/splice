@@ -43,14 +43,14 @@ import splice.core.perf.KeptHistory
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.util.Cancellables
-import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.CoalescedFlush
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

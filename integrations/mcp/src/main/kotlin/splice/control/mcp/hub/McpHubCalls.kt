@@ -4,7 +4,7 @@ package splice.control.mcp.hub
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.McpServerSpec
+import splice.core.mcp.McpServerSpec
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 

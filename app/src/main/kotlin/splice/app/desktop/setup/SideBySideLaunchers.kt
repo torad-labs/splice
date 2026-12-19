@@ -17,9 +17,9 @@ import splice.app.desktop.setup.launcher.MacAppLock
 import splice.app.desktop.setup.launcher.MacAppMarker
 import splice.app.desktop.setup.launcher.MacAppRetirement
 import splice.app.desktop.setup.launcher.MacBundleWriteSpec
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

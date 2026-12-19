@@ -4,10 +4,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfRecorder
-import splice.core.perf.runtime.PerfRuntimeSource
-import splice.core.util.PerfWorkBudget
 import splice.observability.runtime.AsyncFileIoRuntimeSource
+import splice.observability.runtime.PerfRuntimeSource
 import splice.observability.runtime.RuntimeSampler
+import splice.storage.io.PerfWorkBudget
 import splice.upstream.observability.JvmHeapRuntimeSource
 
 /** Rebuilds only when actual resource owners change, preserving the sampler's bounded missing-owner diagnostics. */

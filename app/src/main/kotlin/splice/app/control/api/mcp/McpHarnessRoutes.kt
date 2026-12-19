@@ -21,13 +21,13 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.mcp.McpHarnessSyncSeams
-import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.nio.file.Path

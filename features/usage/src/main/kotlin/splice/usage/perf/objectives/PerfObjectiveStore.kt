@@ -9,8 +9,8 @@ import kotlinx.serialization.json.put
 import splice.core.perf.OutcomeTag
 import splice.core.perf.observation.PerfObjectiveSet
 import splice.core.util.HandledFailures
-import splice.core.util.PerfWorkBudget
-import splice.core.util.SecureFile
+import splice.storage.io.PerfWorkBudget
+import splice.storage.io.SecureFile
 import splice.usage.perf.query.PerfObjectiveSelection
 import java.io.IOException
 import java.nio.file.Path

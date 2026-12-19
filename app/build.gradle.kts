@@ -62,6 +62,7 @@ configurations.named("runtimeClasspath") {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-mcp"))
     implementation(project(":integrations-topology"))
@@ -93,6 +94,7 @@ dependencies {
     implementation(project(":features-diagnostics"))
     implementation(project(":features-launch"))
     implementation(project(":features-configuration"))
+    implementation(project(":features-onboarding"))
     implementation(project(":features-share"))
     implementation(project(":features-server"))
     implementation(project(":integrations-http"))

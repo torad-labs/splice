@@ -2,9 +2,9 @@
 // instructions resolved for the session that sent the turn, appended after the client's own summarizer prompt.
 package splice.head.compaction
 
-import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.EffectiveCompactionInstructions
-import splice.core.compaction.SessionProject
+import splice.storage.compaction.CompactionInstructions
+import splice.storage.compaction.SessionProject
 import java.nio.file.Path
 
 /** Resolves custom instructions only after the positive-marker classifier has identified a real

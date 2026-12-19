@@ -26,12 +26,12 @@ package splice.client.wrap
 
 import splice.client.Keys
 import splice.client.SymlinkOp
-import splice.core.config.InstallPaths
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
 import splice.core.util.WallClock
+import splice.storage.config.InstallPaths
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

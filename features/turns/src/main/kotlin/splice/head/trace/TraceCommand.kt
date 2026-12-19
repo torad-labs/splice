@@ -8,11 +8,11 @@ package splice.head.trace
 
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
-import splice.core.storage.DayPurge
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.storage.DayPurge
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 

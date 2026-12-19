@@ -7,7 +7,7 @@
 package splice.client.wrap
 
 import splice.core.topology.CLAUDE_COMMAND
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
 

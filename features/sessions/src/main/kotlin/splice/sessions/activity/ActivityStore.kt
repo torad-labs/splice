@@ -28,10 +28,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.session.ActivityAction
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayFiles
-import splice.core.storage.DayInventory
 import splice.core.util.JsonScalars
+import splice.storage.ActivityDays
+import splice.storage.DayFiles
+import splice.storage.DayInventory
 
 /** The day-file prefix activity rows are written under. */
 internal const val ACTIVITY_PREFIX: String = "activity"

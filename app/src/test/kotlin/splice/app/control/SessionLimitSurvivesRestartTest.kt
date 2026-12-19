@@ -25,9 +25,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.sources.PerfStatsSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
@@ -36,6 +33,9 @@ import splice.head.compact.HeadCompactSource
 import splice.head.perf.PerfStats
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.net.Socket

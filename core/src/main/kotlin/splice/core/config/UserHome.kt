@@ -43,6 +43,10 @@ public object UserHome {
     /** The rule with both sources passed in: HOME when it names something, else [userHome]. */
     public fun of(env: EnvReader, userHome: String): String = environmentHome(env) ?: userHome
 
+    /** Whether [entry] names a place from the root: an absolute path, or one from the home as `~` or `~/...`. */
+    public fun rooted(entry: String): Boolean =
+        entry.trim().let { it.startsWith("/") || it == "~" || it.startsWith("~/") }
+
     /** `~/rest` against [dir]; any other path as written. */
     public fun expand(raw: String, env: EnvReader = EnvReader(System::getenv)): String =
         if (raw.startsWith("~/")) dir(env).toString() + raw.substring(1) else raw

@@ -27,9 +27,6 @@ import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -38,7 +35,6 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.models.discovery.Discovery
 import splice.models.roster.DeclaredHead
@@ -49,6 +45,10 @@ import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import java.net.URI

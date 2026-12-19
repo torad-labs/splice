@@ -11,11 +11,11 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayFiles
 import splice.core.util.WallClock
 import splice.head.trace.TraceAsk
 import splice.head.trace.TraceRows
+import splice.storage.DayBodyBudget
+import splice.storage.DayFiles
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException

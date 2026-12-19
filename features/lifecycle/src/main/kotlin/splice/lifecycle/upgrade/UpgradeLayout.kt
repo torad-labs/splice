@@ -9,7 +9,6 @@
 package splice.lifecycle.upgrade
 
 import splice.core.GATEWAY_VERSION
-import splice.core.config.StatePaths
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.terminal.YELLOW
@@ -20,6 +19,7 @@ import splice.launch.install.InstallLayout
 import splice.lifecycle.hub.HubUnits
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.units.SpliceUnits
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

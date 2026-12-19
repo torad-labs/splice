@@ -4,8 +4,8 @@
 // (concentration HIGH, 2026-08-19).
 package splice.launch.install
 
-import splice.core.config.InstallPaths
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
 import java.nio.file.Path
 
 /** Where install puts wrappers and finds the launch shim; upgrade and setup read the same paths. */

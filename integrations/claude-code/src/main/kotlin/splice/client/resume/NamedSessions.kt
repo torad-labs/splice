@@ -7,10 +7,10 @@ import splice.client.Keys
 import splice.client.transcript.TranscriptMetadata
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.DirectoryListing
-import splice.core.util.FilesListing
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.DirectoryListing
+import splice.storage.io.FilesListing
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException

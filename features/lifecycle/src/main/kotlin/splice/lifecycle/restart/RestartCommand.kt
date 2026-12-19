@@ -7,7 +7,6 @@ package splice.lifecycle.restart
 
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
@@ -22,6 +21,7 @@ import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.CompactionWaitMode
 import splice.lifecycle.upgrade.InflightRead
 import splice.lifecycle.upgrade.JdkUpgradeInflight
+import splice.storage.config.RunningJar
 import splice.topology.BootSettings
 import splice.topology.RetiredSettings
 import splice.topology.TopologyStatePaths

@@ -1,6 +1,6 @@
 package splice.core.topology.telemetry
 
-import splice.core.perf.export.PerfExportValidation
+import splice.core.perf.PerfExportValidation
 import splice.core.topology.TopologyFinding
 import java.net.URI
 

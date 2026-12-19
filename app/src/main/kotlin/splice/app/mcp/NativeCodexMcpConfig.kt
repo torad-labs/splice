@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.util.JsonScalars
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Path
 

@@ -9,17 +9,17 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import splice.app.control.ConsolePorts
-import splice.configuration.add.AddConsoleSource
-import splice.configuration.add.AddDaemonRestart
-import splice.configuration.add.AddModelRoutes
-import splice.configuration.add.AddRestartTaken
-import splice.configuration.add.AddRoutes
-import splice.configuration.add.AddWaitingCompaction
 import splice.core.util.LogSink
 import splice.lifecycle.restart.DaemonRestarts
 import splice.lifecycle.restart.RestartPhase
 import splice.lifecycle.restart.RestartTaken
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.onboarding.AddConsoleSource
+import splice.onboarding.AddDaemonRestart
+import splice.onboarding.AddModelRoutes
+import splice.onboarding.AddRestartTaken
+import splice.onboarding.AddRoutes
+import splice.onboarding.AddWaitingCompaction
 
 /** [ports] is read at CALL time: ConsoleWiring assigns [ConsolePorts.add] and [LifecyclePorts.supervised]
  *  after the server is constructed. */

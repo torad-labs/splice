@@ -3,7 +3,6 @@ package splice.control.mcp.hosted
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.client.mcp.McpSharing
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.HostedServer
 import splice.control.mcp.HostedServers
@@ -23,6 +22,7 @@ import splice.control.mcp.RpcKind
 import splice.control.mcp.SessionMinting
 import splice.control.mcp.observation.McpPerfObservations
 import splice.control.mcp.observation.McpPerfRecorders
+import splice.core.mcp.McpSharing
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus

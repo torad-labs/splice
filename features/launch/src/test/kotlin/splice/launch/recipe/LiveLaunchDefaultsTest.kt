@@ -15,7 +15,6 @@ import splice.core.model.ClientModelPolicy
 import splice.core.model.FirstModelDefaults
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.speed.SessionSpeeds
 import splice.core.speed.SpeedCatalog
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
@@ -29,6 +28,7 @@ import splice.launch.absentAuth
 import splice.launch.launchHeadsOf
 import splice.launch.runningHead
 import splice.launch.speed.SpeedHookRoute
+import splice.storage.speed.SessionSpeeds
 import java.nio.file.Path
 
 class LiveLaunchDefaultsTest(@param:TempDir private val root: Path) {

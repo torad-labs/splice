@@ -12,16 +12,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.DaemonDesktop
-import splice.core.config.StatePaths
-import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.util.LogSink
 import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
+import splice.storage.config.StatePaths
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 

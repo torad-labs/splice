@@ -3,7 +3,7 @@ package splice.app.mcp
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.HUB_FRONT_CONNECT_MS
-import splice.client.mcp.McpBearer
+import splice.core.mcp.McpBearer
 import splice.core.mcp.McpHarness
 import splice.core.util.HandledFailures
 import java.io.IOException

@@ -16,12 +16,12 @@ import splice.app.desktop.record.DesktopLastTurn
 import splice.core.client.AGENT_HEADER
 import splice.core.model.ModelTierSuffix
 import splice.core.parse.lenientJson
-import splice.core.speed.SessionSpeeds
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 import splice.head.GatewayRead
 import splice.head.GatewayTurn
+import splice.storage.speed.SessionSpeeds
 import java.time.Instant
 
 internal class DoorRelay(

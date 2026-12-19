@@ -13,7 +13,6 @@ import kotlinx.serialization.json.JsonObject
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
 import splice.core.head.HeldSaying
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.core.session.SessionContext
 import splice.core.usage.RateLimitState
@@ -21,6 +20,7 @@ import splice.core.usage.UsageWarn
 import splice.core.usage.UsageWarnPolicy
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
+import splice.storage.model.ClientWindows
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.util.concurrent.TimeUnit

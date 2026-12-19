@@ -19,7 +19,6 @@ import splice.core.client.FOREGROUND_OWNER_LENGTH
 import splice.core.client.ForegroundToolActivity
 import splice.core.client.ForegroundToolCall
 import splice.core.client.ForegroundToolPhase
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -31,6 +30,7 @@ import splice.daemonclient.MgmtKeyRead
 import splice.provider.antigravity.hooks.AcpLoginOpener
 import splice.provider.antigravity.hooks.AcpSessionHooks
 import splice.provider.antigravity.hooks.AcpSessionStart
+import splice.storage.config.StatePaths
 import java.util.UUID
 
 /** Builds [AcpSessionHooks] for a live `splice desktop acp` process under [env]. */

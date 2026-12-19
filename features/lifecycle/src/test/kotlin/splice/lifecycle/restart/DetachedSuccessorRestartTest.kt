@@ -7,11 +7,11 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.storage.config.RunningJar
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit

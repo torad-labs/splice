@@ -7,12 +7,12 @@ import splice.core.perf.observation.PerfHistoryRead
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfSinkStatus
-import splice.core.util.AsyncFileIo
-import splice.core.util.FileIoSink
 import splice.core.util.HandledFailures
-import splice.core.util.PerfWorkBudget
-import splice.core.util.PerfWorkPhase
 import splice.core.util.WallClock
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.FileIoSink
+import splice.storage.io.PerfWorkBudget
 import java.io.IOException
 import java.nio.file.Path
 

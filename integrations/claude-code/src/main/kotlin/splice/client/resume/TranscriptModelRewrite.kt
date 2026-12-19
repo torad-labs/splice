@@ -36,12 +36,12 @@ package splice.client.resume
 import splice.client.Keys
 import splice.client.resume.originals.TranscriptOriginals
 import splice.client.transcript.TranscriptLines
-import splice.core.config.StatePaths
+import splice.core.session.transcript.ModelMove
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.sessions.transcript.ModelMove
+import splice.storage.config.StatePaths
 import java.io.BufferedOutputStream
 import java.io.IOException
 import java.io.OutputStream

@@ -11,7 +11,6 @@ import splice.app.mcp.McpEntryNormalizer
 import splice.app.mcp.McpHarnessDiscovery
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.config.Knob
-import splice.core.config.StatePaths
 import splice.core.listen.McpHubPort
 import splice.core.mcp.McpHarness
 import splice.core.util.Cancellables
@@ -19,6 +18,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

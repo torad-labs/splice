@@ -2,9 +2,9 @@
 // type. Split from HostedServer.kt (concentration, 2026-09-13).
 package splice.control.mcp
 
-import splice.client.mcp.McpServerProvenance
-import splice.client.mcp.McpServerSpec
 import splice.core.config.UserHome
+import splice.core.mcp.McpServerProvenance
+import splice.core.mcp.McpServerSpec
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException

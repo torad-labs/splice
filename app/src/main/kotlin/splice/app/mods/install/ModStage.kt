@@ -1,7 +1,7 @@
 package splice.app.mods.install
 
 import splice.app.mods.MOD_MANIFEST_PATH
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

@@ -1,8 +1,8 @@
 package splice.control.mcp
 
-import splice.client.mcp.McpServerInput
-import splice.client.mcp.McpServerSpec
-import splice.client.mcp.McpSharing
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
 
 internal data class PreparedReplacement(
     val old: HostedServer,

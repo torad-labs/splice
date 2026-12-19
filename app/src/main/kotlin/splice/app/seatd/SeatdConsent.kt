@@ -2,10 +2,10 @@ package splice.app.seatd
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import splice.app.desktop.record.StateRecords
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.io.FileStateRecords
 import splice.topology.TopologyStatePaths
 import java.io.IOException
 
@@ -21,7 +21,7 @@ internal enum class SeatdChoice {
 /** A download decision belongs to this installation, not to splice.toml or the Desktop mode switch. */
 internal class SeatdConsent(env: EnvReader) {
     private val file = TopologyStatePaths(env).current().stateDir.resolve("seatd.json")
-    private val record = StateRecords(file, SeatdDecision.serializer(), SeatdDecision(), "seatd", LogSink { })
+    private val record = FileStateRecords(file, SeatdDecision.serializer(), SeatdDecision(), "seatd", LogSink { })
 
     fun choice(): SeatdChoice? = record.get().choice
 

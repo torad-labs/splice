@@ -12,10 +12,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.setup.DesktopMode
 import splice.client.ManagedFile
 import splice.client.ManagedReading
-import splice.core.install.SeatdOnMachine
 import splice.core.mcp.McpHarness
 import splice.diagnostics.doctor.ToolLevel
 import splice.lifecycle.seatd.SeatdAnswer
+import splice.storage.install.SeatdOnMachine
 import java.nio.file.Files
 import java.nio.file.Path
 

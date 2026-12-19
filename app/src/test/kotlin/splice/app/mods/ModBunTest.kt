@@ -14,9 +14,9 @@ import splice.app.mods.install.InstalledMod
 import splice.app.mods.install.ModBun
 import splice.app.mods.install.ModRecord
 import splice.app.mods.run.ModChildEnv
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -6,7 +6,6 @@ import splice.app.desktop.setup.AppLauncherInstall
 import splice.app.desktop.setup.AppLauncherRefresh
 import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.SideBySideLaunchers
-import splice.core.config.InstallPaths
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
@@ -16,6 +15,7 @@ import splice.core.util.SafeFailureText
 import splice.launch.install.InstallCommand
 import splice.launch.install.SideBySideCliResult
 import splice.lifecycle.seatd.SeatdCompanion
+import splice.storage.config.InstallPaths
 import java.nio.file.Path
 
 internal class SideBySideAftercare(

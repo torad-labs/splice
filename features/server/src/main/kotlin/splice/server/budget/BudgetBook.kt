@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import splice.core.config.KnobWords
-import splice.share.StateFile
+import splice.storage.io.FileStateFile
 import java.nio.file.Path
 
 /** One budget: whose it is ([scope] and [name]), its limits (null: none that long), and its [action]. */
@@ -31,7 +31,7 @@ internal class BudgetBook(
     file: Path,
     private val io: CoroutineDispatcher,
 ) {
-    private val store = StateFile(file, BudgetsFile.serializer())
+    private val store = FileStateFile(file, BudgetsFile.serializer())
     private val mutation = Mutex()
     private var sealed = false
 

@@ -13,10 +13,10 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
-import splice.core.install.seatdPipeRepository
 import splice.core.util.EnvReader
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.lifecycle.upgrade.UpgradeFetchFailed
+import splice.storage.install.seatdPipeRepository
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

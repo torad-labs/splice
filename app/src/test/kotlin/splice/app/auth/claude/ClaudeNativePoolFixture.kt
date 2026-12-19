@@ -36,10 +36,6 @@ import splice.app.observability.PerfTelemetry
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.Topology
@@ -51,6 +47,10 @@ import splice.head.usage.CredentialQuotaFiles
 import splice.head.usage.QuotaTracker
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
 import splice.usage.quota.ClientUserAgent
 import splice.usage.quota.QuotaCadence

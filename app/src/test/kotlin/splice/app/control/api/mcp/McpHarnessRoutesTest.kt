@@ -40,14 +40,14 @@ import splice.app.mcp.CodexRpcSync
 import splice.app.mcp.CodexRpcSyncResult
 import splice.app.mcp.McpFrontCheck
 import splice.app.mcp.McpHarnessSyncSeams
-import splice.client.mcp.DirectoryProbe
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpSharing
 import splice.control.mcp.McpHost
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Files
 import java.nio.file.Path
 

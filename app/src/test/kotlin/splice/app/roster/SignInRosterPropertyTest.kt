@@ -17,12 +17,12 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.EndpointModels
 import splice.app.provider.ModelRosters
-import splice.core.config.StatePaths
 import splice.core.topology.AuthConfig
 import splice.core.topology.AuthKind
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 import kotlin.random.Random
 

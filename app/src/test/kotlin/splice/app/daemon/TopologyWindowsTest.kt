@@ -23,10 +23,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.ModelCatalog
 import splice.core.turn.WatchdogBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.LifecycleScope
 import java.nio.file.Files

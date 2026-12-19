@@ -7,10 +7,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.memory.HeapReadView
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayFiles
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.storage.DayFiles
 import splice.upstream.memory.JvmHeap
 import java.io.Reader
 import java.nio.file.Path

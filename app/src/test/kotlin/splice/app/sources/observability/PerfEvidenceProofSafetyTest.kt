@@ -14,13 +14,13 @@ import splice.core.perf.observation.PerfLinks
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfStamp
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
 import splice.head.perf.RequestEvidenceFormat
 import splice.head.perf.RequestEvidenceProofFormat
 import splice.head.perf.RequestEvidenceRetention
+import splice.storage.io.AsyncFileIo
 import splice.usage.perf.history.PerfEvidenceQuery
 import java.nio.file.Files
 import java.nio.file.Path

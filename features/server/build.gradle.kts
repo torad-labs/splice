@@ -7,6 +7,7 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-http"))
     implementation(project(":features-share"))
     // a kept-alive turn's silences are waited out on the runtime's Waiter seam (ServerMode's constructor names it).

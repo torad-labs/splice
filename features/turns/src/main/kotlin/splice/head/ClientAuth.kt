@@ -13,8 +13,8 @@ import splice.core.auth.BearerScheme
 import splice.core.auth.CredentialKey
 import splice.core.auth.ForeignHostLog
 import splice.core.auth.LoopbackHost
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
 import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.perf.LivenessProbe

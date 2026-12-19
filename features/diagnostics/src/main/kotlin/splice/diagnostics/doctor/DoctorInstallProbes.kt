@@ -6,13 +6,13 @@
 // the 14-function ceiling — hence a collaborator of its own.
 package splice.diagnostics.doctor
 
-import splice.core.config.InstallPaths
-import splice.core.config.RunningJar
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.launch.install.InstallShim
+import splice.storage.config.InstallPaths
+import splice.storage.config.RunningJar
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

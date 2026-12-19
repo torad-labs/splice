@@ -6,8 +6,8 @@ import splice.app.sources.observability.PerfEvidenceSeen
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
-import splice.core.util.SecureFile
+import splice.storage.io.PerfWorkBudget
+import splice.storage.io.SecureFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException

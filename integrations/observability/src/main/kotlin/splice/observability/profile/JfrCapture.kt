@@ -3,7 +3,7 @@ package splice.observability.profile
 import jdk.jfr.FlightRecorder
 import jdk.jfr.Recording
 import jdk.jfr.RecordingState
-import splice.core.perf.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfileRequest
 import java.nio.file.Path
 import java.time.Duration
 

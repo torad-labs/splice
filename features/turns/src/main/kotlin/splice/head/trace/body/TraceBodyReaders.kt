@@ -5,9 +5,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayBodyBudget
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
+import splice.storage.DayBodyBudget
 import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.io.Reader

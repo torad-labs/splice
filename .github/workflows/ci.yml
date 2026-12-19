@@ -190,7 +190,7 @@ jobs:
         run: /bin/bash -c 'test "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2'
       - name: portable process and hook tests
         run: |
-          ./gradlew :core:test --tests splice.core.process.LaunchOwnersTest
+          ./gradlew :integrations-storage:test --tests splice.storage.process.LaunchOwnersTest
           ./gradlew :features-sessions:test --tests splice.sessions.registry.ProcessEnvironmentTest
           # The /login hook's tests run the generated scripts with the `bash` on PATH: /bin first makes that the stock
           # 3.2 the step above checked, which is what `#!/usr/bin/env bash` finds on a Mac with nothing added.

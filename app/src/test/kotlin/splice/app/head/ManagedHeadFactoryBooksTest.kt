@@ -28,9 +28,6 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.model.ModelCatalog
@@ -52,6 +49,9 @@ import splice.core.util.LogSink
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.Selection
 import java.nio.file.Files

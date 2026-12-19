@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.EndpointModels
 import splice.app.provider.ModelRosters
-import splice.core.config.StatePaths
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ModelDiscoveryConfig
@@ -22,6 +21,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
+import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

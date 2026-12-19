@@ -67,7 +67,7 @@ describe("a pushed diff scopes the gate to what it touches", () => {
   });
 
   test("a leaf module's diff checks that module and nothing that does not depend on it", () => {
-    const s = scope(["features/harness/src/main/kotlin/splice/harness/AgentRounds.kt"]);
+    const s = scope(["features/harness/src/main/kotlin/splice/harness/threads/AgentRounds.kt"]);
     const dependents = checks(s.gradle);
     expect(dependents).toEqual([":app:check", ":features-harness:check"]);
     expect(dependents.length).toBeLessThan(modules.length);

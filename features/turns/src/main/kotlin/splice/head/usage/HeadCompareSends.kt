@@ -14,12 +14,12 @@ import splice.core.perf.TurnPerf
 import splice.core.turn.Usage
 import splice.core.turn.noRequestUsage
 import splice.core.util.Cancellables
-import splice.core.util.FileIoTask
 import splice.core.util.HandledFailures
 import splice.head.HeadDeps
 import splice.head.perf.PerfAccount
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfTranscriptIds
+import splice.storage.io.FileIoTask
 
 /** What one Compare models send was and how it ended. [usage] is null where the stream said nothing about tokens.
  *  [request] is the id the send's row carries as its `turn_id` and its playground reply names, so the console opens the

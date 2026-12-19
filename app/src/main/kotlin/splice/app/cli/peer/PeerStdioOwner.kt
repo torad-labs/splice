@@ -1,7 +1,6 @@
 package splice.app.cli.peer
 
 import splice.app.cli.AdminSupport
-import splice.core.config.KeyStorePath
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.daemonclient.ControlPlaneClient
@@ -10,6 +9,7 @@ import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.owner.OwnedHarness
 import splice.sessions.peer.store.PeerStore
+import splice.storage.config.KeyStorePath
 import java.nio.file.Path
 
 /** Resolves the harness owner and auto-attaches live agy or Desktop seatd-pipe before opening its peer credential. */

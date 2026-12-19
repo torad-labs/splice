@@ -14,8 +14,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
 import splice.codemode.NativeCodeModeRuntime
 import splice.codemode.WorkerSpawn
 import splice.control.mcp.FakeMcpServer
@@ -24,6 +22,8 @@ import splice.control.mcp.McpHost
 import splice.control.mcp.McpHostConfig
 import splice.control.mcp.McpProcessLauncher
 import splice.control.mcp.observation.McpPerfRecorders
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfObservation
@@ -33,8 +33,8 @@ import splice.core.perf.observation.PerfScope
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.MonoClock
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.SecureFile
 import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep

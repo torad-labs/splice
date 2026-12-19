@@ -29,12 +29,12 @@ import splice.core.head.Head
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
 import splice.core.util.LocalTimeText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.playground.PlaygroundHead
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId

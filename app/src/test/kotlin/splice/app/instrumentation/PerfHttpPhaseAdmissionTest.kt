@@ -15,7 +15,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.app.control.perf.PerfHttpWork
-import splice.core.util.PerfWorkPhase
+import splice.observability.runtime.PerfWorkPhase
 
 class PerfHttpPhaseAdmissionTest {
     @Test

@@ -7,7 +7,7 @@ import io.opentelemetry.api.trace.TraceState
 import io.opentelemetry.sdk.trace.data.SpanData
 import io.opentelemetry.sdk.trace.data.StatusData
 import splice.core.perf.observation.PerfEventKind
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 private data class ExportStarted(val event: ExportEvent, val lease: PerfWorkBudget.Lease)
 

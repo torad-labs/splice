@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
-import splice.core.retired.CommandRetirement
-import splice.core.retired.CommandRetirements
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
+import splice.storage.retired.CommandRetirement
+import splice.storage.retired.CommandRetirements
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

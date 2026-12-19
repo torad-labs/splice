@@ -44,9 +44,8 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ServedTargets
-import splice.client.mcp.McpSharing
-import splice.core.compaction.CompactionInstructions
 import splice.core.config.UserHome
+import splice.core.mcp.McpSharing
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
@@ -56,6 +55,7 @@ import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.oauth.codex.CodexRefresh
+import splice.storage.compaction.CompactionInstructions
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Path

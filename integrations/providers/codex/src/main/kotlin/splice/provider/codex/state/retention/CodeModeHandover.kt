@@ -4,13 +4,13 @@ package splice.provider.codex.state.retention
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.provider.codex.CodexCodeModeRegistry
 import splice.provider.codex.state.CodeModeRecordChange
 import splice.provider.codex.state.CodeModeSessionEnd
 import splice.provider.codex.state.CodeModeTurnLocks
 import splice.provider.codex.state.diagnostics.CODE_MODE_RECORD_LOG_CHARS
 import splice.provider.codex.state.handover.CodeModeHoldFiles
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.channels.FileLock
 import java.nio.file.Path

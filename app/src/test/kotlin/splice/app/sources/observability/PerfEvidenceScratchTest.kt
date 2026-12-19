@@ -12,11 +12,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.instrumentation.WorkBudgetMark
 import splice.app.sources.observability.cursor.PerfCursorPruning
-import splice.core.util.AsyncFileIo
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.head.perf.RequestEvidenceFormat
 import splice.head.perf.RequestEvidenceRetention
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.history.PerfEvidenceCursorRequest
 import splice.usage.perf.history.PerfObservationConsumer
 import java.nio.file.Files

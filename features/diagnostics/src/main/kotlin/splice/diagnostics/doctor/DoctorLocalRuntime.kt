@@ -6,12 +6,12 @@
 // tool) runs only when the operator asks with --live.
 package splice.diagnostics.doctor
 
-import splice.core.config.ConfigService
 import splice.core.model.UpstreamWindows
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
+import splice.storage.config.ConfigService
 import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalLiveProbe
 import splice.upstream.local.LocalModel

@@ -16,10 +16,10 @@
 // `skipped` counts what this window read past, not a page-exact denominator.
 package splice.client.transcript
 
-import splice.sessions.transcript.MAX_TRANSCRIPT_PAGE
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
+import splice.core.session.transcript.MAX_TRANSCRIPT_PAGE
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptPage
 import java.nio.file.Files
 import java.nio.file.Path
 

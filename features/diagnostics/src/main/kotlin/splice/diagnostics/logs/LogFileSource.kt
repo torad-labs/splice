@@ -5,9 +5,9 @@ package splice.diagnostics.logs
 
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.JsonlSink
 import splice.core.util.SafeFailureText
-import splice.core.util.TailAt
+import splice.storage.io.JsonlSink
+import splice.storage.io.TailAt
 import java.nio.file.Files
 import java.nio.file.Path
 

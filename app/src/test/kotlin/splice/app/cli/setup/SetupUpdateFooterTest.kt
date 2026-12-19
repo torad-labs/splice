@@ -17,7 +17,6 @@ import splice.app.capability.WrapperSettings
 import splice.app.desktop.setup.DesktopMode
 import splice.client.ManagedFile
 import splice.client.ManagedReading
-import splice.configuration.add.DaemonRestart
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.terminal.GREEN
@@ -27,6 +26,7 @@ import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
+import splice.onboarding.DaemonRestart
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner

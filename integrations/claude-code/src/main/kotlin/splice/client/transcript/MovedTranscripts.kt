@@ -2,8 +2,8 @@
 package splice.client.transcript
 
 import splice.client.resume.ModelMoves
-import splice.sessions.transcript.ModelMove
-import splice.sessions.transcript.SessionTranscripts
+import splice.core.session.transcript.ModelMove
+import splice.core.session.transcript.SessionTranscripts
 
 /** [reader] answers every read; the record of moves (ModelMoves) answers where a session changed model. */
 public class MovedTranscripts(

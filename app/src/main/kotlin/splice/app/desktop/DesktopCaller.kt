@@ -12,8 +12,8 @@ import splice.app.desktop.record.DesktopPickerRead
 import splice.app.desktop.record.DesktopPickerRow
 import splice.app.desktop.record.DesktopRecord
 import splice.app.desktop.record.DesktopRecords
-import splice.app.desktop.record.RecordChange
 import splice.core.model.ClientWindow
+import splice.core.storage.RecordChange
 import splice.core.turn.DESKTOP_DOOR
 import splice.core.util.Cancellables
 import splice.core.util.LogSink

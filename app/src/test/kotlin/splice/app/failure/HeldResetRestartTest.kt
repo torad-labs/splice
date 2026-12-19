@@ -16,7 +16,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.wake.SessionResetWake
 import splice.app.control.wake.SessionWakeTimers
 import splice.core.perf.OutcomeTag
-import splice.core.util.AsyncFileIo
 import splice.head.perf.PerfStats
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.VirtualTime
@@ -24,6 +23,7 @@ import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingRecovery
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset

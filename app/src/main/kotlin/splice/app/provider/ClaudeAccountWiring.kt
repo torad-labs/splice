@@ -21,9 +21,9 @@ import splice.app.auth.claude.ClaudeTokenRefresh
 import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.models.roster.DeclaredHeads
+import splice.storage.config.StatePaths
 import splice.upstream.CredentialHeaders
 import splice.usage.quota.CLAUDE_OAUTH_BETA
 

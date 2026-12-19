@@ -8,11 +8,11 @@ import splice.core.topology.ModelDiscoveryConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
 
-internal const val FIRST_PUBLISHED_MODEL = "@first"
+internal const val FIRST_PUBLISHED_MODEL: String = "@first"
 
 /** Resolves selectors only after the catalog has applied the head allowlist. */
-internal class FirstModelSelection(private val head: ServingSelection) {
-    fun refusal(provider: ProviderConfig, publishedOnly: Boolean = false): String? {
+public class FirstModelSelection(private val head: ServingSelection) {
+    public fun refusal(provider: ProviderConfig, publishedOnly: Boolean = false): String? {
         val canList = if (publishedOnly) {
             !provider.discovery.disabledByExclude
         } else {
@@ -22,7 +22,7 @@ internal class FirstModelSelection(private val head: ServingSelection) {
             .takeIf { head.selectsFirstModel && !canList }
     }
 
-    fun resolve(
+    public fun resolve(
         discovery: ModelDiscoveryConfig,
         live: List<DiscoveredModel>,
         offered: List<ModelEntry>,
@@ -58,8 +58,8 @@ internal class FirstModelSelection(private val head: ServingSelection) {
     }
 }
 
-internal data class ResolvedModels(
-    val pinnedModel: String,
-    val tiers: Map<String, String>,
-    val policy: FirstModelDefaults? = null,
+public data class ResolvedModels(
+    public val pinnedModel: String,
+    public val tiers: Map<String, String>,
+    public val policy: FirstModelDefaults? = null,
 )

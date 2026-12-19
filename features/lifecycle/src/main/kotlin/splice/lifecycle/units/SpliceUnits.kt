@@ -14,8 +14,8 @@ package splice.lifecycle.units
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.lifecycle.process.SystemctlClient
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

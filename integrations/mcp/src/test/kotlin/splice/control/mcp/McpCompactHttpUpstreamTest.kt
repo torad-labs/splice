@@ -18,11 +18,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpSharing
 import splice.control.mcp.compact.CompactHttpExchange
 import splice.control.mcp.compact.CompactHttpReply
 import splice.control.mcp.compact.McpCompactHost
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpSharing
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus

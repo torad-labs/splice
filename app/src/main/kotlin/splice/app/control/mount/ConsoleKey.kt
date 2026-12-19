@@ -14,8 +14,8 @@ package splice.app.control.mount
 
 import splice.core.auth.BearerScheme
 import splice.core.auth.ScopedKey
-import splice.core.config.MgmtKey
 import splice.core.util.WallClock
+import splice.storage.config.MgmtKey
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.security.SecureRandom

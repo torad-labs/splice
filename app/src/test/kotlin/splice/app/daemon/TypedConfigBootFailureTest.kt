@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.DaemonProcess
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.TopologyRefusal
+import splice.storage.config.StatePaths
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files

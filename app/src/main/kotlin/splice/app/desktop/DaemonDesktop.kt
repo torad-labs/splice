@@ -50,10 +50,7 @@ import splice.app.provider.ServingProviders
 import splice.client.desktop.DoorSelectors
 import splice.client.desktop.GatewayModel
 import splice.client.models.AnthropicTiers
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.model.ModelCatalog
-import splice.core.speed.SessionSpeeds
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
@@ -63,6 +60,9 @@ import splice.head.HeadModels
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
 import splice.share.ShareMachine
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
+import splice.storage.speed.SessionSpeeds
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean

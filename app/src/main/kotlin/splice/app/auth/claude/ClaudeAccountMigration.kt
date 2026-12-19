@@ -6,7 +6,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

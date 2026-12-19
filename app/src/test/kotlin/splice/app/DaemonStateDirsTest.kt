@@ -10,10 +10,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.daemon.LockOutcome
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
-import splice.core.util.DirectoryListing
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
+import splice.storage.io.DirectoryListing
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.net.URI

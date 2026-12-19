@@ -1,6 +1,5 @@
 package splice.observability.export
 
-import splice.core.perf.export.PerfExportConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import java.util.concurrent.CancellationException

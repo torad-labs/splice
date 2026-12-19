@@ -1,7 +1,5 @@
 package splice.core.client
 
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.model.CLIENT_WINDOW_HEADER
 import splice.core.perf.LivenessProbe
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
 import splice.core.turn.ASKED_MODEL_HEADER

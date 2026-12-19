@@ -18,8 +18,8 @@ import splice.app.control.api.mcp.McpHarnessRoutes
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpRoutes
 import splice.control.mcp.hub.McpHubRoutes
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 
 /** The /mcp/{name} rows are the only ones that also admit the MCP access key ([Door.MCP]). The host's sweeper
  *  and its open sessions belong to this mount: the server starts and stops them through [start] and [stop]. */

@@ -10,10 +10,10 @@ import splice.app.control.ControlAuth
 import splice.app.control.ManagedHead
 import splice.app.control.controlServerFor
 import splice.app.desktop.DaemonDesktop
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.daemonclient.ControlPlaneClient
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 
 /** A disposable control listener sharing the same runtime as the synthetic gateway turn. */
 internal class GatewayAccountsHttp(

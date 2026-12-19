@@ -31,7 +31,7 @@ public enum class KnobScope(
 // Compatibility indexes used by topology migration, boot findings and the control plane.
 public val knobsByKey: Map<String, Knob> = Knob.entries.associateBy { it.key }
 public val restartRequiredKnobKeys: List<String> = Knob.entries.filter { it.restartRequired }.map { it.key }
-internal val headOnlyKnobKeys: Set<String> = Knob.entries.filter { it.headOnly }.map { it.key }.toSet()
+public val headOnlyKnobKeys: Set<String> = Knob.entries.filter { it.headOnly }.map { it.key }.toSet()
 public val daemonWideKnobs: Set<Knob> = Knob.entries.filterTo(LinkedHashSet()) { !it.scope.head }
 internal val providerServingKnobs: Set<Knob> =
     Knob.entries.filterTo(LinkedHashSet()) { it.scope == KnobScope.PROVIDER_BOUND }

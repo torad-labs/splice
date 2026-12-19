@@ -5,12 +5,12 @@
 // live (V4-177).
 package splice.diagnostics.doctor
 
-import splice.core.config.StateDirOrigin
-import splice.core.config.StatePaths
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonProbe
+import splice.storage.config.StateDirOrigin
+import splice.storage.config.StatePaths
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 

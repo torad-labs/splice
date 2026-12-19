@@ -7,8 +7,8 @@ import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import splice.topology.TopologyLoader
 import splice.usage.perf.HeadPerfRows
 import splice.usage.perf.PerfRowsSource

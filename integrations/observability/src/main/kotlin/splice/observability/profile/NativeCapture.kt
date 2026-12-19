@@ -1,6 +1,6 @@
 package splice.observability.profile
 
-import splice.core.perf.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfileRequest
 import java.nio.file.Path
 import java.util.concurrent.ScheduledExecutorService
 

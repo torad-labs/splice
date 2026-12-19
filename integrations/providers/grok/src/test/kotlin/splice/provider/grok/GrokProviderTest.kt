@@ -28,7 +28,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
 import splice.core.budget.NoHeadBudget
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.parse.AnthropicParse
@@ -45,6 +44,7 @@ import splice.head.compaction.FileCompactionRecordings
 import splice.head.perf.PerfStats
 import splice.head.turn.LiveTurns
 import splice.head.usage.UsageStore
+import splice.storage.model.ClientWindows
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

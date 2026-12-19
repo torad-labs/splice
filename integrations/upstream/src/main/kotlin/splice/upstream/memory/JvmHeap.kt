@@ -6,8 +6,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import splice.core.memory.HeapBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.JsonWire
+import splice.storage.io.AsyncFileIo
 
 /** JVM adapter for the explicit heap-limit input to the framework-free ledger. */
 public object JvmHeap {

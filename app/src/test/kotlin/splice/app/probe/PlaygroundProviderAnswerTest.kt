@@ -31,13 +31,13 @@ import splice.app.provider.Wired
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.StatePaths
 import splice.core.topology.AuthKind
-import splice.core.util.SecureFile
 import splice.diagnostics.playground.PlaygroundResult
 import splice.head.usage.ProviderReplyObserver
 import splice.heads.HeadStatus
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import splice.upstream.Provider
 import java.nio.file.Files
 import java.nio.file.Path

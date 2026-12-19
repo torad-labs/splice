@@ -2,7 +2,7 @@ package splice.usage.perf.objectives
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 

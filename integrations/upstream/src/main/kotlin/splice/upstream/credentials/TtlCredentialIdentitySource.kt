@@ -2,11 +2,11 @@
 // AccountSelection.kt (concentration, 2026-09-18). PoolAccount is its one owner.
 package splice.upstream.credentials
 
-import splice.core.auth.CredentialFileIdentity
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapObservation
 import splice.core.memory.HeapOwners
+import splice.storage.auth.CredentialFileIdentity
 import java.util.concurrent.atomic.AtomicReference
 
 // why: preserve the two-second policy window after explicit refresh; sequential selection still reads afresh.

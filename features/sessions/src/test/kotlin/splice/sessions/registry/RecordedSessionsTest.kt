@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
-import splice.core.util.AgedFiles
+import splice.storage.io.AgedFiles
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneOffset

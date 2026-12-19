@@ -15,9 +15,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
-import splice.core.mcp.McpToolResultStore
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpToolResultStore
 import java.nio.file.Path
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong

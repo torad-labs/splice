@@ -1,10 +1,10 @@
 // NEW: daemon-owned archive pins survive atomic installs and are reaped only after their owner exits.
 package splice.codemode
 
-import splice.core.process.LaunchProcess
-import splice.core.process.LaunchProcessIdentity
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
+import splice.storage.process.LaunchProcess
+import splice.storage.process.LaunchProcessIdentity
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer

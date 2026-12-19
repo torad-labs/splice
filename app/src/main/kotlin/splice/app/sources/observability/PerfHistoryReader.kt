@@ -5,7 +5,7 @@ import splice.core.perf.observation.PerfHistoryRead
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfSinkStatus
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import java.io.IOException
 import java.util.concurrent.Semaphore
 

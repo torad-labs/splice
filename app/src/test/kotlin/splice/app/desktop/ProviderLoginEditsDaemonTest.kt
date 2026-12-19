@@ -37,11 +37,11 @@ import splice.app.auth.LoginFlow
 import splice.app.auth.LoginSessions
 import splice.app.auth.SignInResult
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

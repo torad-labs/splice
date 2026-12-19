@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
-import splice.core.storage.DayBodyBudget
+import splice.storage.DayBodyBudget
 import java.lang.ref.Reference
 import java.nio.file.Files
 import java.nio.file.Path

@@ -1,10 +1,8 @@
 package splice.core.perf.observation
 
-import splice.core.perf.observation.aggregate.PerfObservationLimits
-
 /** Oversized provenance is unknown, never a truncated build or configuration identifier. */
-internal object PerfProvenance {
-    fun bounded(identity: PerfIdentity): PerfIdentity = identity.copy(
+public object PerfProvenance {
+    public fun bounded(identity: PerfIdentity): PerfIdentity = identity.copy(
         bootId = field(identity.bootId),
         build = field(identity.build),
         version = field(identity.version),

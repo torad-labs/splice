@@ -15,7 +15,6 @@ import splice.app.provider.local.LocalProbeInputs
 import splice.app.provider.local.LocalProbeRound
 import splice.app.provider.local.LocalRosterWindows
 import splice.app.provider.local.LocalRowsCheck
-import splice.core.config.ConfigService
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.SpliceConfig
 import splice.core.model.DiscoveredModel
@@ -32,6 +31,7 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
 import splice.provider.codex.CodexLegacyKnobs
 import splice.provider.grok.GrokLegacyKnobs
+import splice.storage.config.ConfigService
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 

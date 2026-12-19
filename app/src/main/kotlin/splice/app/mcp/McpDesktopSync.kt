@@ -8,8 +8,8 @@ package splice.app.mcp
 
 import splice.app.desktop.setup.DesktopProfileSync
 import splice.app.desktop.setup.SpliceDesktopMcp
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

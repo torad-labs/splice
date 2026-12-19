@@ -19,7 +19,6 @@ import kotlinx.serialization.json.long
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.model.TurnPrice
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
@@ -31,6 +30,7 @@ import splice.head.usage.TurnBytes
 import splice.head.usage.TurnEconomics
 import splice.head.usage.TurnTokens
 import splice.head.usage.TurnTools
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId

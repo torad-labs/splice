@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.retired.CommandRetirement
-import splice.core.retired.CommandRetirements
 import splice.core.terminal.TerminalOutput
+import splice.storage.config.StatePaths
+import splice.storage.retired.CommandRetirement
+import splice.storage.retired.CommandRetirements
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

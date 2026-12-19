@@ -15,13 +15,13 @@ import splice.core.mode.MODE_HEADS
 import splice.core.mode.MODE_ON
 import splice.core.mode.MODE_TABLES
 import splice.core.mode.ModeSettingsReader
-import splice.core.mode.ModeTableEdit
-import splice.core.mode.ModeTableWrite
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.wire.HttpStatus
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeFrom
+import splice.topology.ModeTableEdit
+import splice.topology.ModeTableWrite
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 
 /** What a switch came to: the mode as it is after the write, or a refusal with its status and what is wrong. */

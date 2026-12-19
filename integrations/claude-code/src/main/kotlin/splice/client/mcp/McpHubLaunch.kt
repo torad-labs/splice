@@ -16,10 +16,16 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
+import splice.core.mcp.McpBearer
+import splice.core.mcp.McpPlan
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpServerProvenance
+import splice.core.mcp.McpShareClass
+import splice.core.mcp.McpSharing
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -148,7 +154,7 @@ public class McpHubLaunch(
     private fun ownPassthrough(plan: McpLaunchPlan, classes: McpPlan, managed: Set<String>): JsonObject {
         val entries = LinkedHashMap<String, JsonObject>()
         plan.servers.forEach { server ->
-            val fromRegistry = server.source.fileName?.toString() == splice.core.mcp.MCP_REGISTRY_FILE_NAME
+            val fromRegistry = server.source.fileName?.toString() == splice.storage.mcp.MCP_REGISTRY_FILE_NAME
             val isManaged = server.name in managed || fromRegistry
             if (isManaged && classes.classOf(server.name) == McpShareClass.OWN) {
                 entries[server.name] = server.entry

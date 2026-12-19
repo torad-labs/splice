@@ -10,10 +10,6 @@ import splice.accounts.status.CredentialPresence
 import splice.app.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
 import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ProviderConfig
@@ -21,6 +17,10 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.launch.wrap.WrappedClaudeLaunch
+import splice.storage.config.InstallPaths
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 
 /** The CLI's sign-in facts and prompts, held as a collaborator like LoginIo was (Kotlin style law,

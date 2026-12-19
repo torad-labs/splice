@@ -5,10 +5,10 @@ package splice.app.desktop.setup
 
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.diagnostics.doctor.DesktopReading
+import splice.storage.config.StatePaths
 
 internal class DesktopLook(statePaths: StatePaths, env: EnvReader, log: LogSink) {
     private val records = DesktopRecords(statePaths.desktopFile, log)

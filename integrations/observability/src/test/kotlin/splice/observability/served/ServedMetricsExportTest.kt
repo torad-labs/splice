@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
 import splice.core.server.HistogramPoint
 import splice.core.server.MetricFamily
 import splice.core.server.MetricLabels
@@ -17,6 +16,7 @@ import splice.core.server.MetricPoint
 import splice.core.server.MetricSnapshot
 import splice.core.server.ServedMetricSource
 import splice.core.util.LogSink
+import splice.observability.export.PerfExportConfig
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentLinkedQueue
 

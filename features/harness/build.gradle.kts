@@ -6,6 +6,7 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     // The port the harness implements is the turn's: the harness depends on the turn, never the other way
     // (docs/specs/harness.md, decision 11).
     api(project(":features-turns"))
@@ -13,6 +14,7 @@ dependencies {
     // session (launch, claude-code) and the upstream runtime (upstream) for the items of this feature that build them.
     implementation(project(":features-launch"))
     implementation(project(":integrations-claude-code"))
+    implementation(project(":integrations-http"))
     implementation(project(":integrations-upstream"))
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.client.cio)

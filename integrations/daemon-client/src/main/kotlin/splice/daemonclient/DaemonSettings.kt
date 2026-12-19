@@ -4,7 +4,6 @@
 // the daemon binds.
 package splice.daemonclient
 
-import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
@@ -12,6 +11,7 @@ import splice.core.topology.TopologyKnobLayer
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.storage.config.ConfigService
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 

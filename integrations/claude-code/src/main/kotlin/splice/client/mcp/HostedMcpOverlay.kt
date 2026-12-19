@@ -9,12 +9,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
-import splice.core.config.StatePaths
-import splice.core.mcp.McpUserRegistry
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpSharing
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
+import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

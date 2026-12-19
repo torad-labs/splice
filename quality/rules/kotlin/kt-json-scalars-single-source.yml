@@ -57,6 +57,7 @@ files:
   - features/lifecycle/src/main/**/*.kt
   - features/launch/src/main/**/*.kt
   - features/configuration/src/main/**/*.kt
+  - features/onboarding/src/main/**/*.kt
   - "build-logic/src/main/**/*.kt"
   - "build-logic/src/main/**/*.kts"
 rule:

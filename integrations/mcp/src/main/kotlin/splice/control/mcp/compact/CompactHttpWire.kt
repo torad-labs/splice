@@ -6,9 +6,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.MCP_HEAD_HEADER
 import splice.control.mcp.JsonRpcCodec
 import splice.core.GATEWAY_VERSION
+import splice.core.mcp.MCP_HEAD_HEADER
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus

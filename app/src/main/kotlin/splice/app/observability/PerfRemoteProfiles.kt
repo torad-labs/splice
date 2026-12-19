@@ -4,9 +4,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.runtime.PerfProfileArtifact
-import splice.core.perf.runtime.PerfProfileRequest
-import splice.core.perf.runtime.PerfProfiles
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -15,6 +12,9 @@ import splice.daemonclient.DaemonSettings
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
+import splice.observability.runtime.PerfProfileArtifact
+import splice.observability.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfiles
 
 /** Profiles always target the authenticated running daemon; this command process never starts a capture. */
 internal class PerfRemoteProfiles(private val env: EnvReader, private val errors: TerminalOutput) : PerfProfiles {

@@ -35,12 +35,12 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
-import splice.core.config.CONSOLE_LAUNCH_PAGE
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.daemonclient.MgmtKeyRead
+import splice.storage.config.CONSOLE_LAUNCH_PAGE
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.nio.file.Files

@@ -18,10 +18,10 @@ import splice.core.perf.KeptHistory
 import splice.core.perf.PerfArchiveName
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
-import splice.core.util.AsyncFileIo
 import splice.head.perf.PerfAccount
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
+import splice.storage.io.AsyncFileIo
 import splice.usage.UsageHead
 import splice.usage.UsageHeadSinks
 import splice.usage.UsageHeadWarn

@@ -140,10 +140,10 @@ internal class CodeModeRetireHandOverTest : CodeModeBridgeTestSupport() {
         val next = bridge(QueuedRuntime(ArrayDeque()), retention = CodeModeRetention())
         assertTrue(logLines.any { "1 conversation(s) still held by the retiring daemon" in it }, "$logLines")
         val heldJournal = retiring.registry.files.path(keyOf(convA)).toAbsolutePath().normalize()
-        assertTrue(heldJournal in next.keptInUse())
-
         val idleSent = followUp(next, convB, idleId, "B")
         assertTrue("outer-idle" in idleSent, "idle conversation ran on next while conv-held was still active")
+        next.keptStore().clear()
+        assertTrue(next.registry.files.held.holds(heldJournal) && Files.exists(heldJournal))
 
         var adoptedSent = ""
         val nextRequest = """{"input":[{"role":"developer","content":"s"},{"role":"user","content":"After held."}]}"""

@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.OutcomeTag
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQueryService
 import java.util.concurrent.locks.ReentrantLock
 

@@ -1,7 +1,7 @@
 package splice.usage.perf.query.reduction
 
 import splice.core.perf.observation.PerfObservation
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.history.PerfEvidenceReceipt
 import splice.usage.perf.query.PerfQuery

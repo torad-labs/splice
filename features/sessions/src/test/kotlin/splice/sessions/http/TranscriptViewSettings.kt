@@ -2,7 +2,7 @@
 // only needs the switch.
 package splice.sessions.http
 
-import splice.sessions.transcript.SessionTranscriptViewEnabled
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 
 internal class TranscriptViewSettings(private val enabled: SessionTranscriptViewEnabled) : SessionSettings {
     override fun transcriptView(): Boolean = enabled()

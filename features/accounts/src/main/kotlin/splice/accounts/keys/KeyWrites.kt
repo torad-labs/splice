@@ -5,11 +5,11 @@
 package splice.accounts.keys
 
 import io.ktor.http.HttpStatusCode
-import splice.core.config.KeyStore
-import splice.core.config.envNameRegex
 import splice.core.util.Cancellables
 import splice.core.util.LogSafe
 import splice.core.util.SafeFailureText
+import splice.storage.config.KeyStore
+import splice.storage.config.envNameRegex
 
 /** What a write came to: applied (then re-read for the answer), or refused with its text and status. */
 internal sealed class KeyOutcome {

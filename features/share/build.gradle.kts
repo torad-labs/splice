@@ -7,6 +7,7 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-http"))
     implementation(project(":features-launch"))

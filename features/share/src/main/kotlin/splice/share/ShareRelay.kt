@@ -36,9 +36,8 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.LocalLaunchHeaders
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.TurnKey
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.ASKED_MODEL_HEADER
@@ -50,6 +49,7 @@ import splice.core.turn.TurnTransport
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.TurnKey
 import splice.upstream.transport.TransportFailures
 import java.net.URI
 import java.net.http.HttpRequest

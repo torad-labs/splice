@@ -15,8 +15,8 @@ import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.SecureFile
 import splice.upstream.retry.QuotaHeaderFamily
 import splice.upstream.transport.CredentialQuotaReceiver
 import java.nio.file.Files

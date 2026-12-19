@@ -11,10 +11,10 @@ import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.MonoClock
 import splice.core.util.WallClock
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -7,9 +7,9 @@ package splice.usage.statusline
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
+import splice.storage.model.ClientWindows
 
 internal class StatuslineWindowLearner(
     private val catalog: ModelCatalog?,

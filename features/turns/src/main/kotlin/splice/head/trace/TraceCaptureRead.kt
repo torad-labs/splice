@@ -8,13 +8,13 @@ import splice.core.memory.HeapCategory
 import splice.core.memory.HeapJson
 import splice.core.memory.HeapLease
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
-import splice.core.storage.DayLine
-import splice.core.storage.LineVisit
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodyReaders
+import splice.storage.DayLine
+import splice.storage.LineVisit
+import splice.storage.memory.HeapText
 import java.io.IOException
 import java.io.Reader
 import java.nio.file.Path

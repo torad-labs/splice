@@ -21,13 +21,13 @@ import splice.core.memory.HeapJson
 import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayRecord
 import splice.core.turn.TurnMeta
 import splice.core.util.WallClock
 import splice.head.trace.body.TraceBodies
 import splice.head.trace.body.TraceStopFile
+import splice.storage.ActivityDays
+import splice.storage.DayBodyBudget
+import splice.storage.DayRecord
 import splice.upstream.memory.JvmHeap
 import java.nio.file.Path
 import java.util.UUID

@@ -11,12 +11,12 @@ import splice.client.desktop.FIRST_PARTY_ENV
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.client.desktop.GATEWAY_TOKEN
 import splice.client.desktop.GatewayMode
-import splice.core.config.StatePaths
-import splice.core.process.LaunchDeclaration
-import splice.core.process.LaunchOwners
 import splice.core.util.Cancellables
 import splice.launch.GatewayBearer
 import splice.launch.LaunchSpec
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchDeclaration
+import splice.storage.process.LaunchOwners
 
 internal class GatewayLaunch(private val owners: LaunchOwners = LaunchOwners(StatePaths().stateDir)) {
     private val mode = GatewayMode()

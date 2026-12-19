@@ -11,7 +11,7 @@ import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfScope
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 
 class PerfRuleMetricsTest {

@@ -3,13 +3,13 @@
 // every head that is writing by default. A stopped daemon only supplies the next-start declaration.
 package splice.diagnostics.doctor
 
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.config.StatePaths
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 
 private val TRUE_SPELLINGS = setOf("1", "true", "yes", "on")
 private val FALSE_SPELLINGS = setOf("0", "false", "no", "off")

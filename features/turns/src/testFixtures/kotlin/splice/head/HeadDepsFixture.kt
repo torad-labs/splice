@@ -17,7 +17,6 @@ package splice.head
 
 import splice.core.budget.HeadBudget
 import splice.core.budget.NoHeadBudget
-import splice.core.model.ClientWindows
 import splice.core.util.LogSink
 import splice.head.compact.CompactStats
 import splice.head.compact.ShadowClassifier
@@ -29,6 +28,7 @@ import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
 import splice.head.wire.TraceStore
 import splice.head.wire.WireTap
+import splice.storage.model.ClientWindows
 import splice.upstream.credentials.AccountPool
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient

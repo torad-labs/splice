@@ -6,9 +6,9 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.observability.runtime.PerfRuntimeSource
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQueryJson.strings
 
 internal object PerfDiagnosis {

@@ -6,10 +6,10 @@ package splice.head.usage
 import splice.core.usage.QuotaHeaderRead
 import splice.core.usage.RateLimitState
 import splice.core.util.Cancellables
-import splice.core.util.CoalescedFlush
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.CoalescedFlush
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 

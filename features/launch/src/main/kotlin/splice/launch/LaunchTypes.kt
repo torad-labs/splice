@@ -13,12 +13,12 @@ import kotlinx.serialization.json.put
 import splice.client.ClaudePolicy
 import splice.client.SessionHelpers
 import splice.client.login.TokenCaptureSpec
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.TurnKey
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
 import splice.core.model.ClientSpelling
 import splice.core.model.ModelCatalog
 import splice.core.util.JsonScalars
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 /** The key a /model picker row names its model under. */

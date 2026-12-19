@@ -25,13 +25,13 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.memory.HeapReservations
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayFiles
-import splice.core.storage.DayInventory
-import splice.core.storage.RetentionDays
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
+import splice.storage.ActivityDays
+import splice.storage.DayFiles
+import splice.storage.DayInventory
+import splice.storage.RetentionDays
 
 /** The day-file prefix edges are written under. */
 internal const val EDGES_PREFIX: String = "edges"

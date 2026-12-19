@@ -9,6 +9,7 @@ dependencies {
     // API: the upgrade, restart and cold-start verbs' public surface names core's TerminalOutput,
     // EnvReader and RunningJar.
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     api(libs.ktor.server.core)
     // The upgrade verb asks the local daemon for its in-flight turns and version, and resolves the
     // control port and supervisor unit the daemon itself resolves.

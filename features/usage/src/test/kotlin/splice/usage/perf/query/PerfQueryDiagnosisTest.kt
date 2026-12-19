@@ -8,9 +8,9 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.observability.runtime.PerfRuntimeSource
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 
 class PerfQueryDiagnosisTest {

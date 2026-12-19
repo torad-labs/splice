@@ -8,7 +8,6 @@
 // owns composition, isolation and the verdict.
 package splice.diagnostics.doctor
 
-import splice.core.config.RunningJar
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepthProbe
 import splice.core.terminal.TerminalOutput
@@ -33,6 +32,7 @@ import splice.diagnostics.doctor.report.DoctorReportOptions
 import splice.diagnostics.doctor.report.DoctorRun
 import splice.diagnostics.doctor.report.NOTE_GLYPH
 import splice.diagnostics.doctor.report.PASS_GLYPH
+import splice.storage.config.RunningJar
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files

@@ -12,10 +12,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.diagnostics.doctor.report.DoctorJsonReport
 import splice.diagnostics.doctor.report.DoctorRun
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths

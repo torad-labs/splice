@@ -10,6 +10,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.session.transcript.SessionFiles
+import splice.core.session.transcript.SessionHistoryEntry
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistoryScan
+import splice.core.session.transcript.SessionHistorySource
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -18,11 +23,6 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
-import splice.sessions.transcript.SessionFiles
-import splice.sessions.transcript.SessionHistoryEntry
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistoryScan
-import splice.sessions.transcript.SessionHistorySource
 import java.nio.file.Path
 
 private const val BOTH = "3f2a9c1e-0000-4000-8000-000000000001"

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.compaction.CompactionConfig
-import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.CompactionModelConfig
 import splice.core.compaction.CompactionProjectConfig
 import splice.core.turn.ReasoningDisplay
@@ -16,9 +15,10 @@ import splice.core.turn.TurnCompaction
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
-import splice.core.util.AsyncFileIo
 import splice.head.compact.CompactStats
 import splice.head.pipeline.StreamCompact
+import splice.storage.compaction.CompactionInstructions
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 

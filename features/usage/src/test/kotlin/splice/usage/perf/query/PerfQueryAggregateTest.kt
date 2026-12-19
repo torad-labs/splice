@@ -17,7 +17,7 @@ import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfScope
 import splice.core.perf.observation.PerfSinkStatus
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 
 class PerfQueryAggregateTest {

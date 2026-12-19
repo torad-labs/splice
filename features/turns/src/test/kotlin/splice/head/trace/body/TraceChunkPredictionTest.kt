@@ -22,12 +22,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayBodyBudget
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.head.syntheticHeapBudget
 import splice.head.trace.TraceAsk
 import splice.head.trace.TraceRows
+import splice.storage.DayBodyBudget
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files

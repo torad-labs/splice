@@ -28,7 +28,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.config.KnobSource
 import splice.core.config.PROVIDER_LAYER_PREFIX
@@ -36,8 +35,6 @@ import splice.core.topology.TRACE_FOLLOW_HISTORY
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -46,6 +43,9 @@ import splice.core.util.SafeFailureText
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.http.JsonReply
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 
 internal const val CAPTURE_UNWIRED =
     "the topology writer is not wired into this control plane; /api/heads/{head}/capture cannot write it"

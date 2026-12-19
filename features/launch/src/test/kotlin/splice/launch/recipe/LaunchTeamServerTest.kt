@@ -25,7 +25,6 @@ import splice.client.resume.ResumeAcrossHeads
 import splice.client.resume.TranscriptModelRewrite
 import splice.client.resume.originals.TranscriptOriginals
 import splice.core.GATEWAY_VERSION
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
@@ -37,6 +36,7 @@ import splice.launch.LaunchSpec
 import splice.launch.LaunchTelemetry
 import splice.launch.TeamServerLaunch
 import splice.launch.launch
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

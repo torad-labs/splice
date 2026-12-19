@@ -2,7 +2,7 @@
 // whom" takes effect on the next message and no restart (S9 #13). The window they are kept for is a RetentionDays.
 package splice.sessions.activity
 
-import splice.core.storage.RetentionDays
+import splice.storage.RetentionDays
 
 /** True while a new message edge is to be saved; what is already on disk stays until its window or a delete. */
 public fun interface EdgesStored {

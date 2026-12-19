@@ -14,9 +14,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
+import splice.core.session.transcript.ModelMove
 import splice.http.JsonReply
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.ModelMove
 import java.nio.file.Files
 import java.nio.file.Path
 

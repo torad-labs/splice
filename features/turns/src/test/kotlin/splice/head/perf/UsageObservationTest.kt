@@ -13,7 +13,6 @@ import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
-import splice.core.perf.observation.aggregate.PerfAccumulator
 import splice.core.turn.AbsorbedRounds
 import splice.core.turn.CacheWrite
 import splice.core.turn.Usage
@@ -23,6 +22,7 @@ import splice.core.turn.UsageMeasure
 import splice.core.turn.UsageOrigin
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
+import splice.observability.aggregate.PerfAccumulator
 
 class UsageObservationTest {
     @Test

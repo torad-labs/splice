@@ -14,12 +14,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.ActivityAction
-import splice.core.util.AsyncFileIo
+import splice.core.session.transcript.SentTexts
 import splice.core.util.WallClock
 import splice.sessions.activity.MessageEdge
 import splice.sessions.query.SessionAccountPlans
 import splice.sessions.query.SessionHead
-import splice.sessions.transcript.SentTexts
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 
 private const val DAY = 86_400_000L

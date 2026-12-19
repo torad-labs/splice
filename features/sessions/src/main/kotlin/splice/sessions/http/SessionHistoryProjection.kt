@@ -1,13 +1,13 @@
 // NEW: V4-344 joins a durable session's source disposition to its live registry record.
 package splice.sessions.http
 
+import splice.core.session.transcript.SessionHistoryEntry
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionStatus
-import splice.sessions.transcript.SessionHistoryEntry
 import java.util.Locale
 
 /** A logical session carries one durable disposition even when the live registry also knows it. */

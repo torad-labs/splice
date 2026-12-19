@@ -15,7 +15,6 @@ import splice.core.model.DiscoveredModel
 import splice.core.model.HeadDiscoveredModels
 import splice.core.model.ModelRuntimeMetadata
 import splice.core.model.ServiceTier
-import splice.core.speed.SessionSpeeds
 import splice.core.speed.Speed
 import splice.core.speed.SpeedCatalog
 import splice.launch.launchHeadsOf
@@ -24,6 +23,7 @@ import splice.launch.recipe.LaunchSpeeds
 import splice.launch.resume.ForegroundHookRoute
 import splice.launch.resume.ResumeHookRoute
 import splice.launch.resume.SessionStarts
+import splice.storage.speed.SessionSpeeds
 import java.util.UUID
 
 class DoorSpeedAndStartHookRouteTest {

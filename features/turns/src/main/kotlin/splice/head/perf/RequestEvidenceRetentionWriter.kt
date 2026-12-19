@@ -2,9 +2,9 @@ package splice.head.perf
 
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import splice.core.util.FileTightening
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.FileTightening
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

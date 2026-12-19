@@ -3,10 +3,10 @@
 package splice.lifecycle.start
 
 import splice.core.GATEWAY_VERSION
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
+import splice.storage.config.RunningJar
 
 /** Only a standalone daemon may be stopped by the CLI. */
 internal sealed class RestartRoute {

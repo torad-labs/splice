@@ -45,12 +45,11 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.CredentialVerdict
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.LAUNCH_PROOF_HEADER
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.WatchdogBudget
-import splice.core.util.AsyncFileIo
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
 import splice.core.util.LocalTimeText
@@ -64,6 +63,7 @@ import splice.head.headDeps
 import splice.head.headStores
 import splice.head.perf.PerfStats
 import splice.head.quotaFor
+import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

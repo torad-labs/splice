@@ -23,8 +23,8 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.lifecycle.SafeOverrideUrl
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.net.HttpURLConnection.HTTP_OK
 import java.net.URI

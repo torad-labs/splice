@@ -9,9 +9,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfRecorder
-import splice.core.perf.observation.aggregate.PerfAccumulator
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
+import splice.observability.aggregate.PerfAccumulator
 import splice.upstream.retry.GateObservation
 import splice.upstream.retry.InflightGate
 import splice.upstream.retry.LiveLimit

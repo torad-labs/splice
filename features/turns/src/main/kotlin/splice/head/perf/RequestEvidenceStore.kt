@@ -7,10 +7,10 @@ import splice.core.perf.observation.PerfMetricRegistry
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfProjection
-import splice.core.util.FileIoSink
-import splice.core.util.FileIoWrite
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.FileIoSink
+import splice.storage.io.FileIoWrite
+import splice.storage.io.PerfWorkBudget
 
 /** Local numeric request evidence. Enqueue is bounded; JSON encoding and persistence stay on the file lane. */
 public class RequestEvidenceStore internal constructor(

@@ -1,7 +1,7 @@
 package splice.server.state
 
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException

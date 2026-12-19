@@ -24,34 +24,26 @@
 // "session <id>" for one turn and back, which would cost every member a turn without the cache.
 package splice.sessions.prompt
 
+import splice.core.prompt.SessionAddress
+import splice.core.prompt.SlotInstructions
+import splice.core.prompt.SlotPrompt
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
-
-/** The perf-row counter set to 1 on the turn whose slot text differs from the session's last turn. */
-public const val SLOT_PROMPT_CHANGED: String = "slot_prompt_changed"
 
 /** How many sessions the resolver remembers the last applied text of. A forgotten session's next
  *  turn reads as unchanged, never as a spurious cold-cache mark. */
 private const val REMEMBERED_SESSIONS = 4096
 
-/** A session id to the address its peers SendMessage to, when the registry knows it. */
-public fun interface SessionAddress {
-    public operator fun invoke(session: String): String?
-}
-
-/** The slot text for one turn, and the label the turn's meta carries for where it came from. */
-public data class SlotPrompt(val text: String, val source: String)
-
-public class SlotInstructions(
+public class TeamSlotInstructions(
     private val store: TeamStore,
     private val address: SessionAddress = SessionAddress { null },
-) {
+) : SlotInstructions {
     private val lastApplied = LinkedHashMap<String, Int>()
     private val knownAddress = LinkedHashMap<String, String>()
 
     /** The text for [session]'s turn, or null when it is bound in no live (unarchived) team. */
-    public fun forSession(session: String?): SlotPrompt? {
+    public override fun forSession(session: String?): SlotPrompt? {
         val bound = session?.let(store::bindingsOf)?.filterNot { (team, _) -> team.archived }.orEmpty()
         if (bound.isEmpty()) return null
         return SlotPrompt(
@@ -63,7 +55,7 @@ public class SlotInstructions(
     /** True when [prompt] differs from the text [session]'s previous turn carried. The first turn a
      *  session is seen with a slot text counts as a change only if it previously ran without one,
      *  which the resolver cannot know across a restart, so a restart never marks a turn. */
-    public fun changed(session: String, prompt: SlotPrompt?): Boolean = synchronized(lastApplied) {
+    public override fun changed(session: String, prompt: SlotPrompt?): Boolean = synchronized(lastApplied) {
         val now = prompt?.text?.hashCode() ?: 0
         val before = lastApplied.remove(session)
         lastApplied[session] = now

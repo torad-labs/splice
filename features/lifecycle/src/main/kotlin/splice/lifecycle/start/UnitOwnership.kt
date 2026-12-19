@@ -5,11 +5,11 @@
 // the invoking home with the daemon the unit runs: the same HOME and the same control port, or it is foreign.
 package splice.lifecycle.start
 
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

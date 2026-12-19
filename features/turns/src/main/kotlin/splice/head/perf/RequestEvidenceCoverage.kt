@@ -3,9 +3,9 @@ package splice.head.perf
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import splice.core.util.ElapsedClock
-import splice.core.util.PerfWorkBudget
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException

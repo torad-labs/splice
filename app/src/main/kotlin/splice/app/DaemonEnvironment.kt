@@ -7,10 +7,10 @@
 package splice.app
 
 import splice.client.mcp.McpAccessKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 
 internal data class DaemonEnvironment(
     val statePaths: StatePaths,

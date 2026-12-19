@@ -8,11 +8,7 @@ import splice.app.auth.ConsoleAccountsImpl
 import splice.app.auth.LoginSessions
 import splice.app.console.DrainingRestartAdapter
 import splice.app.daemon.BootedTopology
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.model.HeadDiscoveredModels
-import splice.core.topology.TopologyParse
-import splice.core.topology.TopologyWriter
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.diagnostics.doctor.DoctorReport
@@ -20,7 +16,11 @@ import splice.lifecycle.upgrade.AutoUpdateSettings
 import splice.lifecycle.upgrade.ConsoleUpgradeStatus
 import splice.lifecycle.upgrade.UpgradeChecks
 import splice.lifecycle.upgrade.UpgradeStatus
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Path
 
 internal object ConsolePortsWiring {

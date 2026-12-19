@@ -6,7 +6,6 @@
 // those of any head still on it (ProviderRuntimeReads); no row names a head.
 package splice.diagnostics.doctor
 
-import splice.core.config.StatePaths
 import splice.core.head.RateLimitHealth
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
@@ -14,6 +13,7 @@ import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayRead
+import splice.storage.config.StatePaths
 import splice.topology.TopologyStatePaths
 
 /** The doctor runtime section as a constructed collaborator (Kotlin style law, 2026-08-15: main

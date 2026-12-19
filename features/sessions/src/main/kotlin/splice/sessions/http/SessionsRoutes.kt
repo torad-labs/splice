@@ -33,6 +33,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.session.transcript.SentTexts
+import splice.core.session.transcript.SessionTranscriptViewEnabled
+import splice.core.session.transcript.SessionTranscripts
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
 import splice.sessions.http.teams.TeamSource
@@ -50,11 +53,8 @@ import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamStore
 import splice.sessions.transcript.RowTranscriptFields
-import splice.sessions.transcript.SentTexts
 import splice.sessions.transcript.SessionActivity
 import splice.sessions.transcript.SessionTitleOf
-import splice.sessions.transcript.SessionTranscriptViewEnabled
-import splice.sessions.transcript.SessionTranscripts
 import splice.sessions.transcript.TranscriptFields
 import java.util.concurrent.ConcurrentHashMap
 

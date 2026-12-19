@@ -64,7 +64,7 @@ public interface SessionTerminal {
      *  never trusted on its number alone: the caller checks it with [hosts] against the session's own process. */
     public fun owned(pane: SessionPane): Boolean
 
-    /** The pane a session's own launch recorded ([LaunchTerminal][splice.core.process.LaunchTerminal]: the pane it
+    /** The pane a session's own launch recorded ([LaunchTerminal][splice.storage.process.LaunchTerminal]: the pane it
      *  ran in and the server holding it), as this terminal's pane, or null when it names none this terminal has. */
     public fun recorded(pane: String, server: String): SessionPane?
 

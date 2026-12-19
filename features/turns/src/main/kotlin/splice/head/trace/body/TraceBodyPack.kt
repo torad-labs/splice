@@ -14,13 +14,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import splice.core.memory.HeapCapacityException
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayBodyCapacityException
-import splice.core.storage.TRACE_BODY_MAX_BYTES
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.DayBodyBudget
+import splice.storage.DayBodyCapacityException
+import splice.storage.TRACE_BODY_MAX_BYTES
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel

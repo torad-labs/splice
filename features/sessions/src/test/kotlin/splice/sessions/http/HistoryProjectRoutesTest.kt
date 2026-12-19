@@ -10,15 +10,15 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
+import splice.core.session.transcript.SessionFiles
+import splice.core.session.transcript.SessionHistoryEntry
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistoryScan
+import splice.core.session.transcript.SessionHistorySource
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.registry.SessionListing
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionFiles
-import splice.sessions.transcript.SessionHistoryEntry
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistoryScan
-import splice.sessions.transcript.SessionHistorySource
 import java.nio.file.Files
 import java.nio.file.Path
 

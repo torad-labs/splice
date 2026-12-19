@@ -3,10 +3,10 @@ package splice.app.mcp
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.client.mcp.McpPlan
 import splice.client.mcp.RegisteredMcpService
+import splice.core.mcp.McpPlan
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Files
 import java.nio.file.Path
 

@@ -12,7 +12,6 @@ import io.opentelemetry.sdk.common.export.RetryPolicy
 import io.opentelemetry.sdk.logs.export.LogRecordExporter
 import io.opentelemetry.sdk.metrics.export.MetricExporter
 import io.opentelemetry.sdk.trace.export.SpanExporter
-import splice.core.perf.export.PerfExportConfig
 import java.time.Duration
 
 /** Created only for an enabled explicit endpoint. No autoconfiguration, environment discovery or global SDK. */

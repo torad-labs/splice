@@ -12,7 +12,6 @@ import splice.app.cli.desktop.DesktopCommand
 import splice.app.cli.desktop.DesktopConfirm
 import splice.app.cli.hook.StreamTerminal
 import splice.core.config.UserHome
-import splice.core.install.seatdPipeRepository
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdCompanion
@@ -20,6 +19,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
+import splice.storage.install.seatdPipeRepository
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome
 import splice.terminal.Spinner

@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfMetricRegistry

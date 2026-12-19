@@ -16,8 +16,6 @@ package splice.configuration.add
 
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -26,6 +24,8 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.util.UUID

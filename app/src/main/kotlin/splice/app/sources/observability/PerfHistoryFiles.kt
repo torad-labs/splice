@@ -3,7 +3,7 @@ package splice.app.sources.observability
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException

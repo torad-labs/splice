@@ -2,7 +2,7 @@ package splice.observability.export
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Test consumers follow the same explicit returned-status ownership contract as app composition. */
 internal class ExportStatusRead(exports: PerfExports) : AutoCloseable {

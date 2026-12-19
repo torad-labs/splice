@@ -9,12 +9,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
-import splice.core.install.seatdPipePinDocument
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.launch.install.GeminiShim
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
+import splice.storage.install.seatdPipePinDocument
 import java.io.BufferedReader
 import java.io.File
 import java.net.InetSocketAddress

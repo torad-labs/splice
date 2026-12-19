@@ -33,9 +33,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.SHIM_VERSION
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.diagnostics.logs.HeadLogSource
@@ -48,6 +45,9 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.usage.perf.HeadPerfSource
 import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsSource

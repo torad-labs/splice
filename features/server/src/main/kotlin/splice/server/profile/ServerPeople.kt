@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import splice.core.topology.ServerTeams
 import splice.server.routes.CommandGrant
-import splice.share.server.StateFile
+import splice.storage.io.FileStateFile
 import java.nio.file.Path
 
 /** One person's own settings. A null leaves that setting to the server's; an in-flight or per-minute cap of 0 is no
@@ -62,7 +62,7 @@ public class ServerPeople(
     file: Path,
     private val io: CoroutineDispatcher,
 ) {
-    private val store = StateFile(file, PeopleFile.serializer())
+    private val store = FileStateFile(file, PeopleFile.serializer())
     private val mutation = Mutex()
     private var sealed = false
 

@@ -38,13 +38,13 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderAssembly
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.core.topology.TopologyFinding
 import splice.head.awaitListening
+import splice.storage.config.ConfigService
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.LocalRowFindings

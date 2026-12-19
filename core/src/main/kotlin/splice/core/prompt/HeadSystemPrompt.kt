@@ -13,7 +13,6 @@ import kotlinx.serialization.Serializable
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -96,7 +95,9 @@ public class HeadSystemPrompt(
     file: String? = null,
     private val mode: SystemPromptMode = SystemPromptMode.APPEND,
     private val configDir: Path = UserHome.dir().resolve(".config/splice"),
-    private val readFile: SystemPromptFileRead = SystemPromptFileRead { Files.readString(it) },
+    private val readFile: SystemPromptFileRead = SystemPromptFileRead {
+        throw IllegalStateException("a prompt file reader is required")
+    },
     private val source: String = "head",
 ) {
     init {
@@ -143,7 +144,7 @@ public class HeadSystemPrompt(
         }
     }
 
-    /** Mirrors [splice.core.compaction.CompactionInstructions]'s rule for its `file =`: `~/` is the
+    /** Mirrors [splice.storage.compaction.CompactionInstructions]'s rule for its `file =`: `~/` is the
      *  home directory and a relative path is under the topology's directory. */
     private fun resolvePath(raw: String): Path {
         val path = Paths.get(UserHome.expand(raw))

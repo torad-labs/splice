@@ -6,7 +6,10 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.ClaudeHomes
 import splice.client.Keys
 import splice.client.RealPathOrSelf
-import splice.core.util.PathProbe
+import splice.core.mcp.McpSourceKind
+import splice.core.mcp.McpSourceReader
+import splice.core.mcp.McpSourceScan
+import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 /** Kind REPO: a repo's own `.mcp.json`. The denominator is every project path any home's

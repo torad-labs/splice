@@ -11,12 +11,12 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.mcp.DirectoryProbe
-import splice.client.mcp.McpServerInput
-import splice.client.mcp.McpServerSpec
-import splice.client.mcp.McpSharing
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.McpHandshakeBudget
+import splice.core.mcp.DirectoryProbe
+import splice.core.mcp.McpServerInput
+import splice.core.mcp.McpServerSpec
+import splice.core.mcp.McpSharing
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import java.nio.file.Files

@@ -3,10 +3,10 @@ package splice.control.mcp.hosted
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.control.mcp.McpHostConfig
-import splice.core.mcp.McpToolResultStore
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import splice.storage.mcp.McpToolResultStore
 
 /** Observes the existing child reply after permission-checked client execution; it never executes a tool. */
 internal class HostedMcpResults(

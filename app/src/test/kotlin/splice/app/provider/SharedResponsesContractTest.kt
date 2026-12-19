@@ -17,8 +17,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.model.DiscoveredModel
 import splice.core.model.HeadDiscoveredModels
 import splice.core.model.ModelCatalog
@@ -30,6 +28,8 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.turn.WatchdogBudget
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds

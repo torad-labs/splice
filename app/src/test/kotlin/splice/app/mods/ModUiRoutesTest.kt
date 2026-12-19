@@ -28,14 +28,14 @@ import splice.app.control.mount.SessionsMount
 import splice.app.control.mount.SessionsWiring
 import splice.app.mods.run.ModCallRows
 import splice.app.mods.sessions.ModLaunches
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
 import splice.core.util.LogSink
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.launch.ModsOff
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
 import java.nio.file.Files
 import java.nio.file.Path
 

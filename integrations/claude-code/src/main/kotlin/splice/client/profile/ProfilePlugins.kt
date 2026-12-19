@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.DesktopSettingsRead
 import splice.client.desktop.SettingsRead
 import splice.client.mcp.PLUGINS_DIR
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

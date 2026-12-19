@@ -1,6 +1,6 @@
 package splice.observability.export
 
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Keep this owner alive through UTF-8 encoding and delivery, then close it; do not retain its text afterward. */
 public class PerfScrape internal constructor(

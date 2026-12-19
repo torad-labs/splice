@@ -10,8 +10,6 @@ import splice.app.provider.ProviderBuild
 import splice.app.provider.Wired
 import splice.app.provider.WiredAccount
 import splice.app.sources.PerfSourceFiles
-import splice.core.config.StatePaths
-import splice.core.model.ClientWindows
 import splice.core.model.TurnPrice
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -31,6 +29,8 @@ import splice.head.usage.QuotaHooks
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
 import splice.provider.codex.CodexQuotaHeaderFamily
+import splice.storage.config.StatePaths
+import splice.storage.model.ClientWindows
 import splice.usage.AccountPlanLookup
 import splice.usage.HeadQuotaPlan
 import splice.usage.UsageBilling

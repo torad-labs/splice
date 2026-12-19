@@ -26,12 +26,12 @@ import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModeMcp
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.mode.ModeSetting
 import splice.core.terminal.TerminalOutput
 import splice.modes.api.ModeCatalogReader
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 import java.net.InetAddress

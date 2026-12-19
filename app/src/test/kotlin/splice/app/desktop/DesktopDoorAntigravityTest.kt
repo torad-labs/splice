@@ -33,13 +33,13 @@ import splice.app.provider.AntigravityJoin
 import splice.app.provider.ServingProviders
 import splice.core.client.AGENT_HEADER
 import splice.core.client.SESSION_HEADER
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
-import splice.core.install.seatdPipeRepository
-import splice.core.speed.SessionSpeeds
 import splice.core.topology.Topology
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
+import splice.storage.install.seatdPipeRepository
+import splice.storage.speed.SessionSpeeds
 import splice.upstream.Waiter
 import java.nio.file.Files
 import java.nio.file.Path

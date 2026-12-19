@@ -4,8 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.observation.PerfAggregatePoint
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 

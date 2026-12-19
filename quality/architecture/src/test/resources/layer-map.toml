@@ -17,22 +17,23 @@
 #                contract, and nothing imports a mode but the composition root, which finds it through the ServiceLoader.
 #
 # A MODULE IS CLASSIFIED BY ITS DEPENDENCIES, NOT BY ITS NAME. A module that depends on a feature is a
-# feature, because an adapter may not reach up into a feature. integrations-claude-code depends on
-# :features-sessions (it implements the transcript port sessions owns), so it is a feature. integrations-mcp
-# depends on integrations-claude-code, so it is a feature too. Moving either back to adapter means removing
-# the feature edge from the build first.
+# feature, because an adapter may not reach up into a feature. integrations-claude-code implements the
+# core transcript ports and integrations-mcp speaks core MCP contracts, so both sit in adapter; adding a
+# feature edge to either moves it back to feature.
 
 [domain]
 modules = [":core"]
 
 [adapter]
 modules = [
+    ":integrations-claude-code",
     ":integrations-daemon-client",
     ":integrations-codemode",
     ":integrations-dialects-anthropic",
     ":integrations-dialects-openai-chat",
     ":integrations-dialects-openai-responses",
     ":integrations-http",
+    ":integrations-mcp",
     ":integrations-mcp-hub",
     ":integrations-oauth",
     ":integrations-observability",
@@ -45,6 +46,7 @@ modules = [
     ":integrations-providers-muse",
     ":integrations-providers-openai",
     ":integrations-terminal",
+    ":integrations-storage",
     ":integrations-topology",
     ":integrations-tmux",
     ":integrations-upstream",
@@ -52,8 +54,6 @@ modules = [
 
 [feature]
 modules = [
-    ":integrations-claude-code",
-    ":integrations-mcp",
     ":features-accounts",
     ":features-configuration",
     ":features-diagnostics",

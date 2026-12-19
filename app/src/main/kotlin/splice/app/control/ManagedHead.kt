@@ -8,7 +8,6 @@ import splice.accounts.pool.HeadAccountAuthSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
-import splice.core.model.ClientWindows
 import splice.core.model.ModelCatalog
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.ProviderRuntime
@@ -18,6 +17,7 @@ import splice.head.usage.NoPlans
 import splice.head.wire.TraceSwitch
 import splice.launch.KeyPresenceProbe
 import splice.launch.LaunchSpec
+import splice.storage.model.ClientWindows
 import splice.usage.economics.HeadEconomicsSource
 import splice.usage.perf.HeadPerfSource
 import splice.usage.perf.PerfRowsSource

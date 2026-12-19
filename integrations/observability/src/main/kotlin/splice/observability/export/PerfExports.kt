@@ -6,13 +6,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.export.PerfExportConfig
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfTotalsSource
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 

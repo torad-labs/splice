@@ -3,9 +3,9 @@
 package splice.app.control.kept
 
 import splice.client.resume.originals.TranscriptOriginals
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
+import splice.storage.config.StatePaths
 
 internal class TranscriptCopiesKept(private val paths: StatePaths) : KeptStore {
     override fun held(): StoreHeld {

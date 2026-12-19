@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.sessions.transcript.TranscriptRole
+import splice.core.session.transcript.TranscriptRole
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption

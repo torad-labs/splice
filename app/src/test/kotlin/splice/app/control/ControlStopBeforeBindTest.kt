@@ -11,13 +11,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.DaemonBoundary
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Files

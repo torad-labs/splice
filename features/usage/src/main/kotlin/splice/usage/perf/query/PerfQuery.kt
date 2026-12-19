@@ -4,8 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfHistory
 import splice.core.perf.observation.PerfObjectiveSet
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.EnvReader
+import splice.observability.runtime.PerfRuntimeSource
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.history.PerfEvidenceSource

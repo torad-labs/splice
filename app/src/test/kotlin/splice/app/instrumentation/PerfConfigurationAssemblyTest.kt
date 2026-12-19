@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.observability.PerfConfigHistory
 import splice.app.observability.PerfConfigTracking
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class PerfConfigurationAssemblyTest {

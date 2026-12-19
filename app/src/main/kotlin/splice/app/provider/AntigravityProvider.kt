@@ -13,8 +13,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.app.desktop.AntigravityDoorAdapter
-import splice.app.desktop.record.StateRecords
-import splice.core.config.ConfigService
 import splice.core.model.ModelCatalog
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.usage.QuotaFull
@@ -29,6 +27,8 @@ import splice.provider.antigravity.AgyRead
 import splice.provider.antigravity.AgyRoster
 import splice.provider.antigravity.agyCommand
 import splice.provider.antigravity.door.AntigravityDoorEngine
+import splice.storage.config.ConfigService
+import splice.storage.io.FileStateRecords
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
@@ -53,7 +53,7 @@ internal class AntigravityJoin(
 ) : ServingProviders {
     private val stateLock = Any()
     private val saved by lazy {
-        StateRecords(
+        FileStateRecords(
             config.statePaths.stateDir.resolve("antigravity-acp-roster.json"),
             AgyRoster.serializer(),
             AgyRoster(emptyList(), 0, null),

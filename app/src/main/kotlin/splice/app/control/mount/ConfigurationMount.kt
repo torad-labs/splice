@@ -13,9 +13,9 @@ import splice.app.head.HeadRemoval
 import splice.configuration.knobs.ConfigRoutes
 import splice.configuration.topology.TopologyRoutes
 import splice.configuration.topology.TopologyStale
-import splice.core.config.ConfigService
-import splice.core.topology.TopologyWriterSource
 import splice.http.JsonBody
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriterSource
 
 internal class ConfigurationMount(
     config: ConfigService,

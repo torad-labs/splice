@@ -7,15 +7,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.session.transcript.DEFAULT_TRANSCRIPT_PAGE
+import splice.core.session.transcript.ModelMove
+import splice.core.session.transcript.SKIPPED_UNPARSEABLE
+import splice.core.session.transcript.SessionTranscripts
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptPage
 import splice.http.JsonReply
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.DEFAULT_TRANSCRIPT_PAGE
-import splice.sessions.transcript.ModelMove
-import splice.sessions.transcript.SKIPPED_UNPARSEABLE
-import splice.sessions.transcript.SessionTranscripts
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
 import java.nio.file.Path
 
 /** One transcript message as the route sends it. */

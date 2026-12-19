@@ -19,7 +19,7 @@
       "core/src/main/kotlin/splice/core/usage/UsageWarn.kt"
     ],
     "COLLISION DEFAULT_CAPACITY": [
-      "core/src/main/kotlin/splice/core/model/ClientWindows.kt",
+      "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt",
       "features/turns/src/main/kotlin/splice/head/compact/CompactionReplay.kt"
     ],
     "COLLISION DEFAULT_CLIENT_ID": [
@@ -35,7 +35,7 @@
       "features/turns/src/main/kotlin/splice/head/perf/PerfStats.kt"
     ],
     "COLLISION DIRECTORY": [
-      "core/src/main/kotlin/splice/core/config/StatePaths.kt",
+      "integrations/storage/src/main/kotlin/splice/storage/config/StatePaths.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubProtocol.kt"
     ],
     "COLLISION FIELD_CALL_ID": [
@@ -65,8 +65,8 @@
       "integrations/upstream/src/main/kotlin/splice/upstream/local/LocalRuntimeProbe.kt"
     ],
     "COLLISION LOCK_WAIT_MS": [
-      "core/src/main/kotlin/splice/core/config/KeyStore.kt",
-      "core/src/main/kotlin/splice/core/util/JsonlLocks.kt"
+      "integrations/storage/src/main/kotlin/splice/storage/config/KeyStore.kt",
+      "integrations/storage/src/main/kotlin/splice/storage/io/JsonlLocks.kt"
     ],
     "COLLISION LOG_TAG": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthProvider.kt",
@@ -179,10 +179,6 @@
     "COPY CLAIM": [
       "integrations/mcp/src/main/kotlin/splice/control/mcp/hub/HubFields.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/retry/ProviderHoldStore.kt"
-    ],
-    "COPY CLAUDE_JSON": [
-      "app/src/main/kotlin/splice/app/auth/claude/ClaudeLoginFacts.kt",
-      "integrations/claude-code/src/main/kotlin/splice/client/ClaudeConfigKeys.kt"
     ],
     "COPY CITATIONS": [
       "features/harness/src/main/kotlin/splice/harness/MessageAssembly.kt",
@@ -388,8 +384,8 @@
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/usertext/ResponsesFirstUserText.kt"
     ],
     "COPY LOCK_POLL_MS": [
-      "core/src/main/kotlin/splice/core/config/KeyStore.kt",
-      "core/src/main/kotlin/splice/core/util/JsonlLocks.kt"
+      "integrations/storage/src/main/kotlin/splice/storage/config/KeyStore.kt",
+      "integrations/storage/src/main/kotlin/splice/storage/io/JsonlLocks.kt"
     ],
     "COPY MASK_KEEP": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthDescribe.kt",
@@ -493,7 +489,7 @@
     ],
     "COPY NEWLINE_BYTE": [
       "features/diagnostics/src/main/kotlin/splice/diagnostics/logs/LogFileSource.kt",
-      "core/src/main/kotlin/splice/core/util/JsonlSink.kt"
+      "integrations/storage/src/main/kotlin/splice/storage/io/JsonlSink.kt"
     ],
     "COPY OMITTED": [
       "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorReportFiles.kt",
@@ -537,7 +533,7 @@
     ],
     "COPY REMEMBERED_SESSIONS": [
       "app/src/main/kotlin/splice/app/ConsoleEventPublisher.kt",
-      "features/sessions/src/main/kotlin/splice/sessions/prompt/SlotInstructions.kt"
+      "features/sessions/src/main/kotlin/splice/sessions/prompt/TeamSlotInstructions.kt"
     ],
     "COPY RESET": [
       "core/src/main/kotlin/splice/core/terminal/CliStyle.kt",

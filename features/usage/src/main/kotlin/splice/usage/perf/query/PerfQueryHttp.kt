@@ -6,7 +6,7 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.query.PerfQueryJson.queryError
 
 /** Used inside the host's existing authenticated loopback routes and blocking query executor. */

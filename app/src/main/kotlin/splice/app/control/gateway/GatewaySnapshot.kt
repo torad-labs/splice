@@ -20,12 +20,12 @@ import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedFile
 import splice.client.ManagedSettings
-import splice.core.config.ConfigService
-import splice.core.config.InstallPaths
 import splice.core.config.Knob
 import splice.core.config.KnobWords
-import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
+import splice.storage.config.ConfigService
+import splice.storage.config.InstallPaths
+import splice.storage.install.SeatdOnMachine
 
 internal class GatewaySnapshot {
     private val gatewayModels = GatewayModels()

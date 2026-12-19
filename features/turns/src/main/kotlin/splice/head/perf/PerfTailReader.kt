@@ -9,9 +9,9 @@ import splice.core.perf.PerfSessionTail
 import splice.core.perf.PerfSessionTurn
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
-import splice.core.util.JsonlSink
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean

@@ -17,8 +17,8 @@ import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.PathProbe
-import splice.core.util.SecureFile
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

@@ -3,9 +3,9 @@
 // the file first mints it, as Claude Desktop's key is minted by the daemon or `splice desktop`.
 package splice.app.desktop.lane
 
-import splice.core.config.FileHeldKey
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.FileHeldKey
+import splice.storage.config.StatePaths
 
 /** The key in [StatePaths.terminalKeyFile]; [log] takes the line a loud re-mint says. */
 internal class TerminalKey(statePaths: StatePaths, log: LogSink) {

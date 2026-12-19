@@ -3,13 +3,13 @@ package splice.lifecycle.restart
 
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
-import splice.core.util.FileTightening
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.lifecycle.process.ProcessRunner
 import splice.lifecycle.process.SpawnRequest
+import splice.storage.io.FileTightening
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

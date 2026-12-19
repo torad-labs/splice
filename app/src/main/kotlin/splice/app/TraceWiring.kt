@@ -3,7 +3,6 @@
 // loader nor System.out itself.
 package splice.app
 
-import splice.core.storage.DayFileStores
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
@@ -11,6 +10,7 @@ import splice.head.trace.TraceCommand
 import splice.head.trace.TraceDirSource
 import splice.head.trace.TraceHeadSource
 import splice.head.trace.TraceHeads
+import splice.storage.DayFileStores
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.io.IOException

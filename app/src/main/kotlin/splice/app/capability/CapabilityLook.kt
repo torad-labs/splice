@@ -8,7 +8,6 @@
 package splice.app.capability
 
 import splice.app.mcp.McpHarnessDiscovery
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.topology.Topology
@@ -20,6 +19,7 @@ import splice.lifecycle.seatd.SeatdAsk
 import splice.lifecycle.seatd.SeatdAsking
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.storage.config.InstallPaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

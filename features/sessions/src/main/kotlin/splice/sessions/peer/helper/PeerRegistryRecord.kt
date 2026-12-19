@@ -14,8 +14,8 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

@@ -437,9 +437,9 @@ public class PresentedRows internal constructor(private val catalog: ModelCatalo
 
 /** The one rule [PresentedRows] holds a catalog's rows to, asked as a value so a check of splice.toml (TopologyChecks)
  *  names it before the daemon builds the catalog. The words name no model, as a finding never repeats a value. */
-internal class ClientModelRows(private val rows: List<ModelEntry>) {
+public class ClientModelRows(private val rows: List<ModelEntry>) {
     /** Why [rows] cannot be presented to the client, or null. */
-    fun refusal(): String? {
+    public fun refusal(): String? {
         val named = rows.mapNotNull { it.clientModel }
         return when {
             !named.all { it.startsWith(CLIENT_OWN_ID_PREFIX) } ->

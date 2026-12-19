@@ -5,9 +5,9 @@
 // and the log tail (split from DoctorReportTail.kt, concentration, 2026-09-13).
 package splice.diagnostics.doctor.report
 
-import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
-import splice.core.util.JsonlSink
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException

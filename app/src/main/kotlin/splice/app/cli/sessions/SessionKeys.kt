@@ -11,9 +11,9 @@
 package splice.app.cli.sessions
 
 import splice.client.mcp.McpKeyHolders
-import splice.core.config.LAUNCH_PROOF_HEADER
-import splice.core.config.RetiredKeys
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.sessions.registry.ProcessEnvironment
+import splice.storage.config.RetiredKeys
 import java.nio.file.Path
 
 // The variable a launch before the key helper planted the turn key in.

@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.PerfWiring
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files

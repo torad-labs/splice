@@ -27,10 +27,6 @@ import splice.codemode.WorkerSpawn
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.model.TurnPrice
@@ -58,6 +54,10 @@ import splice.provider.codex.CodeModeBridgeConfig
 import splice.provider.codex.CodeModeStateLocation
 import splice.provider.codex.CodexCodeModeBridge
 import splice.provider.codex.CodexProvider
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations

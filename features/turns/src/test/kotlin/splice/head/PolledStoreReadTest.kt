@@ -6,12 +6,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.TurnPerf
-import splice.core.util.AsyncFileIo
 import splice.head.compact.CompactOutcome
 import splice.head.compact.CompactStats
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
 import splice.head.usage.UsageStore
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch

@@ -11,10 +11,10 @@ import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.app.control.api.HeadResolver
 import splice.app.sources.PerfRowsFileSource
 import splice.core.auth.CLIENT_AUTH_KIND
-import splice.core.config.StatePaths
-import splice.core.retired.RetiredHeads
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
+import splice.storage.config.StatePaths
+import splice.storage.retired.RetiredHeads
 import splice.usage.UsageBilling
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup

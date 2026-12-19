@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration

@@ -35,7 +35,6 @@ import splice.app.sources.PerfStatsSource
 import splice.app.sources.UsageStoreSource
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.Knob
-import splice.core.config.StatePaths
 import splice.core.head.Head
 import splice.core.model.TurnPrice
 import splice.core.perf.KeptHistory
@@ -47,6 +46,7 @@ import splice.head.usage.CredentialQuotaFiles
 import splice.launch.LaunchSpec
 import splice.oauth.AuthHttpClientFactory
 import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.storage.config.StatePaths
 import splice.usage.quota.QuotaPoller
 import splice.usage.quota.QuotaProbes
 

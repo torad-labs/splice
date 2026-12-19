@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.session.transcript.SentTexts
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
 import splice.http.JsonReply
@@ -18,7 +19,6 @@ import splice.sessions.http.EDGES_UNWIRED
 import splice.sessions.registry.SessionSource
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamStore
-import splice.sessions.transcript.SentTexts
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset

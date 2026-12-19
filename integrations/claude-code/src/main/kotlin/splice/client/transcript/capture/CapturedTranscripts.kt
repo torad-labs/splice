@@ -3,8 +3,8 @@
 package splice.client.transcript.capture
 
 import splice.client.transcript.BAD_CURSOR
-import splice.sessions.transcript.SessionTranscripts
-import splice.sessions.transcript.TranscriptLookup
+import splice.core.session.transcript.SessionTranscripts
+import splice.core.session.transcript.TranscriptLookup
 import java.nio.file.Path
 
 /** One captured request: the turn it was sent on and the body exactly as the client sent it. */

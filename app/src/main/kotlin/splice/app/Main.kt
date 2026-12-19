@@ -24,8 +24,6 @@ import splice.app.peer.PEER_HOST_COMMAND
 import splice.app.peer.PeerHostRun
 import splice.client.wrap.WrapGuard
 import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.DaemonLog
@@ -34,6 +32,8 @@ import splice.core.util.LogSink
 import splice.launch.install.InstallShim
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.start.BOOT_LOG_FLAG
+import splice.storage.config.InstallPaths
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files

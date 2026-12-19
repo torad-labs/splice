@@ -11,9 +11,7 @@ import splice.app.head.route.RouteResources
 import splice.app.head.route.RouteScope
 import splice.app.provider.ProviderBuild
 import splice.core.budget.NoHeadBudget
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
+import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
 import splice.core.util.LogSink
@@ -30,8 +28,12 @@ import splice.head.compact.CompactionTail
 import splice.head.compact.SessionProjectLookup
 import splice.head.observe.NoTurnObservers
 import splice.head.observe.TurnObservers
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 import splice.upstream.Provider
 import splice.usage.budgets.BudgetPlans
+import java.nio.file.Files
 
 internal class HeadServerFactory(
     private val config: ConfigService,
@@ -180,10 +182,16 @@ internal class HeadServerFactory(
                         key,
                         prompts.configDir,
                         shippedPrompts.forProvider(ctx.providerCfg),
+                        readFile = SystemPromptFileRead { Files.readString(it) },
                     ),
                     projects = prompts.projects,
                     headKey = key,
-                    strip = ctx.head.systemPromptStripFor(key, prompts.configDir),
+                    readFile = SystemPromptFileRead { Files.readString(it) },
+                    strip = ctx.head.systemPromptStripFor(
+                        key,
+                        prompts.configDir,
+                        readFile = SystemPromptFileRead { Files.readString(it) },
+                    ),
                 ),
                 forwardClientAuth = scope.forwardClientAuth,
                 mirrorReasoning = cfg.mirrorReasoning,

@@ -23,12 +23,12 @@
 package splice.head.perf
 
 import splice.core.perf.PerfFiles
-import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.io.Writer
 import java.nio.file.Files

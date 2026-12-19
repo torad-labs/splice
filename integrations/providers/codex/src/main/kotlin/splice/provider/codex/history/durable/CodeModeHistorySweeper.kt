@@ -1,9 +1,9 @@
 package splice.provider.codex.history.durable
 
 import splice.core.util.HandledFailures
-import splice.core.util.JSONL_LOCK_SUFFIX
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.JSONL_LOCK_SUFFIX
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

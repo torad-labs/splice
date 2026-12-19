@@ -4,11 +4,11 @@ import splice.app.sources.observability.cursor.PerfEvidenceCursors
 import splice.app.sources.observability.cursor.PerfReadRefusal
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
-import splice.core.util.AsyncFileIo
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.AsyncFileIo
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.history.PerfEvidenceCoverageProof
 import splice.usage.perf.history.PerfEvidenceCoverageSource
 import splice.usage.perf.history.PerfEvidenceCursorRequest

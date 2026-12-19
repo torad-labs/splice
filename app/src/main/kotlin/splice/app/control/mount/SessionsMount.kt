@@ -16,8 +16,8 @@ import splice.app.control.ProcessReads
 import splice.app.control.RelaunchCommands
 import splice.app.control.mount.fallback.SessionFallbackRoute
 import splice.app.mods.ui.ModSessionRows
-import splice.core.config.ConfigService
 import splice.core.config.UserHome
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.head.live.LiveRepliesSource
 import splice.head.live.LiveRoute
 import splice.launch.recipe.LaunchService
@@ -32,7 +32,7 @@ import splice.sessions.http.moves.SessionContinue
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.SessionNoteRoute
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionTranscriptViewEnabled
+import splice.storage.config.ConfigService
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 

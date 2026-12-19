@@ -26,7 +26,6 @@ import splice.app.peer.PeerPlaces
 import splice.app.peer.PeerSupervisor
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerRegistryFiles
@@ -38,6 +37,7 @@ import splice.sessions.peer.store.PeerStore
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.storage.io.SecureFile
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files

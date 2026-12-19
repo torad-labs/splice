@@ -4,15 +4,15 @@ package splice.provider.codex.state
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
-import splice.core.memory.HeapLines
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
 import splice.core.util.JsonWire
 import splice.provider.codex.CodeModeNativeSegment
 import splice.provider.codex.CodeModePersistedState
 import splice.provider.codex.CodeModeRecordSnapshot
 import splice.provider.codex.CodeModeSavedImages
 import splice.provider.codex.stream.CodeModeFunctionOutput
+import splice.storage.memory.HeapLines
+import splice.storage.memory.HeapText
 import java.nio.file.Path
 
 /** The source and complete checkpoint stay charged until current cells adopt independent reservations. */

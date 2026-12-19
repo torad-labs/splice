@@ -1,8 +1,8 @@
 package splice.app.observability
 
-import splice.core.config.StatePaths
 import splice.core.perf.observation.PerfIdentity
 import splice.observability.profile.ProfileManager
+import splice.storage.config.StatePaths
 import splice.usage.perf.RequestProjects
 import splice.usage.perf.objectives.PerfObjectiveStore
 import splice.usage.perf.query.PerfQueryService

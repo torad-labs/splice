@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.daemon.ContainerWorker
 import splice.app.daemon.DaemonLock
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException

@@ -6,12 +6,12 @@
 // totals again. The log says once when pushes start failing and once when they go through again.
 package splice.observability.served
 
-import splice.core.perf.export.PerfExportConfig
 import splice.core.server.ServedMetricSource
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.observability.export.OtlpTransport
+import splice.observability.export.PerfExportConfig
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean

@@ -13,14 +13,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.core.auth.CredentialFileIdentity
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.auth.CredentialFileIdentity
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

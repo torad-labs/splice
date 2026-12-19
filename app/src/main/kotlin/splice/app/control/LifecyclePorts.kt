@@ -28,11 +28,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.client.mcp.McpAccessKey
-import splice.core.config.CONSOLE_LAUNCH_PAGE
-import splice.core.config.DASHBOARD_PAGE
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.head.TurnRouteLifetime
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
@@ -43,6 +38,11 @@ import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.upgrade.UpgradeChecks
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeStatus
+import splice.storage.config.CONSOLE_LAUNCH_PAGE
+import splice.storage.config.DASHBOARD_PAGE
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.io.IOException
 import java.nio.file.Files
 

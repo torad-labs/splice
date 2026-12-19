@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.parse.AnthropicParse
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Path
 
 private fun body(json: String) = AnthropicParse.parseAnthropicBody(json).typed

@@ -4,8 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

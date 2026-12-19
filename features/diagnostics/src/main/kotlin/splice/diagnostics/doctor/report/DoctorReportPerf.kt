@@ -13,12 +13,12 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import splice.core.config.StatePaths
 import splice.core.perf.LivenessProbe
 import splice.core.perf.observation.PerfMetricRegistry
 import splice.core.perf.observation.PerfProjection
 import splice.core.topology.Topology
 import splice.core.util.HandledFailures
+import splice.storage.config.StatePaths
 
 private const val PERF_TAIL_ROWS = 200
 

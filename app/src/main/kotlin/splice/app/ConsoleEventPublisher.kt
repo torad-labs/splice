@@ -1,6 +1,7 @@
 // The heads report activity through this shared publisher; console routes read its stores.
 package splice.app
 
+import splice.core.prompt.SlotInstructions
 import splice.core.session.ActivityAction
 import splice.core.util.WallClock
 import splice.head.HeadEvents
@@ -12,7 +13,6 @@ import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.MessageEdge
 import splice.sessions.activity.NameHolders
 import splice.sessions.activity.RecipientResolution
-import splice.sessions.prompt.SlotInstructions
 import splice.sessions.registry.ForegroundTools
 import splice.sessions.registry.HeadOfSession
 import splice.sessions.registry.SessionsHeard

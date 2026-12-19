@@ -7,12 +7,12 @@ import kotlinx.serialization.json.put
 import splice.app.control.ManagedHead
 import splice.app.control.SessionHeadAdapter
 import splice.app.sources.PerfRowsFileSource
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.extension

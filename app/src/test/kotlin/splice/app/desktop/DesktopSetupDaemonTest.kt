@@ -34,13 +34,13 @@ import splice.app.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.client.desktop.DesktopAppConfig
 import splice.core.auth.RefreshAttempt
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
 import java.nio.file.Files

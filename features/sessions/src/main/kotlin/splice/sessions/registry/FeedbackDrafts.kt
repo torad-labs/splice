@@ -12,7 +12,7 @@ package splice.sessions.registry
 
 import kotlinx.serialization.json.Json
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
 import java.nio.file.Path
 
 // why: the status Claude Code 2.1.310 gives a feedback draft until it is sent

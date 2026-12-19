@@ -2,9 +2,9 @@
 package splice.client.transcript
 
 import kotlinx.serialization.json.JsonObject
-import splice.sessions.transcript.KIND_TAKEN_BACK
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptRole
+import splice.core.session.transcript.KIND_TAKEN_BACK
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptRole
 
 /** Parsing stays in TranscriptReader; the tail never owns a second JSON or record policy. */
 internal fun interface TranscriptLineParser {

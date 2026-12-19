@@ -14,13 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.mcp.HostedMcpOverlay
 import splice.client.mcp.McpAccessKey
-import splice.client.mcp.McpSharing
-import splice.core.config.MgmtKey
-import splice.core.config.RetiredKeys
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
-import splice.core.process.LaunchOwners
-import splice.core.process.LaunchProcess
+import splice.core.mcp.McpSharing
 import splice.core.terminal.TerminalOutput
 import splice.core.util.LogSink
 import splice.sessions.registry.DarwinPs
@@ -33,6 +27,12 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.storage.config.MgmtKey
+import splice.storage.config.RetiredKeys
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
+import splice.storage.process.LaunchOwners
+import splice.storage.process.LaunchProcess
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

@@ -6,11 +6,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.CapabilityAftercare
-import splice.core.install.seatdPipeRepository
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdRehearsal
+import splice.storage.install.seatdPipeRepository
 import splice.terminal.ConfirmPrompt
 import splice.terminal.WizardFrame
 import java.nio.file.Files

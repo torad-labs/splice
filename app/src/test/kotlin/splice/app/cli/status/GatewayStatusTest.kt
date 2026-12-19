@@ -22,8 +22,6 @@ import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.head.GateHealth
 import splice.core.head.RateLimitHealth
 import splice.core.model.ModelCatalog
@@ -41,6 +39,8 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayLineupJson
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files

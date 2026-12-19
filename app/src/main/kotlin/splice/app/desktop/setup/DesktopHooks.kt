@@ -11,13 +11,13 @@ import splice.client.login.DoorLogin
 import splice.client.resume.AuthHeaderFile
 import splice.client.resume.ResumeHookTarget
 import splice.core.client.DOOR_HOOK_KEY
-import splice.core.config.InstallPaths
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.util.DaemonLog
-import splice.core.util.SecureFile
+import splice.storage.config.InstallPaths
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
+import splice.storage.io.SecureFile
 import java.nio.file.Path
 
 /** Extra settings for the Desktop translator, independent of the person's Claude settings. */

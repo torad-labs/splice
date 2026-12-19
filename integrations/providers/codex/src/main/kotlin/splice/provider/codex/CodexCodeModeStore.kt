@@ -8,11 +8,9 @@ package splice.provider.codex
 import kotlinx.serialization.json.Json
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.provider.codex.state.CodeModeColdRecords
 import splice.provider.codex.state.CodeModeJournalEncoding
 import splice.provider.codex.state.CodeModeJournalText
@@ -29,6 +27,8 @@ import splice.provider.codex.state.save.CodeModeSaveSnapshots
 import splice.provider.codex.state.save.CodeModeSaveSnapshots.Prepared
 import splice.provider.codex.state.save.CodeModeStateWrite
 import splice.provider.codex.state.save.StateDiskSpace
+import splice.storage.io.SecureFile
+import splice.storage.memory.HeapText
 import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.nio.channels.FileChannel

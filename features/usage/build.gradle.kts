@@ -5,6 +5,8 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
+    implementation(project(":integrations-observability"))
     api(project(":integrations-http"))
     api(project(":features-accounts"))
     // the quota poller's loop ticks on the runtime's Ticker seam (QuotaPoller's public constructor names it).

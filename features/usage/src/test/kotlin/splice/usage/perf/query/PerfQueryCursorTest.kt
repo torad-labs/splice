@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.HeadPerfRows
 import splice.usage.perf.PerfCommand
 import splice.usage.perf.PerfRow

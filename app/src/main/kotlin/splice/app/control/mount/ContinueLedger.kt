@@ -20,11 +20,11 @@ package splice.app.control.mount
 
 import splice.client.resume.ModelMoves
 import splice.client.resume.MovingTrust
+import splice.core.session.transcript.ModelMove
 import splice.core.util.WallClock
 import splice.sessions.http.moves.MoveLedger
 import splice.sessions.http.moves.MovingSessionModel
 import splice.sessions.registry.SessionRecord
-import splice.sessions.transcript.ModelMove
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 

@@ -22,7 +22,6 @@ package splice.core.prompt
 
 import splice.core.config.UserHome
 import splice.core.topology.ProjectConfig
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
 
@@ -38,7 +37,9 @@ public class SystemPromptLayers(
     projects: Map<String, ProjectConfig> = emptyMap(),
     headKey: String = "",
     home: String = UserHome.dir().toString(),
-    readFile: SystemPromptFileRead = SystemPromptFileRead { Files.readString(it) },
+    readFile: SystemPromptFileRead = SystemPromptFileRead {
+        throw IllegalStateException("a prompt file reader is required")
+    },
     /** The head's strip key, applied before [head]'s layer (see the header); null when it sets none. */
     strip: HeadSystemPrompt? = null,
 ) {

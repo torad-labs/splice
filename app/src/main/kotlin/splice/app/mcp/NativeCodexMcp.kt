@@ -2,8 +2,8 @@ package splice.app.mcp
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 // why: bounds proxy mode before installation falls back to an owned stdio connection.

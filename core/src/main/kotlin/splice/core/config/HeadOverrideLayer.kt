@@ -4,8 +4,8 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicReference
 
 /** A published per-head override change invalidates config snapshots, not account or stream state. */
-internal fun interface ConfigRevisionChanged {
-    operator fun invoke()
+public fun interface ConfigRevisionChanged {
+    public operator fun invoke(): Unit
 }
 
 /** A provider serves the gateway directly and supplies the layer beneath each of its commands. */
@@ -16,36 +16,36 @@ public class HeadOverrideLayer(
     private val held = AtomicReference(Observation(frozen(boot), frozen(inherited)))
     private var changed = ConfigRevisionChanged {}
 
-    internal fun observeChanges(listener: ConfigRevisionChanged) {
+    public fun observeChanges(listener: ConfigRevisionChanged) {
         changed = listener
     }
 
     /** Merge once at publication. Keep ownership alongside values: an override can equal the value it shadows. */
-    internal class Observation(
-        val own: Map<String, Map<String, String>>,
-        val inherited: Map<String, Map<String, String>>,
+    public class Observation(
+        public val own: Map<String, Map<String, String>>,
+        public val inherited: Map<String, Map<String, String>>,
     ) {
-        val merged: Map<String, Map<String, String>> = (inherited.keys + own.keys).associateWith { layer ->
+        public val merged: Map<String, Map<String, String>> = (inherited.keys + own.keys).associateWith { layer ->
             val shared = inherited[layer].orEmpty().filterKeys { knobsByKey[it]?.inherited == true }
             val local = own[layer].orEmpty().filterKeys { refusal(layer, it) == null }
             Collections.unmodifiableMap(shared + local)
         }.let(Collections::unmodifiableMap)
 
-        fun source(head: String, knob: Knob): KnobSource = when {
+        public fun source(head: String, knob: Knob): KnobSource = when {
             head.startsWith(PROVIDER_LAYER_PREFIX) -> KnobSource.PROVIDER
             knob.scope.head && knob.key in own[head].orEmpty() -> KnobSource.HEAD
             else -> KnobSource.PROVIDER
         }
 
         /** Unknown settings are diagnosed by the ordinary key lookup. */
-        fun refusal(layer: String, key: String): String? {
+        public fun refusal(layer: String, key: String): String? {
             val scope = knobsByKey[key]?.scope ?: return null
             val allowed = if (layer.startsWith(PROVIDER_LAYER_PREFIX)) scope.provider else scope.head
             return DAEMON_WIDE_OVERRIDE.takeUnless { allowed }
         }
     }
 
-    internal fun observation(): Observation = held.get()
+    public fun observation(): Observation = held.get()
 
     /** Every layer as read, including the provider underneath each head. */
     public fun all(): Map<String, Map<String, String>> = observation().merged

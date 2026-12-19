@@ -5,8 +5,8 @@ import splice.app.sources.observability.PerfAggregateStore
 import splice.app.sources.observability.PerfEvidenceFileSource
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfIssue
-import splice.core.perf.observation.aggregate.PerfAccumulator
-import splice.core.perf.runtime.PerfRuntimeSource
+import splice.observability.aggregate.PerfAccumulator
+import splice.observability.runtime.PerfRuntimeSource
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.RequestProjects
 import splice.usage.perf.objectives.PerfObjectiveStore

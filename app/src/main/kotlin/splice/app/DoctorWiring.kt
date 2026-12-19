@@ -13,7 +13,6 @@ import splice.app.provider.local.JdkLocalHttp
 import splice.app.provider.local.LocalProbeInputs
 import splice.client.wrap.WrappedHead
 import splice.codemode.nativehost.NativeHostArtifact
-import splice.core.config.RunningJar
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -28,6 +27,7 @@ import splice.diagnostics.doctor.ToolsRead
 import splice.diagnostics.doctor.codemode.CodeModeHostRead
 import splice.diagnostics.doctor.codemode.CodeModeHostReading
 import splice.diagnostics.doctor.codemode.CodeModePreflight
+import splice.storage.config.RunningJar
 import splice.topology.TopologyStatePaths
 
 internal object DoctorWiring {

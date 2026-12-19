@@ -3,7 +3,7 @@ package splice.app.desktop.catalog
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.nio.file.Path
 
 /** Native Code settings for every selectable model, not just the first model of a session. */

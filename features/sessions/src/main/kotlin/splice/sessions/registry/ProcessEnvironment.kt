@@ -20,15 +20,16 @@
 // head other than `claude` there is that head's session, not a door session.
 package splice.sessions.registry
 
-import splice.core.config.StatePaths
-import splice.core.process.LaunchOwner
-import splice.core.process.LaunchOwners
+import splice.core.process.LaunchMarker
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.turn.GATEWAY_PATH
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwner
+import splice.storage.process.LaunchOwners
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -132,10 +133,19 @@ public class ProcessEnvironment(
         return if (read[SPLICE_MARKER] == "1") SessionRoute.Unknown else SessionRoute.Direct
     }
 
+    /** Whether [pid]'s arguments carry splice's launch mark in a --settings JSON, or null when they could not be read. */
+    private fun markedArguments(pid: Long): Boolean? {
+        val arguments = ProcessHandle.of(pid).flatMap { it.info().arguments() }.orElse(null) ?: return null
+        val marked = "\"${LaunchMarker.SPLICE_LAUNCH_KEY}\":true"
+        return arguments.toList().zipWithNext().any { (flag, value) ->
+            flag == LaunchMarker.SETTINGS_FLAG && marked in value
+        }
+    }
+
     /** An environment not read: on macOS, which hides a hardened binary's, the arguments say it instead (LaunchMarker):
      *  read without splice's mark is Direct, and with it, or unread, Unknown. Elsewhere it is Unknown, as before. */
     private fun unreadOnDarwin(pid: Long): SessionRoute =
-        if (darwin.here && LaunchMarker.carriedBy(pid) == false) SessionRoute.Direct else SessionRoute.Unknown
+        if (darwin.here && markedArguments(pid) == false) SessionRoute.Direct else SessionRoute.Unknown
 
     /** The wanted entries, or null when the environment was not READ: the file could not be opened or
      *  failed mid-stream (the entries seen so far are not the environment), or it held no byte at all

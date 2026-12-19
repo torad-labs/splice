@@ -11,11 +11,11 @@ import splice.core.config.UserHome
 import splice.core.listen.McpHubPort
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
-import splice.core.mcp.McpRegistryRecord
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
+import splice.storage.io.PathProbe
+import splice.storage.mcp.McpRegistryRecord
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files

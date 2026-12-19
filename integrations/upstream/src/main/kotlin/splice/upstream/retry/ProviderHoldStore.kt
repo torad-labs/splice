@@ -20,8 +20,8 @@ import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
 import splice.core.wire.NativeReply
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

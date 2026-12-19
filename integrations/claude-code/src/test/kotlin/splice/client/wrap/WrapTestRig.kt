@@ -4,7 +4,7 @@
 package splice.client.wrap
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import splice.core.config.InstallPaths
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE

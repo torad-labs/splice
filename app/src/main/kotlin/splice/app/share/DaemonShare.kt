@@ -8,15 +8,13 @@ package splice.app.share
 import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.control.ManagedHead
 import splice.client.ClaudePolicy
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
+import splice.core.process.LaunchMarker
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
-import splice.sessions.registry.LaunchMarker
 import splice.share.client.DoorMark
 import splice.share.client.RemoteLaunches
 import splice.share.client.RemoteTrees
@@ -26,6 +24,8 @@ import splice.share.server.ShareListener
 import splice.share.server.ShareMachine
 import splice.share.server.SharedHead
 import splice.share.server.SharedHeads
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
 import java.nio.file.Path

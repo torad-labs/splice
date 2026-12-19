@@ -17,11 +17,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.diagnostics.doctor.report.DoctorJsonReport
 import splice.diagnostics.doctor.report.DoctorReportOptions
 import splice.diagnostics.doctor.report.DoctorRun
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream

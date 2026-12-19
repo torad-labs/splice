@@ -19,13 +19,13 @@ import splice.app.auth.claude.NativeClaudeAuthRun
 import splice.app.auth.claude.NativeSignIn
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.usage.quota.ClientUserAgent

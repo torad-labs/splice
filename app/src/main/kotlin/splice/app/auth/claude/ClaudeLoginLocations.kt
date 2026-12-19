@@ -5,11 +5,11 @@ import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.client.ClaudeHead
 import splice.client.ClaudeLoginTarget
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.Topology
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 /** Native files and splice's safe-copy store for one command. Paths are explicit so tests never read a live login. */

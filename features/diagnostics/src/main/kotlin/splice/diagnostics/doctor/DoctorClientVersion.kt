@@ -7,11 +7,11 @@ package splice.diagnostics.doctor
 import splice.client.mcp.ClaudeCodeVersionsDir
 import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.PluginFlagVerdicts
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.listen.McpHubPort
 import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonProbe
+import splice.storage.config.StatePaths
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket

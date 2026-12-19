@@ -11,14 +11,14 @@ import splice.core.wire.NETWORK_PORT_MAX
 import java.net.URI
 import java.net.URISyntaxException
 
-internal class ServerIdentityChecks(private val server: ServerConfig) {
+public class ServerIdentityChecks(private val server: ServerConfig) {
     private val hostedDomain = Regex("(?:$DOMAIN_LABEL\\.)+$DOMAIN_LABEL", RegexOption.IGNORE_CASE)
     private val allowDomain = Regex("""^@[^@\s.]+(\.[^@\s.]+)+$""")
     private val headerName = Regex("[a-zA-Z][a-zA-Z0-9-]{1,63}")
     private val envName = Regex("[A-Za-z_][A-Za-z0-9_]*")
     private val reservedHeaderPrefixes = listOf("x-splice-", "x-accel-", "x-forwarded-")
 
-    fun findings(): List<TopologyFinding> = listOfNotNull(
+    public fun findings(): List<TopologyFinding> = listOfNotNull(
         TopologyFinding("server.admin_cidrs", "each entry must be an IP address or CIDR prefix")
             .takeUnless { server.adminCidrs.all { IpLiterals.prefix(it) != null } },
         TopologyFinding(

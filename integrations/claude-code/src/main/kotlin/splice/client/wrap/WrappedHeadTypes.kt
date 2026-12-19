@@ -11,7 +11,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.client.Keys
 import splice.client.SessionHelpers
-import splice.sessions.registry.LaunchMarker
+import splice.core.process.LaunchMarker
 import java.nio.file.Path
 import java.nio.file.Paths
 

@@ -11,12 +11,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.kept.CodeModeLiveStores
 import splice.app.control.kept.NoLiveCodeModeStores
-import splice.core.config.CODE_MODE_DIR
-import splice.core.config.CODE_MODE_STATE_SUFFIX
-import splice.core.config.StatePaths
 import splice.core.util.LogSink
 import splice.provider.codex.state.kept.CodeModeKeptCensus
 import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.storage.config.CODE_MODE_DIR
+import splice.storage.config.CODE_MODE_STATE_SUFFIX
+import splice.storage.config.StatePaths
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path

@@ -21,9 +21,9 @@ import io.ktor.http.HttpStatusCode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.core.config.MgmtKey
-import splice.core.config.TurnKey
 import splice.core.session.SessionPane
+import splice.storage.config.MgmtKey
+import splice.storage.config.TurnKey
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID

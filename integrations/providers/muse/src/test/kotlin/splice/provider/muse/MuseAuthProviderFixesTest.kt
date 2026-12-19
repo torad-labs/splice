@@ -20,12 +20,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import splice.core.auth.CredentialFileIdentity
 import splice.core.auth.Credentials
 import splice.core.auth.LoginAnswer
 import splice.core.auth.RefreshOutcome
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.auth.CredentialFileIdentity
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
 import java.nio.file.Path

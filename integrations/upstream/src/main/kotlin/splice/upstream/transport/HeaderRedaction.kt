@@ -20,9 +20,9 @@
 // and wherever a body or a stream carries it as a member.
 package splice.upstream.transport
 
+import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.client.MOD_PROOF_HEADER
-import splice.core.config.LAUNCH_PROOF_HEADER
 import java.util.regex.Matcher
 
 /** A JSON member name shaped like a header: words joined by '-'. A name spelled with '_' is a JSON field, not a header

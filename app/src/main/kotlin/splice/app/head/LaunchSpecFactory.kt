@@ -9,11 +9,7 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
 import splice.client.ClaudePolicy
 import splice.client.login.LoginOutcomeFile
-import splice.core.config.HeadConfigDirs
-import splice.core.config.MgmtKey
 import splice.core.config.SpliceConfig
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.launch.GatewayBearer
@@ -24,6 +20,10 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.ModelTiers
+import splice.storage.config.HeadConfigDirs
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.nio.file.Path
 
 /** A session starts at high when nothing sets its head's effort (Oct 28, 2026: the default effort is high). */

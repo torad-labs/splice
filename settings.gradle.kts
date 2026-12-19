@@ -27,6 +27,7 @@ include(
     ":integrations-mcp-hub",
     ":integrations-http",
     ":integrations-topology",
+    ":integrations-storage",
     ":integrations-codemode",
     ":integrations-observability",
     ":integrations-oauth",
@@ -71,6 +72,8 @@ project(":integrations-mcp").projectDir = file("integrations/mcp")
 project(":integrations-mcp-hub").projectDir = file("integrations/mcp-hub")
 project(":integrations-http").projectDir = file("integrations/http")
 project(":integrations-topology").projectDir = file("integrations/topology")
+// the filesystem and process-state runtime: config/state files, locks, JSONL sinks, secure writes.
+project(":integrations-storage").projectDir = file("integrations/storage")
 project(":integrations-codemode").projectDir = file("integrations/codemode")
 project(":integrations-observability").projectDir = file("integrations/observability")
 project(":integrations-oauth").projectDir = file("integrations/oauth")

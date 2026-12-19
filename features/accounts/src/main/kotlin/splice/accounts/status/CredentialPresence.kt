@@ -4,14 +4,14 @@
 // one line an UNREADABLE credential file raises (DR-70).
 package splice.accounts.status
 
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.LinkOption

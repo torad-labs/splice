@@ -5,10 +5,10 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import splice.core.GATEWAY_VERSION
-import splice.core.install.seatdPipePinDocument
 import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.ReleaseUrls
+import splice.storage.install.seatdPipePinDocument
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

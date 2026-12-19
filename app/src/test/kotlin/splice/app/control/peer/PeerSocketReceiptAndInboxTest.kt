@@ -38,8 +38,6 @@ import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.app.peer.PeerMailbox
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.HeadVoice
 import splice.core.mcp.McpHarness
 import splice.core.util.JsonScalars
@@ -69,6 +67,8 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import splice.sessions.registry.SessionStatus
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.memory.JvmHeap
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel

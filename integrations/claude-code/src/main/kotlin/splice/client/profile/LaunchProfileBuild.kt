@@ -16,9 +16,9 @@ import splice.client.desktop.SettingsRead
 import splice.core.config.UserHome
 import splice.core.topology.KEEP_HOOKS_ALL
 import splice.core.topology.LaunchProfileConfig
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files

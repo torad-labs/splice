@@ -2,8 +2,6 @@ package splice.app.server
 
 import splice.app.control.ManagedHead
 import splice.app.share.ManagedSharedHeads
-import splice.core.config.ConfigService
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.topology.ServerAddress
@@ -17,6 +15,8 @@ import splice.server.profile.ServerMode
 import splice.server.profile.ServerReach
 import splice.server.relay.TeamGateway
 import splice.share.server.ShareMachine
+import splice.storage.config.ConfigService
+import splice.storage.config.TurnKey
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path

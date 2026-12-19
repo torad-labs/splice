@@ -6,7 +6,6 @@ package splice.head.scripted
 
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.RequestByteCap
-import splice.core.model.ClientWindows
 import splice.core.model.CompactionReserveDefaults
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServedTurns
@@ -22,6 +21,7 @@ import splice.head.headDeps
 import splice.head.headStores
 import splice.head.quotaFor
 import splice.head.turn.LiveTurns
+import splice.storage.model.ClientWindows
 import splice.upstream.Provider
 import splice.upstream.credentials.AccountPool
 import splice.upstream.failure.Replies

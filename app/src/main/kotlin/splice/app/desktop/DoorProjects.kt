@@ -6,7 +6,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.desktop.lane.TerminalCaller
 import splice.core.client.SESSION_HEADER
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -15,6 +14,7 @@ import splice.head.port.ProjectWitness
 import splice.head.port.VerifiedProject
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

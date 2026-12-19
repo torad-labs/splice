@@ -7,7 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
-import splice.core.perf.runtime.PerfRuntimeSource
+import splice.observability.runtime.PerfRuntimeSource
 
 /** These are only this client's HTTP pool and call dispatcher; websocket pools remain separate and unknown. */
 internal class UpstreamHttpRuntimeSource(

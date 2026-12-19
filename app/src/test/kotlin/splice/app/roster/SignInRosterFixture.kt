@@ -23,9 +23,6 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.core.auth.RefreshAttempt
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
 import splice.core.topology.AuthKind
@@ -35,6 +32,9 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import java.net.URI

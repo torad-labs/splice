@@ -4,7 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfSinkStatus
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Event-time bounds; callers join request ids and explicitly retain unknown arrivals/outcomes. */
 public data class PerfEvidenceQuery(val fromMs: Long, val untilMs: Long, val head: String? = null)

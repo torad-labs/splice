@@ -19,11 +19,11 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.CompactionScope
 import splice.core.compaction.EffectiveCompactionInstructions
 import splice.core.util.JsonWire
 import splice.head.TurnsHeadLookup
+import splice.storage.compaction.CompactionInstructions
 
 /** Answered when the daemon never wired the table. NOT a 404 and NOT an empty list: the console
  *  reads 404 on this path as "route not built yet", and an empty list would tell an operator that no

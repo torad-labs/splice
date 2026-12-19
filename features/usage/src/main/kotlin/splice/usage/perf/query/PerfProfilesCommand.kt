@@ -1,8 +1,8 @@
 package splice.usage.perf.query
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.perf.runtime.PerfProfileRequest
-import splice.core.perf.runtime.PerfProfiles
+import splice.observability.runtime.PerfProfileRequest
+import splice.observability.runtime.PerfProfiles
 import splice.usage.perf.query.PerfQueryJson.queryError
 
 /** Shared validation for local CLI profile control; artifact paths remain owned by PerfProfiles. */

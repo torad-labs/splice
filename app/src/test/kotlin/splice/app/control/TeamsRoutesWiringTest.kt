@@ -22,12 +22,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.session.ActivityAction
-import splice.core.util.AsyncFileIo
 import splice.sessions.activity.MessageEdge
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.io.AsyncFileIo
 import java.net.Socket
 import java.net.URLEncoder
 import java.nio.file.Files

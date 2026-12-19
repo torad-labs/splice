@@ -1,11 +1,12 @@
 package splice.app.observability
 
 import splice.app.sources.PerfSourceFiles
-import splice.core.config.ConfigService
 import splice.core.util.LogSink
-import splice.core.util.PerfWorkPhase
 import splice.core.util.WallClock
 import splice.observability.export.PerfExports
+import splice.observability.export.TelemetryExportConfig
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.config.ConfigService
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.retry.InflightGate
@@ -27,7 +28,7 @@ internal class PerfTelemetry(
     val enabled = bootConfig.perfCollectionEnabled
     val identity = PerfBuildIdentity.create(PerfConfigRevision.of(bootConfig.asMap()) ?: "unknown:unsupported_policy")
     private val collection = PerfCollection(paths, identity, heads, rows, enabled, clock)
-    private val exportConfig = bootConfig.perfExportConfig()
+    private val exportConfig = TelemetryExportConfig(bootConfig).read()
     val exports = PerfExports(exportConfig, identity, collection, clock)
     private val nativeExportEnabled = exportConfig.enabled && "traces" in exportConfig.signals
     val nativeTraceExporter = if (enabled && nativeExportEnabled) {

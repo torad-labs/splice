@@ -4,8 +4,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
+import splice.core.session.transcript.SentTexts
+import splice.core.session.transcript.SessionTranscripts
+import splice.core.session.transcript.TranscriptLookup
+import splice.core.session.transcript.TranscriptMessage
+import splice.core.session.transcript.TranscriptPage
+import splice.core.session.transcript.TranscriptRole
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.sessions.http.TranscriptRoots
@@ -15,12 +19,8 @@ import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionStatus
-import splice.sessions.transcript.SentTexts
-import splice.sessions.transcript.SessionTranscripts
-import splice.sessions.transcript.TranscriptLookup
-import splice.sessions.transcript.TranscriptMessage
-import splice.sessions.transcript.TranscriptPage
-import splice.sessions.transcript.TranscriptRole
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Path
 
 class TranscriptWakeGuardTest {

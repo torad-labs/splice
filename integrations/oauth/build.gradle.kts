@@ -8,6 +8,7 @@ dependencies {
     // API, not implementation: the public surface names these modules' types — core's RefreshAttempt
     // and AuthKind, upstream's Waiter, each provider's token shape, and ktor's HttpClient.
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     api(project(":integrations-upstream"))
     // Each vendor's sign-in spec and refresh hop speaks its provider's own token shapes; the HTTP
     // half of provider auth lives here rather than in the providers.

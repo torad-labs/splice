@@ -3,6 +3,7 @@ package splice.client.mcp
 
 import splice.core.auth.BearerScheme
 import splice.core.auth.ScopedKey
+import splice.core.mcp.McpBearer
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText

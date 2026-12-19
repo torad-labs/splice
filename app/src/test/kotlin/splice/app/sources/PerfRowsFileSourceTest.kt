@@ -9,9 +9,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.PerfArchiveName
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
-import splice.core.util.AsyncFileIo
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture

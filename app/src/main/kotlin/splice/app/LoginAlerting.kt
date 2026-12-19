@@ -25,10 +25,10 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
 import splice.diagnostics.doctor.accounts.LoginNotice
 import splice.diagnostics.doctor.accounts.LoginNotices
+import splice.storage.io.SecureFile
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker

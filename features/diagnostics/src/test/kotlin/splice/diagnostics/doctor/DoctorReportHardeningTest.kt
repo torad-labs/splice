@@ -16,7 +16,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountCredential
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
-import splice.core.config.StatePaths
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.DaemonConfig
@@ -29,6 +28,7 @@ import splice.diagnostics.doctor.report.DoctorRedaction
 import splice.diagnostics.doctor.report.DoctorReportFiles
 import splice.diagnostics.doctor.report.DoctorRun
 import splice.diagnostics.doctor.report.SafeNames
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

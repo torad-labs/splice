@@ -18,10 +18,10 @@
 // traffic flows through Claude Code's own login.
 package splice.client
 
-import splice.core.config.StatePaths
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 

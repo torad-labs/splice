@@ -10,9 +10,9 @@ import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.JsonlSink
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.io.JsonlSink
 import java.nio.file.Path
 
 // why: a line is about 200 bytes and one is written per point a plan moves, so this holds years of a single login

@@ -22,10 +22,6 @@ import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
 import splice.client.ClaudeConfigMaterializer
 import splice.core.auth.CLIENT_AUTH_KIND
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
@@ -42,6 +38,10 @@ import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchOutcome
 import splice.launch.recipe.LaunchService
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path

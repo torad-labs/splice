@@ -27,11 +27,6 @@ import splice.app.Daemon
 import splice.app.TopologyTraceHeads
 import splice.app.head.HeadTraceStores
 import splice.core.auth.RefreshAttempt
-import splice.core.config.FileHeldKey
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.DayVolumeSpace
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -39,6 +34,11 @@ import splice.head.awaitListening
 import splice.head.awaitPerfRow
 import splice.head.perfRows
 import splice.head.trace.TraceCommand
+import splice.storage.DayBodyBudget
+import splice.storage.DayVolumeSpace
+import splice.storage.config.FileHeldKey
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

@@ -1,11 +1,11 @@
 package splice.provider.codex.history.durable
 
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
 import splice.provider.codex.CodeModeStorageException
 import splice.provider.codex.CodeModeStorageProblem
 import splice.provider.codex.history.CodeModeLedgerEntry
 import splice.provider.codex.stream.CodeModeFunctionOutput
+import splice.storage.memory.HeapText
 
 /** Revisions form an acyclic persistent graph; completed output updates a post without changing its stable id. */
 internal class CodeModeHistoryReplay(private val key: String, private val heap: HeapReservations) {

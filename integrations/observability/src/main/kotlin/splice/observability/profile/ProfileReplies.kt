@@ -1,7 +1,7 @@
 package splice.observability.profile
 
 import kotlinx.serialization.json.JsonObject
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Every public reply has a distinct ownership token; a caller releases it after encoding or copying. */
 internal object ProfileReplies {

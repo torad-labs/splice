@@ -156,6 +156,15 @@ export function lintVerdict(formatted: Ran, analysed: Ran, dir: string): LintVer
 }
 
 /** The real linters, at the versions [root]'s catalog names. The mirror is read through its links, as in [ktlintOver]. */
+/** Files per linter invocation: a merge brings thousands of Kotlin paths, past the argv limit of one spawn. */
+const LINT_BATCH = 200;
+
+function chunked<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let at = 0; at < items.length; at += size) chunks.push(items.slice(at, at + size));
+  return chunks;
+}
+
 export function stagedLinters(root: string): StagedLint {
   return async (mirror, files) => {
     try {
@@ -172,27 +181,34 @@ export function stagedLinters(root: string): StagedLint {
       const [ktlint, detekt] = await Promise.all([toolFile("ktlint", ktlintVersion), toolFile("detekt", detektVersion)]);
       copyFileSync(join(root, ".editorconfig"), join(dir, ".editorconfig"));
       const env = { ...(Bun.env as Record<string, string>), JAVA_HOME: jdk.javaHome };
-      const sources = files.filter((file) => file.endsWith(".kt"));
-      const [formatted, analysed] = await Promise.all([
-        run(java, ["-jar", ktlint, ...files], dir, env),
-        sources.length === 0
-          ? Promise.resolve({ status: 0, output: "" })
-          : run(
-              java,
-              [
-                "-jar",
-                detekt,
-                "--input",
-                sources.map((file) => join(dir, file)).join(","),
-                "--config",
-                join(root, "quality", "detekt", "detekt.yml"),
-                "--build-upon-default-config",
-              ],
-              dir,
-              env,
-            ),
-      ]);
-      return lintVerdict(formatted, analysed, dir);
+      const findings: LintFinding[] = [];
+      const batches = chunked(files, LINT_BATCH);
+      for (const batch of batches) {
+        const sources = batch.filter((file) => file.endsWith(".kt"));
+        const [formatted, analysed] = await Promise.all([
+          run(java, ["-jar", ktlint, ...batch], dir, env),
+          sources.length === 0
+            ? Promise.resolve({ status: 0, output: "" })
+            : run(
+                java,
+                [
+                  "-jar",
+                  detekt,
+                  "--input",
+                  sources.map((file) => join(dir, file)).join(","),
+                  "--config",
+                  join(root, "quality", "detekt", "detekt.yml"),
+                  "--build-upon-default-config",
+                ],
+                dir,
+                env,
+              ),
+        ]);
+        const verdict = lintVerdict(formatted, analysed, dir);
+        if ("error" in verdict) return verdict;
+        findings.push(...verdict.findings);
+      }
+      return { findings };
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) };
     }

@@ -17,9 +17,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
-import splice.client.mcp.MCP_CALLER_HEADER
-import splice.client.mcp.MCP_HEAD_HEADER
 import splice.control.mcp.compact.UPSTREAM_SESSION_HEADER
+import splice.core.mcp.MCP_CALLER_HEADER
+import splice.core.mcp.MCP_HEAD_HEADER
 import splice.core.util.HandledFailures
 import splice.http.SseChannelResponse
 import splice.http.SseWrite

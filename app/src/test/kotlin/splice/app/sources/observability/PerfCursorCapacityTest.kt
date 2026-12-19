@@ -14,8 +14,8 @@ import splice.app.sources.observability.cursor.PERF_CURSOR_TTL_MS
 import splice.app.sources.observability.cursor.PerfCommittedCursors
 import splice.app.sources.observability.cursor.PerfCursorPruning
 import splice.core.util.JsonScalars
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.history.PerfCursorQuery
 import splice.usage.perf.history.PerfCursorRequest
 import splice.usage.perf.history.PerfRowPredicate

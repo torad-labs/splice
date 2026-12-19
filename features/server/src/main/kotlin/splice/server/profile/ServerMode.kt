@@ -5,7 +5,6 @@
 package splice.server.profile
 
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
 import splice.core.topology.ServerAddress
@@ -29,6 +28,7 @@ import splice.server.routes.KeyApi
 import splice.server.routes.PersonApi
 import splice.server.routes.TeamApi
 import splice.share.server.SharedHeads
+import splice.storage.config.TurnKey
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path

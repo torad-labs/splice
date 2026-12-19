@@ -16,7 +16,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.perf.HistoryWindow
 import splice.core.perf.KeptHistory
 import splice.core.perf.TurnPerf
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime

@@ -4,7 +4,7 @@ import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfHistory
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /**
  * The recorder's aggregates for a query: its files for the minutes it has written and let go of, and its live

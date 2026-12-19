@@ -6,7 +6,9 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(libs.ktoml.core)
+    testImplementation(project(":integrations-observability"))
 }
 
 // V4-315: FeaturesDocumentLawTest parses FEATURES.md 2.3's splice.toml example and checks the release documents. The docs are

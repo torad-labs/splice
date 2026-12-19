@@ -9,7 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import splice.core.topology.AuthKind
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

@@ -11,8 +11,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
-import splice.core.perf.runtime.PERF_PROFILE_READ_BUFFER_BYTES
-import splice.core.perf.runtime.PerfProfileRead
+import splice.observability.runtime.PERF_PROFILE_READ_BUFFER_BYTES
+import splice.observability.runtime.PerfProfileRead
 
 /** The actual body writer owns the reader until delivery exits, even if the engine responds asynchronously. */
 internal class PerfProfileContent(

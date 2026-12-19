@@ -17,10 +17,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.StatePaths
 import splice.core.mcp.McpHarness
-import splice.core.mcp.McpUserRegistry
 import splice.core.util.EnvReader
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Ticker
 import splice.upstream.Waiter
 import java.nio.file.Files

@@ -1,8 +1,8 @@
 // NEW: the `seatd` program `splice session` and `splice launch claude` run: the one this machine runs (SeatdOnMachine).
 package splice.app.cli.session
 
-import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
+import splice.storage.install.SeatdOnMachine
 import java.nio.file.Path
 
 internal const val SEATD_BINARY_NAME: String = "seatd"

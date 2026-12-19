@@ -10,7 +10,6 @@ import splice.core.failure.VoiceFacts
 import splice.core.head.HeldTurnReading
 import splice.core.head.ProviderAnswer
 import splice.core.topology.ForwardHeaders
-import splice.core.util.AsyncFileIo
 import splice.core.util.WallClockTime
 import splice.head.admission.AdmissionGate
 import splice.head.admission.AdmissionResponses
@@ -23,6 +22,7 @@ import splice.head.compact.CompactionReplay
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
 import splice.head.turn.TurnState
+import splice.storage.io.AsyncFileIo
 import splice.upstream.Provider
 import java.util.concurrent.TimeUnit
 

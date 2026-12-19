@@ -5,11 +5,10 @@
 // backups and named as the fix session names its copies, and one log line per key. A file it cannot copy is left whole.
 package splice.topology
 
-import splice.core.config.SavedSettings
-import splice.core.topology.TopologyBackupName
 import splice.core.topology.TopologyFinding
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
+import splice.storage.config.SavedSettings
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

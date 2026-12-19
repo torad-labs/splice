@@ -11,9 +11,7 @@ import splice.app.control.ConsolePorts
 import splice.app.control.TurnsHeadAdapter
 import splice.app.control.api.HeadResolver
 import splice.app.head.RetiredTurnsHeads
-import splice.core.config.ConfigService
 import splice.core.config.PROVIDER_LAYER_PREFIX
-import splice.core.retired.RetiredHeads
 import splice.head.trace.TraceDirPort
 import splice.head.trace.TraceDocumentQuery
 import splice.head.trace.TraceRoute
@@ -21,6 +19,8 @@ import splice.head.trace.TraceSearchQuery
 import splice.head.wire.TraceDeleteRoutes
 import splice.head.wire.WireRoutes
 import splice.head.wire.WireTapsSource
+import splice.storage.config.ConfigService
+import splice.storage.retired.RetiredHeads
 import splice.upstream.codemode.ProcessDispatchers
 
 /** A turn's performance row still names the shared books. Only an explicitly registered split

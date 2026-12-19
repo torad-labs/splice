@@ -12,17 +12,17 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.compaction.CompactionConfig
-import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.CompactionProjectConfig
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.session.transcript.SentTexts
 import splice.core.util.EnvReader
 import splice.sessions.http.teams.SentTextSource
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.http.teams.TeamsRoutes
 import splice.sessions.projects.SessionHead
-import splice.sessions.transcript.SentTexts
+import splice.storage.compaction.CompactionInstructions
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

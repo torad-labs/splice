@@ -8,13 +8,13 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.observability.PerfOfflineSources
 import splice.app.observability.PerfTelemetry
 import splice.app.sources.PerfSourceFiles
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfScope
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import splice.usage.alerts.AlertStore
 import splice.usage.perf.history.PerfEvidenceQuery
 import java.nio.file.Path

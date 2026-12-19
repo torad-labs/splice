@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.SHIM_VERSION
-import splice.core.config.RunningJar
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
@@ -23,6 +22,7 @@ import splice.lifecycle.start.SupervisedStart
 import splice.lifecycle.start.Systemctl
 import splice.lifecycle.start.SystemdUnitDaemon
 import splice.lifecycle.start.UnitActiveState
+import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path

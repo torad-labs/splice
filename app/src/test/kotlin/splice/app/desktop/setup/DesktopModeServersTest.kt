@@ -25,7 +25,6 @@ import splice.app.modes.DaemonModes
 import splice.app.modes.ModeMcp
 import splice.app.modes.ModeRows
 import splice.app.modes.PersonMcpNames
-import splice.core.config.StatePaths
 import splice.core.mode.ModeSetting
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -39,6 +38,7 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeTool
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 

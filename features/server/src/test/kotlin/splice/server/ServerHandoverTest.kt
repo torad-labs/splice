@@ -27,9 +27,6 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
-import splice.core.config.TurnKey
 import splice.core.server.ServedTurnBoard
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
@@ -44,6 +41,9 @@ import splice.server.profile.ServerReach
 import splice.server.routes.ServerAnswer
 import splice.share.server.SharedHead
 import splice.share.server.SharedHeads
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
+import splice.storage.config.TurnKey
 import java.io.BufferedReader
 import java.net.InetAddress
 import java.net.InetSocketAddress

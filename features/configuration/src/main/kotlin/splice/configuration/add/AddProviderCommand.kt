@@ -9,7 +9,6 @@
 // are never touched.
 package splice.configuration.add
 
-import splice.core.config.StatePaths
 import splice.core.terminal.CYAN
 import splice.core.terminal.GREEN
 import splice.core.terminal.RED
@@ -19,15 +18,16 @@ import splice.core.topology.DoorConfig
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
-import splice.core.topology.TopologyFindings
-import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
+import splice.storage.config.StatePaths
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
+import splice.topology.TopologyFindings
 import splice.topology.TopologyLoader
+import splice.topology.TopologyParse
+import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
 

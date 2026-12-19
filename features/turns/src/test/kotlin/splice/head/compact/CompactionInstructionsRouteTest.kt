@@ -18,12 +18,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.compaction.CompactionConfig
-import splice.core.compaction.CompactionInstructions
 import splice.core.compaction.CompactionModelConfig
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
+import splice.storage.compaction.CompactionInstructions
 import java.nio.file.Files
 import java.nio.file.Path
 class CompactionInstructionsRouteTest {

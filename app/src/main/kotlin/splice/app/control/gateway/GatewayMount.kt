@@ -29,12 +29,12 @@ import splice.app.control.mount.ControlGuard
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DesktopService
 import splice.app.desktop.setup.DesktopAct
-import splice.core.config.ConfigService
 import splice.core.config.PatchResult
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.models.catalog.GatewayModelPolicy
+import splice.storage.config.ConfigService
 import java.io.IOException
 
 /** Source of the daemon's [DaemonDesktop], resolved per request (or injected in route tests). */

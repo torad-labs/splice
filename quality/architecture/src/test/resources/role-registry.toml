@@ -51,6 +51,12 @@
 # none, because it looks like work.
 
 [[groups]]
+signature = "(Path)->Path"
+dated = "2026-12-19"
+names = ["ConfigBackup", "RealPath"]
+reason = """ConfigBackup (app ConfigFixSession.kt) copies a config file before the fix session's first change to it and returns where the copy was kept, so a refused or abandoned edit can be restored. RealPath (core LaunchProfileConfig.kt) resolves a folder through every symlink on the way, so a profile folder is compared against ~/.claude and ~/.gemini where those folders really are. Wiring one as the other would keep a copy of a profile folder as if it were a config edit, or compare a config backup path through symlinks as though it were the folder being refused."""
+
+[[groups]]
 signature = "(Path)->Unit"
 dated = "2026-12-18"
 names = ["ProjectServed", "RotationArchive"]
@@ -1105,3 +1111,15 @@ signature = "(String)->#1?"
 dated = "2026-12-13"
 names = ["BodyReader", "TokenBodyParser"]
 reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response body from a Splice server-mode control endpoint into a typed share response, living in the share feature layer. TokenBodyParser (integrations/oauth TokenEndpointReply.kt) decodes a 2xx OAuth token-refresh response body into provider-specific credential tokens (Codex, Grok, Kimi) inside the OAuth layer. They live in separate modules with unrelated trust boundaries and failure semantics: substituting one for the other would decode an OAuth refresh response as a share API reply or parse a share control payload as a refreshed OAuth credential."""
+
+[[groups]]
+signature = "()->Set<String>"
+dated = "2026-12-19"
+names = ["RuntimeUnread", "SqliteCodeActiveKeys"]
+reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. SqliteCodeActiveKeys (codex repository SqliteCodeModeKeptStore.kt) returns the conversation keys a running head currently protects from the SQLite trial's row-aware trim and clear. One marks unmeasured local heads; the other fences live conversations in durable storage, so swapping them would either hide live conversations from maintenance or report durable keys as unmeasured heads."""
+
+[[groups]]
+signature = "(Connection)->#1"
+dated = "2026-12-19"
+names = ["SqliteRead", "SqliteWrite"]
+reason = """SqliteRead runs its lambda directly on the open SQLite connection for loads, counts and pragmas without opening a write transaction. SqliteWrite runs its lambda inside a BEGIN IMMEDIATE transaction whose statements carry revision and owner-generation predicates. Both pass the same Connection and return a generic result, but a write body run through SqliteRead would skip the transaction and ownership fencing, while a read body run through SqliteWrite would take the write lock and commit on every lookup."""

@@ -22,11 +22,11 @@ import splice.app.sources.mcp.McpHolders
 import splice.app.sources.mcp.McpMemory
 import splice.app.sources.mcp.McpSignatures
 import splice.control.mcp.APP_MCP_SLICE
-import splice.core.config.ConfigService
 import splice.core.config.Knob
-import splice.core.retired.RetiredHeads
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
+import splice.storage.config.ConfigService
+import splice.storage.retired.RetiredHeads
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap
 import splice.usage.alerts.AlertRoutes

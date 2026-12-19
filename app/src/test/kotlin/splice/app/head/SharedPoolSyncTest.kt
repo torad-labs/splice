@@ -29,9 +29,6 @@ import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedTarget
 import splice.app.provider.UpstreamFaultPlan
 import splice.core.auth.CredentialKey
-import splice.core.config.ConfigService
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.model.ModelCatalog
@@ -51,6 +48,9 @@ import splice.core.wire.NativeReply
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.oauth.OAuthAccountFiles
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.credentials.Selection
 import splice.upstream.retry.ProviderHold

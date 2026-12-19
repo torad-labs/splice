@@ -7,11 +7,11 @@ import splice.core.auth.BearerScheme
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexNames
 import splice.sessions.peer.codex.CodexRequest
 import splice.sessions.peer.codex.NativeProcess
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.SecureRandom

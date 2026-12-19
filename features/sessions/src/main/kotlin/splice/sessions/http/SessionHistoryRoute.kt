@@ -7,13 +7,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.session.transcript.SessionHistoryRoot
+import splice.core.session.transcript.SessionHistoryScan
+import splice.core.session.transcript.SessionHistorySource
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.http.JsonReply
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionHistoryRoot
-import splice.sessions.transcript.SessionHistoryScan
-import splice.sessions.transcript.SessionHistorySource
-import splice.sessions.transcript.SessionTranscriptViewEnabled
 
 /** Shared off response: no transcript body or derived title has been read when this is returned. */
 internal object SessionTranscriptOff {

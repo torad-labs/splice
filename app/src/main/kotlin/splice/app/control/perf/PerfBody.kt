@@ -10,7 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Bounded before text decoding and JSON parsing, under the already authenticated route admission. */
 internal object PerfBody {

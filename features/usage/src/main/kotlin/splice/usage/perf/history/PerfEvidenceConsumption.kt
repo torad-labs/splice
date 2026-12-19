@@ -3,7 +3,7 @@ package splice.usage.perf.history
 import splice.core.perf.observation.PerfCoverage
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfObservation
-import splice.core.util.PerfWorkBudget
+import splice.storage.io.PerfWorkBudget
 
 public fun interface PerfObservationConsumer {
     public fun accept(observation: PerfObservation): Boolean

@@ -27,11 +27,11 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapJson
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayFiles
-import splice.core.storage.DayLine
-import splice.core.storage.FileVisit
-import splice.core.storage.LineFile
-import splice.core.storage.LineVisit
+import splice.storage.DayFiles
+import splice.storage.DayLine
+import splice.storage.FileVisit
+import splice.storage.LineFile
+import splice.storage.LineVisit
 import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.nio.file.Path

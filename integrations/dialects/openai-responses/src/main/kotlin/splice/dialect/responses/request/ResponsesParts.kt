@@ -2,8 +2,6 @@
 // Same-package; the provider keeps the SPI overrides and the WS lazy arm.
 package splice.dialect.responses.request
 
-import splice.core.config.ASSISTANT_PHASES_DIR
-import splice.core.config.REASONING_DIR
 import splice.core.util.LogSink
 import splice.dialect.responses.FailureReading
 import splice.dialect.responses.ReasoningContinuity
@@ -24,6 +22,8 @@ import splice.dialect.responses.stream.FoldConfig
 import splice.dialect.responses.stream.ResponsesFailureAmend
 import splice.dialect.responses.tools.ToolSurfaceLatch
 import splice.dialect.responses.tools.ToolSurfaceRecovery
+import splice.storage.config.ASSISTANT_PHASES_DIR
+import splice.storage.config.REASONING_DIR
 import splice.upstream.ProviderTuning
 import splice.upstream.ToolNameShortener
 import splice.upstream.failure.Replies

@@ -3,17 +3,17 @@
 // consistent (provider references resolve, JW-13 port collisions named before a bind error).
 package splice.diagnostics.doctor
 
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyFindings
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.daemonclient.DaemonProbe
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
+import splice.topology.TopologyFindings
 import splice.topology.TopologyStatePaths
 import java.nio.file.InvalidPathException
 import java.nio.file.Path

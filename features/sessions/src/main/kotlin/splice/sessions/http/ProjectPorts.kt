@@ -1,9 +1,9 @@
 // NEW: Oct 12, 2026 — the ports the project views read the resolver and the settings through, apart from the routes.
 package splice.sessions.http
 
-import splice.core.compaction.CompactionInstructions
 import splice.sessions.registry.ProjectRef
 import splice.sessions.registry.SessionRecord
+import splice.storage.compaction.CompactionInstructions
 
 /** A session's project, as the sessions rows resolve it: the same answer the Teams and request rows use. */
 public fun interface ProjectOf {

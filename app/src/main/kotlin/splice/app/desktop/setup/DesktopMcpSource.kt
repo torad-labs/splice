@@ -11,11 +11,11 @@ package splice.app.desktop.setup
 import kotlinx.serialization.json.JsonObject
 import splice.app.mcp.McpHarnessSharing
 import splice.app.mcp.McpHarnessSyncSeams
-import splice.client.mcp.McpBearer
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.mcp.McpBearer
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 

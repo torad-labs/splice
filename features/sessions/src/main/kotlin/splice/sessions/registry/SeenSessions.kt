@@ -22,9 +22,9 @@ import splice.core.perf.KeptHistory
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
-import splice.core.util.SecureFile
 import splice.core.util.WallClock
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

@@ -1,9 +1,9 @@
 // NEW: the worker class's owning archive, not an install pathname or a launcher/pathing jar.
 package splice.codemode
 
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.HandledFailures
+import splice.storage.config.StatePaths
 import java.io.File
 import java.io.IOException
 import java.net.URI

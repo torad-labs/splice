@@ -75,25 +75,25 @@ internal object DiskWrites {
     val SHIPPED: Rules = Rules(
         helpers = listOf(
             Helper(
-                "core/src/main/kotlin/splice/core/util/SecureFile.kt",
+                "integrations/storage/src/main/kotlin/splice/storage/io/SecureFile.kt",
                 Regex("""\b(writeAtomic0600|writeAtomic|createNew0600)\s*\("""),
                 "the owner-only writes: the atomic replace every credential and state file goes through, the same " +
                     "replace at a mode the caller names (Claude Code's settings file, which keeps its own), and the " +
                     "exclusive create of the first-run splice.toml",
             ),
             Helper(
-                "core/src/main/kotlin/splice/core/util/JsonlSink.kt",
+                "integrations/storage/src/main/kotlin/splice/storage/io/JsonlSink.kt",
                 Regex("""\bJsonlSink\s*\.\s*appendLine\s*\("""),
                 "the locked JSONL append; it also keeps the file's `.lock` and one rolled `.1` beside it",
             ),
             Helper(
-                "core/src/main/kotlin/splice/core/util/JsonlLocks.kt",
+                "integrations/storage/src/main/kotlin/splice/storage/io/JsonlLocks.kt",
                 Regex("""\bJsonlWhole\s*\.\s*replace\s*\("""),
                 "a JSONL file replaced whole under the lock its appends hold (#525: two daemons keep records in " +
                     "one file while one retires); the lock is the same `.lock` JsonlSink keeps beside the file",
             ),
             Helper(
-                "core/src/main/kotlin/splice/core/storage/ActivityDays.kt",
+                "integrations/storage/src/main/kotlin/splice/storage/ActivityDays.kt",
                 Regex("""\bActivityDays\s*\("""),
                 "one JSONL file per UTC day in a store's directory, through JsonlSink",
             ),
@@ -343,7 +343,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("Files.writeString(" to 1, "a shell redirect" to 1),
     // The door's records (Desktop's and the terminal `claude`'s lane), and settings.json with an older splice's door
     // taken out of it: at the file's own mode, or owner-only where the filesystem keeps no modes.
-    "app/src/main/kotlin/splice/app/desktop/record/StateRecords.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/io/FileStateRecords.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/DesktopSettingsFile.kt" to
         mapOf("writeAtomic0600(" to 1, "writeAtomic(" to 1),
     "app/src/main/kotlin/splice/app/desktop/setup/LegacyBesideRepair.kt" to mapOf(".writeText(" to 1),
@@ -377,19 +377,21 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     // The console launch page, 0600, documented in the console-open.html disk page row.
     "app/src/main/kotlin/splice/app/cli/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/retired/CommandRetirements.kt" to mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/retired/RetiredHeads.kt" to mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/speed/SessionSpeeds.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/retired/CommandRetirements.kt" to mapOf(
+        "writeAtomic0600(" to 1,
+    ),
+    "integrations/storage/src/main/kotlin/splice/storage/retired/RetiredHeads.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/speed/SessionSpeeds.kt" to mapOf("writeAtomic0600(" to 1),
     // Opt-in user MCP server registry and its content-addressed backups, in the mcp-registry.json disk page row.
-    "core/src/main/kotlin/splice/core/mcp/McpUserRegistry.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/storage/src/main/kotlin/splice/storage/mcp/McpUserRegistry.kt" to mapOf("writeAtomic0600(" to 2),
     // The private MCP receipt row: two platform branches create the same lock, one atomic publication writes each entry.
-    "core/src/main/kotlin/splice/core/mcp/McpToolResultFiles.kt" to mapOf(
+    "integrations/storage/src/main/kotlin/splice/storage/mcp/McpToolResultFiles.kt" to mapOf(
         "FileChannel.open(" to 2,
         "writeAtomic0600(" to 1,
     ),
     // The MCP roots verdicts, digests only, documented in the mcp-roots-bound disk page row.
-    "integrations/claude-code/src/main/kotlin/splice/client/mcp/McpRootsVerdicts.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/mcp/FileMcpRootsVerdicts.kt" to mapOf("writeAtomic0600(" to 1),
     // The hub's kept listings, holder records, generation-specific retirement evidence and durable drain pins,
     // documented in the mcp-listings, mcp-hub and mcp-hub/drain-pins disk page rows. Replacement outcomes make an
     // interrupted retirement retryable without replaying it; drain pins keep an exact generation from eviction.
@@ -423,16 +425,22 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         mapOf("Files.writeString(" to 3),
     "integrations/claude-code/src/main/kotlin/splice/client/mcp/PluginFlagVerdicts.kt" to
         mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/config/KeyStore.kt" to mapOf("FileChannel.open(" to 1, "writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/config/KeyStore.kt" to mapOf(
+        "FileChannel.open(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     // A key held in one state file: the management key and the desktop key, minted and replaced through one write,
     // in the mgmt-key and desktop-key disk page rows.
-    "core/src/main/kotlin/splice/core/config/FileHeldKey.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/config/FileHeldKey.kt" to mapOf("writeAtomic0600(" to 1),
     // The digests of the keys a rotation retired, owner-only, in the retired-keys disk page row.
-    "core/src/main/kotlin/splice/core/config/RetiredKeys.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/config/RetiredKeys.kt" to mapOf("writeAtomic0600(" to 1),
     // The metrics key a Prometheus job reads, in the metrics-key disk page row.
     "app/src/main/kotlin/splice/app/control/perf/MetricsKey.kt" to mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
-    "core/src/main/kotlin/splice/core/model/ClientWindows.kt" to mapOf("Files.move(" to 1, "Files.writeString(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf(
+        "Files.move(" to 1,
+        "Files.writeString(" to 1,
+    ),
     // Nov 21, 2026: a Claude Desktop session on agy keeps a `claude`'s transcript and running record, in the
     // projects/<folder>/<session id>.jsonl and sessions/<pid>.json disk page rows.
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/ClaudeTranscript.kt" to
@@ -468,22 +476,20 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // The hourly view's settled repricing kept across restarts, documented in the reprice disk page row.
     "app/src/main/kotlin/splice/app/sources/RepriceKept.kt" to mapOf("writeAtomic0600(" to 1),
     // The non-secret launcher declaration documented in the launch-owners disk page row.
-    "core/src/main/kotlin/splice/core/process/LaunchOwners.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/process/LaunchOwners.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/sessions/ModLaunchFiles.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/mods/sessions/ModSessionLedger.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/ConfigFixOffer.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/ConfigFixSession.kt" to mapOf("writeAtomic0600(" to 1),
     // Failure-handling slice 4: the fix session clears a retired knob saved in config.json, after its backup, in the
     // config.json disk page row.
-    "core/src/main/kotlin/splice/core/config/SavedSettings.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/config/SavedSettings.kt" to mapOf("writeAtomic0600(" to 1),
     // upgrade-compat: the daemon's copy of a config.json before it clears a setting splice no longer reads, in the
     // config-backups disk page row.
     "integrations/topology/src/main/kotlin/splice/topology/SavedSettingsPrune.kt" to mapOf("writeAtomic0600(" to 1),
     // The splice.toml save lock documented in the splice.toml disk page row.
-    "core/src/main/kotlin/splice/core/topology/TopologyWriter.kt" to mapOf(
-        "FileChannel.open(" to 1,
-        "writeAtomic0600(" to 2,
-    ),
+    "integrations/storage/src/main/kotlin/splice/storage/io/TopologyFileAccess.kt" to mapOf("FileChannel.open(" to 1),
+    "integrations/topology/src/main/kotlin/splice/topology/TopologyWriter.kt" to mapOf("writeAtomic0600(" to 2),
     "features/configuration/src/main/kotlin/splice/configuration/add/AddWrite.kt" to mapOf("writeAtomic0600(" to 1),
     "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DoctorProbeWrite.kt" to mapOf(
         "Files.createTempFile(" to 1,
@@ -592,7 +598,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // A peer's own send limit (Oct 27, 2026), in the disk page's limit.json row.
     "features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerLimits.kt" to mapOf("writeAtomic0600(" to 1),
     // Server mode's keys and people (Nov 15, 2026), in the disk page's server/keys.json row.
-    "features/share/src/main/kotlin/splice/share/server/StateFile.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/io/FileStateFile.kt" to mapOf("writeAtomic0600(" to 1),
     // A laptop's key for each server it signed in to (Nov 16, 2026), in the disk page's server-logins row.
     "features/share/src/main/kotlin/splice/share/server/ServerLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // The server usage journal and its empty cross-process writer lock, in the disk page's ledger.jsonl rows.
@@ -620,7 +626,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // it, then one atomic move over the original. Three calls, one rewrite.
     // Oct 10, 2026: the row-exact cut over a day store. createNew0600 makes the `.cut` sibling,
     // newBufferedWriter appends the lines that stay, and move puts it over the day in one step.
-    "core/src/main/kotlin/splice/core/storage/DayLinesKept.kt" to mapOf(
+    "integrations/storage/src/main/kotlin/splice/storage/DayLinesKept.kt" to mapOf(
         "Files.move(" to 1,
         "Files.newBufferedWriter(" to 1,
         "createNew0600(" to 1,
@@ -637,17 +643,17 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/turns/src/main/kotlin/splice/head/perf/SessionTotals.kt" to mapOf("writeAtomic0600(" to 1),
     "features/turns/src/main/kotlin/splice/head/perf/TurnKeptRoutes.kt" to mapOf("writeAtomic0600(" to 1),
     // Body eviction persists its reason before removing packs; the day's trace metadata stays.
-    "core/src/main/kotlin/splice/core/storage/DayBodyBudget.kt" to mapOf(
+    "integrations/storage/src/main/kotlin/splice/storage/DayBodyBudget.kt" to mapOf(
         "writeAtomic0600(" to 1,
         "FileChannel.open(" to 1,
         "Files.move(" to 1,
     ),
     // A day file's second roll in one UTC day moves the old .1 to the next free number before JsonlSink replaces it.
-    "core/src/main/kotlin/splice/core/storage/DayGenerations.kt" to mapOf("Files.move(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/DayGenerations.kt" to mapOf("Files.move(" to 1),
     // A store's empty-store marker, split from ActivityDays (12fc612ac), in the disk page row for the .deleted markers.
-    "core/src/main/kotlin/splice/core/storage/DayFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/DayFiles.kt" to mapOf("writeAtomic0600(" to 1),
     // V4-457: stable directory and store locks exclude publication, eviction, purge and retention.
-    "core/src/main/kotlin/splice/core/storage/DayMutationLock.kt" to mapOf("FileChannel.open(" to 1),
+    "integrations/storage/src/main/kotlin/splice/storage/DayMutationLock.kt" to mapOf("FileChannel.open(" to 1),
     // V4-457: one content-addressed binary body pack accompanies both JSONL generations of a UTC trace day.
     "features/turns/src/main/kotlin/splice/head/trace/body/TraceBodyPack.kt" to mapOf("FileChannel.open(" to 1),
     // Nov 9, 2026: the move sets an unreadable hourly-spend file aside to `<file>.unreadable-<ms>` before the first
@@ -811,6 +817,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // of CodeModeHistoryStorage.kt on Nov 10, 2026 (concentration), the same move; in the history row.
     "integrations/providers/codex/src/main/kotlin/splice/provider/codex/history/durable/CodeModeHistoryMigration.kt" to
         mapOf("Files.move(" to 1),
+    // W3-SQLite trial: creates the DB at 0600, pre-creates 0600 backup targets and writes 0600 downgrade copies.
+    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/repository/SqliteCodeModeFiles.kt" to
+        mapOf("createNew0600(" to 1, "writeAtomic0600(" to 2),
     // The checksum-verified executable is extracted into a private temporary directory and removed at runtime close.
     "integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeHostArtifact.kt" to
         mapOf("Files.newOutputStream(" to 1),

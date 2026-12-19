@@ -26,12 +26,12 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReadView
 import splice.core.memory.HeapReservations
-import splice.core.storage.DayFiles
 import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodySelection
 import splice.head.trace.body.TraceBodyValidation
 import splice.head.trace.body.TraceChunkDecoder
 import splice.head.trace.body.TracePackFormat
+import splice.storage.DayFiles
 import splice.upstream.memory.JvmHeap
 import java.io.IOException
 import java.nio.file.Path

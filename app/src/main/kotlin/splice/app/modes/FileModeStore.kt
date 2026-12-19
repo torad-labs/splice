@@ -4,8 +4,8 @@
 package splice.app.modes
 
 import splice.core.util.HandledFailures
-import splice.core.util.SecureFile
 import splice.modes.api.ModeStore
+import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path

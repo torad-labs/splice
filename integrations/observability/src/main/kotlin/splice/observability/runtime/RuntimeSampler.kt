@@ -8,11 +8,10 @@ import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfRecorder
 import splice.core.perf.observation.PerfScope
-import splice.core.perf.runtime.PerfRuntimeSource
 import splice.core.util.ElapsedClock
 import splice.core.util.MonoClock
-import splice.core.util.PerfWorkBudget
 import splice.core.util.WallClock
+import splice.storage.io.PerfWorkBudget
 import java.util.IdentityHashMap
 
 /** App schedules sample every five seconds. Reads use the cached sample and never emit observations. */

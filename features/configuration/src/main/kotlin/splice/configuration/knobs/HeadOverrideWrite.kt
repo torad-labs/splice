@@ -33,7 +33,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import splice.core.config.ConfigService
 import splice.core.config.Knob
 import splice.core.config.KnobScope
 import splice.core.config.knobsByKey
@@ -42,12 +41,13 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyWriteResult
-import splice.core.topology.TopologyWriter
-import splice.core.topology.TopologyWriterSource
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
+import splice.storage.config.ConfigService
+import splice.topology.TopologyWriter
+import splice.topology.TopologyWriterSource
 
 private const val NOT_SCALAR = "invalid value (must be a scalar or null)"
 

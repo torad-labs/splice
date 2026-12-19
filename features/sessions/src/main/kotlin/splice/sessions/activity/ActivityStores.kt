@@ -2,10 +2,10 @@
 package splice.sessions.activity
 
 import splice.core.memory.HeapReservations
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayFiles
-import splice.core.storage.RetentionDays
 import splice.core.util.WallClock
+import splice.storage.ActivityDays
+import splice.storage.DayFiles
+import splice.storage.RetentionDays
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset

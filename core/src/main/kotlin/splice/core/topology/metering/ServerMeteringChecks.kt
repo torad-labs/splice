@@ -10,10 +10,10 @@ import java.net.URISyntaxException
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
-internal class ServerMeteringChecks(private val topology: Topology) {
+public class ServerMeteringChecks(private val topology: Topology) {
     private val server = topology.server
 
-    fun findings(): List<TopologyFinding> = listOfNotNull(prefix(), identity()) +
+    public fun findings(): List<TopologyFinding> = listOfNotNull(prefix(), identity()) +
         server.telemetry?.let { ServerTelemetryLaneChecks(it).findings() }.orEmpty() +
         server.costMeters.flatMap { (name, meter) -> meter(name, meter) }
 

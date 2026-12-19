@@ -15,9 +15,6 @@ import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapJson
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
-import splice.core.memory.HeapText
-import splice.core.storage.DayLine
-import splice.core.storage.LineVisit
 import splice.core.util.JsonScalars
 import splice.head.trace.body.TraceBodies
 import splice.head.trace.body.TraceBodyReaders
@@ -25,6 +22,9 @@ import splice.head.trace.body.TraceBodySelection
 import splice.head.trace.body.TraceBodyValidation
 import splice.head.trace.body.TraceChunkDecoder
 import splice.head.trace.body.TracePackFormat
+import splice.storage.DayLine
+import splice.storage.LineVisit
+import splice.storage.memory.HeapText
 import splice.upstream.memory.JvmHeap
 
 // why: how far before a turn's first attempt its turn record can lie when the attempt was written late. A

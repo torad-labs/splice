@@ -10,10 +10,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.client.PARENT_SETTINGS_KEY
 import splice.client.PROCESS_WRAPPER_KEY
-import splice.core.topology.TopologyFileLock
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException

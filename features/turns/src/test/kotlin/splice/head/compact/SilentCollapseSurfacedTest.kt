@@ -11,11 +11,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.model.TurnPrice
-import splice.core.util.AsyncFileIo
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaTracker
+import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
 class SilentCollapseSurfacedTest {

@@ -4,11 +4,11 @@
 package splice.app.desktop.catalog
 
 import kotlinx.serialization.Serializable
-import splice.app.desktop.record.StateRecords
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.models.catalog.CatalogModel
 import splice.models.catalog.ProviderCatalog
+import splice.storage.io.FileStateRecords
 import java.io.IOException
 import java.nio.file.Path
 
@@ -28,7 +28,7 @@ internal data class SavedCatalog(
 }
 
 internal class CatalogFile(file: Path, private val log: LogSink) :
-    StateRecords<SavedCatalog>(file, SavedCatalog.serializer(), SavedCatalog(), "models", log) {
+    FileStateRecords<SavedCatalog>(file, SavedCatalog.serializer(), SavedCatalog(), "models", log) {
     /** [catalog] kept as the file's content. A disk that refuses it is said in the log, and the catalog is served from
      *  memory all the same. */
     fun keep(catalog: ProviderCatalog) = keep(SavedCatalog(catalog.models))

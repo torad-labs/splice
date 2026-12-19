@@ -9,8 +9,6 @@
 // alone; it links no command, and its live turn runs on the gateway as a `claude` session's turn does.
 package splice.configuration.add
 
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.head.ConfiguredHeadSelector
 import splice.core.terminal.BOLD
 import splice.core.terminal.CYAN
@@ -26,6 +24,8 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonSettings
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 
 internal const val ADD_PAD = 11
 

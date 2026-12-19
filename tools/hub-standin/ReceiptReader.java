@@ -1,8 +1,8 @@
 import java.nio.file.Path;
 import kotlinx.serialization.json.Json;
 import kotlinx.serialization.json.JsonObject;
-import splice.core.config.StatePaths;
-import splice.core.mcp.McpToolResultStore;
+import splice.storage.config.StatePaths;
+import splice.storage.mcp.McpToolResultStore;
 
 /** JDK source-launcher fixture: reads the real native carrier through the supplied candidate jar's core API. */
 public final class ReceiptReader {

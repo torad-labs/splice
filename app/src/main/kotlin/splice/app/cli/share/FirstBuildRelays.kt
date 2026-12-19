@@ -3,8 +3,6 @@
 // token go in the same add, so the node keeps no credential and boot has nothing of that build left to refuse.
 package splice.app.cli.share
 
-import splice.core.config.KeyStore
-import splice.core.config.KeyStorePath
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.RetiredRelays
 import splice.core.topology.Topology
@@ -12,6 +10,8 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 
 /** What replacing came to: the file without the [relays] it took out, ready for the addresses that replace them. */
 internal data class Replacing(val topology: Topology, val relays: Set<String>)

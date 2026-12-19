@@ -10,9 +10,9 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import splice.app.sources.observability.PerfSourceCostSnapshot
 import splice.core.perf.observation.PerfIdentity
-import splice.core.perf.observation.PerfObservationBudget
 import splice.core.perf.observation.PerfSinkStatus
-import splice.core.util.PerfWorkBudget
+import splice.observability.aggregate.PerfObservationBudget
+import splice.storage.io.PerfWorkBudget
 
 /** Cheap scalars only. No accumulator generation, directory walk, queue flush, or observer feedback. */
 internal class PerfInstrumentationStatus(

@@ -35,7 +35,6 @@ import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.core.client.SESSION_HEADER
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -44,6 +43,7 @@ import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
 import splice.core.wire.AutoModeReviewMarker
 import splice.head.GatewayTurn
+import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Path

@@ -35,11 +35,11 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.daemon.DaemonLock
 import splice.core.auth.RefreshAttempt
 import splice.core.config.Knob
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.testing.TestPorts
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

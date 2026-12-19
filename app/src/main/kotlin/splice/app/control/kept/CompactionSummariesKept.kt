@@ -5,10 +5,10 @@
 // what a delete now asks for.
 package splice.app.control.kept
 
-import splice.core.config.StatePaths
-import splice.core.util.AgedFiles
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
+import splice.storage.config.StatePaths
+import splice.storage.io.AgedFiles
 import java.nio.file.Files
 import java.nio.file.Path
 

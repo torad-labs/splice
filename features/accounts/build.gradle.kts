@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-storage"))
     implementation(project(":integrations-http"))
     // CredentialPresence resolves a credential file's `~` the way splice.toml's loader does.
     implementation(project(":integrations-topology"))

@@ -5,11 +5,11 @@
 package splice.app.head
 
 import splice.core.config.SpliceConfig
-import splice.core.config.StatePaths
-import splice.core.storage.ActivityDays
-import splice.core.storage.DayBodyBudget
-import splice.core.storage.RetentionDays
 import splice.head.wire.TraceStore
+import splice.storage.ActivityDays
+import splice.storage.DayBodyBudget
+import splice.storage.RetentionDays
+import splice.storage.config.StatePaths
 
 internal class HeadTraceStores(
     private val statePaths: StatePaths,

@@ -1,10 +1,10 @@
 package splice.app.mods.install
 
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
-import splice.core.install.SeatdOnMachine
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.config.InstallPaths
+import splice.storage.install.SeatdOnMachine
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.InvalidPathException

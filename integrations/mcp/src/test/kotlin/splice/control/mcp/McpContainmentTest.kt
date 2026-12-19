@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.client.mcp.McpServerSpec
+import splice.core.mcp.McpServerSpec
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException

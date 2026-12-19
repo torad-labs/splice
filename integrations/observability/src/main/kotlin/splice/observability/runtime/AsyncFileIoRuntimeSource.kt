@@ -3,8 +3,7 @@ package splice.observability.runtime
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.core.perf.runtime.PerfRuntimeSource
-import splice.core.util.AsyncFileIo
+import splice.storage.io.AsyncFileIo
 
 /** One process-owned file lane; exposes scalar snapshots without flushing work or retaining task payloads. */
 public object AsyncFileIoRuntimeSource : PerfRuntimeSource {

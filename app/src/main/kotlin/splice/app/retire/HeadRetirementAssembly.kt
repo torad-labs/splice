@@ -14,10 +14,10 @@ import splice.app.head.HeadRemovalFacts
 import splice.app.head.RegisteredSessions
 import splice.app.head.WrapperBinSource
 import splice.app.head.WrapperLinks
-import splice.core.config.ConfigService
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.LogSink
+import splice.storage.config.ConfigService
 
 internal class HeadRetirementAssembly(
     private val config: ConfigService,

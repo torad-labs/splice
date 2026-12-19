@@ -9,7 +9,7 @@ import splice.core.auth.SavedPins
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

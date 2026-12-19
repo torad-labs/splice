@@ -7,9 +7,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
-import splice.core.config.InstallPaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.Path
 

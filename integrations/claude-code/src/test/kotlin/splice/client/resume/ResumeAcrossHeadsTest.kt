@@ -19,11 +19,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.Keys
 import splice.client.resume.originals.TranscriptOriginals
-import splice.core.config.StatePaths
-import splice.core.util.DirectoryListing
-import splice.core.util.FilesListing
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.storage.config.StatePaths
+import splice.storage.io.DirectoryListing
+import splice.storage.io.FilesListing
 import java.io.InputStream
 import java.net.URI
 import java.nio.channels.SeekableByteChannel

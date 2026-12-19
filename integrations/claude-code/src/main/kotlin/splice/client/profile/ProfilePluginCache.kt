@@ -16,8 +16,8 @@ import splice.client.desktop.SettingsRead
 import splice.client.mcp.CLAUDE_PLUGIN_DIR
 import splice.client.mcp.PLUGIN_JSON_FILE
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
-import splice.core.util.SecureFile
+import splice.storage.io.PathProbe
+import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption

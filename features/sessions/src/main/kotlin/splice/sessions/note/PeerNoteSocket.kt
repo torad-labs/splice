@@ -18,13 +18,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress

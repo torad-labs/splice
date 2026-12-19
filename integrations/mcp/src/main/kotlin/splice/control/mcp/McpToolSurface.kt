@@ -4,10 +4,10 @@ import io.ktor.http.Headers
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.MCP_HEAD_HEADER
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.client.SESSION_HEADER
+import splice.core.mcp.MCP_HEAD_HEADER
 import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.util.JsonScalars

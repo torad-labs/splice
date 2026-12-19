@@ -29,10 +29,10 @@ import splice.app.sources.dense.PerfLineSpot
 import splice.app.sources.observability.PerfSourceCosts
 import splice.app.sources.observability.cursor.PerfCommittedCursors
 import splice.core.perf.PerfArchiveName
-import splice.core.util.AsyncFileIo
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.storage.io.AsyncFileIo
 import splice.usage.perf.PerfProjectedKeys
 import splice.usage.perf.PerfProjectionRead
 import splice.usage.perf.PerfRow

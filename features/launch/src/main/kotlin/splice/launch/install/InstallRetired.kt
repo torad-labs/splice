@@ -4,10 +4,10 @@
 // daemon keeps it.
 package splice.launch.install
 
-import splice.core.retired.CommandRetirements
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.storage.retired.CommandRetirements
 import splice.topology.TopologyStatePaths
 
 internal class InstallRetired(private val output: TerminalOutput) {

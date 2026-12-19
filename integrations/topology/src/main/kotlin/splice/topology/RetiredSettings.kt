@@ -8,11 +8,11 @@
 package splice.topology
 
 import splice.core.config.RetiredKnob
-import splice.core.config.SavedSettings
 import splice.core.config.retiredKnobsByKey
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
+import splice.storage.config.SavedSettings
 
 /** The retired knobs [env] still sets, and those saved in the state folder splice finds through [env]. */
 public class RetiredSettings(private val env: EnvReader) {

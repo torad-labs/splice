@@ -2,7 +2,7 @@ package splice.app.provider.assembly
 
 import splice.app.provider.ProviderBuild
 import splice.core.auth.RefreshableAuthProvider
-import splice.core.config.StatePaths
+import splice.storage.config.StatePaths
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

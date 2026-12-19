@@ -10,10 +10,10 @@ import splice.core.failure.ProviderError
 import splice.core.failure.ProviderErrors
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.ServerFault
-import splice.core.topology.ERROR_MESSAGES_WHOLE
 import splice.core.turn.Usage
 import splice.core.usage.PlanLimit
 import splice.core.wire.HttpStatus
+import splice.topology.ERROR_MESSAGES_WHOLE
 
 /** [standard] reads what [deviation] does not claim. [whole]: the provider's table sets `error_messages = "whole"`
  *  (custom-provider, cp-errors), so each cause quotes the provider's own message as it wrote it, whatever its reader

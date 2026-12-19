@@ -1,7 +1,7 @@
 package splice.app.mods.install
 
 import splice.app.mods.MOD_MANIFEST_PATH
-import splice.core.config.StatePaths
+import splice.storage.config.StatePaths
 import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

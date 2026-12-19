@@ -18,11 +18,9 @@ import splice.client.transcript.MovedTranscripts
 import splice.client.transcript.TranscriptHistoryIndex
 import splice.client.transcript.TranscriptReader
 import splice.client.transcript.capture.CapturedTranscripts
-import splice.core.config.ConfigService
-import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
-import splice.core.process.LaunchOwners
+import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.core.util.LogSink
 import splice.head.trace.TraceSessionSent
 import splice.sessions.http.ActivitySource
@@ -44,7 +42,9 @@ import splice.sessions.registry.SEEN_SESSIONS_DIR
 import splice.sessions.registry.SeenSessions
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
-import splice.sessions.transcript.SessionTranscriptViewEnabled
+import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwners
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap

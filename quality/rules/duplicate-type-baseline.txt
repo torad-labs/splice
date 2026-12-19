@@ -6,7 +6,7 @@ Asked	features/share/src/main/kotlin/splice/share/client/ShareHttp.kt
 Asked	integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyQuestions.kt
 CatalogMetadata	build-logic/src/main/kotlin/splice/hygiene/CatalogMetadata.kt
 CatalogMetadata	features/models/src/main/kotlin/splice/models/catalog/CatalogBuild.kt
-ChannelReads	core/src/main/kotlin/splice/core/storage/BackwardLines.kt
+ChannelReads	integrations/storage/src/main/kotlin/splice/storage/BackwardLines.kt
 ChannelReads	integrations/upstream/src/main/kotlin/splice/upstream/transport/ChannelReads.kt
 CodeModeHeap	integrations/codemode/src/main/kotlin/splice/codemode/CodeModeHeap.kt
 CodeModeHeap	integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/CodeModeHeap.kt
@@ -20,7 +20,7 @@ DoorAsk	app/src/main/kotlin/splice/app/cli/desktop/DoorOpening.kt
 DoorAsk	app/src/main/kotlin/splice/app/desktop/DoorAsk.kt
 EconomicsTurnCounts	features/turns/src/main/kotlin/splice/head/usage/EconomicsBuckets.kt
 EconomicsTurnCounts	features/usage/src/main/kotlin/splice/usage/economics/HeadEconomicsSource.kt
-FileStamp	core/src/main/kotlin/splice/core/util/AgedFiles.kt
+FileStamp	integrations/storage/src/main/kotlin/splice/storage/io/AgedFiles.kt
 FileStamp	integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/reasoning/ReasoningCacheFiles.kt
 GatewayRead	features/turns/src/main/kotlin/splice/head/GatewayTurn.kt
 GatewayRead	integrations/daemon-client/src/main/kotlin/splice/daemonclient/gateway/GatewayLineup.kt
@@ -69,10 +69,10 @@ PeerAnswer	app/src/main/kotlin/splice/app/control/peer/PeersMount.kt
 Pending	app/src/main/kotlin/splice/app/peer/codex/CodexIpcRpc.kt
 Pending	integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt
 ProjectRegistration	app/src/main/kotlin/splice/app/desktop/ProjectRegistration.kt
-ProjectRegistration	core/src/main/kotlin/splice/core/compaction/ProjectLookupFiles.kt
+ProjectRegistration	integrations/storage/src/main/kotlin/splice/storage/compaction/ProjectLookupFiles.kt
 QuotaWindowView	core/src/main/kotlin/splice/core/usage/QuotaView.kt
 QuotaWindowView	features/accounts/src/main/kotlin/splice/accounts/pool/JoinedQuota.kt
-RecordChange	app/src/main/kotlin/splice/app/desktop/record/StateRecords.kt
+RecordChange	core/src/main/kotlin/splice/core/storage/StateRecords.kt
 RecordChange	features/harness/src/main/kotlin/splice/harness/ThreadRecords.kt
 Refusal	features/server/src/main/kotlin/splice/server/relay/TurnAdmission.kt
 Refusal	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt

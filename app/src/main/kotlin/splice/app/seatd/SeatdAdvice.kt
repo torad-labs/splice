@@ -1,8 +1,8 @@
 package splice.app.seatd
 
-import splice.core.install.SEATD_PIPE_EXPLANATION
-import splice.core.install.seatdPipeRepository
 import splice.lifecycle.seatd.SeatdInstaller.Result
+import splice.storage.install.SEATD_PIPE_EXPLANATION
+import splice.storage.install.seatdPipeRepository
 
 internal object SeatdAdvice {
     const val SETUP = "splice setup --update"

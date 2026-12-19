@@ -13,9 +13,9 @@ import kotlinx.serialization.json.Json
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.core.util.PathProbe
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files

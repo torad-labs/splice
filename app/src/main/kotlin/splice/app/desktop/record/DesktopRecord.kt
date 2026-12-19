@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
+import splice.storage.io.FileStateRecords
 import java.nio.file.Path
 import java.time.Instant
 
@@ -82,4 +83,4 @@ internal data class DesktopAppRecord(
 
 /** Desktop's record, in splice's state folder. */
 internal class DesktopRecords(file: Path, log: LogSink) :
-    StateRecords<DesktopRecord>(file, DesktopRecord.serializer(), DesktopRecord(), "desktop", log, shared = true)
+    FileStateRecords<DesktopRecord>(file, DesktopRecord.serializer(), DesktopRecord(), "desktop", log, shared = true)

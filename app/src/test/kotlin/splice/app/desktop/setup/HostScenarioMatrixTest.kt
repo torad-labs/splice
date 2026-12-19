@@ -29,12 +29,12 @@ import splice.app.seatd.SeatdConsent
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.client.desktop.DesktopAppConfig
-import splice.core.config.InstallPaths
-import splice.core.install.SeatdOnMachine
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.storage.config.InstallPaths
+import splice.storage.install.SeatdOnMachine
 import java.nio.file.Files
 import java.nio.file.Path
 

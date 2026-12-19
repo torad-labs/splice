@@ -6,9 +6,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.core.config.ConfigService
 import splice.core.util.Cancellables
-import splice.core.util.PerfWorkPhase
+import splice.observability.runtime.PerfWorkPhase
+import splice.storage.config.ConfigService
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.math.min

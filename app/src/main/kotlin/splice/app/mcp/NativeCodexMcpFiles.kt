@@ -2,12 +2,12 @@ package splice.app.mcp
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
-import splice.core.config.StatePaths
-import splice.core.topology.TopologyFileTarget
-import splice.core.util.FileTightening
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.core.util.SecureFile
+import splice.storage.config.StatePaths
+import splice.storage.io.FileTightening
+import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileTarget
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.Closeable
 import java.io.IOException

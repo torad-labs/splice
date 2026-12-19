@@ -49,9 +49,9 @@ import splice.app.desktop.setup.DesktopPolicyOverrides
 import splice.app.desktop.setup.DesktopPolicyTarget
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.GatewayModel
-import splice.core.config.MgmtKey
-import splice.core.config.StatePaths
 import splice.core.util.EnvReader
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

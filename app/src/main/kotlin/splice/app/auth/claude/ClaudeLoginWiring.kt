@@ -3,10 +3,10 @@ package splice.app.auth.claude
 
 import kotlinx.coroutines.CoroutineScope
 import splice.client.wrap.WrapStateRead
-import splice.core.config.StatePaths
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence

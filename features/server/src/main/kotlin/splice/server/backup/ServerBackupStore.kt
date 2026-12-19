@@ -23,10 +23,10 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.core.util.SecureFile
 import splice.server.export.BucketKeyNames
 import splice.server.export.BucketReach
 import splice.server.routes.ServerAnswer
+import splice.storage.io.SecureFile
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import splice.upstream.Waiter

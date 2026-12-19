@@ -1,10 +1,10 @@
 // NEW: V4-444 — cached credential-free git origins for the sessions and projects wire.
 package splice.sessions.registry
 
-import splice.core.util.FileIdentity
-import splice.core.util.FileStat
 import splice.core.util.HandledFailures
-import splice.core.util.PathProbe
+import splice.storage.io.FileIdentity
+import splice.storage.io.FileStat
+import splice.storage.io.PathProbe
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files

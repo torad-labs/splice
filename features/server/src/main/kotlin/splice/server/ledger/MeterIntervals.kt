@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
-import splice.core.util.JsonlSink
+import splice.storage.io.JsonlSink
 import java.nio.file.Files
 import java.nio.file.Path
 

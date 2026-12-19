@@ -32,7 +32,6 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.AsyncFileIo
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadDeps
@@ -45,6 +44,7 @@ import splice.head.perf.PerfStats
 import splice.head.quotaFor
 import splice.head.usage.QuotaTracker
 import splice.provider.codex.CodexProvider
+import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

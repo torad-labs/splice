@@ -54,7 +54,7 @@ import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.http.JsonBody
 import splice.http.JsonReply
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 internal class DesktopRoutes(
     private val ports: ConsolePorts,

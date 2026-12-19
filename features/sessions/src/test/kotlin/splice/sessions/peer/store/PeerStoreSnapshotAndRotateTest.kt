@@ -18,11 +18,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpHarness
-import splice.sessions.peer.PeerLabel
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexRequest
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

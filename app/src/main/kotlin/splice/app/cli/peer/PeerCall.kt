@@ -13,7 +13,7 @@ import splice.daemonclient.ControlReply
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.CodexNames
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
 import java.io.IOException
 import java.nio.file.Files

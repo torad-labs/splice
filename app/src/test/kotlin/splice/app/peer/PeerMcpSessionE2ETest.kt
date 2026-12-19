@@ -32,7 +32,7 @@ import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.topology.TopologyLoader
 import java.io.BufferedReader
 import java.nio.file.Files

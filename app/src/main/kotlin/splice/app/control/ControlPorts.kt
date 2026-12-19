@@ -14,8 +14,7 @@ package splice.app.control
 
 import splice.core.server.UpstreamStateReading
 import splice.core.topology.Topology
-import splice.server.ServerMode
-
+import splice.server.profile.ServerMode
 /**
  * Live count of heads that failed to ASSEMBLE or start — a gauge, read fresh per request.
  *

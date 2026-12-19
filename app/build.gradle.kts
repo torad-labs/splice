@@ -76,7 +76,6 @@ dependencies {
     implementation(project(":features-usage"))
     implementation(project(":features-models"))
     implementation(project(":features-accounts"))
-    implementation(project(":features-heads"))
     implementation(project(":features-lifecycle"))
     implementation(project(":features-diagnostics"))
     implementation(project(":features-launch"))

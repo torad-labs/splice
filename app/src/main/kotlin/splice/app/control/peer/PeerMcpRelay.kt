@@ -21,7 +21,7 @@ import splice.app.cli.peer.StdioMgmtKey
 import splice.core.util.EnvReader
 import splice.daemonclient.ControlPlaneClient
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap

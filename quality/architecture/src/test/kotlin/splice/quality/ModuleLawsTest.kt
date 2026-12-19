@@ -120,9 +120,6 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // splice.toml.
     ":features-sessions" to setOf(":core", ":integrations-http", ":integrations-topology"),
     ":features-models" to setOf(":core"),
-    // Head lifecycle, logs, and status own their sequences and use the shared head contract.
-    ":features-heads" to setOf(":core"),
-    // sign-in, refresh, the account pool and their console routes; the pool is a read model every
     // operator surface renders. Whether a head's credential is configured reads its file path the way
     // splice.toml's loader expands it.
     ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-topology"),

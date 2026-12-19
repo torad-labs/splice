@@ -27,8 +27,8 @@ import splice.oauth.grok.GrokRefresh
 import splice.provider.openai.ApiKeyAuthProvider
 import splice.provider.openai.ChatPoolModels
 import splice.provider.openai.OpenAiChatProvider
-import splice.server.ChatBodyLimits
-import splice.server.ChatEndpoint
+import splice.server.relay.ChatBodyLimits
+import splice.server.relay.ChatEndpoint
 import splice.topology.TopologyLoader
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations

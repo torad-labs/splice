@@ -26,8 +26,8 @@ import splice.core.testing.TestPorts
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.util.EnvReader
 import splice.head.awaitListening
-import splice.share.ShareReach
-import splice.share.SharedDoorLaunch
+import splice.share.server.ShareReach
+import splice.share.server.SharedDoorLaunch
 import splice.topology.TopologyLoader
 import java.net.URI
 import java.net.http.HttpClient

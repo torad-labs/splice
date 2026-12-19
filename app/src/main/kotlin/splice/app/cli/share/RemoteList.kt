@@ -14,11 +14,10 @@ import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.RemoteAddress
 import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
-import splice.share.Asked
-import splice.share.ShareDirectory
-import splice.share.ShareInfo
-import splice.share.SharedDoorLaunch
-
+import splice.share.client.Asked
+import splice.share.server.ShareDirectory
+import splice.share.server.ShareInfo
+import splice.share.server.SharedDoorLaunch
 internal class RemoteList(
     private val out: TerminalOutput,
     private val file: ShareTopologyFile,

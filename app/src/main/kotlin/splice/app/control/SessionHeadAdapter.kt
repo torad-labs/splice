@@ -3,11 +3,11 @@ package splice.app.control
 
 import splice.core.config.UserHome
 import splice.core.retired.RetiredHeads
-import splice.sessions.query.SessionAccountPlans
-import splice.sessions.query.SessionHead
-import splice.sessions.query.SessionPerfRow
-import splice.sessions.query.SessionPerfSource
-import splice.sessions.query.SessionPerfWindow
+import splice.sessions.projects.SessionAccountPlans
+import splice.sessions.projects.SessionHead
+import splice.sessions.projects.SessionPerfRow
+import splice.sessions.projects.SessionPerfSource
+import splice.sessions.projects.SessionPerfWindow
 import splice.sessions.transcript.SessionHistoryRoot
 import java.nio.file.Path
 

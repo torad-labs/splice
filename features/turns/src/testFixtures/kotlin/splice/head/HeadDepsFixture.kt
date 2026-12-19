@@ -20,8 +20,8 @@ import splice.core.budget.NoHeadBudget
 import splice.core.model.ClientWindows
 import splice.core.util.LogSink
 import splice.head.compact.CompactStats
+import splice.head.compact.FileCompactionRecordings
 import splice.head.compact.ShadowClassifier
-import splice.head.compaction.FileCompactionRecordings
 import splice.head.perf.PerfStats
 import splice.head.turn.LiveTurns
 import splice.head.usage.EconomicsStore

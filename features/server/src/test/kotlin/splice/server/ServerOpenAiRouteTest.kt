@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerLimits
 import splice.core.util.LogSink
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.net.Socket
 import java.net.http.HttpResponse
 import java.nio.file.Path

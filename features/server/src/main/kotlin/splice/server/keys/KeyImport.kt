@@ -8,8 +8,8 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.topology.ServerKeyFormat
 import splice.core.topology.identity.ServerOwnerIds
 import splice.core.util.HandledFailures
-import splice.server.IMPORT_SOURCE
-import splice.server.ServerKey
+import splice.server.profile.IMPORT_SOURCE
+import splice.server.profile.ServerKey
 import java.time.Instant
 import java.time.format.DateTimeParseException
 

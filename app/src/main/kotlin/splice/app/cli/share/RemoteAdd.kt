@@ -29,14 +29,13 @@ import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
 import splice.core.topology.RemoteConfig
 import splice.core.topology.Topology
-import splice.share.Asked
-import splice.share.ServerLogins
-import splice.share.ServerProfile
-import splice.share.ServerProfiles
-import splice.share.ShareDirectory
-import splice.share.ShareInfo
-import splice.share.ShareOffer
-
+import splice.share.client.Asked
+import splice.share.server.ServerLogins
+import splice.share.server.ServerProfile
+import splice.share.server.ServerProfiles
+import splice.share.server.ShareDirectory
+import splice.share.server.ShareInfo
+import splice.share.server.ShareOffer
 /** What an add wrote: the file as it now is, the [commands] added, the [machine] they run on, and whether every one
  *  asked for was ([complete]); one that was not is said already. */
 internal data class RemoteAdded(

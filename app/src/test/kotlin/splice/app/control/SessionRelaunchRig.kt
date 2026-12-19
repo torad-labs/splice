@@ -51,7 +51,7 @@ import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
 import splice.launch.wrap.WrappedClaudeLaunch
-import splice.sessions.http.SessionDriver
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.registry.DarwinPs
 import splice.sessions.registry.PidAlive
 import splice.sessions.registry.ProcessEnvironment

@@ -35,7 +35,7 @@ import splice.core.model.ModelEntry
 import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
 import splice.dialect.anthropic.PassthroughQuirks
-import splice.head.compaction.CompactionTail
+import splice.head.compact.CompactionTail
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

@@ -18,7 +18,10 @@ import splice.core.config.ConfigService
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
-import splice.sessions.query.SessionHead
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamsRoutes
+import splice.sessions.projects.SessionHead
 import splice.sessions.transcript.SentTexts
 import java.nio.file.Files
 import java.nio.file.Path

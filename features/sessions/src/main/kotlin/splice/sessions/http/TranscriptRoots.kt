@@ -4,7 +4,7 @@
 package splice.sessions.http
 
 import splice.core.config.UserHome
-import splice.sessions.query.SessionHead
+import splice.sessions.projects.SessionHead
 import java.nio.file.Path
 
 public class TranscriptRoots(

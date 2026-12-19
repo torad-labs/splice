@@ -45,9 +45,9 @@ import splice.core.util.ElapsedClock
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadHealthCounters
 import splice.head.TestResponsesProvider
-import splice.head.compaction.CompactionRecordings
-import splice.head.compaction.CompactionReplay
-import splice.head.compaction.KeptAnswer
+import splice.head.compact.CompactionRecordings
+import splice.head.compact.CompactionReplay
+import splice.head.compact.KeptAnswer
 import splice.head.headDeps
 import splice.head.testHeadVoice
 import splice.head.testVoice

@@ -12,7 +12,7 @@ import splice.app.head.HeadStores
 import splice.app.head.PreparedProvider
 import splice.app.provider.Wired
 import splice.head.ProviderRuntime
-import splice.head.compaction.FileCompactionRecordings
+import splice.head.compact.FileCompactionRecordings
 import splice.head.usage.QuotaTracker
 import splice.usage.quota.QuotaPoller
 

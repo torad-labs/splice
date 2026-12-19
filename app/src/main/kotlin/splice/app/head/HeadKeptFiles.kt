@@ -33,7 +33,7 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.head.compaction.FileCompactionRecordings
+import splice.head.compact.FileCompactionRecordings
 import splice.provider.codex.state.kept.CodeModeClosedStore
 import splice.provider.codex.state.kept.CodeModeStoreRemoval
 import java.nio.file.Files

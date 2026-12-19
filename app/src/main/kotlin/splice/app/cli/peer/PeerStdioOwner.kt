@@ -8,7 +8,7 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.OwnedHarness
+import splice.sessions.peer.store.OwnedHarness
 import splice.sessions.peer.store.PeerStore
 import java.nio.file.Path
 

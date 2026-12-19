@@ -5,10 +5,9 @@ package splice.sessions.note
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.PeerSender
-
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerSender
 class PeerWireTest {
     private val gary = PeerSender("/run/user/1000/cc-socks/42.sock", "gary")
 

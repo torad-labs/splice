@@ -20,10 +20,10 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing

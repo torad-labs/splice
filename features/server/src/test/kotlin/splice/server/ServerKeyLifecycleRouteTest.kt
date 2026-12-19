@@ -13,6 +13,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

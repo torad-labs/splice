@@ -108,9 +108,18 @@ class QuotaTrackerTest {
 
     @Test
     fun `credential observations carry the same timestamped windows while the head aggregate stays unchanged`() {
-        val tracker = tracker()
         val observed = mutableListOf<Pair<String, QuotaSnapshot>>()
-        tracker.credentialListener = CredentialQuotaListener { key, snapshot -> observed += key to snapshot }
+        val tracker = QuotaTracker(
+            dir.resolve("codex-quota.json"),
+            WallClock { now },
+            LogSink { },
+            extraFamily = XCodexFamily(),
+            hooks = QuotaHooks(
+                credentialListener = CredentialQuotaListener { key, snapshot ->
+                    observed += key to snapshot
+                },
+            ),
+        )
         val headers = mapOf(
             "anthropic-ratelimit-unified-5h-utilization" to "0.25",
             "anthropic-ratelimit-unified-7d-utilization" to "0.85",

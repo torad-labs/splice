@@ -57,10 +57,6 @@ import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.SendOutcome
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexRequest
 import splice.sessions.peer.helper.HelperSetup
@@ -70,8 +66,12 @@ import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.helper.SocketBind
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing

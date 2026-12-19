@@ -4,7 +4,7 @@ package splice.head.wire
 
 import kotlinx.coroutines.CoroutineScope
 import splice.core.util.LogSink
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionReplay
 import splice.head.turn.detached.DetachedTurns
 import kotlin.coroutines.CoroutineContext
 

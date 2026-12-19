@@ -21,9 +21,8 @@ import splice.core.model.ModelTierSuffix
 import splice.core.util.JsonWire
 import splice.core.util.WallClock
 import splice.head.admission.TurnQuota
-import splice.head.compaction.HeldReply
+import splice.head.compact.HeldReply
 import splice.head.hold.HandOverHeaders
-import splice.head.turn.delivery.CollectedReply
 import splice.head.turn.detached.DetachedCompaction
 import splice.head.turn.detached.HeldCollectAnswer
 import splice.head.wire.ClientAnswer
@@ -71,7 +70,8 @@ internal class CollectTurn(
             writeMutex = Mutex(),
             clientGone = AtomicBoolean(false),
             trace = inputs.trace,
-        ).also { it.live = inputs.live }
+            live = inputs.live,
+        )
         // V4-174: no frames cross this channel, so the trace reads the collected answer instead —
         // at the turn record, once the terminal has closed and the body exists.
         // collect never commits a 200 before its terminal respondText — a cancelled collect is a

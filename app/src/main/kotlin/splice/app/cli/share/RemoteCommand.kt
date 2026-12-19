@@ -17,9 +17,9 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallResult
-import splice.share.LaptopLogins
-import splice.share.ServerProfiles
-import splice.share.ShareDirectory
+import splice.share.server.LaptopLogins
+import splice.share.server.ServerProfiles
+import splice.share.server.ShareDirectory
 import splice.upstream.codemode.ProcessDispatchers
 
 internal const val REMOTE_USAGE = "[list] | add <address> [--as <command>] | refresh <server> | " +

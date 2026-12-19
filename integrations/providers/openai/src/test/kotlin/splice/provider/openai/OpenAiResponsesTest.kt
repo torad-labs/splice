@@ -35,8 +35,8 @@ import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.awaitListening
 import splice.head.compact.CompactStats
+import splice.head.compact.FileCompactionRecordings
 import splice.head.compact.ShadowClassifier
-import splice.head.compaction.FileCompactionRecordings
 import splice.head.perf.PerfStats
 import splice.head.turn.LiveTurns
 import splice.head.usage.UsageStore

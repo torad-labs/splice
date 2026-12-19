@@ -6,7 +6,7 @@ import splice.core.perf.TurnPerf
 import splice.core.perf.observation.PerfRequestRecorder
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonWire
-import splice.head.turn.delivery.CollectedReply
+import splice.head.turn.CollectedReply
 import splice.head.wire.CollectingTerminal
 import splice.head.wire.FrameWrite
 import splice.head.wire.OK_STATUS

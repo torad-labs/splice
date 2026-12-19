@@ -4,8 +4,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
-
+import splice.sessions.peer.store.PeerOwnerProcesses
 /** Registration distinguishes an intentionally persistent peer from an invalid claimed native owner. */
 internal sealed class PeerOwnerInput {
     data object Persistent : PeerOwnerInput()

@@ -9,8 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.http.JsonBody
-import splice.sessions.peer.PeerPrincipal
-
+import splice.sessions.peer.store.PeerPrincipal
 // why: spec 3.3, a page of the inbox: 50 by default, at most 200, so one read stays a few hundred KB at most.
 private const val DEFAULT_INBOX_LIMIT = 50
 

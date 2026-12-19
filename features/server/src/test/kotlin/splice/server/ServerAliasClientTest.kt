@@ -17,6 +17,8 @@ import splice.core.client.SPLICE_CLIENT_HEADER
 import splice.core.topology.ServerClient
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import java.net.http.HttpResponse
 import java.nio.file.Path
 

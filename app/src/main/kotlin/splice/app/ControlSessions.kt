@@ -6,7 +6,7 @@ package splice.app
 import splice.app.control.ManagedHead
 import splice.core.config.UserHome
 import splice.core.topology.LaunchDoors
-import splice.sessions.http.SessionDriver
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.registry.ArrivalJoinedSessions
 import splice.sessions.registry.ForegroundTools
 import splice.sessions.registry.ProcessEnvironment

@@ -9,7 +9,7 @@ import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
-import splice.sessions.peer.PeerWebhook
+import splice.sessions.peer.store.PeerWebhook
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient

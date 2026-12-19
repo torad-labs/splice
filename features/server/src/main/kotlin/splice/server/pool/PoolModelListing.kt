@@ -3,7 +3,7 @@ package splice.server.pool
 import io.ktor.http.HttpHeaders
 import io.ktor.server.application.ApplicationCall
 import splice.core.wire.HttpStatus
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 /** What a pool's completion is refused with while its model evidence cannot place it; its models list is the door's
  *  catalog's (ProviderModelListing), which says the same while no member is up or none has a checked list. */

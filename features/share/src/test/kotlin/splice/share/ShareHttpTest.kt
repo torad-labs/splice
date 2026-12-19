@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.share.client.ShareHttp
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketException

@@ -15,8 +15,8 @@ import splice.core.topology.ServerConfig
 import splice.core.wire.HTTPS_SCHEME
 import splice.core.wire.HTTP_SCHEME
 import splice.core.wire.HttpStatus
+import splice.http.RefusalVoice
 import splice.server.caller.ClientAddresses
-import splice.share.RefusalVoice
 
 internal class ClientInstallRoute(
     private val server: ServerConfig,

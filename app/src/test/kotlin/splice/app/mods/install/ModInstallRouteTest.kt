@@ -30,8 +30,8 @@ import splice.app.mods.ModsMount
 import splice.core.config.MgmtKey
 import splice.core.config.StatePaths
 import splice.core.util.LogSink
-import splice.server.KeyRequest
-import splice.server.ServerKeys
+import splice.server.profile.KeyRequest
+import splice.server.profile.ServerKeys
 import java.nio.file.Files
 import java.nio.file.Path
 

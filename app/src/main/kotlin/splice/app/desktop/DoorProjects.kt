@@ -14,7 +14,7 @@ import splice.core.util.JsonScalars
 import splice.head.port.ProjectWitness
 import splice.head.port.VerifiedProject
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path

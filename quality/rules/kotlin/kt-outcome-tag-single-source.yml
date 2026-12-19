@@ -85,7 +85,6 @@ files:
   - features/turns/src/main/**/*.kt
   - integrations/mcp/src/main/**/*.kt
   - core/src/main/kotlin/splice/core/util/LogSafe.kt
-  - features/heads/src/main/**/*.kt
   - features/accounts/src/main/**/*.kt
   - features/diagnostics/src/main/**/*.kt
   - features/lifecycle/src/main/**/*.kt

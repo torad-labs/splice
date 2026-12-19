@@ -12,7 +12,7 @@ import splice.core.topology.PEER_NAME_PATTERN
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
 import java.nio.file.Path
 

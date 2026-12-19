@@ -18,7 +18,7 @@ import splice.core.client.OUTDATED_IN_CONVERSATION
 import splice.core.topology.ServerClient
 import splice.core.turn.SERVED_NOTICE_HEADER
 import splice.core.turn.ServedNoticeText
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 
 internal class ClientMinimum(private val client: ServerClient, private val checkins: ClientCheckins) {
     private val versions = ClientVersionParser()

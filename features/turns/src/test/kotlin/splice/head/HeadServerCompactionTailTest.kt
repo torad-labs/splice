@@ -35,8 +35,8 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.util.AsyncFileIo
 import splice.dialect.responses.ReasoningSettings
-import splice.head.compaction.CompactionTail
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.CompactionTail
+import splice.head.compact.SessionProjectLookup
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations

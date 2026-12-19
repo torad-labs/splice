@@ -17,7 +17,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
-import splice.share.Asked
+import splice.share.client.Asked
 import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient

@@ -16,10 +16,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.topology.ServerConfig
 import splice.core.topology.identity.ServerOwnerIds
-import splice.server.PERSON
-import splice.server.ServerAnswer
-import splice.server.ServerPeople
-import splice.server.UpstreamApi
+import splice.server.profile.ServerPeople
+import splice.server.relay.UpstreamApi
+import splice.server.routes.PERSON
+import splice.server.routes.ServerAnswer
 import java.time.Clock
 
 public class UsageApi internal constructor(

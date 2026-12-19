@@ -14,13 +14,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.http.JsonBody
 import splice.sessions.note.PeerTarget
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerPrincipal
-import splice.sessions.peer.PeerSender
-import splice.sessions.peer.PeerSubmission
-import splice.sessions.peer.SendOutcome
+import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peer.store.PeerPrincipal
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerSnapshot
+import splice.sessions.peer.store.PeerSubmission
+import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 
 // why: spec 1.1 and 3.4, the text cap after defusing; the route refuses a longer raw text with 413 before it is built.

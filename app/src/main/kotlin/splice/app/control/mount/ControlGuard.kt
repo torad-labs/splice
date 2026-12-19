@@ -28,7 +28,7 @@ import splice.core.config.TurnKey
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.http.ingress.HeapIngress
-import splice.sessions.peer.PeerPrincipal
+import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerStore
 
 /** Which scoped bearer a route admits BESIDE the management key, which opens every route but [PEER]'s. One door

@@ -36,7 +36,6 @@ export const JVM_COVERAGE_MODULES = [
   "features-harness",
   "features-sessions",
   "features-models",
-  "features-heads",
   "features-accounts",
   "features-usage",
   "features-lifecycle",
@@ -65,7 +64,7 @@ const SHARD_MODULES = [
     "features-usage",
     "features-diagnostics",
   ],
-  ["quality-architecture", "integrations-claude-code", "features-heads"],
+  ["quality-architecture", "integrations-claude-code"],
   [
     "integrations-mcp",
     "integrations-http",

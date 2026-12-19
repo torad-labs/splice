@@ -8,7 +8,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.util.EnvReader
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import java.nio.file.Path
 
 internal const val PEER_HARNESS_PROGRAMS_ENV: String = "SPLICE_PEER_HARNESS_PROGRAMS"

@@ -15,10 +15,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.testing.TestPorts
 import splice.core.topology.ServerConfig
-import splice.server.HeadUpstreams
 import splice.server.ServerRig
 import splice.server.SetClock
 import splice.server.StandInHead
+import splice.server.relay.HeadUpstreams
 import splice.upstream.Waiter
 import java.net.InetSocketAddress
 import java.net.URI

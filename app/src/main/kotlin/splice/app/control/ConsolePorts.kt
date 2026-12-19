@@ -22,7 +22,7 @@ import splice.head.wire.WireTaps
 import splice.models.list.LocalRuntimes
 import splice.models.roster.DeclaredHeads
 import splice.sessions.activity.ActivityStores
-import splice.sessions.http.SessionDriver
+import splice.sessions.http.teams.SessionDriver
 import splice.sessions.teams.TeamStore
 import splice.usage.alerts.AlertStore
 import splice.usage.budgets.BudgetEnforcement

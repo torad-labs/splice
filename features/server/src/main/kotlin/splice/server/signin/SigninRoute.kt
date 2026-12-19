@@ -36,11 +36,11 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import splice.http.JsonBody
-import splice.server.KeyApi
-import splice.server.ServerAnswer
+import splice.http.RefusalVoice
 import splice.server.load.DrainGate
-import splice.share.Asked
-import splice.share.RefusalVoice
+import splice.server.routes.KeyApi
+import splice.server.routes.ServerAnswer
+import splice.share.client.Asked
 
 /** What a sign-in is checked and minted with, on a server whose `[server.signin]` is set. */
 internal data class SigninParts(

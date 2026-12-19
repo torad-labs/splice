@@ -27,8 +27,8 @@ import splice.core.util.LogSink
 import splice.http.JsonReply
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchCaller
-import splice.sessions.peer.PeerOutbox
 import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.registry.SessionSource
 

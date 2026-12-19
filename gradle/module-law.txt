@@ -59,7 +59,6 @@
 # splice.toml.
 :features-sessions -> :core :integrations-http :integrations-topology
 :features-models -> :core
-:features-heads -> :core
 # sign-in, refresh, the account pool and their console routes; the pool is a read model every
 # operator surface renders. Whether a head's credential is configured reads its file path the way
 # splice.toml's loader expands it.

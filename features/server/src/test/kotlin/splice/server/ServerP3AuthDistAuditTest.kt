@@ -19,6 +19,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerClient
 import splice.core.topology.ServerForwardAuth
 import splice.core.util.LogSink
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

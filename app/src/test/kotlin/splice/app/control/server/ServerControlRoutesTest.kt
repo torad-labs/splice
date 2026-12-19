@@ -42,7 +42,7 @@ import splice.core.topology.Topology
 import splice.core.topology.TopologyParse
 import splice.core.topology.TopologyWriter
 import splice.core.util.LogSink
-import splice.server.ServerMode
+import splice.server.profile.ServerMode
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path

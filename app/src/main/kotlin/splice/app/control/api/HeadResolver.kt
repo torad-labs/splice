@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.app.control.ManagedHead
 import splice.app.provider.ServedTargets
 import splice.core.topology.TopologyMessages
-import splice.heads.HeadStatus
+import splice.lifecycle.heads.HeadStatus
 
 internal class HeadResolver(
     private val heads: Map<String, ManagedHead>,

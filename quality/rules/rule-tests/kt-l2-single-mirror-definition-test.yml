@@ -1,8 +1,8 @@
 id: kt-l2-single-mirror-definition
 valid:
-  # the one definition, exempt by its owner: a member of class Mirror in package splice.head.reasoning
+  # the one definition, exempt by its owner: a member of class Mirror in package splice.head
   - |
-    package splice.head.reasoning
+    package splice.head
 
     internal class Mirror {
         public suspend fun mirrorInto(sink: WireSink, thinking: String) {}

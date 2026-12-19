@@ -10,9 +10,9 @@ import splice.core.process.ProcessTree
 import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
 import splice.sessions.note.PeerWire
-import splice.sessions.peer.PeerSubmission
-import splice.sessions.peer.SendOutcome
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerSubmission
+import splice.sessions.peer.store.SendOutcome
 import java.io.IOException
 import java.net.ProxySelector
 import java.net.URI

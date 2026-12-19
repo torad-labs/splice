@@ -34,7 +34,7 @@ interface Hit {
 export type MirrorDefinitionHit = Hit;
 
 export const MIRROR_DEFINITION_RULE = "kt-l2-single-mirror-definition";
-export const CANONICAL_MIRROR_FILE = "features/turns/src/main/kotlin/splice/head/reasoning/Mirror.kt";
+export const CANONICAL_MIRROR_FILE = "features/turns/src/main/kotlin/splice/head/Mirror.kt";
 
 function declarationsOf(repoRoot: string, ruleDoc: Node, utilDoc: Node): Hit[] {
   const dir = mkdtempSync(join(tmpdir(), "gate-single-source-"));

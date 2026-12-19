@@ -31,9 +31,9 @@ import splice.core.util.HandledFailures
 import splice.launch.recipe.CallerSettingsUnavailable
 import splice.launch.recipe.LaunchRecipeArgs
 import splice.launch.wrap.WrappedClaudeLaunch
-import splice.sessions.http.MovingSessionModel
-import splice.sessions.http.SessionRelaunches
-import splice.sessions.http.StartCommand
+import splice.sessions.http.moves.MovingSessionModel
+import splice.sessions.http.moves.SessionRelaunches
+import splice.sessions.http.teams.StartCommand
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute

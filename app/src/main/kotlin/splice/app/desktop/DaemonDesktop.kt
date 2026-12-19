@@ -62,7 +62,7 @@ import splice.core.util.SafeFailureText
 import splice.head.HeadModels
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
-import splice.share.ShareMachine
+import splice.share.server.ShareMachine
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean

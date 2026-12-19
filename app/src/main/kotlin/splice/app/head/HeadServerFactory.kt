@@ -25,9 +25,9 @@ import splice.head.NoHeadEvents
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
 import splice.head.admission.RequestMaterializationGate
-import splice.head.compaction.CompactionRecordings
-import splice.head.compaction.CompactionTail
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.CompactionRecordings
+import splice.head.compact.CompactionTail
+import splice.head.compact.SessionProjectLookup
 import splice.head.observe.NoTurnObservers
 import splice.head.observe.TurnObservers
 import splice.upstream.Provider

@@ -14,7 +14,7 @@ import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.daemonclient.MgmtKeyRead
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import java.nio.file.Path
 
 // why: nativeInbox registration spawns no peer-host helper, so loopback registration finishes in milliseconds; 1.5 s

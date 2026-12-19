@@ -10,8 +10,8 @@ import io.ktor.server.application.ApplicationCall
 import splice.app.control.api.ControlAudit
 import splice.app.control.api.ControlBodies
 import splice.app.control.api.HeadResolver
-import splice.heads.HeadAudit
-import splice.heads.HeadOperations
+import splice.lifecycle.heads.HeadAudit
+import splice.lifecycle.heads.HeadOperations
 
 internal class HeadRoutes(
     resolver: HeadResolver,

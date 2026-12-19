@@ -9,7 +9,6 @@ import splice.core.perf.PerfKeys
 import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
 import splice.head.admission.TurnQuota
-import splice.head.transport.headers.SseRoundHeaders
 import splice.head.usage.TurnProviderAnswers
 import splice.head.usage.UsageStore
 import splice.upstream.Provider
@@ -102,7 +101,6 @@ internal class SseRoundPost(
                 context.bodyRefusedAsTooLarge = inputs.refusedAsTooLarge()
                 context.upstreamAccepted = splice.upstream.StreamStart {
                     drive.accountHandoff?.commit()
-                    drive.upstreamAccepted?.invoke()
                     drive.holdServed?.run()
                 }
             },

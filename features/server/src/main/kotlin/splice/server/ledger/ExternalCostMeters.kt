@@ -6,7 +6,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import splice.core.topology.ServerCostMeter
 import splice.core.util.HandledFailures
-import splice.server.BookRun
+import splice.server.profile.BookRun
 import splice.upstream.LifecycleScope
 import java.io.IOException
 import java.nio.file.Path

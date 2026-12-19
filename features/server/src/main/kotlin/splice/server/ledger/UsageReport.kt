@@ -14,7 +14,7 @@ import splice.core.model.TokenBuckets
 import splice.core.model.TokenCost
 import splice.core.topology.ServerReference
 import splice.core.topology.ServerTeams
-import splice.server.ServerPeople
+import splice.server.profile.ServerPeople
 import java.time.Instant
 import java.time.ZoneId
 

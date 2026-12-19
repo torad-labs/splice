@@ -8,11 +8,6 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.SecureFile
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerKeyRef
-import splice.sessions.peer.PeerLabel
-import splice.sessions.peer.PeerPrincipal
-import splice.sessions.peer.PeerWebhook
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexNames
 import splice.sessions.peer.codex.CodexRequest

@@ -20,7 +20,6 @@ import splice.head.hold.resources.HoldSurfaces
 import splice.head.hold.resources.SessionWall
 import splice.head.hold.resources.TurnHold
 import splice.head.transport.TurnAccountHandoff
-import splice.head.turn.fallback.HeldModelFallback
 import splice.head.wire.ClientChannel
 import splice.head.wire.TurnTerminal
 import splice.upstream.Provider
@@ -105,6 +104,16 @@ internal class TurnDriveFactory(
         // The origin remains after admission and preparation, never the time spent queued.
         val remainingTurnWait = RemainingTurnWait(watchdog::remainingMs)
         val signals = driveSignals.make(watchdog, channel, perf)
+        val retry = retryWiring(inputs, emitter, watchdog, channel, holdWall)
+        val wiring = TurnDriveWiring(
+            accountHandoff = deps.quotaBundle.activePool?.let { pool ->
+                TurnAccountHandoff(pool, deps.turnQuota, heldFallback, deps.traffic.held)
+            },
+            route = provider.route(meta),
+            retry = retry.retry,
+            holdServed = retry.holdServed,
+            sourceRoundStarted = retry.sourceRoundStarted,
+        )
         return TurnDrive(
             inputs = inputs,
             emitter = emitter,
@@ -113,25 +122,28 @@ internal class TurnDriveFactory(
             signals = signals,
             channel = channel,
             remainingTurnWait = remainingTurnWait,
+            wiring = wiring,
         ).also { drive ->
             drive.accountLabel.fallback = accountLabel(inputs.accountQuota.keyNaming)
             drive.accountLabel.names = deps.quotaBundle.credentialAccountNames
-            drive.accountHandoff = deps.quotaBundle.activePool?.let { pool ->
-                TurnAccountHandoff(pool, deps.turnQuota, heldFallback, deps.traffic.held)
-            }
-            drive.route = provider.route(meta)
-            // One ledger for the turn's every post, its waits where the head's client sleeps a retry, told on the turn's
-            // own wire.
-            attachRetry(drive, holdWall)
         }
     }
 
-    /** A drive's retained wait owns its slot, watchdog, wire and request memory together. */
-    private fun attachRetry(drive: TurnDrive, holdWall: SessionWall) {
-        val inputs = drive.inputs
-        val emitter = drive.emitter
-        val watchdog = drive.watchdog
-        val channel = drive.channel
+    /** What the turn.s retry ledger, hold-served notice and source-round hook are, built together. */
+    private data class RetryWiring(
+        val retry: TurnRetry,
+        val holdServed: Runnable,
+        val sourceRoundStarted: TurnDrive.SourceRoundStarted,
+    )
+
+    /** A turn.s retained wait owns its slot, watchdog, wire and request memory together. */
+    private fun retryWiring(
+        inputs: TurnInputs,
+        emitter: TurnTerminal,
+        watchdog: TurnWatchdog,
+        channel: ClientChannel,
+        holdWall: SessionWall,
+    ): RetryWiring {
         val built = inputs.built
         val waiter = deps.traffic.upstream.retryWaiter
         val hold = TurnHold(
@@ -149,12 +161,15 @@ internal class TurnDriveFactory(
             deps.traffic.upstream.retryWall,
         ) { built.requestBody.toString().length.toLong() }
         val ledger = RetryLedger(deps.traffic.liveTurns.holds)
-        drive.retry = TurnRetry(ledger, TurnWaitsAtHead(waiter, emitter, hold, inputs.noHold))
-        drive.holdServed = Runnable {
-            deps.traffic.liveTurns.holds.served(ledger.login)
-            ledger.served()
-        }
-        drive.sourceRoundStarted =
-            TurnDrive.SourceRoundStarted { job -> deps.traffic.liveTurns.driving(inputs.slot.held, job) }
+        return RetryWiring(
+            retry = TurnRetry(ledger, TurnWaitsAtHead(waiter, emitter, hold, inputs.noHold)),
+            holdServed = Runnable {
+                deps.traffic.liveTurns.holds.served(ledger.login)
+                ledger.served()
+            },
+            sourceRoundStarted = TurnDrive.SourceRoundStarted { job ->
+                deps.traffic.liveTurns.driving(inputs.slot.held, job)
+            },
+        )
     }
 }

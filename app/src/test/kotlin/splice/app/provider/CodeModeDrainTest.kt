@@ -49,7 +49,7 @@ import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream
 import splice.head.compact.CompactStats
-import splice.head.compaction.FileCompactionRecordings
+import splice.head.compact.FileCompactionRecordings
 import splice.head.perf.PerfStats
 import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaTracker

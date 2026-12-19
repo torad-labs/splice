@@ -18,7 +18,7 @@ import splice.app.control.codemode.CodeModeInterruptRoute
 import splice.core.config.ConfigService
 import splice.core.topology.TopologyWriterSource
 import splice.head.compact.CompactPayloads
-import splice.head.compaction.CompactionInstructionsRoute
+import splice.head.compact.CompactionInstructionsRoute
 import splice.head.turn.LiveGateSource
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource

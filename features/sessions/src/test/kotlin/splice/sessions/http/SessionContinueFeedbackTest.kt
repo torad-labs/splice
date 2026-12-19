@@ -20,6 +20,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.session.SessionKey
 import splice.core.session.SessionPane
+import splice.sessions.http.moves.MoveLedger
+import splice.sessions.http.moves.SessionContinue
+import splice.sessions.http.moves.SessionHandover
+import splice.sessions.http.moves.SessionRelaunches
+import splice.sessions.http.teams.SessionDriver
+import splice.sessions.http.teams.StartCommand
+import splice.sessions.http.teams.StartCommands
+import splice.sessions.http.teams.TerminalSource
 import splice.sessions.registry.FeedbackDrafts
 import splice.sessions.registry.SessionRecord
 import java.nio.file.Files

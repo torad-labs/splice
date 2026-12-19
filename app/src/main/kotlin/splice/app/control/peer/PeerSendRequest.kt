@@ -11,8 +11,8 @@ package splice.app.control.peer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import splice.sessions.peer.PeerSubmission
 import splice.sessions.peer.journal.MessageDigests
+import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.registry.SessionRecord
 
 // why: a msg_id rides in a frame attribute and a file name: a letter or digit, then letters, digits and `._:-`,

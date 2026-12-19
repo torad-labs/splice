@@ -562,7 +562,7 @@ Exit codes 0, 1 and 2 keep their meaning across the CLI (`Cli.kt:17`, `:29`, `:7
 
 ## 6. Shared types, committed first by D, transcribed from here
 
-`features/sessions/src/main/kotlin/splice/sessions/peer/PeerContracts.kt`, in package `splice.sessions.peer`:
+`features/sessions/src/main/kotlin/splice/sessions/peer/store/PeerContracts.kt`, in package `splice.sessions.peer`:
 
 ```kotlin
 public enum class DeliveryStatus(public val wire: String) { HELD("held"), DENIED("denied"), EXPIRED("expired"),

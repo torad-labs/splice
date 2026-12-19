@@ -10,9 +10,8 @@ import io.ktor.server.response.respondText
 import splice.app.control.ConsolePorts
 import splice.app.control.api.ControlBodies
 import splice.http.JsonReply
-import splice.server.ServerAnswer
-import splice.server.ServerMode
-
+import splice.server.profile.ServerMode
+import splice.server.routes.ServerAnswer
 internal class ServerModeReplies(private val ports: ConsolePorts) {
     /** The running server mode, or null with the 409 answered. */
     suspend fun running(call: ApplicationCall): ServerMode? {

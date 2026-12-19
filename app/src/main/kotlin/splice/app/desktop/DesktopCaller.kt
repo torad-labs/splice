@@ -19,7 +19,7 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClockIso
-import splice.share.RefusalVoice
+import splice.http.RefusalVoice
 import java.time.Instant
 
 internal class DesktopCaller(

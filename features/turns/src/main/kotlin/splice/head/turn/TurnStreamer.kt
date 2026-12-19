@@ -35,8 +35,7 @@ import splice.core.model.ModelTierSuffix
 import splice.core.perf.PerfKeys
 import splice.core.wire.SHOULD_RETRY_HEADER
 import splice.head.HeadDeps
-import splice.head.compaction.CompactionReplay
-import splice.head.turn.delivery.CollectedReply
+import splice.head.compact.CompactionReplay
 import splice.head.turn.detached.DetachedCompaction
 import splice.head.turn.detached.DetachedTurns
 import splice.head.turn.stream.PendingSse
@@ -134,8 +133,6 @@ internal class TurnStreamer(
             // Structural message_start/ping are staged, not counted as sent.
             val pending = pending(inputs, recording)
             val channel = pending.channel
-            // reply-stream: before the drive writes its first frame, the channel taps every frame into the live turn.
-            channel.live = inputs.live
             val emitter = streamingEmitter(inputs, pending)
             val drive = driveFactory.assembleDrive(inputs, emitter, channel)
             // Ktor's SseResponse body previously ran blocking Writer calls on its IO bridge.
@@ -175,6 +172,7 @@ internal class TurnStreamer(
         deps.seams.clock,
         inputs.trace,
         recording,
+        live = inputs.live,
         wall = deps.traffic.upstream.retryWall,
     )
 

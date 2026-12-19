@@ -10,8 +10,8 @@ import splice.app.peer.owner.PeerOwnerRetirement
 import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerPrincipal
+import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerSnapshot
 
 internal class PeerMcpServer(

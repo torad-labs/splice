@@ -26,11 +26,10 @@ import splice.core.wire.ControlFields.KEY
 import splice.core.wire.ControlFields.LABEL
 import splice.diagnostics.logs.HeadLogSource
 import splice.diagnostics.logs.LOG_MAX_LINES
-import splice.heads.HeadStatus
-import splice.heads.HeadStatusListing
-import splice.heads.ListHeads
-import splice.sessions.http.StartCommand
-
+import splice.lifecycle.heads.HeadStatus
+import splice.lifecycle.heads.HeadStatusListing
+import splice.lifecycle.heads.ListHeads
+import splice.sessions.http.teams.StartCommand
 // why: the log lines /api/logs/{head} returns when the request names no ?tail — the recent end of the
 // file the console shows first, never the whole file.
 private const val DEFAULT_LOG_TAIL = 200

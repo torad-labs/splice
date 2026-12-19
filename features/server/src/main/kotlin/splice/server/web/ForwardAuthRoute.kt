@@ -12,14 +12,14 @@ import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerForwardAuth
 import splice.core.wire.HttpStatus
-import splice.server.KeyVerdict
-import splice.server.ListenerSignins
-import splice.server.ServerKey
-import splice.server.ServerParts
+import splice.http.RefusalVoice
 import splice.server.caller.AdminAccess
 import splice.server.load.DrainGate
+import splice.server.profile.KeyVerdict
+import splice.server.profile.ListenerSignins
+import splice.server.profile.ServerKey
+import splice.server.profile.ServerParts
 import splice.server.signin.SigninAttempts
-import splice.share.RefusalVoice
 
 /** Reverse-proxy identity checks keep answering while the server drains. Browser sign-in is separate: it can
  *  mint a session and is refused once the drain begins. */

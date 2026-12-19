@@ -14,7 +14,7 @@ import splice.sessions.http.ProjectFolders
 import splice.sessions.http.ProjectLookup
 import splice.sessions.http.ProjectOf
 import splice.sessions.http.ProjectsRoutes
-import splice.sessions.http.TeamSource
+import splice.sessions.http.teams.TeamSource
 import splice.sessions.registry.SessionSource
 
 /** Registered only when a session registry is wired, as the project routes always were. [ports] is read at CALL

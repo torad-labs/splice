@@ -21,8 +21,8 @@ import splice.core.failure.LimitWindow
 import splice.core.failure.LoginOwner
 import splice.head.HeldLogins
 import splice.head.admission.TurnQuota
+import splice.head.turn.HeldModelFallback
 import splice.head.turn.TurnDrive
-import splice.head.turn.fallback.HeldModelFallback
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountPoolView
 import splice.upstream.credentials.AccountSelection

@@ -7,8 +7,7 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.sessions.peer.codex.NativeProcess
-import splice.sessions.peer.owner.PeerOwnerProcesses
-
+import splice.sessions.peer.store.PeerOwnerProcesses
 class PeerOwnerInputsTest {
     private val inputs = PeerOwnerInputs()
 

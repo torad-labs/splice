@@ -36,9 +36,9 @@ import splice.sessions.activity.KeptState
 import splice.sessions.activity.MessageEdge
 import splice.sessions.activity.RecipientResolution
 import splice.sessions.http.ActivitySource
-import splice.sessions.http.SentTextSource
-import splice.sessions.http.TeamSource
-import splice.sessions.http.TeamsRoutes
+import splice.sessions.http.teams.SentTextSource
+import splice.sessions.http.teams.TeamSource
+import splice.sessions.http.teams.TeamsRoutes
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.teams.Team

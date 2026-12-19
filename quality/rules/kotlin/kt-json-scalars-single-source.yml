@@ -41,7 +41,6 @@ files:
   - integrations/mcp/src/main/**/*.kt
   - core/src/main/kotlin/splice/core/util/LogSafe.kt
   - app/src/main/**/*.kt
-  - features/heads/src/main/**/*.kt
   - integrations/topology/src/main/**/*.kt
   - integrations/codemode/src/main/**/*.kt
   - integrations/oauth/src/main/**/*.kt
@@ -50,7 +49,7 @@ files:
   - features/accounts/src/main/**/*.kt
   - features/turns/src/main/kotlin/splice/head/compact/CompactPayloads.kt
   - features/turns/src/main/kotlin/splice/head/compact/HeadCompactSource.kt
-  - features/turns/src/main/kotlin/splice/head/compaction/CompactionInstructionsRoute.kt
+  - features/turns/src/main/kotlin/splice/head/compact/CompactionInstructionsRoute.kt
   - features/turns/src/main/kotlin/splice/head/wire/CaptureRoutes.kt
   - features/turns/src/main/kotlin/splice/head/trace/**/*.kt
   - features/diagnostics/src/main/**/*.kt

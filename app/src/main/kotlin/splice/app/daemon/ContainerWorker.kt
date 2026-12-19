@@ -9,8 +9,8 @@ import splice.core.config.StatePaths
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
-import splice.server.ServerTlsPreflight
-import splice.share.StateFile
+import splice.server.profile.ServerTlsPreflight
+import splice.share.server.StateFile
 import java.nio.file.Files
 import java.nio.file.Path
 

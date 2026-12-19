@@ -18,7 +18,8 @@ import splice.head.admission.AdmissionTelemetry
 import splice.head.admission.AdmissionWindow
 import splice.head.admission.GateRefusals
 import splice.head.admission.HeadAdmission
-import splice.head.compaction.CompactionReplay
+import splice.head.compact.CompactionPreflight
+import splice.head.compact.CompactionReplay
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnPreparation
 import splice.head.turn.TurnState

@@ -39,13 +39,13 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
-import splice.server.ServedCommand
-import splice.server.ServerPeople
-import splice.server.UpstreamApi
 import splice.server.audit.ServerAudit
 import splice.server.caller.TurnPrincipal
 import splice.server.metrics.ServerMetrics
-import splice.share.AnsweredStatus
+import splice.server.profile.ServerPeople
+import splice.server.relay.ServedCommand
+import splice.server.relay.UpstreamApi
+import splice.share.server.AnsweredStatus
 import splice.upstream.LifecycleScope
 import java.time.Clock
 import java.util.concurrent.CompletableFuture

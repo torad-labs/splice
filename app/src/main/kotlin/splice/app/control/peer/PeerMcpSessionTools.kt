@@ -10,8 +10,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerPrincipal
+import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerPrincipal
 import splice.sessions.peer.store.PeerSnapshot
 
 internal class PeerMcpSessionTools(private val parts: PeerParts) {

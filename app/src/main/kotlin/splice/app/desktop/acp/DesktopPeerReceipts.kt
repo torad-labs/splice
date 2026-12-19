@@ -11,13 +11,13 @@ import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.InboundFrame
-import splice.sessions.peer.PeerSender
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.InboundFrame
+import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry

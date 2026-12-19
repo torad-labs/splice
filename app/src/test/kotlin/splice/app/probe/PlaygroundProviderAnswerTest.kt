@@ -36,7 +36,7 @@ import splice.core.topology.AuthKind
 import splice.core.util.SecureFile
 import splice.diagnostics.playground.PlaygroundResult
 import splice.head.usage.ProviderReplyObserver
-import splice.heads.HeadStatus
+import splice.lifecycle.heads.HeadStatus
 import splice.oauth.OAuthAccountFiles
 import splice.upstream.Provider
 import java.nio.file.Files

@@ -22,6 +22,8 @@ import splice.core.testing.TestPorts
 import splice.core.topology.ServerConfig
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.server.relay.ChatServer
+import splice.server.relay.HeadUpstreams
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Files

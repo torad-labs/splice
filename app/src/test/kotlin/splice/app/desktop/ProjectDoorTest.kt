@@ -35,7 +35,7 @@ import splice.core.model.ModelEntry
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.head.GatewayTurn
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.nio.file.Files

@@ -19,6 +19,12 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.ServerForwardAuth
 import splice.server.caller.DelegationDenial
 import splice.server.caller.DelegationVerdict
+import splice.server.profile.KeyRequest
+import splice.server.profile.KeyVerdict
+import splice.server.profile.ServerKey
+import splice.server.profile.ServerKeys
+import splice.server.routes.KeyApi
+import splice.server.routes.ServerAnswer
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest

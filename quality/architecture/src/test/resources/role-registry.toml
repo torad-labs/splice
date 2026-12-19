@@ -801,7 +801,7 @@ names = [
     "AcpSessionStart",
 ]
 reason = """Three records of distinct events for different audiences. HeadAudit \
-(features/heads HeadContracts.kt) records a lifecycle request that already SUCCEEDED — (name, action) \
+(features/lifecycle HeadContracts.kt) records a lifecycle request that already SUCCEEDED — (name, action) \
 is the head the caller named and what was done to it — as the control plane's audit line \
 (ControlAudit.headAction: `[control] head <key> -> <action>` in the daemon log). BudgetAlert \
 (features/usage budgets, V4-133) tells the OPERATOR that a `warn` budget was reached — (head, text) \

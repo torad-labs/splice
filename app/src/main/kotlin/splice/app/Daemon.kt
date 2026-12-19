@@ -84,11 +84,11 @@ import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
-import splice.head.compaction.CompactionTail
+import splice.head.compact.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modes.api.ModeCaller
 import splice.oauth.codex.CodexRefresh
-import splice.share.RemoteTrees
+import splice.share.client.RemoteTrees
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
 import splice.usage.quota.ClientUserAgent

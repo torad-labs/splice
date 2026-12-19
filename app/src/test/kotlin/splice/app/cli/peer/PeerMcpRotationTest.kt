@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.peer.PEER_MCP_ENDPOINT
 import splice.core.util.EnvReader
-import splice.sessions.peer.owner.PeerOwnerProcesses
+import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
 import java.net.InetSocketAddress

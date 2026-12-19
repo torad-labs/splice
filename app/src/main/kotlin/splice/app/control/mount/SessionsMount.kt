@@ -24,11 +24,11 @@ import splice.launch.recipe.LaunchService
 import splice.launch.wrap.WrappedClaudeLaunch
 import splice.sessions.end.SessionEnd
 import splice.sessions.http.KeptActivity
-import splice.sessions.http.MovingSessionModel
-import splice.sessions.http.SessionContinue
 import splice.sessions.http.SessionHistoryRoute
 import splice.sessions.http.SessionRepoNameOf
 import splice.sessions.http.SessionsRoutes
+import splice.sessions.http.moves.MovingSessionModel
+import splice.sessions.http.moves.SessionContinue
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.SessionNoteRoute
 import splice.sessions.registry.SessionSource

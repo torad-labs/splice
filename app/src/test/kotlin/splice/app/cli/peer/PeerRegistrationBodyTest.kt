@@ -10,8 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.util.JsonScalars
-import splice.sessions.peer.owner.PeerOwnerProcesses
-
+import splice.sessions.peer.store.PeerOwnerProcesses
 class PeerRegistrationBodyTest {
     @Test
     fun `--owner names the process the peer belongs to`() {

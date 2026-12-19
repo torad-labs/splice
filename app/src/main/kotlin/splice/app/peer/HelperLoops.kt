@@ -20,8 +20,6 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.PeerConfig
-import splice.sessions.peer.PeerSender
 import splice.sessions.peer.codex.CodexBinding
 import splice.sessions.peer.codex.CodexLedger
 import splice.sessions.peer.codex.CodexReturns
@@ -30,6 +28,8 @@ import splice.sessions.peer.helper.PeerFileState
 import splice.sessions.peer.helper.RunningHelper
 import splice.sessions.peer.journal.PeerInbox
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.webhook.WebhookPusher
 import splice.sessions.registry.RouteOfPid

@@ -2,8 +2,8 @@ package splice.server.keys
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import splice.server.ServerKey
-import splice.share.StateFile
+import splice.server.profile.ServerKey
+import splice.share.server.StateFile
 import java.nio.file.Path
 
 /** Each mutation is one non-suspending action on one IO lane. Disk and publication cannot interleave. */

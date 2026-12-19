@@ -23,8 +23,8 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
 import splice.observability.served.ServedMetricsExport
-import splice.server.ServerMode
-import splice.server.TeamGateway
+import splice.server.profile.ServerMode
+import splice.server.relay.TeamGateway
 import java.nio.file.Path
 
 internal class DaemonServer(

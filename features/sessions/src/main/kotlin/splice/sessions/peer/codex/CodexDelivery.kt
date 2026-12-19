@@ -11,10 +11,10 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.sessions.note.PeerWire
-import splice.sessions.peer.DeliveryStatus
-import splice.sessions.peer.PeerOutbox
-import splice.sessions.peer.PeerSender
 import splice.sessions.peer.journal.PeerJournal
+import splice.sessions.peer.store.DeliveryStatus
+import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSender
 
 // why: the journal is read 50 records at a time, as the webhook pusher reads it, so one read stays small.
 private const val CODEX_BATCH = 50

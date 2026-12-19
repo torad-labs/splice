@@ -19,12 +19,12 @@ features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt	1
 features/models/src/main/kotlin/splice/models/list/ModelsHttp.kt	1
 features/server/src/main/kotlin/splice/server/backup/BucketSnapshotTarget.kt	1
 features/server/src/main/kotlin/splice/server/export/BucketTarget.kt	1
-features/server/src/main/kotlin/splice/server/ledger/MeterSignals.kt	1
+features/server/src/main/kotlin/splice/server/ledger/MeterHttpProbe.kt	1
 features/server/src/main/kotlin/splice/server/signin/SigninIssuer.kt	1
 features/server/src/main/kotlin/splice/server/telemetry/TelemetryRelay.kt	1
 features/sessions/src/main/kotlin/splice/sessions/peer/webhook/WebhookSender.kt	1
-features/share/src/main/kotlin/splice/share/RelayClient.kt	1
-features/share/src/main/kotlin/splice/share/ShareHttp.kt	1
+features/share/src/main/kotlin/splice/share/relay/RelayClient.kt	1
+features/share/src/main/kotlin/splice/share/client/ShareHttp.kt	1
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/JdkWebSocketConnector.kt	1
 integrations/http/src/main/kotlin/splice/http/HttpClients.kt	2
 integrations/mcp/src/main/kotlin/splice/control/mcp/compact/McpCompactHttpExchange.kt	1

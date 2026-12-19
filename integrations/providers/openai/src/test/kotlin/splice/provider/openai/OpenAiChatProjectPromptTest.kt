@@ -36,7 +36,7 @@ import splice.dialect.chat.ChatQuirks
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.awaitListening
-import splice.head.compaction.SessionProjectLookup
+import splice.head.compact.SessionProjectLookup
 import splice.head.headDeps
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName

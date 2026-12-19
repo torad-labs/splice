@@ -64,7 +64,7 @@ import java.nio.file.Paths
 
 private const val DAEMON_REL = "app/src/main/kotlin/splice/app/Daemon.kt"
 private const val HEAD_SERVER_REL = "features/turns/src/main/kotlin/splice/head/HeadServer.kt"
-private const val HEAD_LIFECYCLE_REL = "features/turns/src/main/kotlin/splice/head/lifecycle/HeadLifecycle.kt"
+private const val HEAD_LIFECYCLE_REL = "features/turns/src/main/kotlin/splice/head/HeadLifecycle.kt"
 
 // The drain itself, since Nov 2026: one for a head's own stop and for a gateway's provider runtime.
 private const val TURN_SERVICE_REL = "features/turns/src/main/kotlin/splice/head/TurnService.kt"

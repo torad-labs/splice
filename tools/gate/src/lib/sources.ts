@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { includedBuildDirs } from "./gradle-settings.ts";
 import { modeFolders } from "./modes.ts";
+import { isGitCheckout, isSnapshotRoot, snapshotTreeFiles } from "./repo.ts";
 
 export interface GradleModule {
   readonly id: string;
@@ -44,6 +45,9 @@ export const LANGUAGE_EXTENSIONS: Readonly<Record<string, readonly string[]>> = 
  * for a reason that had nothing to do with glob semantics.
  */
 export function workingTreeFiles(repoRoot: string): string[] {
+  if (!isGitCheckout(repoRoot) && isSnapshotRoot(repoRoot)) {
+    return snapshotTreeFiles(repoRoot);
+  }
   const proc = Bun.spawnSync(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: repoRoot });
   if (proc.exitCode !== 0) throw new Error(`gate: git ls-files failed in ${repoRoot}: ${proc.stderr.toString()}`);
   return proc.stdout

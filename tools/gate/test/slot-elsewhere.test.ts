@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir, type } from "node:os";
 import { dirname, join } from "node:path";
 import { CONSOLE_JVM, CONSOLE_BROWSER } from "../src/lib/console-assets.ts";
-import { keptOffThisMachine, noMachineFor } from "../src/lib/elsewhere.ts";
+import { gradleElsewhere, keptOffThisMachine, noMachineFor, parseRunnerCommand } from "../src/lib/elsewhere.ts";
 import { runUnderSlot } from "../src/lib/slot.ts";
 
 const folders: string[] = [];
@@ -173,5 +173,134 @@ describe("Gradle on another machine", () => {
     expect(noMachineFor(tree.location())).toContain(`git config ${keyOf(matching)}`);
     expect(await tree.run(checks)).toBe(75);
     expect(tree.builtHere()).toBe(false);
+  });
+
+  test("parseRunnerCommand splits multi-word commands and quotes, rejecting unclosed quotes", () => {
+    expect(parseRunnerCommand("rig run --")).toEqual(["rig", "run", "--"]);
+    expect(parseRunnerCommand("rig run --kind mac --")).toEqual(["rig", "run", "--kind", "mac", "--"]);
+    expect(parseRunnerCommand('"/opt/my bin/rig" run --kind \'portable\' --')).toEqual([
+      "/opt/my bin/rig", "run", "--kind", "portable", "--",
+    ]);
+    expect(parseRunnerCommand('rig "unclosed')).toEqual([]);
+  });
+
+  test("multi-word runner commands and optional portable runner route through a single CLI without stdin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-elsewhere-rig-"));
+    folders.push(dir);
+    Bun.spawnSync(["git", "init", "-q", dir]);
+    const matchingKind = type() === "Darwin" ? "mac" : "build";
+    const otherKind = matchingKind === "build" ? "mac" : "build";
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(matching), `rig-stub run --kind ${matchingKind} --`]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(other), `rig-stub run --kind ${otherKind} --`]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", "splice.gradleRunnerPortable", "rig-stub run --kind portable --"]);
+
+    const bin = join(dir, "bin");
+    const remote = join(dir, "remote");
+    const kindsLog = join(dir, "kinds.log");
+    const gate = "tools/gate/index.ts";
+    mkdirSync(bin);
+    symlinkSync(process.execPath, join(bin, "bun"));
+    for (const root of [dir, remote]) mkdirSync(join(root, dirname(gate)), { recursive: true });
+    writeFileSync(join(dir, gate), "throw new Error('must run off-host');");
+    writeFileSync(join(remote, gate), `
+      if (Bun.env.SPLICE_GRADLE_HERE !== "1") process.exit(66);
+      if (Bun.env.LC_ALL !== (process.platform === "darwin" ? "en_US.UTF-8" : "C.UTF-8")) process.exit(69);
+      if (process.argv.includes(":app:shadowJar")) {
+        await Bun.write(${JSON.stringify(jar)}, new Uint8Array(${JSON.stringify([...bytes])}));
+        console.log("logs go to stderr");
+      }
+      process.exit(Number(Bun.env.GRADLE_STATUS ?? "0"));
+    `);
+    // Simulate `rig run`: consumes `run --kind <k> --`, closes remote stdin (/dev/null), and passes UTF-8 stdout.
+    writeFileSync(join(bin, "rig-stub"), [
+      "#!/bin/sh",
+      'if [ "$1" != "run" ] || [ "$2" != "--kind" ]; then exit 64; fi',
+      'kind=$3; shift 3',
+      'if [ "$1" = "--" ]; then shift; fi',
+      `printf '%s\\n' "$kind" >> "${kindsLog}"`,
+      `cd "${remote}" || exit`,
+      'exec "$@" </dev/null',
+    ].join("\n"), { mode: 0o755 });
+
+    const env = {
+      PATH: `${bin}:/usr/bin:/bin`,
+      CI: undefined,
+      SPLICE_GRADLE_HERE: undefined,
+      GRADLE_SLOT_LOCK: join(dir, ".gradle-slot.lock"),
+    };
+    expect(noMachineFor({ buildRoot: dir, env })).toBeUndefined();
+    expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: checks, env })).toBe(0);
+    expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: [":app:shadowJar"], env })).toBe(0);
+    expect(new Uint8Array(readFileSync(join(dir, jar)))).toEqual(bytes);
+    expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: checks, env: { ...env, GRADLE_STATUS: "4" } })).toBe(4);
+    expect(readFileSync(kindsLog, "utf8").trim().split("\n")).toEqual([matchingKind, "portable", matchingKind]);
+  });
+
+  test("cancelling via AbortSignal kills a stdin-forwarding remote slot on EOF even if the runner ignores SIGTERM", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-elsewhere-eof-"));
+    folders.push(dir);
+    Bun.spawnSync(["git", "init", "-q", dir]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(matching), "ssh-stub"]);
+    const bin = join(dir, "bin");
+    const remote = join(dir, "remote");
+    const started = join(dir, "started");
+    const killed = join(dir, "killed");
+    const gate = "tools/gate/index.ts";
+    mkdirSync(bin);
+    symlinkSync(process.execPath, join(bin, "bun"));
+    for (const root of [dir, remote]) mkdirSync(join(root, dirname(gate)), { recursive: true });
+    writeFileSync(join(dir, gate), "throw new Error('must run off-host');");
+    writeFileSync(join(remote, gate), `
+      import { writeFileSync } from "node:fs";
+      process.on("SIGTERM", () => {
+        writeFileSync(${JSON.stringify(killed)}, "terminated");
+        process.exit(143);
+      });
+      writeFileSync(${JSON.stringify(started)}, "ready");
+      await new Promise(() => {});
+    `);
+    // Runner ignores SIGTERM like raw SSH without -t, so only stdin EOF can stop the remote slot.
+    writeFileSync(join(bin, "ssh-stub"), [
+      "#!/bin/sh",
+      "trap '' TERM",
+      `cd "${remote}" || exit`,
+      'exec "$@"',
+    ].join("\n"), { mode: 0o755 });
+
+    const ac = new AbortController();
+    const run = gradleElsewhere(
+      { buildRoot: dir, label: "elsewhere-test", args: checks, env: { PATH: `${bin}:/usr/bin:/bin` } },
+      { cancel: ac.signal },
+    );
+    const deadline = Date.now() + 5000;
+    while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(20);
+    expect(existsSync(started)).toBe(true);
+    ac.abort();
+    expect(await run).toBe(143);
+    expect(existsSync(killed)).toBe(true);
+  });
+
+  test("corrupted base64 stdout fails the artifact transfer and preserves any existing local jar", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-elsewhere-badb64-"));
+    folders.push(dir);
+    Bun.spawnSync(["git", "init", "-q", dir]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(matching), "noisy-runner"]);
+    const bin = join(dir, "bin");
+    const gate = "tools/gate/index.ts";
+    mkdirSync(bin);
+    mkdirSync(join(dir, dirname(gate)), { recursive: true });
+    writeFileSync(join(dir, gate), "throw new Error('must run off-host');");
+    mkdirSync(join(dir, dirname(jar)), { recursive: true });
+    writeFileSync(join(dir, jar), bytes);
+    writeFileSync(join(bin, "noisy-runner"), "#!/bin/sh\necho 'not valid base64!!!'\n", { mode: 0o755 });
+
+    const status = await gradleElsewhere({
+      buildRoot: dir,
+      label: "elsewhere-test",
+      args: [":app:shadowJar"],
+      env: { PATH: `${bin}:/usr/bin:/bin` },
+    });
+    expect(status).toBe(75);
+    expect(new Uint8Array(readFileSync(join(dir, jar)))).toEqual(bytes);
   });
 });

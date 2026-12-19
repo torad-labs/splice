@@ -40,3 +40,79 @@ regexes = [
   # Wrapping its line past 120 columns (34844d63e) made the history scan match it.
   '''token=abcdefgh[0-9]+''',
 ]
+
+# Vetted single-file fixtures already triaged in .gitleaksignore, scoped with condition = "AND"
+# (exact file path AND exact secret value) so `gitleaks detect --no-git --source <abs-dir>`
+# (used by `rig run` snapshot scanning without `.git`) passes without relaxing any rule globally
+# or allowing new secrets in those files. Sync these entries to torad-labs/github-operator
+# policy/gitleaks/splice.toml so `operator sync` preserves them.
+
+[[rules.allowlists]]
+description = "Claude Code public OAuth PKCE client id (vetted 2026-10-04)"
+condition = "AND"
+paths = ['''(^|/)app/src/main/kotlin/splice/app/auth/claude/ClaudeOAuthRefresh\.kt$''']
+regexes = ['''^9d1c250a-e61b-44d9-88ed-5944d1962f5e$''']
+
+[[rules.allowlists]]
+description = "AuthRouteFieldsTest synthetic key fixture (vetted 2026-10-22)"
+condition = "AND"
+paths = ['''(^|/)app/src/test/kotlin/splice/app/control/AuthRouteFieldsTest\.kt$''']
+regexes = ['''^sk-test-0123456789abcdef$''']
+
+[[rules.allowlists]]
+description = "Head-decoupling plan prose and beta header list (vetted 2026-10-05)"
+condition = "AND"
+paths = ['''(^|/)docs/superpowers/plans/2026-08-15-head-decoupling\.md$''']
+regexes = [
+  '''^dialect=anthropic-passthrough$''',
+  '''^interleaved-thinking-2025-05-14$''',
+]
+
+[[rules.allowlists]]
+description = "DoctorRedactionTest synthetic credential shapes (vetted 2026-09-20, 2026-09-30)"
+condition = "AND"
+paths = ['''(^|/)features/diagnostics/src/test/kotlin/splice/diagnostics/doctor/DoctorRedactionTest\.kt$''']
+regexes = [
+  '''^sk-live-0123456789ab$''',
+  '''^eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiIxIn0\.c2lnbmF0dXJlX3ZhbHVl$''',
+  '''^AbCdEfGhIjKlMnOpQrStUvWxYz012345$''',
+]
+
+[[rules.allowlists]]
+description = "DoctorReportHardeningTest synthetic bare-key fixture (vetted 2026-09-30)"
+condition = "AND"
+paths = ['''(^|/)features/diagnostics/src/test/kotlin/splice/diagnostics/doctor/DoctorReportHardeningTest\.kt$''']
+regexes = ['''^AbCdEfGhIjKlMnOpQrStUvWxYz012345$''']
+
+[[rules.allowlists]]
+description = "ProviderFailureRowTest synthetic upstream token fixture (vetted 2026-10-22)"
+condition = "AND"
+paths = ['''(^|/)features/turns/src/test/kotlin/splice/head/perf/ProviderFailureRowTest\.kt$''']
+regexes = ['''^sk-live-9f3a8c1d4e7b20556677$''']
+
+[[rules.allowlists]]
+description = "TranscriptHistoryIndexTest synthetic alphabet-run api_key fixture (vetted 2026-09-27)"
+condition = "AND"
+paths = ['''(^|/)integrations/claude-code/src/test/kotlin/splice/client/transcript/TranscriptHistoryIndexTest\.kt$''']
+regexes = ['''^abcdefghijklmnopqrstuvwxyz123456$''']
+
+[[rules.allowlists]]
+description = "TomlStructurePreflightTest synthetic unquoted preamble key fixture (vetted 2026-10-22)"
+condition = "AND"
+paths = ['''(^|/)integrations/topology/src/test/kotlin/splice/topology/TomlStructurePreflightTest\.kt$''']
+regexes = ['''^sk-live-9f8e7d6c5b4a$''']
+
+[[rules.allowlists]]
+description = "Cargo.lock crate name next to crypto_secretbox (vetted 2026-10-31)"
+condition = "AND"
+paths = ['''(^|/)tools/codemode-parity/current-api-reference/Cargo\.lock$''']
+regexes = ['''^curve25519-dalek$''']
+
+[[rules]]
+id = "private-key"
+
+[[rules.allowlists]]
+description = "PemTls PKCS#8 header/footer regex pattern with no key material (vetted 2026-11-15)"
+condition = "AND"
+paths = ['''(^|/)features/server/src/main/kotlin/splice/server/PemTls\.kt$''']
+regexes = ['''^-{5}BEGIN PRIVATE KEY-{5}\(\.\*\?\)-{5}END PRIVATE KEY-{5}$''']

@@ -1,0 +1,189 @@
+// Synchronized lifecycle state and teardown fencing for one pooled DoorAgySession.
+package splice.provider.antigravity.door
+
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
+import splice.core.util.LogSink
+import splice.provider.antigravity.AcpConnection
+import splice.provider.antigravity.AgyScratch
+import splice.provider.antigravity.AgySession
+
+internal data class ActivePrompt(
+    val id: Long,
+    val mailbox: PromptMailbox,
+)
+
+internal data class SessionSnapshot(
+    val closed: Boolean,
+    val dead: Boolean,
+    val session: AgySession?,
+    val mcpApplied: Boolean,
+    val activePrompt: ActivePrompt?,
+    val processedMessages: Int,
+)
+
+private class PendingTeardown(
+    private val connection: AcpConnection?,
+    private val scratch: AgyScratch?,
+) {
+    fun run(bridge: DoorToolBridge?, log: LogSink) {
+        if (bridge != null) {
+            HandledFailures.recordResult(
+                Cancellables.runCatchingBestEffort { bridge.close() },
+                "antigravity.door_session.close_bridge",
+                log,
+            )
+        }
+        if (connection != null) {
+            HandledFailures.recordResult(
+                Cancellables.runCatchingBestEffort { connection.close() },
+                "antigravity.door_session.close_connection",
+                log,
+            )
+        }
+        scratch?.remove(log)
+    }
+}
+
+/** Synchronizes [DoorAgySession] lifecycle fields and fences resource teardown against in-flight turns. */
+internal class DoorAgySessionState(
+    private val bridge: DoorToolBridge,
+    private val log: LogSink,
+) {
+    private val lock = Any()
+    private var scratch: AgyScratch? = null
+    private var connection: AcpConnection? = null
+    private var session: AgySession? = null
+    private var mcpApplied: Boolean = false
+    private var activePrompt: ActivePrompt? = null
+    private var processedMessages: Int = 0
+    private var turnRunning: Boolean = false
+    private var closed: Boolean = false
+
+    @Volatile
+    var dead: Boolean = false
+        private set
+
+    fun isClosed(): Boolean = synchronized(lock) { closed }
+
+    fun snapshot(): SessionSnapshot = synchronized(lock) {
+        SessionSnapshot(closed, dead, session, mcpApplied, activePrompt, processedMessages)
+    }
+
+    fun markDead() {
+        synchronized(lock) { dead = true }
+    }
+
+    fun enterTurn(): Boolean = synchronized(lock) {
+        if (closed || dead) return@synchronized false
+        turnRunning = true
+        true
+    }
+
+    fun exitTurnAndCleanupIfClosed() {
+        val teardown = synchronized(lock) {
+            turnRunning = false
+            if (!closed) null else takeTeardownLocked(removeScratch = true)
+        }
+        teardown?.run(bridge, log)
+    }
+
+    fun close() {
+        val teardown = synchronized(lock) {
+            closed = true
+            dead = true
+            takeTeardownLocked(removeScratch = !turnRunning)
+        }
+        teardown.run(bridge, log)
+    }
+
+    fun publishScratch(made: AgyScratch): Boolean {
+        val accepted = synchronized(lock) {
+            if (closed) {
+                false
+            } else {
+                scratch = made
+                true
+            }
+        }
+        if (!accepted) made.remove(log)
+        return accepted
+    }
+
+    fun publishConnection(created: AcpConnection): Boolean {
+        val accepted = synchronized(lock) {
+            if (closed) {
+                false
+            } else {
+                connection = created
+                true
+            }
+        }
+        if (!accepted) PendingTeardown(created, null).run(bridge = null, log = log)
+        return accepted
+    }
+
+    fun publishSession(opened: AgySession, applied: Boolean): Boolean = synchronized(lock) {
+        if (closed) {
+            false
+        } else {
+            session = opened
+            mcpApplied = applied
+            true
+        }
+    }
+
+    fun publishPrompt(prompt: ActivePrompt): Boolean = synchronized(lock) {
+        if (closed) {
+            false
+        } else {
+            activePrompt = prompt
+            true
+        }
+    }
+
+    fun endPrompt(mailbox: PromptMailbox?, reason: String, markDead: Boolean) {
+        synchronized(lock) {
+            if (mailbox == null || activePrompt?.mailbox === mailbox) activePrompt = null
+            if (markDead) dead = true
+        }
+        if (mailbox != null) bridge.endPrompt(mailbox, reason)
+    }
+
+    fun settle(outcome: DoorAgyTurnResult, ask: DoorAgyAsk, prompt: ActivePrompt): DoorAgyTurnResult = when (outcome) {
+        is DoorAgyTurnResult.Completed -> settleCompleted(outcome, ask, prompt)
+        is DoorAgyTurnResult.Failed -> {
+            endPrompt(prompt.mailbox, outcome.message, markDead = true)
+            outcome
+        }
+    }
+
+    private fun settleCompleted(
+        outcome: DoorAgyTurnResult.Completed,
+        ask: DoorAgyAsk,
+        prompt: ActivePrompt,
+    ): DoorAgyTurnResult {
+        if (outcome.hasToolUse) {
+            if (!isClosed()) return outcome
+            bridge.endPrompt(prompt.mailbox, "session closed")
+            return DoorAgyTurnResult.Failed(SESSION_CLOSED_MSG)
+        }
+        synchronized(lock) {
+            if (activePrompt === prompt) activePrompt = null
+            if (!closed) processedMessages = ask.transcript.messageCount + 1
+        }
+        bridge.endPrompt(prompt.mailbox, "prompt completed")
+        return outcome
+    }
+
+    private fun takeTeardownLocked(removeScratch: Boolean): PendingTeardown {
+        activePrompt = null
+        mcpApplied = false
+        session = null
+        val conn = connection.also { connection = null }
+        val dir = if (removeScratch) scratch.also { scratch = null } else null
+        return PendingTeardown(conn, dir)
+    }
+}
+
+internal const val SESSION_CLOSED_MSG = "agy session is closed"

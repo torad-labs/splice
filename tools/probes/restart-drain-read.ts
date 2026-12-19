@@ -10,7 +10,7 @@
 //   cut at the budget error:restarted turns that were running when it began and were cut when the 45 s drain ran out
 //   empty_retries     the sum of the empty-answer retries the window's turns made
 // The key is read from SPLICE_MGMT_KEY, else from the mgmt-key file in the state root, and is never printed.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -66,14 +66,38 @@ export function report(counts: Record<string, Counts>, drainStart: number): stri
   return lines.join("\n");
 }
 
-function managementKey(): string {
-  const fromEnv = process.env.SPLICE_MGMT_KEY?.trim();
+export function managementKey(
+  env: Record<string, string | undefined> = process.env,
+  home: string = homedir(),
+): string {
+  const fromEnv = env.SPLICE_MGMT_KEY?.trim();
   if (fromEnv) return fromEnv;
-  // the state root the daemon reads its key from: SPLICE_STATE_DIR, else ~/.splice/state, else the pre-0.4 root
-  const roots = [process.env.SPLICE_STATE_DIR?.trim(), join(homedir(), ".splice", "state"), join(homedir(), ".claude-codex", "state")];
-  const file = roots.filter((root): root is string => Boolean(root)).map((root) => join(root, "mgmt-key")).find((path) => existsSync(path));
-  if (!file) throw new Error("no management key: set SPLICE_MGMT_KEY or SPLICE_STATE_DIR");
-  return readFileSync(file, "utf8").trim();
+  // Match StatePaths.kt precedence: SPLICE_STATE_DIR, then pre-0.4 CLAUDEX_STATE_DIR.
+  // An explicit override never falls through to another root or to live default roots.
+  for (const name of ["SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR"] as const) {
+    const root = env[name]?.trim();
+    if (!root) continue;
+    const file = join(root, "mgmt-key");
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error(`no management key at ${file} (from ${name})`);
+      }
+      throw err;
+    }
+  }
+  const roots = [join(home, ".splice", "state"), join(home, ".claude-codex", "state")];
+  for (const root of roots) {
+    const file = join(root, "mgmt-key");
+    try {
+      return readFileSync(file, "utf8").trim();
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw err;
+    }
+  }
+  throw new Error("no management key: set SPLICE_MGMT_KEY or SPLICE_STATE_DIR");
 }
 
 async function main(argv: string[]): Promise<number> {

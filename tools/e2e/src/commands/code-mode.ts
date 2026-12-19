@@ -1432,7 +1432,7 @@ export function pythonDefs(src: string): PyDef[] {
 
 // ---------------------------------------------------------------------------------------------
 
-const lineKey = (path: string, n: number) => `${path} ${n}`;
+const lineKey = (path: string, n: number) => `${path}\u0000${n}`;
 /** json.dumps(value, sort_keys=True) — used only as an equality signature. */
 function signature(v: PyValue): string {
   const sortKeys = (x: PyValue): PyValue => {
@@ -1557,7 +1557,7 @@ export class GuidanceWorkspace {
   private Bash(args: PyValue): string {
     GuidanceWorkspace.exact(args, ["command"]);
     const words = shlexSplit(sub(args, "command") as string);
-    if (words.length === 4 && words.join(" ") === ["find", ".", "-type", "f"].join(" ")) {
+    if (words.length === 4 && words.join("\u0000") === ["find", ".", "-type", "f"].join("\u0000")) {
       for (const path of this.files.keys()) this.facts.add(JSON.stringify(["path", path]));
       return [...this.files.keys()].join("\n");
     }

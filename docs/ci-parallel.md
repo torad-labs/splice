@@ -25,7 +25,7 @@ Local pre-push and release entry points remain unchanged apart from the correcte
 
 ## Pull request feedback
 
-Target less than 15 minutes from opening a PR through the last check, including queue time. The module planner still follows production and fixture dependencies. In parallel, the platform selector reads the same tested merge diff. Known non-platform changes such as docs and console assets need neither OS proof; test sources select portable macOS checks, installer changes select packaged macOS and Docker, and unknown or shared runtime inputs select both platforms. A failed selector cannot excuse a missing macOS result.
+Target less than 15 minutes from opening a PR through the last check, including queue time. A diff confined to modules’ private Kotlin test sources checks those modules and the applicable laws. Production, shared test fixtures and mixed changes still follow the dependency graph. In parallel, the platform selector reads the same tested merge diff. Known non-platform changes such as docs and console assets need neither OS proof; test sources select portable macOS checks, installer changes select packaged macOS and Docker, and unknown or shared runtime inputs select both platforms. A failed selector cannot excuse a missing macOS result.
 
 On PRs the portable macOS tests run alongside packaged journeys. Docker splits fresh install, no-Java and plan-limit from the two upgrades. On main each platform runs all scenarios together to reuse its build. Full instrumented Kover coverage runs on main, not a second time on each PR. For a branch report, dispatch **coverage** on that branch and download `coverage-kover-report` (XML and HTML). There is no PR comment or write permission.
 

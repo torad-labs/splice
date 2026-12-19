@@ -9,6 +9,17 @@ test('a production dependency change selects App in CI',()=>{
  expect(scope.gradle).toContain(':app:check');
  expect(scope.gradle).toContain(':features-turns:check');
 });
+test('private test changes check their owners and laws, not consumers of unchanged libraries', () => {
+  const testFile = 'core/src/test/kotlin/splice/core/auth/BearerTokenTest.kt';
+  const scope = ciSelection(root, [testFile, 'features/turns/src/test/kotlin/TurnTest.kt']);
+  expect(scope.gradle).toContain(':core:check');
+  expect(scope.gradle).toContain(':features-turns:check');
+  expect(scope.gradle).toContain('lawSuites');
+  expect(scope.gradle).not.toContain(':app:check');
+  for (const shared of ['core/src/testFixtures/kotlin/Fixture.kt', 'core/src/main/kotlin/Library.kt']) {
+    expect(ciSelection(root, [testFile, shared]).gradle).toContain(':app:check');
+  }
+});
 test('fixture changes select their test-only consumers',()=>{
  const scope=ciSelection(root,['features/turns/src/testFixtures/kotlin/Fixture.kt']);
  expect(scope.gradle).toContain(':integrations-providers-grok:check');

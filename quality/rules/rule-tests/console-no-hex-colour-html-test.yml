@@ -1,0 +1,10 @@
+id: console-no-hex-colour-html
+valid:
+  - '<div class="row">ok</div>'
+  - '<div style="color: var(--ink)">ok</div>'
+  - '<a href="#section">jump</a>'
+invalid:
+  - '<div style="color: #ff0000">bad</div>'
+  - '<svg><path fill="#abc"/></svg>'
+  - '<svg><path stroke="#112233"/></svg>'
+  - '<font color="#000">bad</font>'

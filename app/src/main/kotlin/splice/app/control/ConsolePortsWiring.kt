@@ -64,7 +64,7 @@ internal object ConsolePortsWiring {
             TopologyWriter(it, configBackups, TopologyParse(TopologyLoader::parse), discovered = discovered)
         }
 
-        // V4-132: the login/remove/relabel machinery — :daemon-control depends on :core only, so this is
+        // V4-132: the login/remove/relabel machinery — wired from :app into the control ports as
         // the port's :app-side implementation, assigned here like every port above it. Unassigned,
         // the four routes behind it answer a named 503 rather than a payload reading as "no
         // accounts".

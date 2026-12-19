@@ -5,11 +5,10 @@
 # valid?" stops having a single answer.
 #
 # Compliant form in this repo: the primary constructor with default values — the idiom already in
-# use across 184 `data class` declarations under gateway/*/src/main (e.g. core/head/Head.kt, whose
-# counters all default). Where an alternate shape genuinely needs a name, a top-level function that
-# builds and returns the type is the second option. NOT a companion-object factory: this gateway
-# has zero companion objects in production and the promoted rule should not point at a construct
-# the codebase does not use.
+# use across `data class` declarations under src/main (e.g. core/head/Head.kt, whose counters all
+# default). Where an alternate shape genuinely needs a name, put a factory method on a dedicated
+# class or builder (top-level functions are forbidden by kt-no-top-level-functions.yml). NOT a
+# companion-object factory.
 #
 # PROMOTED 2026-08-16 (HD-17) from the dormant .rules/kotlin/ast-grep pack, which was wired to
 # nothing and so had never run. The source rule's `files: **/*.kt` + `ignores: **/test/**` were
@@ -20,7 +19,7 @@
 id: kt-no-secondary-constructor
 language: kotlin
 severity: error
-message: "No secondary constructors — one initialization path. Use the primary constructor with defaults, or a top-level factory function."
+message: "No secondary constructors — one initialization path. Use the primary constructor with defaults, or a factory method on a dedicated class/builder."
 files:
   - "**/src/main/**/*.kt"
   - "**/src/main/**/*.kts"

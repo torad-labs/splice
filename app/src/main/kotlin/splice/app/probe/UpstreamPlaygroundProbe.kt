@@ -12,7 +12,7 @@
 // shape that had drifted from the turn path: ChatGPT refused every send with 400 "Input must be a list".
 // One builder means the Playground succeeds and fails exactly where a turn would.
 //
-// ONE SHOT, NO PIPELINE: this bypasses :daemon-head's TurnDriver, so there is no retry loop and no account rotation.
+// ONE SHOT, NO PIPELINE: this bypasses :features-turns's TurnDriver, so there is no retry loop and no account rotation.
 // Deviation from V4-133 (Oct 12, 2026): the send IS recorded, because it is real spend. The head's own budget
 // weighs it first (a block refuses it and leaves an Over budget row), the head's own stream translator reads its tokens
 // (PlaygroundUsage), and the head writes its Requests row, economics entry and budget spend (CompareSends), the row

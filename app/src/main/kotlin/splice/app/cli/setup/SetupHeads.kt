@@ -20,8 +20,9 @@ import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The catalogue row for Claude (AddProfileCatalog's `claude`), which the tick list never offers: its models run on the
- *  Claude accounts added on splice's accounts page, and `splice add claude` adds the provider by command. */
+/** The catalogue row for Claude (AddProfileCatalog's `claude`). It is offered when Claude Code is already signed in,
+ *  since its models run on that read-only login or on accounts added on splice's accounts page; otherwise
+ *  `splice add claude` adds the provider by command. */
 internal const val CLAUDE_PROFILE: String = "claude"
 
 internal data class AddedPlans(val landed: List<String>, val restarted: Boolean)
@@ -69,9 +70,10 @@ internal class SetupHeads(
      *  Escape or Ctrl-C, which ends setup. */
     fun offer(facts: SetupFacts, path: Path): List<String>? {
         val catalog = profiles.catalog()
-        val tickable = tickableProfiles(catalog, installedKeys(path))
+        val installed = installedKeys(path)
+        val tickable = tickableProfiles(catalog, installed, facts)
         val picked = if (tickable.isEmpty()) emptyList() else pickFrom(tickable, facts)
-        if (picked != null) announceByCommand(catalog)
+        if (picked != null) announceByCommand(catalog, installed, tickable)
         return picked
     }
 
@@ -98,11 +100,13 @@ internal class SetupHeads(
     /** The rows the list cannot add, after it, each as what it is and the command that adds it. Until Nov 11, 2026
      *  they came first and read as two failures ("splice add api-key: needs a base URL; run: ...") on a screen where
      *  nothing had been tried yet. */
-    private fun announceByCommand(catalog: List<AddProfile>) {
+    private fun announceByCommand(catalog: List<AddProfile>, installed: Set<String>, tickable: List<AddProfile>) {
         val named = catalog.map { it.name }.toSet()
-        // door-default (docs/specs/door-default.md, decision 8): `claude` runs on the door, so the Claude plan left the
-        // list; the provider its models run on is still one command away.
-        if (CLAUDE_PROFILE in named) frame.step(CLAUDE_BY_COMMAND)
+        // When Claude Code is signed in, the Claude plan is a row of the list. Otherwise (or when it is already
+        // installed) say the command that adds the provider.
+        val claudePlanListed = CLAUDE_PROFILE in named
+        val claudePlanShown = CLAUDE_PROFILE in installed || tickable.any { it.name == CLAUDE_PROFILE }
+        if (claudePlanListed && !claudePlanShown) frame.step(CLAUDE_BY_COMMAND)
         val rows = BY_COMMAND.filterKeys { it in named }.values
         if (rows.isEmpty()) return
         frame.step("Two more kinds are added by command, since each needs an address of its own:")
@@ -118,11 +122,16 @@ internal class SetupHeads(
         emptySet()
     }
 
-    private fun tickableProfiles(catalog: List<AddProfile>, installed: Set<String>): List<AddProfile> {
+    private fun tickableProfiles(
+        catalog: List<AddProfile>,
+        installed: Set<String>,
+        facts: SetupFacts,
+    ): List<AddProfile> {
         val tickable = mutableListOf<AddProfile>()
         for (profile in catalog) {
             when {
-                profile.name in BY_COMMAND || profile.name == CLAUDE_PROFILE -> Unit
+                profile.name in BY_COMMAND -> Unit
+                profile.name == CLAUDE_PROFILE && !facts.claudeCodeLogin -> Unit
                 profile.head.key in installed || profile.name in installed ->
                     frame.step("already installed: ${profile.name}")
                 else -> tickable += profile
@@ -139,6 +148,10 @@ internal class SetupHeads(
         val credited = tickable.filter { hasCredential(it, facts) }.map { it.name }.toSet()
         val initial = if (hasConsole()) {
             options.map { it.value }.filter { it in credited }.toSet()
+        } else if (CLAUDE_PROFILE in credited) {
+            // Headless setup takes its defaults: when Claude Code is already signed in, connect that provider without
+            // a second sign-in; other credentials still wait for an interactive choice.
+            setOf(CLAUDE_PROFILE)
         } else {
             emptySet()
         }
@@ -162,6 +175,7 @@ internal class SetupHeads(
         val kind = profile.provider.authKind
         val keyName = profiles.apiKeyEnv(profile.head.key)
         return when {
+            profile.name == CLAUDE_PROFILE && facts.claudeCodeLogin -> "uses your Claude Code sign-in (read-only)"
             kind in facts.spliceOwned -> "signed in"
             kind != API_KEY_KIND -> null
             !env(keyName).isNullOrBlank() -> "key found in $keyName"
@@ -177,11 +191,12 @@ internal class SetupHeads(
 // choice off the wizard entirely, which is the half of V4-175 the operator asked for. `api-key`
 // and `local` stay excluded: both need a name, base URL and model before they can be added, and
 // the tick list cannot collect those values. Each is said as what it is and the command that adds it.
-// What the wizard says of the Claude plan, which is no row of the list: `splice add claude` writes the provider, whose
-// models run on the Claude accounts added on splice's accounts page, since the gateway never sends a person's own
-// Claude login (door-default, decision 9).
+// What the wizard says of the Claude plan when Claude Code is not signed in, so the plan is no row of the list:
+// `splice add claude` writes the provider, whose models run on the Claude Code login read-only from ~/.claude or on
+// accounts added on splice's accounts page.
 private const val CLAUDE_BY_COMMAND =
-    "Claude's models, on a Claude account you add on splice's accounts page: splice add claude"
+    "Claude's models, on your Claude Code sign-in or a Claude account added on splice's accounts page: " +
+        "splice add claude"
 
 private val BY_COMMAND = mapOf(
     "api-key" to "another service that takes an API key: splice add api-key --name NAME --base-url URL",

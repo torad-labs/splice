@@ -7,6 +7,8 @@ import splice.client.ClaudeHead
 import splice.client.ClaudeLoginTarget
 import splice.core.config.StatePaths
 import splice.core.config.UserHome
+import splice.core.topology.AuthKind
+import splice.core.topology.AuthKindRegistry
 import splice.core.topology.Topology
 import java.nio.file.Path
 
@@ -25,7 +27,11 @@ internal class ClaudeLoginLocations(
     private val paths: StatePaths,
 ) {
     fun read(topology: Topology): List<ClaudeLoginLocation> {
-        if (CLAUDE_LOGIN_HEAD !in topology.heads) return emptyList()
+        // A declared Claude head has its own login place. A gateway provider with no head that forwards the person's
+        // Claude login (`[providers.claude] auth.kind = "client"`) reads the same native place.
+        val forwardsNative = CLAUDE_LOGIN_HEAD in topology.heads ||
+            topology.providers[CLAUDE_LOGIN_HEAD]?.auth?.kind?.let(AuthKindRegistry::from) == AuthKind.Client
+        if (!forwardsNative) return emptyList()
         val own = ClaudeHead(CLAUDE_LOGIN_HEAD, home.resolve(UserHome.CLAUDE_DIR))
         return listOf(
             ClaudeLoginLocation(

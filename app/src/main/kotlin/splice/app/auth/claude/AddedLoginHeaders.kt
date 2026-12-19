@@ -1,16 +1,17 @@
-// NEW: door-default (docs/specs/door-default.md), the ruling of Nov 17, 2026. A Claude head forwards the
-// caller's own login, so splice held no credential to ask Anthropic what it serves, and a head with no list kept
-// started with none: the door, which runs Claude's models on the Claude accounts added to splice, then had no Claude
-// model to list. The list is asked with an added account's token instead, read from its folder as it is now; the
-// pool that serves the account's turns renews that token, and nothing here does.
+// NEW: door-default (docs/specs/door-default.md), the ruling of Nov 17, 2026. A Claude provider forwards the caller's
+// login, so splice held no credential to ask Anthropic what it serves, and a head with no list kept started with none:
+// the door, which runs Claude's models on the Claude logins splice may use, then had no Claude model to list. The list is
+// asked with a native Claude Code login read from its own folder, or an added account's token read from its folder as it
+// is now; the pool that serves an account's turns renews added tokens, and nothing here does. Native credentials are
+// only read, never copied, written or refreshed.
 //
 // FIXED: 2026-12-15 — the oldest added account's token was sent even after it expired. The pool renews only the
 // accounts it serves turns on, so an idle oldest account kept a dead token while newer ones held live ones, and every
 // ask drew a 401: one machine's Claude list sat on a copy kept from Dec 6. The first account whose token is still
 // alive is asked with now. EndpointModels.presenting watches which account that is and how its token stands, so
 // adding an account, or the one asked with dying or coming back alive, asks again at the next recheck. The pool
-// renewing a live token is not watched: the same account lists the same models, and the head's turns run on the
-// caller's own login, so a renewal must not re-ask, republish, or hold a turn that arrives before the next recheck.
+// renewing a live token is not watched: the same account lists the same models, and a renewal must not re-ask,
+// republish, or hold a turn that arrives before the next recheck.
 //
 // FIXED: 2026-12-15 — a token alive by its expiry can still be refused: revoked, or its account removed at
 // Anthropic. The list was asked with that one account alone, so the head sat on its kept list until the token's
@@ -22,6 +23,7 @@
 // (ClaudeFolderDocument), so it serves no turn on it and never renews it.
 package splice.app.auth.claude
 
+import splice.accounts.claude.CLAUDE_LOGIN_HEAD
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.util.WallClock
@@ -31,11 +33,14 @@ import splice.usage.quota.CLAUDE_OAUTH_BETA
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
-/** The Claude accounts added to a head, as the logins its list is asked with. */
+/** The Claude logins splice may use for a provider's list: the native Claude Code login (when configured) and the
+ *  accounts added to the head. */
 internal class AddedLoginHeaders(
     stateDir: Path,
     declared: DeclaredHeads = DeclaredHeads { emptyMap() },
     private val now: WallClock = WallClock(System::currentTimeMillis),
+    /** Claude Code's config folder, read only for its `.credentials.json`; null keeps tests off a live login. */
+    private val nativeConfigDir: Path? = null,
 ) {
     private val accounts = ClaudeRouteAccounts(ClaudeAccountFolders(stateDir), declared)
     private val facts = ClaudeLoginFactsReader()
@@ -44,23 +49,28 @@ internal class AddedLoginHeaders(
      *  each refused account is asked once more before it is passed over again. */
     private val refused = ConcurrentHashMap<Path, String>()
 
-    /** The accounts [head]'s list is asked with, in the order they are tried; empty when no added account holds a
-     *  token. Read at probe time only; a token never enters a log or a view. */
+    /** The accounts [head]'s list is asked with, in the order they are tried; empty when no added account and no
+     *  native login holds a token. Read at probe time only; a token never enters a log or a view. */
     fun of(head: String): List<HeldLogin> = asked(head).map { AddedLogin(it, refused) }
 
     /** What the roster recheck watches for [head]: the folder of the account tried first and how its token stands,
      *  never the token; null when no added account holds one. A renewal of a live token leaves it as it was. */
     fun watched(head: String): String? = asked(head).firstOrNull()?.let { "${it.directory} ${it.standing}" }
 
-    /** [head]'s accounts in the order they are tried: those whose token is alive, in the pool's oldest-first order,
-     *  then any whose file names no expiry, then any whose token Anthropic refused. With none of those, the one that
-     *  expires last alone, whose refusal then says so. A provider the gateway serves under its own key is asked with
-     *  the accounts of a head that serves it (ClaudeRouteAccounts). */
+    /** [head]'s accounts in the order they are tried: those whose token is alive — the native Claude Code login first,
+     *  then the added accounts in the pool's oldest-first order — then any whose file names no expiry, then any whose
+     *  token Anthropic refused. With none of those, the one that expires last alone, whose refusal then says so. A
+     *  provider the gateway serves under its own key is asked with the accounts of a head that serves it
+     *  (ClaudeRouteAccounts). */
     private fun asked(head: String): List<AskedAccount> {
         val at = now()
-        val held = accounts.of(head).mapNotNull { account ->
+        val native = nativeConfigDir?.takeIf { head == CLAUDE_LOGIN_HEAD }?.let { directory ->
+            facts.lease(directory)?.let { lease -> read(directory, lease, at) }
+        }
+        val added = accounts.of(head).mapNotNull { account ->
             facts.lease(account.directory)?.let { lease -> read(account.directory, lease, at) }
         }
+        val held = listOfNotNull(native) + added
         val tried = held.filter { it.standing != Standing.EXPIRED }.sortedBy(AskedAccount::standing)
         return tried.ifEmpty { listOfNotNull(held.maxByOrNull { it.lease.expiresAtMs ?: Long.MIN_VALUE }) }
     }

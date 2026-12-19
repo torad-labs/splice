@@ -99,8 +99,8 @@ reason = """BufferedSinkWrite retains tentative client output until certificatio
 [[groups]]
 signature = "(Path)->Boolean"
 dated = "2026-11-29"
-names = ["AgyLoginRunner", "DayFileRemoval", "DirectWritableProbe", "PluginFileMatch"]
-reason = """DayFileRemoval performs filesystem deletion and reports whether a file existed; its IOException refuses a purge. PluginFileMatch only classifies a path for plugin discovery and never deletes it. DirectWritableProbe (app/cli/desktop ManagedSettingsTypes.kt) checks whether this process can write the managed settings target without sudo, never modifying the path. AgyLoginRunner (app/cli/setup SetupAgyProbe.kt) executes the interactive `agy acp --login` subprocess for the given binary path and returns whether login succeeded. A read-only permission check, a file matcher, a destructive deletion, and an interactive login command cannot substitute for one another."""
+names = ["AgyLoginRunner", "ClaudeCodeLoginProbe", "DayFileRemoval", "DirectWritableProbe", "PluginFileMatch"]
+reason = """DayFileRemoval performs filesystem deletion and reports whether a file existed; its IOException refuses a purge. PluginFileMatch only classifies a path for plugin discovery and never deletes it. DirectWritableProbe (app/cli/desktop ManagedSettingsTypes.kt) checks whether this process can write the managed settings target without sudo, never modifying the path. AgyLoginRunner (app/cli/setup SetupAgyProbe.kt) executes the interactive `agy acp --login` subprocess for the given binary path and returns whether login succeeded. ClaudeCodeLoginProbe (app/cli/setup SetupDetection.kt) reads whether Claude Code's native credential file holds a live login, without copying, refreshing, or logging it. A read-only permission check, a file matcher, a destructive deletion, an interactive login command, and a read-only native-login check cannot substitute for one another."""
 
 [[groups]]
 signature = "suspend (Long)->Unit"

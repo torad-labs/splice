@@ -48,4 +48,40 @@ class ClaudeLoginLocationsTest {
             assertEquals(home.resolve(".claude"), places.single().target.head.configDir)
         }
     }
+
+    @Test
+    fun `a gateway Claude provider with no head reads Claude Code's own login place`() {
+        val topology = TopologyLoader.parse(
+            """
+            [providers.claude]
+            dialect = "anthropic-passthrough"
+            base_url = "https://api.anthropic.com"
+            [providers.claude.auth]
+            kind = "client"
+            """.trimIndent(),
+        )
+        val places = ClaudeLoginLocations(home, StatePaths(baseOverride = home.resolve("state"))).read(topology)
+        assertEquals(listOf(ClaudeLoginPlaceId.NATIVE), places.map { it.id })
+        assertEquals(home.resolve(".claude/.credentials.json"), places.single().credentials)
+        assertEquals("claude", places.single().target.head.key)
+    }
+
+    @Test
+    fun `a provider that does not forward the Claude login has no native place`() {
+        for (auth in listOf("[providers.claude.auth]\nkind = \"api-key\"")) {
+            val topology = TopologyLoader.parse(
+                """
+                [providers.claude]
+                dialect = "anthropic-passthrough"
+                base_url = "https://api.anthropic.com"
+                $auth
+                """.trimIndent(),
+            )
+            assertEquals(
+                emptyList<ClaudeLoginLocation>(),
+                ClaudeLoginLocations(home, StatePaths(baseOverride = home.resolve("state"))).read(topology),
+                auth,
+            )
+        }
+    }
 }

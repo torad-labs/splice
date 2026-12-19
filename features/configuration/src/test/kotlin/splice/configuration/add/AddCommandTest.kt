@@ -434,8 +434,8 @@ class AddCommandTest {
         val topology = TopologyLoader.parse(Files.readString(config()))
         assertEquals("client", topology.providers.getValue("claude").auth.kind)
         assertTrue(logins.isEmpty(), "no sign-in of its own")
-        assertTrue(said.any { "add a Claude account on splice's accounts page" in it }, said.toString())
-        assertTrue(said.any { "Personal Claude logins stay separate" in it }, said.toString())
+        assertTrue(said.any { "uses your Claude Code sign-in in ~/.claude read-only" in it }, said.toString())
+        assertTrue(said.any { "accounts added on splice's accounts page" in it }, said.toString())
         assertFalse(said.any { "Claude's models are in /model" in it }, said.toString())
     }
 

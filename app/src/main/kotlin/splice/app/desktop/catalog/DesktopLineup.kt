@@ -1,8 +1,8 @@
 // NEW: desktop-door (docs/specs/desktop-door.md, decision 3); gateway-no-heads. Which providers are in the door, read from
 // splice.toml's providers at each use: a provider is in it when splice holds the credential it is called with. One that
-// forwards the caller's own Claude login is in it on the Claude accounts added to it (Nov 17, 2026): a turn through the
-// door carries no Claude login, and runs on one of those accounts, never on the person's own login; with none added it
-// is left out. A provider whose login is missing or has expired is left out until it is signed in again. Its models are
+// forwards the caller's own Claude login is in it on the Claude logins splice may use: Claude Code's own login read-only
+// and/or the accounts added to it. With neither it is left out. A provider whose login is missing or has expired is left
+// out until it is signed in again. Its models are
 // each a selector, `claude-<provider>--<model id>`, in splice.toml's order of providers. No head is read: removing every
 // `[heads.*]` block leaves the door serving the same models.
 package splice.app.desktop.catalog

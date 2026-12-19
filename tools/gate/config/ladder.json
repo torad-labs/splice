@@ -9,7 +9,7 @@
     },
     {
       "task": "gateRules",
-      "inputs": ["quality/rules/**","sgconfig.yml","tools/gate/**","quality/detekt/detekt.yml",".github/dependabot.yml","**/*.kt","**/*.kts","**/*.java","**/*.html","**/*.css","**/*.js","**/baseline.xml","**/detekt-baseline.xml"],
+      "inputs": ["quality/rules/**","sgconfig.yml","tools/gate/**","quality/detekt/detekt.yml",".github/dependabot.yml","**/*.kt","**/*.kts","**/*.java","**/*.html","**/*.css","**/*.js","**/*.ts","**/*.mts","**/*.cts","**/baseline.xml","**/detekt-baseline.xml"],
       "commit": ["sgconfig.yml","quality/rules/**"],
       "why": "The ast-grep walls, then RULE ROUTING (the walls prove the routed rules pass and cannot prove they are ALL routed; .rules/kotlin sat unreferenced for a month reporting zero findings), then the CONFIG GUARD (no detekt baseline, maxIssues 0, every rule document severity:error, the dependabot scope, the concentration leg's routing), then the P1 coverage proof.",
       "commitCommand": ["bun", "tools/gate", "rules", "--tests"],

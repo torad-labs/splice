@@ -13,7 +13,7 @@ import splice.accounts.availability.ProviderAvailability
 import splice.accounts.availability.ProviderModelAvailability
 import splice.accounts.availability.RuntimeHealth
 import splice.accounts.availability.ServedModels
-import splice.app.control.ConsolePorts
+import splice.app.control.GatewayPorts
 import splice.app.desktop.GatewayModels
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
@@ -23,7 +23,7 @@ import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant
 
 internal class AccountsAvailabilityBuilder(
-    private val ports: ConsolePorts,
+    private val ports: GatewayPorts,
     private val runtimes: LocalRuntimeHealth = LocalRuntimeHealth(),
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {

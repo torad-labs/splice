@@ -32,6 +32,7 @@ import splice.app.control.ControlServer
 import splice.app.control.ServerLifecycleOutcome
 import splice.app.control.ServerModeSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.server.UpstreamSignal
 import splice.core.server.UpstreamState
 import splice.core.server.UpstreamStateReading
@@ -209,12 +210,12 @@ class ServerControlRoutesTest {
             auth = ControlAuth(mgmtKey = mgmt, log = {}),
         )
         val fakeSource = FakeServerSource(tempDir.resolve("state/server"), TopologyLoader.parse(toml))
-        server.ports.topology = TopologyWriter(
+        server.fixture.topology = TopologyWriter(
             configPath,
             paths.configBackupsDir,
             TopologyParse(TopologyLoader::parse),
         )
-        server.ports.serverMode = fakeSource
+        server.fixture.serverMode = fakeSource
         val client = HttpClient(CIO) { expectSuccess = false }
         server.start()
         try {

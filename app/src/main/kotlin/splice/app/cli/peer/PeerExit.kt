@@ -7,6 +7,7 @@
 package splice.app.cli.peer
 
 import kotlinx.serialization.json.JsonObject
+import splice.app.peer.CALL_TIMEOUT_MS
 import splice.core.terminal.TerminalOutput
 import splice.core.wire.HttpStatus
 import java.net.URLEncoder

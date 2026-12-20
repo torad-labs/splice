@@ -33,6 +33,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.observability.PerfTelemetry
 import splice.app.sources.PerfRowsFileSource
 import splice.app.sources.PerfSessionAccountIndex
@@ -149,7 +150,7 @@ class ClaudeCarryingPoolUsageTest {
         val upstream = fixture.nativeUpstream(sent, CopyOnWriteArrayList(), refusedCredential = null).start()
         val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:${upstream.engine.resolvedConnectors().single().port}")
         val control = sessionControl(fixture, rig)
-        control.ports.claudeLogins = rig.server.ports.claudeLogins
+        control.fixture.claudeLogins = rig.server.ports.claudeLogins
         try {
             control.start()
             HttpClient(Java).use { client ->
@@ -204,7 +205,7 @@ class ClaudeCarryingPoolUsageTest {
             """.trimMargin(),
         )
         val control = sessionControl(fixture, rig)
-        control.ports.claudeLogins = rig.server.ports.claudeLogins
+        control.fixture.claudeLogins = rig.server.ports.claudeLogins
         try {
             control.start()
             HttpClient(Java).use { client ->
@@ -246,7 +247,7 @@ class ClaudeCarryingPoolUsageTest {
             runtime = ControlRuntime(sessions = sessions()),
             auth = ControlAuth(mgmtKey = rig.key, log = {}),
         )
-        control.ports.claudeLogins = rig.server.ports.claudeLogins
+        control.fixture.claudeLogins = rig.server.ports.claudeLogins
         try {
             control.start()
             HttpClient(Java).use { client ->

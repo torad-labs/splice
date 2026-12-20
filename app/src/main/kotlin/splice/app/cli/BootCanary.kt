@@ -5,6 +5,7 @@
 // 3 when the topology itself refuses boot; 1 for any boot or readiness failure.
 package splice.app.cli
 
+import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.app.modes.ModeBoot
 import splice.app.provider.local.LocalRowBootFindings
 import splice.core.terminal.TerminalOutput

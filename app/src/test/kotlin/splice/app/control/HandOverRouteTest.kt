@@ -48,7 +48,7 @@ class HandOverRouteTest {
                     assertEquals(HttpStatusCode.ServiceUnavailable, unwired.status)
                     assertTrue("cannot hand over to another" in unwired.bodyAsText(), unwired.bodyAsText())
 
-                    control.ports.lifecycle.handOver = HandOver({}, { false })
+                    control.fixture.lifecycle.handOver = HandOver({}, { false })
                     val stale = client.post("$url?predecessor=0") { header("Authorization", "Bearer ${mgmt.get()}") }
                     assertEquals(HttpStatusCode.Conflict, stale.status)
                     val taken = client.post(url) { header("Authorization", "Bearer ${mgmt.get()}") }

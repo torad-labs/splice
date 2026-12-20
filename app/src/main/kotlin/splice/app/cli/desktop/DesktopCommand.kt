@@ -38,8 +38,8 @@ internal class DesktopCommand(
     private val stdin: StreamTerminal = StreamDevice(),
     private val confirm: DesktopConfirm = DesktopConfirm(DefaultDesktopHooks::confirmAnswer),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
+    private val hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, stdin, seatd),
 ) {
-    internal var hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, stdin, seatd)
     private val said = DesktopSaid(out)
     private var lastError: String? = null
     private val trackingErr = TerminalOutput { line ->

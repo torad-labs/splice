@@ -82,7 +82,7 @@ class DoctorFixRouteTest {
     @Test
     fun `install_all links what doctor found unlinked and answers the re-run with no row left`() = runBlocking<Unit> {
         val tree = tree("applied", "claude-fixme")
-        control.ports.doctorFixes = fixes(tree)
+        control.fixture.doctorFixes = fixes(tree)
 
         val response = post(FIX_PATH)
         val body = response.bodyAsText()
@@ -103,7 +103,7 @@ class DoctorFixRouteTest {
     fun `a refused install is a 409 with the verb's own sentence, and the rows that asked stay`() = runBlocking<Unit> {
         val tree = tree("refused", "claude-fixme", "claude-foreign")
         Files.writeString(tree.resolve("bin").resolve("claude-foreign"), "#!/bin/sh\n# the operator's own\n")
-        control.ports.doctorFixes = fixes(tree)
+        control.fixture.doctorFixes = fixes(tree)
 
         val response = post(FIX_PATH)
         val body = response.bodyAsText()
@@ -121,7 +121,7 @@ class DoctorFixRouteTest {
 
     @Test
     fun `an id no fix has is a 404 naming the fixes there are`() = runBlocking<Unit> {
-        control.ports.doctorFixes = fixes(tree("unknown", "claude-fixme"))
+        control.fixture.doctorFixes = fixes(tree("unknown", "claude-fixme"))
         val response = post("/api/doctor/fix/path")
         assertEquals(HttpStatusCode.NotFound, response.status)
         val error = json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("error").jsonPrimitive.content
@@ -130,7 +130,7 @@ class DoctorFixRouteTest {
 
     @Test
     fun `an unwired port is a named 503, never a fix that did nothing`() = runBlocking<Unit> {
-        control.ports.doctorFixes = null
+        control.fixture.doctorFixes = null
         val response = post(FIX_PATH)
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status)
         assertTrue(response.bodyAsText().contains("doctor fixes are not wired"))

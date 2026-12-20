@@ -32,6 +32,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.sources.PerfRowsFileSource
 import splice.app.sources.SyntheticPerfHistory
 import splice.core.head.Head
@@ -131,7 +132,7 @@ internal class PlaygroundContentionFixture(
         }
         val registry = PlaygroundProviders().apply { register(CONTENTION_HEAD, measured) }
         val probe = UpstreamPlaygroundProbe(registry, upstream)
-        control.ports.playground = PlaygroundProbe { head, prompt, model ->
+        control.fixture.playground = PlaygroundProbe { head, prompt, model ->
             samples.routed = System.nanoTime()
             probe.run(head, prompt, model).also { samples.completed = System.nanoTime() }
         }

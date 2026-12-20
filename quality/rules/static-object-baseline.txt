@@ -20,17 +20,13 @@ app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsTypes.kt::ManagedSetti
 app/src/main/kotlin/splice/app/cli/hook/StreamDevice.kt::StdinKind
 app/src/main/kotlin/splice/app/cli/launch/LaunchOutput.kt::LaunchOutput
 app/src/main/kotlin/splice/app/cli/launch/LaunchSupport.kt::DefaultLaunchDependencies
-app/src/main/kotlin/splice/app/cli/peer/AgyDesktopInbox.kt::AgyDesktopInbox
 app/src/main/kotlin/splice/app/cli/peer/PeerArgs.kt::PeerSendFlags
-app/src/main/kotlin/splice/app/cli/peer/PeerAttachVerb.kt::PeerAttachNames
 app/src/main/kotlin/splice/app/cli/peer/PeerExit.kt::PeerExit
-app/src/main/kotlin/splice/app/cli/peer/PeerRegistrationBody.kt::PeerRegistrationBody
 app/src/main/kotlin/splice/app/cli/session/SessionFormatting.kt::SessionFormatting
 app/src/main/kotlin/splice/app/cli/setup/SetupAgyProbe.kt::AgyProbeDefaults
 app/src/main/kotlin/splice/app/cli/setup/SetupPlan.kt::UpdateFooter
 app/src/main/kotlin/splice/app/cli/setup/SetupUpdateDesktop.kt::DefaultUpdateChecks
 app/src/main/kotlin/splice/app/cli/status/StatusTable.kt::Mebibytes
-app/src/main/kotlin/splice/app/control/ConsolePortsWiring.kt::ConsolePortsWiring
 app/src/main/kotlin/splice/app/control/LaunchHeadAdapter.kt::LaunchHeadAdapter
 app/src/main/kotlin/splice/app/control/PlaygroundHeadAdapter.kt::PlaygroundHeadAdapter
 app/src/main/kotlin/splice/app/control/RosterHeadAdapter.kt::RosterHeadAdapter

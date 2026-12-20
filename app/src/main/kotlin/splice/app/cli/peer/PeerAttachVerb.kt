@@ -6,9 +6,16 @@ package splice.app.cli.peer
 import splice.app.cli.hook.HarnessHook
 import splice.app.cli.hook.HookLook
 import splice.app.cli.hook.SilentTerminal
+import splice.app.peer.AgyDesktopInbox
+import splice.app.peer.DEFAULT_ATTACH_PREFIX
+import splice.app.peer.DESKTOP_PEER_BRIDGE
+import splice.app.peer.MAX_ATTACH_NAME_LEN
+import splice.app.peer.PeerAttachNames
+import splice.app.peer.PeerRegistrationBody
+import splice.app.peer.ResolvedPeer
+import splice.app.peer.agyBridgeOwner
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.PEER_NAME_PATTERN
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.NativeProcess
@@ -19,12 +26,6 @@ import java.nio.file.Path
 private const val ENV_SWITCH = "--env"
 private const val HARNESS_FLAG = "--harness"
 private const val ATTACH_NAME_FLAG = "--name"
-private const val DEFAULT_ATTACH_PREFIX = "peer"
-internal const val DESKTOP_PEER_BRIDGE = "seatd-pipe"
-internal val agyBridgeOwner: Map<String, String> = mapOf(McpHarness.AGY.wire to DESKTOP_PEER_BRIDGE)
-
-// why: peer names follow PEER_NAME_PATTERN (1 letter + up to 31 alnum/dash = 32 chars total).
-private const val MAX_ATTACH_NAME_LEN = 32
 
 // why: 8 lowercase hex/alnum characters match the peer target prefix length and avoid collisions per session.
 private const val SESSION_SUFFIX_CHARS = 8
@@ -39,6 +40,7 @@ internal class PeerAttachVerb(
     private val hooks: HarnessHook,
     private val processes: PeerOwnerProcesses = PeerOwnerProcesses(),
 ) {
+    private val names = PeerAttachNames()
     private val parser = PeerArgsParser(
         valued = setOf(ATTACH_NAME_FLAG, "--cwd", "--send-to", "--owner", HARNESS_FLAG),
         standalone = setOf(ENV_SWITCH, JSON_SWITCH, HOOK_FLAG),
@@ -65,7 +67,7 @@ internal class PeerAttachVerb(
                 "--harness cannot be a plain shell ($harness); pass a harness binary or --owner <pid>",
             )
         }
-        val extra = PeerRegistrationBody.extraPrograms(env, processes) + listOfNotNull(harness)
+        val extra = PeerRegistrationBody().extraPrograms(env, processes) + listOfNotNull(harness)
         val pid = parsed.values["--owner"]
         val resolved = resolveOwner(pid, extra) ?: return AttachPlan.Refused("--owner $pid is not a running process")
         val explicitName = explicitName(parsed)
@@ -87,7 +89,7 @@ internal class PeerAttachVerb(
         parsed.values["--cwd"] ?: look.directory ?: Path.of("").toAbsolutePath().normalize().toString()
 
     private fun submit(parsed: PeerArgs, look: HookLook, plan: AttachPlan.Ready): Int {
-        val body = PeerRegistrationBody.buildOwned(
+        val body = PeerRegistrationBody().buildOwned(
             plan.name,
             parsed.values + ("--cwd" to plan.cwd),
             plan.owner,
@@ -111,7 +113,7 @@ internal class PeerAttachVerb(
         }
         val ancestor = processes.harnessAncestor(extra, agyBridgeOwner)
         val desktop = ancestor?.takeIf { it.launcher != null || it.program == DESKTOP_PEER_BRIDGE }
-            ?.let { AgyDesktopInbox.find(PeerStore(call.settingsDir()), it) }
+            ?.let { AgyDesktopInbox().find(PeerStore(call.settingsDir()), it) }
         val native = desktop?.owned
         return ResolvedOwner(
             program = if (native == null) ancestor?.program else DESKTOP_PEER_BRIDGE,
@@ -133,14 +135,14 @@ internal class PeerAttachVerb(
     ): String {
         val given = explicit ?: env(PEER_NAME_ENV)?.takeIf(String::isNotBlank)
         if (given != null) return given
-        val prefix = PeerAttachNames.sanitize(harness ?: owner.program ?: DEFAULT_ATTACH_PREFIX)
+        val prefix = names.sanitize(harness ?: owner.program ?: DEFAULT_ATTACH_PREFIX)
             .ifEmpty { DEFAULT_ATTACH_PREFIX }
             .take(MAX_ATTACH_NAME_LEN - SESSION_SUFFIX_CHARS - 2)
-        val sessionSeed = look.sessionId?.let(PeerAttachNames::sanitize)?.take(SESSION_SUFFIX_CHARS)
+        val sessionSeed = look.sessionId?.let(names::sanitize)?.take(SESSION_SUFFIX_CHARS)
             ?.takeIf(String::isNotEmpty)
         val fallbackPid = ProcessHandle.current().parent().map { it.pid() }.orElse(ProcessHandle.current().pid())
         val pidSeed = (owner.process?.pid ?: fallbackPid).toString()
-        return PeerAttachNames.build(prefix, sessionSeed ?: pidSeed)
+        return names.build(prefix, sessionSeed ?: pidSeed)
     }
 
     private fun report(look: HookLook, parsed: PeerArgs, answer: PeerAnswer.Ok, owner: NativeProcess?) {
@@ -187,22 +189,4 @@ private sealed class AttachPlan {
         val harness: String?,
         val nativeInbox: Boolean,
     ) : AttachPlan()
-}
-
-/** Builds a valid peer name matching [PEER_NAME_PATTERN] from [prefix] and [suffix]. */
-internal object PeerAttachNames {
-    private val pattern = Regex(PEER_NAME_PATTERN)
-    private val nonAllowed = Regex("[^a-z0-9-]+")
-    private val multiDash = Regex("-+")
-
-    fun build(prefix: String, suffix: String): String {
-        val cleanPrefix = sanitize(prefix).trim('-').trimStart { !it.isLetter() }.ifEmpty { DEFAULT_ATTACH_PREFIX }
-        val cleanSuffix = sanitize(suffix).trim('-')
-        val combined = if (cleanSuffix.isEmpty()) cleanPrefix else "$cleanPrefix-$cleanSuffix"
-        val trimmed = combined.take(MAX_ATTACH_NAME_LEN).trimEnd('-')
-        return if (pattern.matches(trimmed)) trimmed else "$DEFAULT_ATTACH_PREFIX-${ProcessHandle.current().pid()}"
-    }
-
-    fun sanitize(raw: String): String =
-        raw.lowercase().replace(nonAllowed, "-").replace(multiDash, "-").trim('-')
 }

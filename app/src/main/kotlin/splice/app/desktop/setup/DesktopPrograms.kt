@@ -13,8 +13,8 @@
 // the files. Each `on` and daemon restart refreshes them while Desktop is on the gateway.
 package splice.app.desktop.setup
 
-import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.desktop.catalog.DesktopCodeWindows
+import splice.app.peer.PeerMcpLaunch
 import splice.core.config.Knob
 import splice.core.util.EnvReader
 import splice.storage.config.InstallPaths

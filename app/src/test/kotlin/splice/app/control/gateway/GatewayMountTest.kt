@@ -44,10 +44,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.EndpointModels
 import splice.app.capability.WrapperSettings
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
+import splice.app.control.FixturePorts
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DoorAsk
 import splice.app.desktop.DoorRouting
@@ -116,7 +116,7 @@ internal class GatewayMountTest {
             daemon.opened?.claude?.toDoor(null)
         }
         terminalKey = daemon.opened?.claude?.key?.get().orEmpty()
-        val ports = ConsolePorts().also { it.desktop = daemon }
+        val ports = FixturePorts().also { it.desktop = daemon }
         val guard = ControlAuth(keys, log = {}).guard()
         val gatewayMount = GatewayMount(ports, guard, config, GatewayDesktopSource { daemon })
         val desktopRoutes = DesktopRoutes(ports, guard, ClaudeLink(DaemonWrap { null }))

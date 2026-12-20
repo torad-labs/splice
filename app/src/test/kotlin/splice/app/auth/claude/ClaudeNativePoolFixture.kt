@@ -23,7 +23,7 @@ import splice.app.TokenUrlRefreshCall
 import splice.app.control.ControlServer
 import splice.app.control.ManagedHead
 import splice.app.control.SilentHeadProbes
-import splice.app.control.servingAsProviders
+import splice.app.control.providerBooks
 import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadServerFactory
@@ -170,7 +170,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         headOverrides = mapOf("quotaPoll" to if (probes == null) "off" else "auto"),
     )
 
-    private fun plane(file: Path, config: ConfigService, key: MgmtKey): ControlPlane = ControlPlane(
+    private fun plane(file: Path, config: ConfigService, key: MgmtKey, perf: PerfTelemetry?) = ControlPlane(
         DaemonEnvironment(paths, config, key, {}),
         {},
         BootedTopology(
@@ -178,6 +178,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
             models = BootedModelSources(DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) }),
         ),
         TokenUrlRefreshCall { _, _ -> error("native credentials must never be refreshed") },
+        telemetry = perf,
     )
 
     private fun factory(
@@ -189,12 +190,16 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
     ): ManagedHeadFactory = ManagedHeadFactory(
         statePaths = paths,
         providerAssembly = plane.providerAssembly,
+        probes = probes,
         serving = HeadServing(
-            HeadServerFactory(config, key, {}).also {
-                it.sentCredentials = plane.sentCredentials
-                it.credentialAccountNames = plane.credentialAccountNames
-                it.performance = plane.performance
-            },
+            HeadServerFactory(
+                config,
+                key,
+                {},
+                sentCredentials = plane.sentCredentials,
+                credentialAccountNames = plane.credentialAccountNames,
+                performance = plane.performance,
+            ),
             plane.playgroundProviders,
         ),
         launchSpecFactory = LaunchSpecFactory(topology, plane.signInPlanner, key, plane.buildInputs),
@@ -228,13 +233,11 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         val topology = TopologyLoader.parse(Files.readString(file))
         val config = configuration(probes)
         val key = MgmtKey(paths)
-        val plane = plane(file, config, key)
-        plane.performance = performance
+        val plane = plane(file, config, key, performance)
         val model = ModelEntry("synthetic-model", contextWindow = 4_000)
         // A second model, as a session's helpers ask for: no login has a week of its own for it.
         val helper = ModelEntry("small-helper", contextWindow = 4_000)
         val factory = factory(plane, topology, config, key, probes)
-        probes?.let { factory.quotaProbes = it }
         val ctx = ProviderBuild(
             NATIVE_HEAD,
             topology.heads.getValue(NATIVE_HEAD).copy(port = 0),
@@ -245,9 +248,9 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         )
         val head = factory.assembleHead(ctx, 0)
         head.head.start()
-        val server = requireNotNull(
-            plane.start(0, mapOf(NATIVE_HEAD to head), { 0 }, 1, SilentHeadProbes),
-        ).servingAsProviders(mapOf(NATIVE_HEAD to head))
+        val heads = mapOf(NATIVE_HEAD to head)
+        val services = splice.app.ControlStart(books = providerBooks(heads))
+        val server = requireNotNull(plane.start(0, heads, { 0 }, 1, SilentHeadProbes, services))
         return Rig(plane, head, server, key)
     }
 

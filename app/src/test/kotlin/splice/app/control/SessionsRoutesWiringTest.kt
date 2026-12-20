@@ -75,7 +75,7 @@ class SessionsRoutesWiringTest {
             ),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        control.ports.activity = stores
+        control.fixture.activity = stores
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }

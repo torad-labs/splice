@@ -10,10 +10,10 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.ProcessReads
 import splice.app.control.RelaunchCommands
+import splice.app.control.SessionMountPorts
 import splice.app.control.mount.fallback.SessionFallbackRoute
 import splice.app.mods.ui.ModSessionRows
 import splice.core.config.UserHome
@@ -44,7 +44,7 @@ internal class SessionsMount(
     heads: Map<String, ManagedHead>,
     config: ConfigService,
     private val guard: ControlGuard,
-    private val ports: ConsolePorts,
+    private val ports: SessionMountPorts,
     /** Where the wrapped `claude` is, which a session started through it is relaunched on. */
     launch: LaunchService?,
 ) {

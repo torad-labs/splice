@@ -39,6 +39,7 @@ internal class UsageReadRoutes(
     private val mcp: McpMemory? = null,
     private val projects: RequestProjects = RequestProjects { NoProjectTags },
     accounts: RecordedAccounts = RecordedAccounts { HeadAccountNames { null } },
+    private val performance: splice.app.control.perf.PerfMount? = null,
 ) {
     private val economics = EconomicsPayloads(heads, lookup = lookup)
 
@@ -59,7 +60,6 @@ internal class UsageReadRoutes(
         projects = projects,
         accounts = accounts,
     )
-    internal var performance: splice.app.control.perf.PerfMount? = null
 
     /** Only a running application warms the read caches; registering routes alone does not. */
     fun prepare(app: Application) {

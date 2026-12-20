@@ -93,7 +93,6 @@ internal data class PeerServices(
     val harnesses: HarnessCatalog = HarnessCatalog(),
 )
 
-/** Where the routes read [PeerServices] at each request: the daemon sets them after the server is built. */
 internal fun interface PeerServiceSource {
     fun services(): PeerServices
 }

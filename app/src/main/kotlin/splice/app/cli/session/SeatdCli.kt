@@ -5,10 +5,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.util.JsonScalars
 import java.nio.file.Path
-
-internal const val SEATD_JSON_FLAG: String = "--json"
 
 internal enum class SeatStartMode {
     ATTACH,

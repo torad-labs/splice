@@ -15,9 +15,9 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.cli.ConfigPreflight
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.control.SetupPorts
+import splice.app.daemon.ConfigPreflight
 import splice.app.daemon.Generations
 import splice.app.daemon.RETIRE_PREDECESSOR_PARAM
 import splice.core.head.TurnRouteLifetime
@@ -40,11 +40,9 @@ import splice.lifecycle.upgrade.UpgradeRunsSource
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 
-/** [ports] is read at CALL time: ControlPlane assigns [LifecyclePorts.supervised] and
- *  [LifecyclePorts.upgrade] after the server is constructed. */
 internal class LifecycleMount(
     private val shutdownDaemon: ShutdownDaemon,
-    private val ports: ConsolePorts,
+    private val ports: SetupPorts,
     private val guard: ControlGuard,
     private val heads: Map<String, ManagedHead>,
     log: LogSink,
@@ -68,7 +66,9 @@ internal class LifecycleMount(
     private val restart = RestartAfterCompactions(compactions, LifecycleScope(ProcessDispatchers().background()), log)
 
     /** The daemon's ONE restart decision and wait; AddMount's save takes its restart through it too. */
-    internal val restarts = DaemonRestarts(restart)
+    internal val restarts = DaemonRestarts(restart).also { restarts ->
+        ports.lifecycle.successor?.let(restarts::wireSuccessor)
+    }
 
     // the drain cap the commands themselves stop with (HeadServerFactory builds every head on HeadPolicy's default)
     private val daemonRoutes = DaemonRoutes(

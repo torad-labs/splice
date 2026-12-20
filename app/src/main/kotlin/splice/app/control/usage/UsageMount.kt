@@ -11,9 +11,9 @@ import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.app.ConsoleWiring
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
+import splice.app.control.UsageMountPorts
 import splice.app.control.api.HeadResolver
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlReplies
@@ -50,7 +50,7 @@ internal class UsageMount(
     resolver: HeadResolver,
     private val config: ConfigService,
     clientVersions: ClientVersionTracker,
-    private val ports: ConsolePorts,
+    private val ports: UsageMountPorts,
     private val guard: ControlGuard,
     /** The daemon log, where the startup scan says when each command's history is ready. */
     log: LogSink? = null,
@@ -92,13 +92,12 @@ internal class UsageMount(
         ),
         projects = projects,
         accounts = accounts,
-    ).also { it.performance = performance }
+        performance = performance,
+    )
 
     // Settings > Your data's one window, with its own wiring: see HistoryWiring.
     private val history = HistoryWiring(ports, config, guard, fileIo, heads)
 
-    // V4-133 (FEATURES.md §5/§6): read at CALL time through the same BudgetSource/AlertSource
-    // discipline every other console port keeps — see ConsolePorts.
     private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup, usageHeads)
     private val alertRoutes = AlertRoutes(AlertSource { ports.alerts }, webhooks)
 

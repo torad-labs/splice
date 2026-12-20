@@ -116,7 +116,7 @@ internal class ControlLaunchWiring(
             login.userAgent,
             login.identities,
             login.poolChanges,
-        ).create(topology.path)
+        ).create(topology.snapshot?.read() ?: splice.core.topology.Topology())
         val owner = arm.owner
         login.slot.owner = owner
         login.slot.accounts = arm.accounts

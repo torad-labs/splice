@@ -14,6 +14,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
+import splice.app.process.LinuxProc
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -135,7 +136,7 @@ internal class DesktopPeerSocketFactory(
     }
 
     private fun resolveUid(fallbackPath: Path): Long? =
-        listOf(Path.of("/proc/self"), fallbackPath, UserHome.dir(env))
+        listOf(LinuxProc().self, fallbackPath, UserHome.dir(env))
             .filter(Files::exists)
             .firstNotNullOfOrNull { probe ->
                 Cancellables.runCatchingCancellable {

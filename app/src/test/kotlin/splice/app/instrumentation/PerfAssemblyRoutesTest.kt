@@ -21,8 +21,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.FixturePorts
 import splice.app.control.perf.MetricsKey
 import splice.app.control.perf.PerfMount
 import splice.app.observability.PerfTelemetry
@@ -44,7 +44,7 @@ class PerfAssemblyRoutesTest {
         val key = MgmtKey(paths)
         val guard = ControlAuth(key, LogSink {}).guard()
         testApplication {
-            application { routing { PerfMount(ConsolePorts(), guard).register(this) } }
+            application { routing { PerfMount(FixturePorts(), guard).register(this) } }
             listOf(
                 "schema", "series", "diagnose", "observations", "runtime", "metrics",
                 "profiles", "profiles/capabilities", "instrumentation/status",
@@ -74,7 +74,7 @@ class PerfAssemblyRoutesTest {
             )
         val key = MgmtKey(paths)
         val bearer = key.get()
-        val ports = ConsolePorts().apply { performance = telemetry }
+        val ports = FixturePorts().apply { performance = telemetry }
         val guard = ControlAuth(key, LogSink {}).guard()
         try {
             telemetry.start()

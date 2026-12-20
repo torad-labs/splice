@@ -2,7 +2,7 @@
 package splice.app.cli.launch
 
 import splice.app.cli.END_OF_FLAGS
-import splice.app.cli.session.SEATD_JSON_FLAG
+import splice.app.peer.SEATD_JSON_FLAG
 
 internal data class SeatFlags(
     val name: String? = null,

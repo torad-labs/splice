@@ -21,8 +21,8 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.FixturePorts
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.SessionsMount
 import splice.app.control.mount.SessionsWiring
@@ -167,7 +167,7 @@ class ModUiRoutesTest {
         val rig = RunnerTestRig(root)
         val log = LogSink {}
         val guard = ControlAuth(MgmtKey(rig.paths, log), log).guard()
-        val ports = ConsolePorts().apply {
+        val ports = FixturePorts().apply {
             mods = rig.mods
             modRunner = rig.runner
         }

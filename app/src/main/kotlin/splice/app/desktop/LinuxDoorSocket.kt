@@ -1,8 +1,10 @@
 package splice.app.desktop
 
+import splice.app.process.LinuxProc
 import java.nio.ByteOrder
 import java.nio.file.Files
-import java.nio.file.Path
+
+private val proc = LinuxProc()
 
 // why: Linux proc_net_tcp lists the state fourth and the socket inode tenth (zero based below).
 private const val TCP_STATE = 3
@@ -25,16 +27,13 @@ internal data class LinuxDoorSocket(
             client in ipv6 && server in ipv6 -> socket("tcp6", v6)
             else -> null
         } ?: return null
-        val link = "socket:[$inode]"
-        return Files.newDirectoryStream(Path.of("/proc/$pid/fd")).use { descriptors ->
-            inode.takeIf { descriptors.any { fd -> Files.readSymbolicLink(fd).toString() == link } }
-        }
+        return inode.takeIf { it in proc.socketInodes(pid) }
     }
 
     private fun socket(table: String, address: String): String? {
         val local = endpoint(address, clientPort)
         val remote = endpoint(address, serverPort)
-        return Files.newBufferedReader(Path.of("/proc/net/$table")).useLines { lines ->
+        return Files.newBufferedReader(proc.network(table)).useLines { lines ->
             lines.filter { line -> line.contains(local) }.mapNotNull { line ->
                 val fields = line.trim().split(spaces, limit = TCP_INODE + 2)
                 fields.getOrNull(TCP_INODE)?.takeIf {

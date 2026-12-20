@@ -22,6 +22,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
@@ -59,7 +60,7 @@ class DoctorPendingTraceRestartTest {
         )
         val env = environment(tmp, file, paths)
         val doctor = DoctorWiring.command()
-        server.ports.doctor = DoctorReport { answers -> doctor.reportJson(env, answers) }
+        server.fixture.doctor = DoctorReport { answers -> doctor.reportJson(env, answers) }
         server.start()
         val client = HttpClient(CIO) { expectSuccess = false }
         try {

@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import splice.app.process.LinuxProc
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
@@ -79,10 +80,10 @@ internal class HelperArgs(private val args: List<String>) {
 
     /** This process's uid, read off /proc/self, which the kernel makes the process's own. */
     private fun uid(): Long? {
-        val self = Path.of("/proc/self")
-        if (!Files.exists(self)) return null
+        val proc = LinuxProc()
+        if (!Files.exists(proc.self)) return null
         return Cancellables.runCatchingCancellable {
-            (Files.getAttribute(self, "unix:uid") as? Int)?.toLong()
+            proc.uid()
         }.fold(
             onSuccess = { it },
             onFailure = { failure ->

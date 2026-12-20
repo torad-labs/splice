@@ -1,4 +1,4 @@
-package splice.app.cli.peer
+package splice.app.peer
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -15,7 +15,7 @@ internal const val PEER_HARNESS_PROGRAMS_ENV: String = "SPLICE_PEER_HARNESS_PROG
 
 /** Registration includes kernel-proved native ancestry; it never mistakes its short-lived shell for the harness.
  *  `--owner <pid>` names the owner instead, for a bot, script or harness that registers by hand. */
-internal object PeerRegistrationBody {
+internal class PeerRegistrationBody {
     /** Extra harness binary names configured via `SPLICE_PEER_HARNESS_PROGRAMS` (comma-separated; plain shells ignored). */
     fun extraPrograms(env: EnvReader, processes: PeerOwnerProcesses = PeerOwnerProcesses()): Set<String> =
         env(PEER_HARNESS_PROGRAMS_ENV)

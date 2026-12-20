@@ -13,8 +13,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.control.ObservationPorts
 import splice.app.control.api.HeadResolver
 import splice.app.control.mount.ControlGuard
 import splice.codemode.bridge.CodeModeInterruptOutcome
@@ -25,7 +25,7 @@ import splice.core.util.JsonWire
 /** Only this authenticated control request interrupts native cells; transport cancellation carries no such intent. */
 internal class CodeModeInterruptRoute(
     private val heads: HeadResolver,
-    private val ports: ConsolePorts,
+    private val ports: ObservationPorts,
     private val guard: ControlGuard,
 ) {
     fun register(route: Route) {

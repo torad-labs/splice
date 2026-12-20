@@ -51,6 +51,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.compaction.CompactionInstructions
 import splice.topology.TopologyLoader
+import splice.topology.TopologySnapshot
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
@@ -96,6 +97,7 @@ internal class TopologyWindows(
     private val local: LocalWindowCheck = RuntimeWindowCheck(),
     /** Owned here, like AuthProbeLoop's: the local-runtime questions end with Daemon.stop ([close]). */
     private val scope: CoroutineScope = LifecycleScope(ProcessDispatchers().background()),
+    private val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
 ) : RunningTopology {
 
     /** What one head booted with, or with [served] set, the gateway's build of a provider. */
@@ -226,7 +228,7 @@ internal class TopologyWindows(
             ?: return remember(stamp)
         val digest = TopologyLoader.sha256Hex(bytes)
         if (digest == published.get().seen) return remember(stamp)
-        val declared = Cancellables.runCatchingCancellable { TopologyLoader.parse(bytes.toString(Charsets.UTF_8)) }
+        val declared = Cancellables.runCatchingCancellable { checkNotNull(snapshot)(bytes.toString(Charsets.UTF_8)) }
             .onFailure {
                 log(
                     "[topology] splice.toml does not parse (${SafeFailureText.render(it)}); context windows " +

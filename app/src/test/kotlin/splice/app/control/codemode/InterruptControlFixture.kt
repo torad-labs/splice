@@ -14,6 +14,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.provider.codex.HeadCodeModeControls
 import splice.codemode.NativeCodeModeRuntime
 import splice.codemode.bridge.CodeModeBridgeConfig
@@ -60,7 +61,7 @@ internal class InterruptControlFixture(
     val sessionKey: String get() = TurnKey(management).get()
 
     suspend fun start() {
-        server.ports.turns.codeMode = controls
+        server.fixture.turns.codeMode = controls
         server.start()
     }
 

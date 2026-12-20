@@ -1,16 +1,16 @@
-package splice.app.cli.peer
+package splice.app.peer
 
-import splice.app.cli.AdminSupport
 import splice.core.mcp.McpHarness
-import splice.core.util.EnvReader
 import splice.daemonclient.ControlPlaneClient
-import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.OwnedHarness
 import splice.sessions.peer.store.PeerStore
-import splice.storage.config.KeyStorePath
 import java.nio.file.Path
+
+// why: register waits up to 10 s for the helper's record (spec 3.2), and revoke up to 5 s before SIGKILL; a webhook
+// test waits on the receiver's 10 s timeout. 20 s covers each with room for a loaded machine.
+internal const val CALL_TIMEOUT_MS = 20_000
 
 /** Resolves the harness owner and auto-attaches live agy or Desktop seatd-pipe before opening its peer credential. */
 internal class PeerStdioOwner(
@@ -19,6 +19,8 @@ internal class PeerStdioOwner(
     private val post: PeerMcpPost,
     private val registerEndpoint: String,
 ) {
+    private val names = PeerAttachNames()
+    private val inbox = AgyDesktopInbox()
     private val settings = place.settings
 
     fun resolve(): ResolvedPeer {
@@ -26,7 +28,7 @@ internal class PeerStdioOwner(
         val store = PeerStore(settings)
         val agy = processes.agyHarness() ?: return ResolvedPeer(resolveExisting(store, processes.ancestors()))
         val owner = agy.process
-        return AgyDesktopInbox.find(store, agy) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
+        return inbox.find(store, agy) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
             desktopBridge(store, agy)
         } else {
             standalone(store, owner)
@@ -41,7 +43,7 @@ internal class PeerStdioOwner(
         return autoAttach(
             store = store,
             owner = bridge,
-            name = PeerAttachNames.build(DESKTOP_PEER_BRIDGE, bridge.pid.toString()),
+            name = names.build(DESKTOP_PEER_BRIDGE, bridge.pid.toString()),
             nativeInbox = true,
             desktop = agy,
         )
@@ -55,7 +57,7 @@ internal class PeerStdioOwner(
             else -> autoAttach(
                 store = store,
                 owner = owner,
-                name = PeerAttachNames.build(McpHarness.AGY.wire, owner.pid.toString()),
+                name = names.build(McpHarness.AGY.wire, owner.pid.toString()),
                 nativeInbox = false,
                 desktop = null,
             )
@@ -92,7 +94,7 @@ internal class PeerStdioOwner(
         if (owner in snap.nativeOwners.values || name in snap.peers) return ResolvedPeer(null)
         val mgmtKey = place.mgmtKey() ?: return ResolvedPeer(null)
         val cwd = place.cwd.toAbsolutePath().normalize().toString()
-        val body = PeerRegistrationBody.buildOwned(
+        val body = PeerRegistrationBody().buildOwned(
             name = name,
             values = mapOf("--cwd" to cwd),
             owner = owner,
@@ -102,7 +104,7 @@ internal class PeerStdioOwner(
         val result = post(registerEndpoint, mgmtKey, body.toString(), CALL_TIMEOUT_MS)
         val registered = if (result is PostReading.Answered && result.reply.status in ControlPlaneClient.OK_RANGE) {
             val fresh = PeerStore(settings)
-            if (desktop != null) AgyDesktopInbox.find(fresh, desktop)?.owned else resolveExisting(fresh, listOf(owner))
+            if (desktop != null) inbox.find(fresh, desktop)?.owned else resolveExisting(fresh, listOf(owner))
         } else {
             null
         }
@@ -125,13 +127,12 @@ internal data class OwnedPeer(
 /** What a stdio bridge reads from where it runs: the peers' settings folder, the control plane, the management key, the
  *  harness's working folder and its Codex thread. A bridge in its own process reads them from its own environment; the
  *  daemon answering a session's relay supplies its own store and port, and the relay's folder and thread. */
-internal class PeerStdioPlace(
-    env: EnvReader,
-    val settings: Path = KeyStorePath.defaultPath(env).toAbsolutePath().parent,
-    val controlBase: String = "http://127.0.0.1:${AdminSupport.controlPort(env)}",
-    val mgmtKey: StdioMgmtKey = StdioMgmtKey { (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key },
-    val cwd: Path = Path.of(""),
-    val codexThread: String? = env(CODEX_THREAD_ENV),
+internal data class PeerStdioPlace(
+    val settings: Path,
+    val controlBase: String,
+    val mgmtKey: StdioMgmtKey,
+    val cwd: Path,
+    val codexThread: String?,
 )
 
 /** Where a bridge reads the management key it registers an unattached agy or Desktop owner with: absent is null. */

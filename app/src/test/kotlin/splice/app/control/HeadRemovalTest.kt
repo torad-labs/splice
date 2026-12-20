@@ -228,8 +228,8 @@ class HeadRemovalTest {
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
             runtime = ControlRuntime(sessions = sessions),
         )
-        control.ports.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
-        control.ports.wrapperBin = bin
+        control.fixture.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
+        control.fixture.wrapperBin = bin
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }

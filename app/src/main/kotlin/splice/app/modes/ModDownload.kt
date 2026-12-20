@@ -2,8 +2,8 @@ package splice.app.modes
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.isSuccess
+import splice.http.HttpClients
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpResponse.BodySubscriber
@@ -17,7 +17,7 @@ import java.util.concurrent.TimeoutException
 /** An untrusted response stays in memory, with one deadline covering DNS, headers, and the entire body. */
 internal object ModDownload {
     // The JDK client's default redirect policy is NEVER.
-    private val client by lazy { HttpClient.newHttpClient() }
+    private val client by lazy { HttpClients().jdk() }
 
     fun read(address: URI, deadlineMs: Long = MOD_DOWNLOAD_MS): ByteArray {
         val download = client.sendAsync(HttpRequest.newBuilder(address).build(), ::body)

@@ -29,6 +29,7 @@ internal class ProviderAssembly(
     private val museArm: MuseResponsesArm = MuseResponsesArm(statePaths, log, probeScope),
     private val claudeAccounts: ClaudeAccountWiring = ClaudeAccountWiring(statePaths, log),
     private val claudeChanges: splice.app.auth.claude.ClaudePoolChanges = splice.app.auth.claude.ClaudePoolChanges(),
+    performance: splice.app.observability.PerfTelemetry? = null,
 ) {
     /** gpt-speed: each Claude Code session's speed, kept across restarts, read by every ChatGPT head's turns and set by
      *  the speed hook (the daemon's one record). */
@@ -53,9 +54,14 @@ internal class ProviderAssembly(
     internal fun claudeServingHeads(head: String): Set<String> = claudeAccounts.servingHeads(head)
     private val grokResponsesArm = GrokResponsesArm(probeScope, log, grokRefresh, statePaths, grokAccounts)
     private val apiKeyResponsesArm = ApiKeyResponsesArm(statePaths)
-    private val codexResponsesArm = CodexResponsesArm(statePaths, probeScope, log, refreshCall, sessionSpeeds)
-    internal var performance: splice.app.observability.PerfTelemetry? = null
-        set(value) { field = value; codexResponsesArm.performance = value }
+    private val codexResponsesArm = CodexResponsesArm(
+        statePaths,
+        probeScope,
+        log,
+        refreshCall,
+        sessionSpeeds,
+        codeMode = CodexCodeModeAssembly(statePaths, probeScope, log, performance = performance),
+    )
     internal val codeModeControls get() = codexResponsesArm.codeModeControls
     internal val codeModeCatalogs get() = codexResponsesArm.codeModeCatalogs
     private val responsesArm = ResponsesArm(grokResponsesArm, apiKeyResponsesArm, codexResponsesArm)

@@ -17,18 +17,20 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.cli.peer.PeerMcpLaunch
-import splice.app.cli.peer.StdioMgmtKey
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
+import splice.app.peer.PeerMcpLaunch
+import splice.app.peer.StdioMgmtKey
 import splice.core.harness.HarnessCatalog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.JsonReply
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchCaller
+import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerLimits
 import splice.sessions.peer.store.PeerOutbox
+import splice.sessions.peer.store.PeerSnapshot
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.registry.SessionSource
 
@@ -37,8 +39,7 @@ internal const val NO_PEER = "no peer has that name"
 internal const val PEER_MAIL_UNWIRED = "peer messaging is not available in this build"
 internal const val HELPER_NOT_RUNNING = "this peer's helper is not running"
 
-/** The parts the routes act through. [helpers] and [mail] are read from [services] at each request, so the daemon can
- *  wire them after the server is built; a route that needs one that is absent answers 503. */
+/** Shared view of the peer store and the optional local services. */
 internal data class PeerParts(
     val store: PeerStore,
     val registry: SessionSource,
@@ -48,6 +49,15 @@ internal data class PeerParts(
     private val catalog: HarnessCatalog? = null,
     val seatd: SeatdPeerBridge? = null,
 ) {
+    fun registeredSeat(snapshot: PeerSnapshot, peer: PeerConfig, seats: List<SeatdSeat>): SeatdSeat? =
+        seatd?.matchSeat(
+            seats,
+            peer.name,
+            snapshot.nativeOwners[peer.name]?.pid,
+            peer.sessionId,
+            snapshot.labels[peer.name]?.seat,
+        )
+
     val harnesses: HarnessCatalog get() = catalog ?: services.services().harnesses
     val helpers: PeerHelpers? get() = services.services().helpers
     val mail: PeerMail? get() = services.services().mail

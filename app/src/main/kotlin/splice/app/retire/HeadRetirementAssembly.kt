@@ -4,10 +4,10 @@
 package splice.app.retire
 
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlRuntime
 import splice.app.control.DaemonWrap
 import splice.app.control.ManagedHead
+import splice.app.control.ServerMountPorts
 import splice.app.desktop.lane.ClaudeLane
 import splice.app.desktop.setup.DesktopAct
 import splice.app.head.HeadRemovalFacts
@@ -21,7 +21,7 @@ import splice.storage.config.ConfigService
 
 internal class HeadRetirementAssembly(
     private val config: ConfigService,
-    private val ports: ConsolePorts,
+    private val ports: ServerMountPorts,
     private val runtime: ControlRuntime,
     private val heads: Map<String, ManagedHead>,
     private val log: LogSink,
@@ -52,7 +52,7 @@ internal class HeadRetirementAssembly(
 
 /** The lane `claude` is on, behind the daemon's Splice gateway, read at each use: the gateway opens once the heads are
  *  up. */
-private class GatewayLane(private val ports: ConsolePorts, private val link: ClaudeLink) : RetiringLane {
+private class GatewayLane(private val ports: ServerMountPorts, private val link: ClaudeLink) : RetiringLane {
     private val claude: ClaudeLane? get() = ports.desktop?.opened?.claude
 
     override fun lane(): String? = claude?.lane()

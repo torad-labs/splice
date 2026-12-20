@@ -1,19 +1,14 @@
 package splice.app.mods.run
 
+import splice.app.process.LinuxProc
 import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import java.nio.file.Files
-import java.nio.file.NoSuchFileException
-import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 private const val MOD_PS_TIMEOUT_MS = 3000L // why: ps is the one external helper, and a hung one must not hold a stop
-private const val STAT_STATE_INDEX = 0 // why: after the command's ")" /proc/<pid>/stat runs state, parent, group
-private const val STAT_GROUP_INDEX = 2 // why: the process group follows state and parent in /proc/<pid>/stat
 private const val PS_FIELDS = 3 // why: pid, group, state
 
 /** A process told apart from every later user of its pid by the moment it started. */
@@ -44,6 +39,7 @@ internal class ModProcessTable(
     private val psPath: String = "/bin/ps",
     private val log: LogSink = LogSink {},
 ) {
+    private val proc = LinuxProc()
     private val blanks = Regex("\\s+")
 
     val supported: Boolean get() = osName.startsWith("Linux") || osName.startsWith("Mac")
@@ -77,18 +73,7 @@ internal class ModProcessTable(
     }
 
     // A process that exits between the listing and this read is simply not there any more.
-    private fun groupFromStat(pid: Long): Long? {
-        val statPath = Path.of("/proc/$pid/stat")
-        if (!Files.exists(statPath)) return null
-        return try {
-            val raw = Files.readString(statPath, Charsets.ISO_8859_1)
-            val fields = raw.substringAfterLast(')').trim().split(' ')
-            fields[STAT_GROUP_INDEX].toLong().takeUnless { fields[STAT_STATE_INDEX] in "ZX" }
-        } catch (failure: NoSuchFileException) {
-            HandledFailures.record("mods.process_table.stat_vanished", failure, log)
-            null
-        }
-    }
+    private fun groupFromStat(pid: Long): Long? = proc.stat(pid)?.takeUnless { it.state in "ZX" }?.group
 
     private fun fromPs(): Map<Long, Long>? {
         val ps = ProcessBuilder(psPath, "-A", "-o", "pid=,pgid=,stat=")

@@ -2,6 +2,7 @@
 // prints the whole list and exits non-zero, and nothing is changed.
 package splice.app.cli
 
+import splice.app.daemon.ConfigPreflight
 import splice.app.modes.ModeBoot
 import splice.app.provider.local.LocalRowBootFindings
 import splice.core.terminal.TerminalOutput

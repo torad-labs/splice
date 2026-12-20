@@ -37,8 +37,7 @@ import splice.storage.config.StatePaths
 import splice.topology.BootSettings
 import splice.topology.RetiredSettings
 import splice.topology.TopologyLoader
-import java.nio.file.Files
-import java.nio.file.Path
+import splice.topology.TopologySnapshot
 
 internal object LifecycleWiring {
     private val output = TerminalOutput(::println)
@@ -99,19 +98,19 @@ internal object LifecycleWiring {
 
     /** The daemon's updater over [runs], its policy read from the booted splice.toml at [path] at every look, so an edit
      *  applies to the next one. A file that will not parse skips that look; the boot findings already refuse a bad one. */
-    fun autoUpdate(runs: UpgradeRuns, path: Path, log: LogSink): UpgradeAuto =
+    fun autoUpdate(runs: UpgradeRuns, path: TopologySnapshot, log: LogSink): UpgradeAuto =
         UpgradeAuto(EnvReader(System::getenv), runs, updateSettings(path, log), log)
 
     /** The daemon's price table refresh, its copy in [statePaths] and its switch read from the booted splice.toml at
      *  [path] at every look. A daemon with no splice.toml on disk, which is every daemon a test builds, never looks. */
-    fun priceRefresh(statePaths: StatePaths, path: Path?, log: LogSink): PriceRefresh =
+    fun priceRefresh(statePaths: StatePaths, path: TopologySnapshot?, log: LogSink): PriceRefresh =
         PriceRefresh(statePaths.publishedRatesFile, priceRefreshSettings(path, log), log)
 
     /** `[daemon] refresh_prices` from the splice.toml at [path]: on unless the file says false. Null, which skips a
      *  look, when there is no file or it does not parse; the boot findings already refuse a bad one. */
-    fun priceRefreshSettings(path: Path?, log: LogSink): PriceRefreshSettings = PriceRefreshSettings {
+    fun priceRefreshSettings(path: TopologySnapshot?, log: LogSink): PriceRefreshSettings = PriceRefreshSettings {
         path?.let { file ->
-            Cancellables.runCatchingCancellable { TopologyLoader.parse(Files.readString(file)).daemon }
+            Cancellables.runCatchingCancellable { file.read().daemon }
                 .onFailure {
                     log("[prices] splice.toml unread this look: ${LogSafe.str(SafeFailureText.render(it))}\n")
                 }
@@ -120,10 +119,12 @@ internal object LifecycleWiring {
     }
 
     /** `[daemon] auto_update` and `update_channel` from the splice.toml at [path], read fresh at every ask. */
-    fun updateSettings(path: Path, log: LogSink): AutoUpdateSettings = AutoUpdateSettings { policy(path, log) }
+    fun updateSettings(path: TopologySnapshot, log: LogSink): AutoUpdateSettings =
+        AutoUpdateSettings { policy(path, log) }
 
     /** The same for a CLI verb: the splice.toml the daemon reads, with nothing logged. */
-    fun cliUpdateSettings(): AutoUpdateSettings = updateSettings(TopologyLoader.configPath(), LogSink {})
+    fun cliUpdateSettings(): AutoUpdateSettings =
+        updateSettings(TopologySnapshot(TopologyLoader.configPath()), LogSink {})
 
     /** `splice upgrade` for the CLI: what it says and where, the restart onto the version it installed, which does
      *  not wait for compactions, the units it lays again, and the update settings it reads. */
@@ -143,8 +144,8 @@ internal object LifecycleWiring {
         )
     }
 
-    private fun policy(path: Path, log: LogSink): AutoUpdatePolicy? {
-        val daemon = Cancellables.runCatchingCancellable { TopologyLoader.parse(Files.readString(path)).daemon }
+    private fun policy(path: TopologySnapshot, log: LogSink): AutoUpdatePolicy? {
+        val daemon = Cancellables.runCatchingCancellable { path.read().daemon }
             .onFailure {
                 log("[auto-update] splice.toml unread this look: ${LogSafe.str(SafeFailureText.render(it))}\n")
             }

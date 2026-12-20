@@ -21,6 +21,7 @@ import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.storage.config.InstallPaths
 import splice.topology.TopologyLoader
+import splice.topology.TopologySnapshot
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -80,7 +81,7 @@ internal class CapabilityLook(
 
     private fun topology(): Topology? = Cancellables.runCatchingBestEffort {
         val path = TopologyLoader.configPath(env)
-        if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)) else null
+        if (Files.isRegularFile(path)) TopologySnapshot(path).read() else null
     }.onFailure { HandledFailures.record("capability.look.read_topology", it) }.getOrNull()
 
     /** [name]'s first executable on [env]'s PATH, or null. */

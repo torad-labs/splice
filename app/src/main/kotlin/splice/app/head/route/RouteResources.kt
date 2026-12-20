@@ -31,13 +31,9 @@ internal class RouteResources(
     private val log: LogSink,
     private val console: ConsoleEventPublisher?,
     private val prompts: HeadPromptInputs,
+    private val performance: splice.app.observability.PerfTelemetry? = null,
 ) {
-    private val upstreamFactory = UpstreamFactory()
-    internal var performance: splice.app.observability.PerfTelemetry? = null
-        set(value) {
-            field = value
-            upstreamFactory.performance = value
-        }
+    private val upstreamFactory = UpstreamFactory(performance)
 
     /** The head's traffic: its watchdog, its upstream, its inflight gate and its live turns. Its own function since
      *  failure-handling slice 2 gave the head the facts its lines name, which took [splice.app.head.HeadServerFactory.headServerFor] past detekt's

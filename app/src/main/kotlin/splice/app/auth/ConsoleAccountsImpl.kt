@@ -14,7 +14,6 @@ import splice.core.util.HandledFailures
 import splice.oauth.OAuthAccountFiles
 import splice.oauth.OAuthAccountRefused
 import splice.oauth.OAuthPrimaryAccount
-import splice.topology.TopologyLoader
 import java.nio.file.Path
 
 // why: the console and CLI use OAuthAccountFiles' reserved label for the primary credential file.
@@ -30,9 +29,7 @@ internal class ConsoleAccountsImpl(
     private val sessions: LoginSessions = LoginSessions(),
     private val files: OAuthAccountFiles = OAuthAccountFiles(),
     private val first: OAuthPrimaryAccount = OAuthPrimaryAccount(files),
-    private val topologies: ConsoleAccountsTopology = ConsoleAccountsTopology {
-        TopologyLoader.loadOrMaterialize(TopologyLoader.configPath())
-    },
+    private val topologies: ConsoleAccountsTopology,
 ) : ConsoleAccounts {
     override suspend fun startLogin(headKey: String, label: String?, restart: HeadRestart): LoginStart {
         val attempt = loginTarget(headKey, label) ?: return LoginStart.UnknownHead

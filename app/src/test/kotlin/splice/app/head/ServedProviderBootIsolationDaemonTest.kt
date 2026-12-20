@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
+import splice.app.DaemonStartup
 import splice.app.auth.SignInPlanner
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
@@ -74,8 +75,8 @@ class ServedProviderBootIsolationDaemonTest {
                 statePaths = statePaths,
                 log = { logged.add(it) },
                 refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
+                startup = DaemonStartup(traceStores = gatewayTraceStores(statePaths)),
             )
-            daemon.traceStores = gatewayTraceStores(statePaths)
             daemon.start()
             try {
                 awaitListening(controlPort)

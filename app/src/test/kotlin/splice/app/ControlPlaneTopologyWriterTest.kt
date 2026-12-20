@@ -58,6 +58,7 @@ class ControlPlaneTopologyWriterTest {
         } finally {
             srv.stop()
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 }

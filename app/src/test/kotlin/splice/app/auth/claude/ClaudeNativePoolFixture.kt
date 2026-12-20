@@ -321,6 +321,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
             server.stop()
             head.head.stop()
             plane.cancelProbes()
+            plane.performance.close()
         }
     }
 }

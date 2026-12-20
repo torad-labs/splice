@@ -357,7 +357,6 @@ class ClaudeCarryingPoolUsageTest {
             }
         } finally {
             rig.close()
-            telemetry.close()
             upstream.stop()
         }
     }

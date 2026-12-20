@@ -38,7 +38,8 @@ internal class ModMcp(
         }
     }
 
-    /** Every mod served now, global or a served project's own (`<name>-<tag>`): the servers a launch or Desktop lists.
+    /** Every mod served now, global or a served project's own (clean name or repo-slugged): the servers a launch or
+     *  Desktop lists.
      *  For Desktop, remembered trusted projects keep their names across daemon restarts and idle expiry until their
      *  trust or `.splice/mods` is removed, or an active scan sees the mod itself removed. */
     fun modNames(caller: String): List<String> {

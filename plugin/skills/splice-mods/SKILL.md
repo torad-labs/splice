@@ -48,15 +48,20 @@ What a project gets, and how it differs from global:
 - **Tools** reach the project's own sessions at the CLI and Desktop doors as
   `mcp__project_<server>__<tool>`, from both TypeScript mods and archives (door and `mcp`
   kinds). While the project is served, its mods and `kind = "mcp"` archives are also listed as
-  MCP servers under their `<name>-<tag>` keys in a launch's MCP list and in Desktop's
-  `claude_desktop_config.json` (its connectors), as a global one is; Desktop reads that file
-  when it starts.
+  MCP servers under their clean `<name>` (or a readable `<name>-<repo-slug>` when a global
+  mod, mode, person's MCP server or another repository holds that name) in a launch's MCP list
+  and in Desktop's `claude_desktop_config.json` (its connectors), as a global one is; Desktop
+  reads that file when it starts. Linked git worktrees share their main checkout's project, so
+  one repository is one connector.
 - **Hooks:** a project TypeScript mod hears its own project's sessions and turns only. An
   archive's door hooks run for its project's sessions after the global ones.
 - **Rows:** `$.sessions.list()` and `next(e)` list only the project's sessions.
-- **Names:** the daemon names a project mod `<name>-<tag>` (`splice mod list`, `/mcp/<name>-<tag>`
-  with its `ui://` views, its rows, store and log), and a project `kind = "mcp"` archive serves
-  `/mcp/<server>-<tag>`; the tag tells checkouts apart, so the same mod in two worktrees runs twice. The mod still knows itself as `<name>`. Archive routes answer
+- **Names:** the daemon names a project mod `<name>` (`splice mod list`, `/mcp/<name>` with its
+  `ui://` views, its rows, store and log), and a project `kind = "mcp"` archive serves
+  `/mcp/<server>`; a collision with a global mod, mode or person's MCP server uses
+  `<name>-<repo-slug>`, and two distinct repositories with the same mod name also get readable
+  slugs. Legacy `<name>-<8hex>` entries are pruned on sync. Linked worktrees share their main
+  checkout. The mod still knows itself as `<name>`. Archive routes answer
   only where no built-in, pinned or global route does. A project mod also gets
   `SPLICE_PROJECT_ROOT`.
 - **MCP records** load in sessions started in the folder, one shared copy per server and
@@ -107,7 +112,7 @@ directory; macOS has no such lookup, so the registration and the grant decide th
    intended client. A client that caches its **tool list** may need a new session or Desktop
    relaunch to see new names. That doesn't require a daemon restart. For a project check the
    actual offer and call from two projects, including one without trust, not a global list:
-   project mods appear in `splice mod list` as `<name>-<tag>` once a session there starts.
+   project mods appear in `splice mod list` as `<name>` or `<name>-<repo-slug>` once a session there starts.
 5. Existing `splice mod install` copies and links and `[[mods.jar]]` pins still work. Keep pins
    for hash enforcement or URL downloads. To migrate a pin, rehearse in a scratch home first.
    Back up the config, binary and original archive, stage a copy, remove only that pin in the

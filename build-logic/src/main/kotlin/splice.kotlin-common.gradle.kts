@@ -158,7 +158,10 @@ tasks.withType<Test>().configureEach {
     // CI, where nothing is exported — a suite that measures the developer's shell is red somewhere
     // else, and it walks a genuine credential into a test's own recording. A test that needs a key
     // env var injects its own EnvReader; none may inherit one.
-    setEnvironment(environment.filterKeys { !it.endsWith("_API_KEY") && !it.endsWith("_API_TOKEN") })
+    // AUTH_TOKEN is the bearer name DesktopLaunchTest expects absent; stripping it keeps the test hermetic on a
+    // machine whose shell exports one instead of failing with the operator's token in the assertion message.
+    val credentialEnv = Regex("(_API_KEY|_API_TOKEN|_AUTH_TOKEN|_OAUTH_TOKEN|_BEARER_TOKEN_BEDROCK)$")
+    setEnvironment(environment.filterKeys { !credentialEnv.containsMatchIn(it) })
     // NO REAL BROWSER. SystemBrowserOpener refuses while this is set, so a test that reaches a real
     // OAuth sign-in fails by name instead of opening a login page on the developer's desktop and
     // blocking on a loopback callback that will never arrive. See LoginIo.kt's wall.

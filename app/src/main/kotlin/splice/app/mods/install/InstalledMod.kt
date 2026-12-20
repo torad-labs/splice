@@ -41,7 +41,7 @@ internal class InstalledMod(
 
     fun refreshManifest(): ModRecord {
         val declaration = ModFolderCheck(root).check().requireManifest()
-        if (JsonScalars.str(declaration, "name") != name) {
+        if (JsonScalars.str(declaration, "name") != server) {
             throw ModRefusal("mod.json names a different mod; reinstall it under its new name")
         }
         return record.copy(manifest = declaration)

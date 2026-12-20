@@ -24,7 +24,12 @@ internal class ProjectModes(
     private val folders = ConcurrentHashMap<Path, Folder>()
 
     /** The modes [root] serves now for one of its sessions, read again when its archives changed. */
-    fun catalog(root: Path): List<FoundMode> = if (projects.serve(root)) read(root) else drop(root)
+    fun catalog(root: Path): List<FoundMode> {
+        val target = projects.projectRoot(root)
+        if (projects.serve(root)) return read(target)
+        if (target != root && projects.served(target)) return emptyList()
+        return drop(target)
+    }
 
     private fun read(root: Path): List<FoundMode> {
         val folder = folders.computeIfAbsent(root) { Folder(ModProject(it, projects), modes(it)) }
@@ -40,11 +45,12 @@ internal class ProjectModes(
         return emptyList()
     }
 
-    /** The store name of [mode] when it is one of [root]'s, kept apart from a global mode and other checkouts. */
+    /** The store name of [mode] when it is one of [root]'s, kept apart from a global mode and other projects. */
     fun store(root: Path, mode: FoundMode): String = store(root, mode.name)
 
     /** [name] as one of [root]'s: a store, or a server's own address. */
-    fun store(root: Path, name: String): String = folders[root]?.project?.key(name) ?: name
+    fun store(root: Path, name: String): String =
+        folders[projects.projectRoot(root)]?.project?.key(name) ?: name
 
     /** Every served project's modes, for routes no session names. */
     fun served(): List<Pair<Path, FoundMode>> {

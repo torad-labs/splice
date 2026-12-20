@@ -1115,8 +1115,8 @@ reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response
 [[groups]]
 signature = "()->Set<String>"
 dated = "2026-12-19"
-names = ["RuntimeUnread", "SqliteCodeActiveKeys"]
-reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. SqliteCodeActiveKeys (codex repository SqliteCodeModeKeptStore.kt) returns the conversation keys a running head currently protects from the SQLite trial's row-aware trim and clear. One marks unmeasured local heads; the other fences live conversations in durable storage, so swapping them would either hide live conversations from maintenance or report durable keys as unmeasured heads."""
+names = ["RuntimeUnread", "SqliteCodeActiveKeys", "ReservedProjectNames", "ModeServerNames"]
+reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. SqliteCodeActiveKeys (codex repository SqliteCodeModeKeptStore.kt) returns the conversation keys a running head currently protects from the SQLite trial's row-aware trim and clear. One marks unmeasured local heads; the other fences live conversations in durable storage, so swapping them would either hide live conversations from maintenance or report durable keys as unmeasured heads. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. Swapping them would let project packages reuse a global mode or person server name or reserve the wrong set."""
 
 [[groups]]
 signature = "(Connection)->#1"

@@ -627,7 +627,7 @@ private object DoorTestFixtures {
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"promptCapabilities\":{\"image\":true}}}}"
           elif [[ "${'$'}line" == *'"method":"session/new"'* ]]; then
             echo "start" >> "$countFile"
-            session_num=${'$'}(wc -l < "$countFile")
+            session_num=${'$'}(wc -l < "$countFile" | tr -d '[:space:]')
             id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
             echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{\"sessionId\":\"sess-${'$'}session_num\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"gem-4-neon\",\"options\":[{\"value\":\"gem-4-neon\",\"name\":\"Gemini 4 Neon\"}]}]}}"
           elif [[ "${'$'}line" == *'"method":"session/set_config_option"'* ]]; then

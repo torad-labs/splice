@@ -10,12 +10,20 @@ internal object ModNames {
     private val modName = Regex("[a-z][a-z0-9]{0,39}")
     private val toolName = Regex("[a-z][a-z0-9_]*")
     private val word = Regex("[a-z0-9-]{1,40}")
+    private val legacyProjectName = Regex("[a-z][a-z0-9_]*-[0-9a-f]{8}")
 
     fun isModName(name: String): Boolean = modName.matches(name)
 
     fun isToolName(name: String): Boolean = toolName.matches(name) && "__" !in name
 
     fun isWord(name: String): Boolean = word.matches(name)
+
+    /** A project package name from before clean names: `<name>-<8 hex SHA-256 tag>`; migrated away on sync. */
+    fun isLegacyProjectName(name: String): Boolean = legacyProjectName.matches(name)
+
+    /** The clean package name a legacy project tag stood for, or null when [name] carries no legacy tag. */
+    fun migratedProjectName(name: String): String? =
+        if (legacyProjectName.matches(name)) name.substringBeforeLast('-') else null
 
     fun offered(mod: String, tool: String): String = "mcp__${mod}__$tool"
 

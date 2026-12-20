@@ -45,7 +45,7 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
     }
 
     /** The servers of the mcp modes on for [head] and offered to [caller], by name: the global ones and each served
-     *  project's own archives under `<server>-<tag>`. */
+     *  project's own archives under their clean or repo-slugged name. */
     override fun names(head: String, caller: String): List<String> {
         val global = on(head, caller).map { it.manifest.server }
         val project = modes.held()?.let { daemon ->
@@ -82,9 +82,9 @@ internal class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServer
         return if (offered && !held.taken(mode)) ModeMcpServer(mode, held.store(mode.name), head, asking) else null
     }
 
-    /** A served project's mcp archive at its own address, `<server>-<tag>`: its tools and `ui://` resources for an
-     *  MCP Apps host. It is listed under its own address while served; the project's sessions also get its tools at
-     *  their door. */
+    /** A served project's mcp archive at its own clean or repo-slugged address: its tools and `ui://` resources for
+     *  an MCP Apps host. It is listed under its own address while served; the project's sessions also get its tools
+     *  at their door. */
     private fun project(held: DaemonModes, name: String, head: String?, asking: ModeCaller?): InProcessMcpServer? {
         val jars = held.projectModes ?: return null
         val (root, mode) = jars.served().firstOrNull { (root, mode) ->

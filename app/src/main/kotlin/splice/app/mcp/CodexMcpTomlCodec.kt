@@ -10,7 +10,11 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.core.topology.toml.TomlKeys
 import splice.core.util.JsonScalars
+import splice.topology.toml.TomlEmit
+import splice.topology.toml.TomlStatement
+import splice.topology.toml.TomlTokens
 
 // why: a Codex MCP subtable header has three dotted segments: mcp_servers.<name>.<subtable>.
 private const val SUBTABLE_SEGMENT_COUNT = 3
@@ -22,36 +26,35 @@ private const val CODEX_TOML_ENV = "env"
 private const val CODEX_TOML_ENV_VARS = "env_vars"
 private const val CODEX_TOML_ENV_HTTP_HEADERS = "env_http_headers"
 
-private val CODEX_CORE_TRANSPORT_KEYS = setOf(
+private val CODEX_FIELD_ORDER = listOf(
+    CODEX_TOML_URL,
     CODEX_TOML_COMMAND,
     "args",
-    CODEX_TOML_ENV,
     "cwd",
-    "url",
-    CODEX_TOML_HEADERS,
     CODEX_TOML_HTTP_HEADERS,
+    CODEX_TOML_ENV,
 )
+private val CODEX_CORE_TRANSPORT_KEYS = CODEX_FIELD_ORDER.toSet() + CODEX_TOML_HEADERS
 
 private val CODEX_AUTH_ENV_KEYS = setOf("bearer_token_env_var", CODEX_TOML_ENV_HTTP_HEADERS)
 private val CODEX_TRANSPORT_SUBTABLES = setOf(CODEX_TOML_HTTP_HEADERS, CODEX_TOML_HEADERS, CODEX_TOML_ENV)
 
 /** Parses and updates `[mcp_servers.<name>]` tables in Codex `config.toml` text. */
 internal class CodexMcpTomlCodec {
-    private val scan = CodexMcpTomlScan()
+    private val scan = TomlTokens()
+    private val emit = TomlEmit(TomlKeys(TomlKeys.Controls.SHORT))
     private val authPolicy = CodexMcpAuthPolicy()
 
     /** Reads enabled `[mcp_servers.<name>]` entries into canonical Claude-style MCP JSON objects. */
     fun parse(tomlText: String): Map<String, JsonObject> {
         val raw = LinkedHashMap<String, MutableServer>()
         var current: SectionTarget? = null
-        scan.joinMultilineValues(tomlText.lines()).forEach { rawLine ->
-            val stripped = scan.stripComment(rawLine).trim()
-            if (stripped.isEmpty()) return@forEach
-            val boundary = matchSectionBoundary(stripped)
+        scan.statements(tomlText).forEach { statement ->
+            val boundary = matchSectionBoundary(statement)
             if (boundary != null) {
                 current = boundary.target
             } else {
-                current?.let { applyKeyValue(it, stripped, raw) }
+                current?.let { applyKeyValue(it, statement, raw) }
             }
         }
         val out = LinkedHashMap<String, JsonObject>()
@@ -64,9 +67,10 @@ internal class CodexMcpTomlCodec {
     /** Replaces or appends `[mcp_servers.<name>]` blocks for [entries], preserving unrelated TOML verbatim. */
     fun upsert(existing: String, entries: Map<String, JsonObject>): String {
         if (entries.isEmpty()) return existing
-        val existingUrls = existingUrls(existing)
-        val preserved = extractNonTransportLines(existing, entries, existingUrls)
-        val filtered = stripTargetSections(existing, entries, existingUrls).trimEnd()
+        val statements = scan.statements(existing)
+        val existingUrls = existingUrls(statements)
+        val preserved = extractNonTransportLines(statements, entries, existingUrls)
+        val filtered = stripTargetSections(statements, entries, existingUrls).trimEnd()
         val blocks = entries.entries.sortedBy { it.key }.map { (name, entry) ->
             renderServerBlock(name, entry, preserved[name].orEmpty())
         }
@@ -80,50 +84,47 @@ internal class CodexMcpTomlCodec {
         }
     }
 
-    private fun existingUrls(text: String): Map<String, String> {
+    private fun existingUrls(statements: List<TomlStatement>): Map<String, String> {
         val urls = LinkedHashMap<String, String>()
         var activeName: String? = null
-        scan.joinMultilineValues(text.lines()).forEach { rawLine ->
-            val stripped = scan.stripComment(rawLine).trim()
-            val boundary = if (stripped.isEmpty()) null else matchSectionBoundary(stripped)
+        statements.forEach { statement ->
+            val boundary = matchSectionBoundary(statement)
             val name = activeName
             when {
                 boundary != null -> activeName = boundary.target?.takeIf { it.subtable == null }?.name
-                name != null && stripped.isNotEmpty() -> authPolicy.tomlUrl(scan, stripped)?.let { urls[name] = it }
+                name != null && statement.key == CODEX_TOML_URL ->
+                    scan.parseScalarString(statement.value)?.takeIf(String::isNotBlank)?.let { urls[name] = it }
             }
         }
         return urls
     }
 
     private fun extractNonTransportLines(
-        text: String,
+        statements: List<TomlStatement>,
         entries: Map<String, JsonObject>,
         existingUrls: Map<String, String>,
     ): Map<String, List<String>> {
         val kept = LinkedHashMap<String, MutableList<String>>()
         var activeName: String? = null
         var inSubtable = false
-        scan.joinMultilineValues(text.lines()).forEach { line ->
-            val trimmed = scan.stripComment(line).trim()
-            val boundary = matchSectionBoundary(trimmed)
+        statements.forEach { statement ->
+            val boundary = matchSectionBoundary(statement)
             if (boundary != null) {
                 activeName = boundary.target?.name?.takeIf { it in entries }
                 inSubtable = boundary.target?.subtable != null
             } else {
                 val targetName = activeName
                 val inMain = targetName != null && !inSubtable
-                if (inMain && shouldPreserveLine(trimmed, existingUrls[targetName], entries[targetName])) {
-                    kept.getOrPut(checkNotNull(targetName)) { mutableListOf() }.add(line.trim())
+                if (inMain && shouldPreserveLine(statement.topKey, existingUrls[targetName], entries[targetName])) {
+                    kept.getOrPut(checkNotNull(targetName)) { mutableListOf() }.add(statement.joined.trim())
                 }
             }
         }
         return kept
     }
 
-    private fun shouldPreserveLine(trimmed: String, existingUrl: String?, replacement: JsonObject?): Boolean {
-        val eq = scan.indexOfTopLevel(trimmed, '=')
-        if (eq <= 0) return false
-        val topKey = scan.splitDottedPath(trimmed.substring(0, eq).trim()).firstOrNull().orEmpty()
+    private fun shouldPreserveLine(topKey: String?, existingUrl: String?, replacement: JsonObject?): Boolean {
+        if (topKey == null) return false
         val replacesAuth = authPolicy.replacesAuth(existingUrl, replacement)
         val replacesEnvVars = replacement?.get(CODEX_TOML_URL) != null || replacement?.get(CODEX_TOML_ENV_VARS) != null
         val dropped = topKey in CODEX_CORE_TRANSPORT_KEYS ||
@@ -133,28 +134,17 @@ internal class CodexMcpTomlCodec {
     }
 
     private fun stripTargetSections(
-        text: String,
+        statements: List<TomlStatement>,
         entries: Map<String, JsonObject>,
         existingUrls: Map<String, String>,
     ): String {
-        val out = mutableListOf<String>()
-        val tracker = TomlMultilineTracker()
         var skipping = false
-        text.lines().forEach { line ->
-            if (tracker.active) {
-                tracker.advanceLine(line)
-            } else {
-                val trimmed = scan.stripComment(line).trim()
-                val boundary = matchSectionBoundary(trimmed)
-                if (boundary != null) {
-                    skipping = shouldStripSection(boundary.target, entries, existingUrls)
-                } else if ('=' in trimmed) {
-                    tracker.advanceLine(line)
-                }
+        return statements.filter { statement ->
+            matchSectionBoundary(statement)?.let { boundary ->
+                skipping = shouldStripSection(boundary.target, entries, existingUrls)
             }
-            if (!skipping) out.add(line)
-        }
-        return out.joinToString("\n")
+            !skipping
+        }.joinToString("\n") { it.original }
     }
 
     private fun shouldStripSection(
@@ -169,54 +159,39 @@ internal class CodexMcpTomlCodec {
         return sub == null || sub in CODEX_TRANSPORT_SUBTABLES || dropEnvHeaders
     }
 
-    private fun matchSectionBoundary(trimmed: String): SectionBoundary? {
-        val header = TomlHeaderParser().parse(trimmed) ?: return null
-        return if (header.isArrayTable) SectionBoundary(null) else SectionBoundary(parseSectionTarget(header.path))
+    private fun matchSectionBoundary(statement: TomlStatement): SectionBoundary? {
+        val path = statement.header ?: return null
+        return SectionBoundary(if (statement.arrayTable) null else parseSectionTarget(path))
     }
 
     private fun renderServerBlock(name: String, entry: JsonObject, preservedLines: List<String>): String = buildString {
-        append("[mcp_servers.")
-        append(scan.formatKey(name))
-        append("]\n")
-        JsonScalars.str(entry, "url")?.let { url ->
-            append("url = ")
-            append(scan.quoteString(url))
-            append("\n")
+        append("[mcp_servers.").append(emit.key(name)).append("]\n")
+        for (field in CODEX_FIELD_ORDER) {
+            val value = when (field) {
+                "args" -> (entry[field] as? JsonArray)?.let { args ->
+                    JsonArray(args.mapNotNull(JsonScalars::str).map(::JsonPrimitive))
+                }
+                CODEX_TOML_HTTP_HEADERS, CODEX_TOML_ENV -> stringMap(entry[field] as? JsonObject)
+                else -> JsonScalars.str(entry, field)?.let(::JsonPrimitive)
+            }
+            if (value != null) append(emit.line(listOf(field), value))
         }
-        JsonScalars.str(entry, CODEX_TOML_COMMAND)?.let { cmd ->
-            append("command = ")
-            append(scan.quoteString(cmd))
-            append("\n")
-        }
-        (entry["args"] as? JsonArray)?.mapNotNull(JsonScalars::str)?.let { args ->
-            append("args = [")
-            append(args.joinToString(", ", transform = scan::quoteString))
-            append("]\n")
-        }
-        JsonScalars.str(entry, "cwd")?.let { cwd ->
-            append("cwd = ")
-            append(scan.quoteString(cwd))
-            append("\n")
-        }
-        renderStringMap(CODEX_TOML_HTTP_HEADERS, entry[CODEX_TOML_HTTP_HEADERS] as? JsonObject)
-            ?.let { append(it).append("\n") }
-        renderStringMap(CODEX_TOML_ENV, entry[CODEX_TOML_ENV] as? JsonObject)?.let { append(it).append("\n") }
         preservedLines.forEach { append(it).append("\n") }
     }.trimEnd()
 
-    private fun renderStringMap(field: String, obj: JsonObject?): String? {
-        if (obj == null || obj.isEmpty()) return null
-        val pairs = obj.entries.sortedBy { it.key }.mapNotNull { (k, v) ->
-            JsonScalars.str(v)?.let { "${scan.formatKey(k)} = ${scan.quoteString(it)}" }
-        }
-        return if (pairs.isEmpty()) null else "$field = { ${pairs.joinToString(", ")} }"
+    private fun stringMap(obj: JsonObject?): JsonObject? = obj?.let {
+        buildJsonObject {
+            for ((key, value) in obj.toSortedMap()) JsonScalars.str(value)?.let { put(key, it) }
+        }.takeIf { it.isNotEmpty() }
     }
 
-    private fun applyKeyValue(target: SectionTarget, line: String, raw: MutableMap<String, MutableServer>) {
-        val eq = scan.indexOfTopLevel(line, '=')
-        if (eq <= 0) return
-        val key = scan.unquoteKey(line.substring(0, eq).trim())
-        val value = line.substring(eq + 1).trim()
+    private fun applyKeyValue(
+        target: SectionTarget,
+        statement: TomlStatement,
+        raw: MutableMap<String, MutableServer>,
+    ) {
+        val key = statement.key ?: return
+        val value = statement.value
         val server = raw.getOrPut(target.name) { MutableServer() }
         when (target.subtable) {
             null -> applyMainField(server, key, value)
@@ -246,8 +221,7 @@ internal class CodexMcpTomlCodec {
         }
     }
 
-    private fun parseSectionTarget(header: String): SectionTarget? {
-        val segments = scan.splitDottedPath(header)
+    private fun parseSectionTarget(segments: List<String>): SectionTarget? {
         val valid = segments.size in 2..SUBTABLE_SEGMENT_COUNT &&
             segments[0] == "mcp_servers" &&
             segments[1].isNotBlank()

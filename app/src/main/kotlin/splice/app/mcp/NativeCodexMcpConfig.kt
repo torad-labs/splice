@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.topology.toml.TomlKeys
 import splice.core.util.JsonScalars
 import splice.storage.config.StatePaths
 import java.io.IOException
@@ -122,7 +123,7 @@ internal class NativeCodexMcpConfig(paths: StatePaths) {
         entry: JsonObject,
     ) {
         try {
-            val keySegment = CodexMcpTomlScan().formatKey(name)
+            val keySegment = TomlKeys(TomlKeys.Controls.SHORT).render(name)
             session.request(
                 "config/value/write",
                 buildJsonObject {
@@ -179,12 +180,5 @@ internal class CodexMcpAuthPolicy {
         val currentUrl = existingUrl?.takeIf(String::isNotBlank)
         val nextUrl = JsonScalars.str(replacement, CODEX_FIELD_URL)?.takeIf(String::isNotBlank)
         return currentUrl == null || currentUrl != nextUrl
-    }
-
-    /** Extracts a non-blank `url = "..."` value from a single TOML line, or null when the line is another key. */
-    fun tomlUrl(scan: CodexMcpTomlScan, line: String): String? {
-        val eq = scan.indexOfTopLevel(line, '=')
-        if (eq <= 0 || scan.unquoteKey(line.substring(0, eq).trim()) != CODEX_FIELD_URL) return null
-        return scan.parseScalarString(line.substring(eq + 1).trim())?.takeIf(String::isNotBlank)
     }
 }

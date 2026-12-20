@@ -6,12 +6,11 @@
 // Every line is read as part of its statement (TomlStatements): a value can run over several lines (a multi-line string,
 // `"""` or `'''`, or an array), and a line inside one is text, never a table header or an assignment, however it reads:
 // a `[providers.demo]` in a prompt's example is not that table.
-package splice.app.cli
+package splice.topology.toml
 
-// why: a multi-line string may end in up to two quotes of its own right before its closing delimiter.
-private const val TRAILING_QUOTES = 2
+import splice.core.topology.GatewayMove
 
-internal class TomlMove(private val lines: List<String>) {
+public class TomlMove(private val lines: List<String>) {
     /** How the file defines a table whose parent it assigns it in: as an inline table, as dotted keys, or as something
      *  else (a scalar, which nothing can be added to). */
     private enum class Kind { INLINE, DOTTED, OTHER }
@@ -20,7 +19,7 @@ internal class TomlMove(private val lines: List<String>) {
     private data class Definition(val index: Int, val end: Int, val kind: Kind, val name: String)
 
     /** One `key = value` to put in the table, the value as the file wrote it, over every line it runs to. */
-    data class Entry(val key: String, val said: TomlStatements.Written) {
+    private data class Entry(val key: String, val said: TomlStatements.Written) {
         /** Whether it can sit inside an inline table: on one line, with no comment it would lose there. */
         val inlinable: Boolean get() = '\n' !in said.value && said.tail.isEmpty()
 
@@ -29,12 +28,23 @@ internal class TomlMove(private val lines: List<String>) {
 
     private val statements = TomlStatements(lines)
 
+    /** The proposed edit including companion keys, or null when the file cannot hold it as written. */
+    public fun candidate(move: GatewayMove, line: Int?): List<String>? {
+        val beside = move.companions.map { key -> line?.let { lineOf(key, it) } }
+        val named = move.value?.let { TomlStatements.Written(it, "") } ?: valueAt(line)
+        val values = listOf(named) + beside.map(::valueAt)
+        if (values.any { it == null }) return null
+        val entries = move.keys.zip(values) { key, said -> Entry(key, requireNotNull(said)) }
+        val removed = if (move.keepsSource) emptySet() else setOfNotNull(line) + beside.filterNotNull()
+        return of(move.table, entries, removed)
+    }
+
     /** The value the assignment beginning on [line] (1-based) gives, when it begins one. */
-    fun valueAt(line: Int?): TomlStatements.Written? = line?.let { statements.value(it - 1) }
+    private fun valueAt(line: Int?): TomlStatements.Written? = line?.let { statements.value(it - 1) }
 
     /** The line (1-based) that assigns the bare [key] in the same section as [line], the table header above it down to
      *  the next, or null when that section assigns it on no line of its own. */
-    fun lineOf(key: String, line: Int): Int? {
+    private fun lineOf(key: String, line: Int): Int? {
         val at = line - 1
         if (at !in lines.indices) return null
         val start = (at downTo 0).firstOrNull(statements::header) ?: -1
@@ -45,7 +55,7 @@ internal class TomlMove(private val lines: List<String>) {
     /** [lines] with each of [entries] in [table] (a dotted path as TOML spells it), in order, and the statements that
      *  begin on the line numbers [removed] (1-based) taken out whole; null when the file defines [table] in a way this
      *  cannot add to with certainty. */
-    fun of(table: String, entries: List<Entry>, removed: Set<Int>): List<String>? {
+    private fun of(table: String, entries: List<Entry>, removed: Set<Int>): List<String>? {
         val kept = TomlStatements(lines.filterIndexed { index, _ -> statements.begins(index) + 1 !in removed })
         val path = TomlLine(table).dotted()
         val header = headerAt(kept, path)
@@ -71,9 +81,8 @@ internal class TomlMove(private val lines: List<String>) {
 
     /** The line of the header `[path]`, however it is spelled (spacing, quoting), or -1. */
     private fun headerAt(from: TomlStatements, path: List<String>): Int = from.lines.indices.firstOrNull { index ->
-        val text = from.lines[index].trim()
-        val close = TomlLine(text).indexOutsideQuotes(']')
-        from.header(index) && !text.startsWith("[[") && close > 0 && TomlLine(text.substring(1, close)).dotted() == path
+        val header = if (from.header(index)) TomlLine(from.lines[index]).header() else null
+        header != null && !header.isArrayTable && TomlLine(header.path).dotted() == path
     } ?: -1
 
     /** How the parent's section assigns the table [path] names, or null when it does not (the table is then new). */
@@ -109,8 +118,8 @@ internal class TomlMove(private val lines: List<String>) {
         val line = from.lines[index]
         val scan = TomlLine(line)
         val open = scan.indexOutsideQuotes('{', scan.indexOutsideQuotes('='))
-        val close = if (open < 0) -1 else scan.closingBrace(open)
-        if (close < 0) return null
+        val close = if (open < 0) -1 else from.valueEnd(index) - 1
+        if (close <= open || line.getOrNull(close) != '}') return null
         val fields = line.substring(open + 1, close).trim().trimEnd(',').trim()
         val joined = if (fields.isEmpty()) entry else "$fields, $entry"
         val edited = line.substring(0, open + 1) + " $joined " + line.substring(close)
@@ -128,138 +137,5 @@ internal class TomlMove(private val lines: List<String>) {
     private fun names(from: TomlStatements, index: Int): List<String> {
         val equals = from.equalsAt(index)
         return if (equals > 0) TomlLine(from.lines[index].substring(0, equals)).dotted() else emptyList()
-    }
-}
-
-/** Which lines of splice.toml begin a statement, and where each one ends: every line the move takes for a header or a
- *  key is asked here first. */
-internal class TomlStatements(val lines: List<String>) {
-    /** A value as the file writes it, over every line it runs to, and what follows it on its last line ([tail]: the
-     *  space and comment after it, or nothing). */
-    data class Written(val value: String, val tail: String)
-
-    /** For each line, the line its statement begins on. */
-    private val first = IntArray(lines.size)
-
-    /** For each line, the last line of its statement. */
-    private val last = IntArray(lines.size)
-
-    /** For each statement's first line, where its value stops on its last line: its trailing comment, or the end. */
-    private val stops = IntArray(lines.size)
-
-    init {
-        var index = 0
-        while (index < lines.size) {
-            val end = endOf(index)
-            for (row in index..end.row) {
-                first[row] = index
-                last[row] = end.row
-            }
-            stops[index] = end.column
-            index = end.row + 1
-        }
-    }
-
-    /** Whether the line at [index] (0-based) begins a statement, a blank line or a comment, rather than continuing a
-     *  value from a line above. */
-    fun opens(index: Int): Boolean = index in lines.indices && first[index] == index
-
-    /** Whether the line at [index] is a table header (`[a.b]` or `[[a.b]]`). */
-    fun header(index: Int): Boolean = opens(index) && lines[index].trimStart().startsWith("[")
-
-    /** The `=` of the assignment the line at [index] begins, or -1 when it begins none. */
-    fun equalsAt(index: Int): Int = if (opens(index)) equalsOf(index) else -1
-
-    /** The line the statement holding the line at [index] begins on. */
-    fun begins(index: Int): Int = first[index]
-
-    /** The last line of the statement that begins at [index]. */
-    fun end(index: Int): Int = last[index]
-
-    /** The value the assignment beginning at [index] gives, or null when it begins none or gives nothing. */
-    fun value(index: Int): Written? {
-        val equals = equalsAt(index)
-        if (equals < 0) return null
-        val end = last[index]
-        val said = lines.subList(index, end + 1).joinToString("\n")
-            .substring(0, lines.subList(index, end).sumOf { it.length + 1 } + stops[index])
-            .substring(equals + 1)
-        val value = said.trim()
-        val tail = said.substring(said.trimEnd().length) + lines[end].substring(stops[index])
-        return Written(value, tail.takeIf(String::isNotBlank).orEmpty()).takeIf { value.isNotEmpty() }
-    }
-
-    private fun equalsOf(index: Int): Int {
-        val text = lines[index].trimStart()
-        return if (text.startsWith("#") || text.startsWith("[")) -1 else TomlLine(lines[index]).indexOutsideQuotes('=')
-    }
-
-    private fun endOf(index: Int): Position {
-        val equals = equalsOf(index)
-        return if (equals < 0) Position(index, lines[index].length) else ValueScan(lines, index, equals + 1).end()
-    }
-
-    /** A place in [lines]: a line and a column on it. */
-    private data class Position(val row: Int, val column: Int)
-
-    /** Where the value that starts at [row], [column] ends: on the line where every string, array and inline table it
-     *  opens is closed, at that line's trailing comment or its end. */
-    private class ValueScan(private val lines: List<String>, private var row: Int, private var column: Int) {
-        private var depth = 0
-
-        /** The delimiter of the string the scan is inside, or empty outside one. */
-        private var quote = ""
-
-        /** Whether a multi-line string or an array the value opened is still open at the end of the line. */
-        private val open: Boolean get() = quote.length > 1 || depth > 0
-
-        fun end(): Position {
-            var stop = scanRow()
-            while (open && row < lines.lastIndex) {
-                row++
-                column = 0
-                stop = scanRow()
-            }
-            return Position(row, stop)
-        }
-
-        /** Steps through the rest of the current line; where its trailing comment starts, else its length. */
-        private fun scanRow(): Int {
-            val text = lines[row]
-            while (column < text.length) {
-                if (quote.isEmpty() && text[column] == '#') return column
-                column = if (quote.isEmpty()) outside(text) else inside(text)
-            }
-            if (quote.length == 1) quote = ""
-            return text.length
-        }
-
-        private fun outside(text: String): Int {
-            val char = text[column]
-            when (char) {
-                '"', '\'' -> quote = if (text.startsWith("$char$char$char", column)) "$char$char$char" else "$char"
-                '[', '{' -> depth++
-                ']', '}' -> depth--
-            }
-            return column + quote.length.coerceAtLeast(1)
-        }
-
-        private fun inside(text: String): Int = when {
-            quote[0] == '"' && text[column] == '\\' -> column + 2
-            text.startsWith(quote, column) -> closed(text)
-            else -> column + 1
-        }
-
-        /** Past the delimiter that closes the open string at [column], with the quotes a multi-line one may end in. */
-        private fun closed(text: String): Int {
-            val after = column + quote.length
-            val extra = if (quote.length > 1) {
-                text.drop(after).takeWhile { it == quote[0] }.length.coerceAtMost(TRAILING_QUOTES)
-            } else {
-                0
-            }
-            quote = ""
-            return after + extra
-        }
     }
 }

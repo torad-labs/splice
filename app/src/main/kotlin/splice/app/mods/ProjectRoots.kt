@@ -12,7 +12,11 @@ import java.util.Locale
 // why: git pointer and commondir files are tiny; a bound keeps a malformed checkout from reading more.
 private const val GIT_FILE_BYTES = 4_096
 private const val GIT_DIR_PREFIX = "gitdir:"
+
+// why: a project name plus repo slug must stay a readable Desktop connector label.
 private const val MAX_SLUG = 32
+
+// why: legacy project names end in an 8-hex SHA-256 tag; a folder slug like one gets a repo- prefix.
 private const val LEGACY_TAG_LENGTH = 8
 
 /** Resolves a linked git worktree to its main checkout, and gives a checkout a readable folder slug. */

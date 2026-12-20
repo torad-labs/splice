@@ -17,8 +17,8 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
-import splice.upstream.readiness.ReadinessProbe
-import splice.upstream.readiness.ReadinessReading
+import splice.upstream.ReadinessProbe
+import splice.upstream.ReadinessReading
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import splice.upstream.transport.UpstreamHeaders

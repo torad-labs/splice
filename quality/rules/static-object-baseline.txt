@@ -482,7 +482,7 @@ integrations/claude-code/src/main/kotlin/splice/client/login/LoginHookScripts.kt
 integrations/claude-code/src/main/kotlin/splice/client/login/LoginInterception.kt::LoginInterception
 integrations/claude-code/src/main/kotlin/splice/client/login/LoginOutcomeFile.kt::LoginOutcomeFile
 integrations/claude-code/src/main/kotlin/splice/client/mcp/McpServiceRegistry.kt::McpServiceNames
-integrations/claude-code/src/main/kotlin/splice/client/mcp/names/ClaudeMcpToolNames.kt::ClaudeMcpToolNames
+integrations/claude-code/src/main/kotlin/splice/client/mcp/ClaudeMcpToolNames.kt::ClaudeMcpToolNames
 integrations/claude-code/src/main/kotlin/splice/client/models/ClaudeModelSettings.kt::ClaudeModelSettings
 integrations/claude-code/src/main/kotlin/splice/client/resume/AssistantRowMove.kt::NativeClaude
 integrations/claude-code/src/main/kotlin/splice/client/resume/ResumeAcrossHeads.kt::ResumableTranscript
@@ -559,12 +559,12 @@ integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesDynamicToolChanges.kt::ResponsesDynamicToolChanges
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesOutputSchema.kt::ResponsesOutputSchema
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesSourceToolDefinitions.kt::ResponsesSourceToolDefinitions
-integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/schema/ResponsesStrictSchema.kt::ResponsesStrictSchema
+integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/ResponsesStrictSchema.kt::ResponsesStrictSchema
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/stream/LoopGuard.kt::LoopGuard
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsIdentity.kt::ResponsesConversationIdentity
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsIdentity.kt::WsAssistantText
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsPrefill.kt::ResponsesWsPrefill
-integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsSession.kt::WsSuffixDisposition
+integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/WsSuffixDisposition.kt::WsSuffixDisposition
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/WsCompactionClose.kt::WsCompactionClose
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/WsFullSendDiagnostic.kt::WsChainingChecks
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/WsFullSendDiagnostic.kt::WsFullSendDiagnostic
@@ -768,7 +768,7 @@ integrations/upstream/src/main/kotlin/splice/upstream/retry/RetryEngine.kt::Prob
 integrations/upstream/src/main/kotlin/splice/upstream/retry/RetryEngine.kt::RetryEngine
 integrations/upstream/src/main/kotlin/splice/upstream/retry/RetryEngine.kt::Rows
 integrations/upstream/src/main/kotlin/splice/upstream/retry/RetryEngine.kt::Streams
-integrations/upstream/src/main/kotlin/splice/upstream/retry/limits/RetryLimits.kt::RetryLimits
+integrations/upstream/src/main/kotlin/splice/upstream/retry/RetryLimits.kt::RetryLimits
 integrations/upstream/src/main/kotlin/splice/upstream/sse/ToolInputJson.kt::ToolInputJson
 integrations/upstream/src/main/kotlin/splice/upstream/transport/BufferCapacity.kt::BufferCapacity
 integrations/upstream/src/main/kotlin/splice/upstream/transport/ChannelReads.kt::ChannelReads
@@ -778,7 +778,7 @@ integrations/upstream/src/main/kotlin/splice/upstream/transport/TransportFailure
 integrations/upstream/src/main/kotlin/splice/upstream/transport/TransportFaultLine.kt::TransportFaultLine
 integrations/upstream/src/main/kotlin/splice/upstream/transport/TransportFaults.kt::TransportFaults
 integrations/upstream/src/main/kotlin/splice/upstream/transport/UpstreamRequestWire.kt::UpstreamHeaders
-integrations/upstream/src/main/kotlin/splice/upstream/transport/notes/RetryNotes.kt::RetryNotes
-integrations/upstream/src/main/kotlin/splice/upstream/transport/tls/TrustRoots.kt::SharedRoots
+integrations/upstream/src/main/kotlin/splice/upstream/transport/RetryNotes.kt::RetryNotes
+integrations/upstream/src/main/kotlin/splice/upstream/transport/TrustRoots.kt::SharedRoots
 modes/api/src/main/kotlin/splice/modes/api/ModeRule.kt::ModeRule
 quality/compiler-plugin/src/main/kotlin/splice/firchecks/SurfaceLookups.kt::CompilerLookups

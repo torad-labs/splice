@@ -7,13 +7,10 @@ import kotlinx.coroutines.runInterruptible
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.SavedPins
 import splice.core.failure.AccountBlock
-import splice.core.util.LruSizing
 import splice.core.util.WallClock
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.function.Predicate
-
-private const val MAX_TRACKED_SESSIONS = 4_096
 
 /** The answer [AccountPool.select] returns: an account was chosen for the turn, or every account is
  *  exhausted and the turn is refused before admission. The exhaustion is a VALUE on the return type,
@@ -46,19 +43,6 @@ public class AccountPool(
     private val now: WallClock,
     private val evidenceLoads: AccountEvidenceLoads? = null,
 ) {
-    private class AccountMembership(accounts: List<PoolAccount>) {
-        val accounts: List<PoolAccount> = accounts.toList().also {
-            require(it.count(PoolAccount::primary) == 1) { "account pool must have exactly one primary" }
-        }
-        val byLabel: Map<String, PoolAccount> = this.accounts.associateBy(PoolAccount::label)
-        val primary: PoolAccount = this.accounts.single(PoolAccount::primary)
-
-        init {
-            require(this.accounts.isNotEmpty()) { "account pool must not be empty" }
-            require(byLabel.size == this.accounts.size) { "account labels must be unique" }
-        }
-    }
-
     private val membership = AtomicReference(AccountMembership(accounts))
     private val membershipMonitor = Any()
 
@@ -107,18 +91,8 @@ public class AccountPool(
     public val active: Boolean
         get() = liveMembership.let { it.accounts.size > 1 || it.primary.auth !is ClientAuthProvider }
 
-    // Access order keeps active sessions sticky without retaining every session the daemon ever saw.
-    // Reads reorder the map too, so selection, views and reset share its monitor.
-    private val sessions = LinkedHashMap<String, SessionAccount>(
-        LruSizing.INITIAL_CAPACITY,
-        LruSizing.LOAD_FACTOR,
-        true,
-    )
-
-    private val headLastSwitch = AtomicReference<AccountSwitch?>(null)
-
-    // The login the head last served a new or moved session on: a change of it is the head's switch, once per change.
-    private val headServing = AtomicReference<String?>(null)
+    private val stickiness = SessionStickiness()
+    private val headSwitches = HeadSwitchTracker()
     private val statelessLock = Any()
     private var statelessPrevious: SessionAccount? = null
 
@@ -132,6 +106,8 @@ public class AccountPool(
     // still be serving turns on its own.
     private val pins = PinBook()
     private val orderedLabels = AtomicReference<List<String>>(emptyList())
+    private val admission = PoolAdmission(now, pins, orderedLabels)
+    private val views = PoolViews(now)
 
     /** Operator priority, retained across runtime resets. Empty selects sticky, soonest-reset mode. */
     public var order: List<String>
@@ -146,7 +122,7 @@ public class AccountPool(
     public fun effectiveOrder(): List<String> {
         val current = liveMembership
         current.accounts.forEach { it.refreshCredentialEvidence() }
-        return candidates(null, current, pins.forSession(null)).map(PoolAccount::label)
+        return admission.candidates(null, current, pins.forSession(null)).map(PoolAccount::label)
     }
 
     /** Chooses before acceptance. Null sessions re-evaluate policy without becoming sticky.
@@ -257,12 +233,9 @@ public class AccountPool(
                     chosen.first
                 }
             }
-            return synchronized(sessions) {
+            return stickiness.withLock { sessions ->
                 val chosen = selected(sessions[sessionId], at, excluded, current, caller)
-                chosen.second?.let { session ->
-                    sessions[sessionId] = session
-                    if (sessions.size > MAX_TRACKED_SESSIONS) sessions.remove(sessions.keys.first())
-                }
+                chosen.second?.let { session -> sessions[sessionId] = session }
                 chosen.first
             }
         }
@@ -275,7 +248,7 @@ public class AccountPool(
         current: AccountMembership,
         caller: CallerLogin,
     ): Pair<Selection, SessionAccount?> {
-        val chosen = choose(previous, at, excluded, current, caller)
+        val chosen = admission.choose(previous, at, excluded, current, caller)
             ?: return caller.exhausted(current.accounts, at) to null
         // A new session starts relative to primary even when its credential is missing: choosing
         // a backup is cache-cold on that first turn, and the session's own last switch says so.
@@ -293,13 +266,19 @@ public class AccountPool(
         // And only a turn of the model the command's turns ask for: a helper turn on a small model starts on a login
         // that is out of the sessions' model, and that is not the command moving back to it (Nov 12, 2026: "switched
         // from work to personal: primary account reset" a minute after personal ran out of Fable).
-        val turned = if (previous == null || moved != null) headServing.takeIf { asked.leads(caller.model) } else null
-        val headFrom = turned?.getAndSet(chosen.account.label)
-        val headSwitch = headFrom?.takeIf { it != chosen.account.label }?.let {
-            val reason = AccountSwitchReason.of(current.byLabel[it], chosen.account, at, policy)
-            AccountSwitch(it, chosen.account.label, reason, at)
+        val headSwitch = headSwitches.track(
+            chosen.account.label,
+            previous,
+            moved,
+            asked.leads(caller.model),
+        ) { from, _ ->
+            AccountSwitch(
+                from,
+                chosen.account.label,
+                AccountSwitchReason.of(current.byLabel[from], chosen.account, at, policy),
+                at,
+            )
         }
-        headSwitch?.let(headLastSwitch::set)
         val warm = caller.keepsCache(previous, moved, at)
         // The clock follows the login: a session that stays keeps its stamp, one that moves starts with none, and a
         // turn stamps it only by ending cleanly (AccountSelection.markTurnSucceeded), never by being selected.
@@ -317,29 +296,23 @@ public class AccountPool(
     /** Safe state for operator surfaces; null names head-wide state, never another session's choice. A [model] reads
      *  each login as a turn of that model meets it (a turn moving on), null as the console shows the login. */
     public fun view(sessionId: String?, model: String? = null): AccountPoolView {
-        val at = now()
-        val session = synchronized(sessions) { sessionId?.let(sessions::get) }
+        val session = stickiness.load(sessionId)
         val current = liveMembership
         val accounts = current.accounts
         accounts.forEach { it.refreshCredentialEvidence() }
-        val pinLabel = pins.forSession(sessionId)
-        val stay = CallerLogin(null, sessionId, accounts, model).previewStay(session, current.byLabel, pinLabel, at)
-        return AccountPoolView(
-            selectedLabel = session?.label?.takeIf(current.byLabel::containsKey),
-            accounts = accounts.map { account -> AccountViewing(at, model)(account, session?.label) },
-            lastSwitch = if (sessionId == null) headLastSwitch.get() else session?.lastSwitch,
-            blockedUntilEpochSecondsByLabel = accounts.mapNotNull { account ->
-                AccountAvailability.blockedUntil(account, at, model)?.let { account.label to it }
-            }.toMap(),
-            // Where the command moves when the account it would use next runs out: the same pick over the order
-            // [nextTargetLabel] walks, with that account left out. Here, not a function: the class is at the ceiling.
-            followingLabel = AccountAvailability.upNext(
-                candidates(session?.label, current, pinLabel, model),
-                at,
-                stay,
+        return views.view(
+            PoolViewRequest(
+                sessionId,
                 model,
-            ).getOrNull(1)?.label,
-        )
+                accounts,
+                current.byLabel,
+                session,
+                pins.forSession(sessionId),
+                headSwitches.last,
+            ),
+        ) { previousLabel, pin, chosenModel ->
+            admission.candidates(previousLabel, current, pin, chosenModel)
+        }
     }
 
     /** The next reset when a provider quota hold blocks all credential-selectable accounts.
@@ -370,10 +343,9 @@ public class AccountPool(
      *  Every head start runs this reset (HeadLifecycle), so a pin it cleared died at the restart that was to keep it
      *  (Nov 3, 2026: the install of #461 dropped the pin on account-3 that way). */
     public fun reset() {
-        synchronized(sessions) { sessions.clear() }
+        stickiness.clear()
         synchronized(statelessLock) { statelessPrevious = null }
-        headLastSwitch.set(null)
-        headServing.set(null)
+        headSwitches.clear()
         membership.get().accounts.forEach {
             it.cooldown.clear()
             it.cooldown.clearUnavailable()
@@ -430,16 +402,20 @@ public class AccountPool(
      *  target by the real selector order"). Walks the exact same [candidates] order [choose] does,
      *  testing only [available]: [acquireIfAvailable] takes a probe lease, which this must not. */
     public fun nextTargetLabel(sessionId: String? = null, model: String? = null): String? {
-        val previous = synchronized(sessions) { sessionId?.let { sessions[it] } }
         val current = liveMembership
         current.accounts.forEach { it.refreshCredentialEvidence() }
-        val pinLabel = pins.forSession(sessionId)
-        val at = now()
-        // A warm session keeps its login through a short hold, so the preview names it first, as [choose] does.
-        val stay = CallerLogin(null, sessionId, current.accounts, model)
-            .previewStay(previous, current.byLabel, pinLabel, at)
-        val order = candidates(previous?.label, current, pinLabel, model)
-        return AccountAvailability.upNext(order, at, stay, model).firstOrNull()?.label
+        return views.nextTargetLabel(
+            PoolNextTargetRequest(
+                sessionId,
+                model,
+                current.accounts,
+                current.byLabel,
+                stickiness.load(sessionId),
+                pins.forSession(sessionId),
+            ),
+        ) { previousLabel, pin, chosenModel ->
+            admission.candidates(previousLabel, current, pin, chosenModel)
+        }
     }
 
     /** Session listings read every listed session through ONE membership read. A property, not a function: the class
@@ -451,7 +427,7 @@ public class AccountPool(
     public inner class SessionListing internal constructor() {
         public fun choices(sessionIds: Collection<String>): Map<String, AccountSessionChoice> {
             val known = liveMembership.byLabel
-            val held = synchronized(sessions) { sessionIds.associateWith(sessions::get) }
+            val held = stickiness.snapshot(sessionIds)
             return held.mapValues { (id, session) ->
                 AccountSessionChoice(
                     selectedLabel = session?.label?.takeIf(known::containsKey),
@@ -461,67 +437,4 @@ public class AccountPool(
             }
         }
     }
-
-    /** One order for selection and its preview. A session stays on its free login in either mode, until a limit
-     *  (Oct 3: a session stays put until a limit); where it moves next is the quota that resets soonest, or the
-     *  person's saved order, which also places a session that has no login yet. */
-    private fun candidates(
-        previousLabel: String?,
-        current: AccountMembership,
-        pinLabel: String?,
-        model: String? = null,
-    ): List<PoolAccount> {
-        val byLabel = current.byLabel
-        val primary = current.primary
-        val pin = pinLabel?.let(byLabel::get)
-        val previous = previousLabel?.let(byLabel::get)
-        val byReset = current.accounts.sortedWith(AccountAvailability.resetOrder(now(), model))
-        val ordered = orderedLabels.get().mapNotNull(byLabel::get)
-        val policy = if (ordered.isEmpty()) {
-            listOfNotNull(previous) + byReset
-        } else {
-            listOfNotNull(previous) + ordered + listOfNotNull(primary) + byReset
-        }
-        return (listOfNotNull(pin) + policy).distinctBy { it.label }
-    }
-
-    /** The first free login in [candidates] order; when none is free, the credential-selectable login whose hold
-     *  resets first. Admission does not invent a quota refusal: the selected login's own answer holds the turn.
-     *  An in-turn handoff [excluded] takes only a free login, so it cannot bounce among exhausted logins. */
-    private fun choose(
-        previous: SessionAccount?,
-        at: Long,
-        excluded: Set<String>,
-        current: AccountMembership,
-        caller: CallerLogin,
-    ): ChosenAccount? {
-        val pinLabel = pins.forSession(caller.session)
-        val preference = listOfNotNull(
-            pinLabel?.let(current.byLabel::get),
-            caller.preferred(previous)?.let(current.byLabel::get),
-        )
-        val order = (preference + candidates(caller.continuesFrom(previous), current, pinLabel, caller.model))
-            .distinctBy(PoolAccount::label)
-            .filter { it.label !in excluded && it.label !in caller.never }
-        // A warm session keeps its login through a short rate limit, which admission waits out: a move rebuilds its
-        // whole cache on the next login. A pin or a changed caller login elsewhere still wins.
-        val stay = caller.stays(previous, current.byLabel, preference, at)?.takeIf { it.label !in excluded }
-        val free = AccountAvailability.preferredFree(order, at, caller.model)
-        val held = AccountAvailability.nearestHeld(order, at, caller.model)
-        val eligible = listOfNotNull(stay.takeIf { free.isNotEmpty() }) + when {
-            excluded.isNotEmpty() -> free
-            else -> free.ifEmpty { held }
-        }
-        // A login its provider blocked until its owner acts is asked last, and only by a turn that no other login took
-        // from: a turn that moved off a login asks only a free one.
-        val lastResort = OwnerBlocks.lastResort(order, at).takeIf { excluded.isEmpty() }.orEmpty()
-        return (eligible + lastResort).distinctBy(PoolAccount::label).firstNotNullOfOrNull { account ->
-            account.acquireCredential(at, now)?.let { lease -> ChosenAccount(account, lease) }
-        }
-    }
-
-    private data class ChosenAccount(
-        val account: PoolAccount,
-        val lease: AccountCredentialEligibility.Lease,
-    )
 }

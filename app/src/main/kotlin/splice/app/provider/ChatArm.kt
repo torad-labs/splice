@@ -24,16 +24,16 @@ import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
-import splice.provider.openai.ApiKeyAuthProvider
-import splice.provider.openai.ChatPoolModels
 import splice.provider.openai.OpenAiChatProvider
 import splice.server.relay.ChatBodyLimits
 import splice.server.relay.ChatEndpoint
 import splice.topology.TopologyLoader
+import splice.upstream.ChatPoolModels
 import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.failure.Replies
 import java.nio.file.Paths
 

@@ -3,7 +3,6 @@
 // prefix: the head, project and project-head prompts are system messages in that order after the client's own system
 // messages and before the first user message, at the same place on every turn.
 package splice.provider.openai
-
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -41,6 +40,7 @@ import splice.head.headDeps
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress
 import java.nio.file.Files

@@ -12,6 +12,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
 
 internal class ShareRestart(
     private val out: TerminalOutput,
@@ -37,5 +38,5 @@ internal class ShareRestart(
      *  answer /health in the probe's window is still running, and keeps the file it read until it restarts; taken for
      *  none, a busy laptop's `remote add` said it was not running and left it serving without the new command. */
     private fun running(topology: Topology): Boolean =
-        DaemonProbe.healthProbe(AdminSupport.controlPort(topology, env)) != DaemonProbe.HealthProbe.Down
+        DaemonProbe.healthProbe(AdminSupport.controlPort(topology, env)) != HealthProbe.Down
 }

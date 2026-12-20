@@ -10,9 +10,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import splice.core.wire.HttpStatus
-import splice.provider.codex.auth.CodexOAuth
 import splice.storage.io.SecureFile
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -113,7 +113,6 @@ internal fun listedModel(
 
 /** `splice login` as the head sees it: the ChatGPT credential file its sign-in writes, in the Codex CLI's shape. */
 internal class SyntheticChatGptLogin(private val authFile: Path) {
-    private val oauth = CodexOAuth()
     private val encoder = Base64.getUrlEncoder().withoutPadding()
 
     /** The access token [signIn] writes for [account] and [nonce], known before it is written. */
@@ -122,13 +121,18 @@ internal class SyntheticChatGptLogin(private val authFile: Path) {
     /** Signs [account] in with a fresh token, and returns that token. */
     fun signIn(account: String, nonce: String): String {
         val access = accessToken(account, nonce)
-        val auth = oauth.authJsonFromTokens(
-            idToken = jwt(account, "id-$nonce"),
-            accessToken = access,
-            refreshToken = "synthetic-refresh-$account-$nonce",
-            apiKey = null,
-            nowIso = "2026-10-27T11:00:00Z",
-        )
+        val auth = buildJsonObject {
+            put(
+                "tokens",
+                buildJsonObject {
+                    put("id_token", JsonPrimitive(jwt(account, "id-$nonce")))
+                    put("access_token", JsonPrimitive(access))
+                    put("refresh_token", JsonPrimitive("synthetic-refresh-$account-$nonce"))
+                    put("account_id", JsonPrimitive(account))
+                },
+            )
+            put("last_refresh", JsonPrimitive("2026-10-27T11:00:00Z"))
+        }
         SecureFile.writeAtomic0600(authFile, Json.encodeToString(JsonObject.serializer(), auth))
         return access
     }

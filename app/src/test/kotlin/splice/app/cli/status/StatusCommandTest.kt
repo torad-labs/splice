@@ -12,6 +12,8 @@ import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -135,9 +137,9 @@ class StatusCommandTest {
     @Test
     fun `a running daemon whose gateway cannot be read says why rather than drawing rows`(@TempDir home: Path) {
         writeConfig(home)
-        val heads = DaemonProbe.HealthHeads(total = 0, ready = 0, failed = 0)
+        val heads = HealthHeads(total = 0, ready = 0, failed = 0)
         val status = StatusCommand(
-            healthProbe = { DaemonProbe.HealthView(GATEWAY_VERSION, heads = heads) },
+            healthProbe = { HealthView(GATEWAY_VERSION, heads = heads) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = GatewaySource { _, _ -> GatewayRead.Unknown("the daemon did not answer /api/gateway") },
         )
@@ -153,10 +155,10 @@ class StatusCommandTest {
     @Test
     fun `a head splice toml still declares is not shown`(@TempDir home: Path) {
         writeConfig(home, HEAD)
-        val noHeads = DaemonProbe.HealthHeads(total = 1, ready = 1, failed = 0)
+        val noHeads = HealthHeads(total = 1, ready = 1, failed = 0)
         val lineup = GatewayLineup(listOf(GatewayProvider("deepseek", "DeepSeek", servedModels = 1)))
         val status = StatusCommand(
-            healthProbe = { DaemonProbe.HealthView(GATEWAY_VERSION, heads = noHeads) },
+            healthProbe = { HealthView(GATEWAY_VERSION, heads = noHeads) },
             accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Read(emptyMap()) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },

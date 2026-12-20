@@ -15,7 +15,7 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 
 class DoctorAuthSharedFileTest {
@@ -40,7 +40,7 @@ class DoctorAuthSharedFileTest {
             .authChecks(
                 DoctorTopology.Parsed(topology),
                 EnvReader { null },
-                DaemonSnapshot(4123, DaemonProbe.HealthProbe.Down),
+                DaemonSnapshot(4123, HealthProbe.Down),
                 LoopbackDaemon(JdkAccountPoolRead()),
             )
 

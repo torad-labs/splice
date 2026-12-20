@@ -351,14 +351,14 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
 }
 
 /** Non-PII defaults used when login was not given --label. */
-internal object OAuthAccountLabels {
-    fun chatGpt(plan: String?, accountId: String): String {
+public object OAuthAccountLabels {
+    public fun chatGpt(plan: String?, accountId: String): String {
         val safePlan = plan.orEmpty().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "chatgpt" }
         // The account's own ref, so the default label and every surface that names this account by its ref agree.
         return "$safePlan-${AccountRef.of(accountId)}".take(MAX_LABEL_CHARS)
     }
 
-    fun ordinal(kind: AuthKind.OAuth, used: Set<String>): String {
+    public fun ordinal(kind: AuthKind.OAuth, used: Set<String>): String {
         val base = kind.wire.removeSuffix("-oauth")
         val ordinal = generateSequence(2, Int::inc).first { "$base-$it" !in used }
         return "$base-$ordinal"

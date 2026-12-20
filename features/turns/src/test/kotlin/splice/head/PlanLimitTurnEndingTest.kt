@@ -49,7 +49,7 @@ import splice.core.usage.PlanLimit
 import splice.core.util.LocalTimeText
 import splice.core.util.WallClock
 import splice.dialect.responses.ReasoningSettings
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.storage.io.AsyncFileIo
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName

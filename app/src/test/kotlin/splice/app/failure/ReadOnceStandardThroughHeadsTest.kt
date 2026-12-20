@@ -22,8 +22,8 @@ import splice.dialect.responses.ReasoningSettings
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesProvider
 import splice.dialect.responses.ResponsesQuirks
+import splice.dialect.responses.ResponsesReplies
 import splice.dialect.responses.ResponsesRoundTripQuirks
-import splice.dialect.responses.failure.ResponsesReplies
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.Family

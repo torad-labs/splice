@@ -3,7 +3,6 @@
 // that names its person's upstream goes there, a server that takes no connection is left at once, and a turn that
 // finds none taking one is refused in words that name them.
 package splice.provider.openai
-
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -39,9 +38,11 @@ import splice.dialect.chat.ChatQuirks
 import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps
+import splice.upstream.ChatPoolModels
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.net.InetSocketAddress
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch

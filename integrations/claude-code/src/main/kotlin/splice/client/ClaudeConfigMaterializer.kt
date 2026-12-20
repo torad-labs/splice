@@ -49,7 +49,6 @@ import splice.core.mcp.McpRewrite
 import splice.core.model.ServiceTier
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
-import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -60,9 +59,6 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.util.UUID
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isSymbolicLink
 
@@ -97,9 +93,10 @@ public class ClaudeConfigMaterializer(
     private val hookExecProbe: HookExecProbe? = hookExec?.let { exec ->
         HookExecProbe { dir, chmod -> HookScriptFiles.probeExecutability(dir, chmod, exec) }
     }
+    private val hooks = HookInstaller(log = log, execProbe = hookExecProbe)
     private val speed = SpeedMaterial(
         log,
-        HookInstaller(log = log, execProbe = hookExecProbe),
+        hooks,
         resumeHook,
         globalDir().resolve(Keys.SKILLS),
     )
@@ -140,32 +137,32 @@ public class ClaudeConfigMaterializer(
         Files.createDirectories(spec.configDir)
         linkShared(spec.configDir, spec.policy, spec.signIn.headKey)
         speed.skills(spec.configDir, speedTiers, spec.policy.shares(Keys.SKILLS))
-        val hookAdditions = LoginInterception.concat(
-            LoginInterception.wire(
-                configDir = spec.configDir,
-                login = headLogin(spec.signIn),
-                globalCommands = if (spec.policy.shares(Keys.COMMANDS)) globalDir().resolve(Keys.COMMANDS) else null,
-                tokenCapture = spec.signIn.tokenCapture,
-                hooks = HookInstaller(execProbe = hookExecProbe),
-            ),
-            LoginInterception.concat(
-                if (spec.signIn.advertiseKeySetup && spec.signIn.tokenCapture != null) {
-                    LoginInterception.keySetupAdvertiser(
-                        configDir = spec.configDir,
-                        spec = spec.signIn.tokenCapture,
-                        hooks = HookInstaller(execProbe = hookExecProbe),
-                    )
-                } else {
-                    emptyMap()
-                },
-                LoginInterception.concat(
-                    resumeHook?.let { target ->
-                        val hooks = HookInstaller(log = log, execProbe = hookExecProbe)
-                        ResumeHook.install(spec.configDir, target, spec.signIn.headKey, hooks)
-                    } ?: emptyMap(),
-                    speed.hook(spec.configDir, spec.signIn.headKey, speedTiers),
+        var hookAdditions = LoginInterception.wire(
+            configDir = spec.configDir,
+            login = headLogin(spec.signIn),
+            globalCommands = if (spec.policy.shares(Keys.COMMANDS)) globalDir().resolve(Keys.COMMANDS) else null,
+            tokenCapture = spec.signIn.tokenCapture,
+            hooks = hooks,
+        )
+        if (spec.signIn.advertiseKeySetup && spec.signIn.tokenCapture != null) {
+            hookAdditions = LoginInterception.concat(
+                hookAdditions,
+                LoginInterception.keySetupAdvertiser(
+                    configDir = spec.configDir,
+                    spec = spec.signIn.tokenCapture,
+                    hooks = hooks,
                 ),
-            ),
+            )
+        }
+        resumeHook?.let { target ->
+            hookAdditions = LoginInterception.concat(
+                hookAdditions,
+                ResumeHook.install(spec.configDir, target, spec.signIn.headKey, hooks),
+            )
+        }
+        hookAdditions = LoginInterception.concat(
+            hookAdditions,
+            speed.hook(spec.configDir, spec.signIn.headKey, speedTiers),
         )
         writeSettings(spec, hookAdditions, existingSettings, helpers, hookOrigins)
         val mcpCount = writeClaudeJson(
@@ -183,7 +180,7 @@ public class ClaudeConfigMaterializer(
      *  picker hook. Empty with no daemon behind this materializer, or when the install failed, which it logs. */
     public fun startupHook(configDir: Path, headKey: String): Map<String, List<JsonObject>> =
         resumeHook?.let { target ->
-            ResumeHook.install(configDir, target, headKey, HookInstaller(log = log, execProbe = hookExecProbe))
+            ResumeHook.install(configDir, target, headKey, hooks)
                 .mapValues { (_, entries) -> entries.filter { JsonScalars.str(it, "matcher") == STARTUP_SOURCE } }
         }.orEmpty()
 
@@ -205,34 +202,13 @@ public class ClaudeConfigMaterializer(
         // next landed in the operator's REAL global dir. Identity is judged on real paths; the
         // .claude* NAME is still judged on the spelling the operator chose.
         val isolated = target.fileName.toString().startsWith(Keys.VANILLA_DIR) &&
-            realOf(target) != realOf(globalDir().toAbsolutePath().normalize())
+            files.realOf(target) != files.realOf(globalDir().toAbsolutePath().normalize())
         require(isolated) {
             "refuse to materialize into '$configDir': it must be an isolated .claude* dir, not the global ~/.claude"
         }
     }
 
-    /** Filesystem identity for a path that may not exist yet: the real path when it does, else the
-     *  nearest existing ancestor's real path re-joined with the missing tail. NoSuchFileException
-     *  is the only absence signal (class law); any other IO failure fails the guard closed. */
-    private fun realOf(path: Path): Path {
-        val parent = path.parent ?: return path
-        return when (val resolved = resolveReal(path)) {
-            is ResolvedPath.Found -> resolved.path
-            is ResolvedPath.Absent -> realOf(parent).resolve(path.fileName)
-        }
-    }
-
-    private fun resolveReal(path: Path): ResolvedPath = try {
-        ResolvedPath.Found(path.toRealPath())
-    } catch (failure: NoSuchFileException) {
-        ResolvedPath.Absent(failure)
-    }
-
-    private sealed class ResolvedPath {
-        data class Found(val path: Path) : ResolvedPath()
-
-        data class Absent(val failure: NoSuchFileException) : ResolvedPath()
-    }
+    private val files = MaterializeFiles(symlink)
 
     private fun globalDir() = home.resolve(Keys.VANILLA_DIR)
 
@@ -243,6 +219,7 @@ public class ClaudeConfigMaterializer(
         // settings is merged (not linked) and mcps arrive via .claude.json, so both are skipped here.
         // ONE dispatcher over sharedLinkItems, so that list stays the single source of what a head can
         // share: an item missing from it is not shared, whatever the policy says.
+        val projects = ProjectsLink(headKey)
         for (item in sharedLinkItems.filter { it !in MERGED_ITEMS }) {
             val shared = policy.shares(item)
             val dst = configDir.resolve(item)
@@ -250,9 +227,9 @@ public class ClaudeConfigMaterializer(
                 // The transcript tree is the one item with a behaviour when NOT shared: the head still
                 // owns a real tree from launch one. Shared, it migrates then links (ProjectsLink's header).
                 Keys.PROJECTS -> if (shared) {
-                    ProjectsLink(headKey).linkOrLog(globalDir().resolve(item), dst, log)
+                    projects.linkOrLog(globalDir().resolve(item), dst, log)
                 } else {
-                    ProjectsLink(headKey).ensureOwn(dst, log)
+                    projects.ensureOwn(dst, log)
                 }
                 // The peer registry migrates rather than links: see SessionRegistryLink's header.
                 Keys.SESSIONS -> if (shared) sessionRegistry.linkOrLog(globalDir().resolve(item), dst, log)
@@ -303,7 +280,7 @@ public class ClaudeConfigMaterializer(
             }
             return
         }
-        Cancellables.runCatchingCancellable { replaceWithSymlink(src, dst) }
+        Cancellables.runCatchingCancellable { files.replaceWithSymlink(src, dst) }
             .exceptionOrNull()
             ?.let { cause ->
                 log(
@@ -312,32 +289,6 @@ public class ClaudeConfigMaterializer(
                 )
             }
     }
-
-    private fun replaceWithSymlink(src: Path, dst: Path) {
-        if (Files.isDirectory(dst, NOFOLLOW_LINKS) && !dst.isSymbolicLink()) {
-            return // belt for the caller's decline check: never delete a real dir the operator made
-        }
-        // Build the replacement beside dst, then swap in ONE rename (DR-11a). ENOSPC still spends
-        // an inode and an LSM can deny symlink creation — with delete-then-create either lost the
-        // original forever; here a staging failure leaves dst untouched and the move is atomic
-        // over a pre-existing file or symlink alike.
-        val staged = dst.resolveSibling(".${dst.fileName}.splice-link-${UUID.randomUUID()}")
-        symlink(staged, src)
-        try {
-            Files.move(staged, dst, REPLACE_EXISTING, ATOMIC_MOVE)
-        } finally {
-            // DR-104: the staged leftover is a courtesy — a cleanup throw must never REPLACE the
-            // in-flight outcome (the decline log would name the wrong cause, and a success would
-            // read as failed). Same rule as LoginInterception's writeHookScript teardown.
-            HandledFailures.recordResult(
-                Cancellables.runCatchingCleanup { Files.deleteIfExists(staged) },
-                "claude_config_materializer.staged_link_cleanup",
-            )
-        }
-    }
-
-    /** What one launch adds to the head's settings beside its [MaterializeSpec]: the presented rows' model overrides
-     *  and the session's helpers. One value, so writeSettings stays within its parameter budget. */
 
     // [existing] is the DR-105 preflight read from materialize() — the one aborting read this
     // function used to perform itself, after the mutations it must now precede.

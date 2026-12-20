@@ -309,11 +309,12 @@ while the hub serves. Readiness asks whether a just-started hosted child reached
 
 FileIoWrite runs on AsyncFileIo's file lane and returns true only after the persistence operation succeeds; FileIoSink uses that result to settle a write ticket, separately from queue acceptance. ObjectivePublication commits bounded local alert lifecycle state while PerfObjectiveStore holds its settings revision check and publication lock; it must not query, send, or re-enter configuration. RequestEvidenceAdmission runs validation, immutable-copy reservation and enqueue inside RequestEvidenceFiles' producer/checkpoint boundary; true means accepted for writing, not durably written. ExportPhaseWork reports whether one admitted exporter phase completed successfully; it does not mean a client is connected, an observation was accepted, or bytes were durably persisted. Swapping these callbacks would conflate admission with persistence or move lifecycle publication outside the checked settings generation. NextDaemon (app LifecyclePorts.kt, 2026-11-12, issue 523) asks the launcher that supervises this daemon to start the next daemon beside it, and answers whether it was asked; false sends the restart down the ordinary stop. It ACTS where DaemonSupervised only asks, and it is not DaemonSuccessor, which arms a detached CLI for a daemon nobody supervises: wired as DaemonSuccessor it would arm that CLI under a launcher that is starting a daemon too, and the CLI would stop the launcher's daemon when the retired one exits. A probe wired here would report a next daemon nobody started and leave the restart undone. ClaudeHeadHere (app ClaudeLane.kt, 2026-11-17, door-default) asks whether splice.toml has a head whose command is `claude`, read at each use: with no lane chosen it decides whether the terminal's `claude` runs on that head or on splice's door, and `splice claude head` refuses without one. It reads the configuration, not the daemon or a client: wired as TopologyStale it would put an upgraded `claude` on the door whenever splice.toml had not changed, and a probe wired here would move a person's `claude` off the head they run on. SeatdPresence (app DesktopSwitch.kt, 2026-11-29) asks whether the local `seatd` companion binary is currently installed before `POST /api/desktop/on` enables full Claude Desktop mode; it gates Desktop enablement on companion presence rather than daemon liveness, client state, or config topology, and swapping it with a daemon or config probe would either admit Desktop without seatd or block it when seatd is installed. ProvidersConfiguredProbe (app DesktopOfferCommand.kt, 2026-12-01) asks whether `splice.toml` already declares at least one provider or head before offering to enable Claude Desktop directly versus handing off to `splice setup`; swapping it with a daemon or companion probe would either run `splice desktop on` with no provider configured or force a full setup wizard on an already-configured install."""
 
-# ── 13 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
+# ── 14 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
 [[groups]]
 signature = "()->Long"
-dated = "2026-10-27"
+dated = "2026-12-19"
 names = [
+    "ProbeTokenSequence",
     "ElapsedClock",
     "HeadPerfSkipSource",
     "HostClock",
@@ -377,7 +378,7 @@ budget nor its effective ingress ceiling is that reading. A clock substituted he
 instant as memory, and a byte ceiling would report capacity instead of retained request size. \
 ServerRequestId (added 2026-10-21) allocates the numeric identifier passed to the hosted child's reply writer for each reverse request; it identifies an exchange, not a time or budget, so a clock-shaped substitute would silently change the protocol identifier. DELIBERATELY ABSENT: ElapsedNow (upstream/RuntimeSeams.kt:40) is ElapsedClock's role in a \
 second module, and AccountNow (upstream/credentials/AccountSelection.kt:22) is WallClock's. Both are red \
-by name until the fix row reconciles them; listing them here would be a lie that closes the wall."""
+by name until the fix row reconciles them; listing them here would be a lie that closes the wall. ProbeTokenSequence (AccountCredentialEligibility.kt) supplies the monotonic probe token that one recovery check owns, so every new probe is distinct from the one in flight. Wiring it as a clock would make probe ownership repeat the same token, and wiring a clock as this would turn time into a unique id."""
 
 # ── 3 names, () -> Duration ───────────────────────────────────────────────────────────────────────
 [[groups]]
@@ -1032,12 +1033,12 @@ dated = "2026-10-25"
 names = ["CodeModeOnlyModels", "CodeModeOriginalImageModels"]
 reason = """CodeModeOnlyModels selects backend models whose tool_mode requires the exec surface. CodeModeOriginalImageModels selects models that permit original image detail. Surface eligibility and image-detail capability are independent published model facts; substituting these roles would enable exec for an image-capable model or allow unsupported original images. Both ports read the current roster on each turn."""
 
-# ── 2 names, (Throwable) -> Unit ─────────────────────────────────────────────────────────────────────────────
+# ── 3 names, (Throwable) -> Unit ─────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Throwable)->Unit"
-dated = "2026-10-25"
-names = ["NativeGrpcSessionFailure", "NativeGrpcTransportFailure"]
-reason = """NativeGrpcTransportFailure reports a broken byte connection, which invalidates the native host process and every session using it. NativeGrpcSessionFailure reports a failed lease or subscription, which invalidates only its owning session. Swapped, a dead connection would leave its other sessions waiting on it, and one session's failed lease would end every session on a healthy process."""
+dated = "2026-12-19"
+names = ["NativeGrpcSessionFailure", "NativeGrpcTransportFailure", "RenewalLockFailure"]
+reason = """NativeGrpcTransportFailure reports a broken byte connection, which invalidates the native host process and every session using it. NativeGrpcSessionFailure reports a failed lease or subscription, which invalidates only its owning session. Swapped, a dead connection would leave its other sessions waiting on it, and one session's failed lease would end every session on a healthy process. RenewalLockFailure (TokenRenewal.kt) reports that a credential lock could not be taken so the provider can log its own lock-unavailable line while the renewal returns ReadFailed; treating it as a session failure would kill unrelated sessions on a read-only credential folder, and treating a session failure as a lock warning would silently swallow a dead native channel."""
 
 # ── 2 names, suspend () -> JsonObject ────────────────────────────────────────────────────────────────────────
 [[groups]]

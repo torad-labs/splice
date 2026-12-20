@@ -16,7 +16,7 @@ import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
-import splice.daemonclient.DaemonProbe.HealthView
+import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewayReadiness
@@ -30,14 +30,14 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 
 /** The daemon's /health view for a control port, or null when nothing answers. */
-internal fun interface HealthProbe {
+internal fun interface StatusHealthProbe {
     operator fun invoke(port: Int): HealthView?
 }
 
 /** The `status` verb (Kotlin style law, 2026-08-15: main sources carry no top-level functions). The printed table
  *  lives on StatusTable. */
 internal class StatusCommand(
-    private val healthProbe: HealthProbe = HealthProbe { port -> DaemonHealth().healthView(port) },
+    private val healthProbe: StatusHealthProbe = StatusHealthProbe { port -> DaemonHealth().healthView(port) },
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     private val localRuntimes: LocalRuntimeReach = LocalRuntimeReach(),
     private val gateway: GatewaySource = LoopbackGateway(),

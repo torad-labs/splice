@@ -13,7 +13,8 @@ import splice.accounts.pool.HeadAccountWindow
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -28,7 +29,7 @@ import java.nio.file.Path
 /** Spec section 11: `splice status` names the account a provider's pool is on, its last switch and the reason. */
 class StatusAccountsLineTest {
     private val threeMinutesMs = 180_000L
-    private val noHeads = DaemonProbe.HealthHeads(total = 0, ready = 0, failed = 0)
+    private val noHeads = HealthHeads(total = 0, ready = 0, failed = 0)
 
     // Nov 30, 2026: the pool is kept under claudex, the codex provider's books key, so its line names the provider
     // alone; it named the head the pool was kept under.
@@ -60,7 +61,7 @@ class StatusAccountsLineTest {
             ),
         )
         val status = StatusCommand(
-            healthProbe = HealthProbe { DaemonProbe.HealthView(GATEWAY_VERSION, heads = noHeads) },
+            healthProbe = StatusHealthProbe { HealthView(GATEWAY_VERSION, heads = noHeads) },
             accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Read(mapOf("claudex" to view)) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,
@@ -92,7 +93,7 @@ class StatusAccountsLineTest {
             pinnedLabel = "work",
         )
         val status = StatusCommand(
-            healthProbe = HealthProbe { DaemonProbe.HealthView(GATEWAY_VERSION, heads = noHeads) },
+            healthProbe = StatusHealthProbe { HealthView(GATEWAY_VERSION, heads = noHeads) },
             accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Read(mapOf("claudex" to view)) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,

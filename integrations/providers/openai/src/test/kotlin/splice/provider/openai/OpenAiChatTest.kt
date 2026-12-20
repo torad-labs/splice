@@ -2,7 +2,6 @@
 // Chat Completions upstream serves a real turn (text + reasoning_content + tool_calls + finish),
 // proving "any OpenAI-compatible vendor, zero new translator code". Request-builder shape pinned.
 package splice.provider.openai
-
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
@@ -45,6 +44,7 @@ import splice.storage.model.ClientWindows
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.net.InetSocketAddress

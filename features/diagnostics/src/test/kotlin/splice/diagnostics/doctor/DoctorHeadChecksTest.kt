@@ -7,7 +7,9 @@ package splice.diagnostics.doctor
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthProbe
+import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -16,8 +18,8 @@ class DoctorHeadChecksTest {
 
     private val checks = DoctorHeadChecks(DoctorRuntime())
 
-    private val running = DaemonProbe.HealthProbe.Up(
-        HealthView(version = "0.4.0", heads = DaemonProbe.HealthHeads(total = 2, ready = 1, failed = 1)),
+    private val running = HealthProbe.Up(
+        HealthView(version = "0.4.0", heads = HealthHeads(total = 2, ready = 1, failed = 1)),
     )
 
     private fun gatewayOn(read: GatewayRead) = DaemonSnapshot(port = 1, probe = running, gateway = read)
@@ -64,7 +66,7 @@ class DoctorHeadChecksTest {
 
     @Test
     fun `what the gateway serves is unknown while the daemon is stopped, and when it cannot be read`() {
-        val stopped = checks.gatewayChecks(DaemonSnapshot(port = 1, probe = DaemonProbe.HealthProbe.Down)).single()
+        val stopped = checks.gatewayChecks(DaemonSnapshot(port = 1, probe = HealthProbe.Down)).single()
         assertEquals(CheckStatus.INFO, stopped.status)
         assertEquals("unknown: daemon stopped", stopped.detail)
 

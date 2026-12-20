@@ -19,24 +19,21 @@ package splice.oauth
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import splice.core.auth.ApiKeyFile
-import splice.core.topology.AuthKind
+import splice.core.config.UserHome
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.provider.codex.auth.CodexCredentialShape
-import splice.provider.grok.GrokCredentialShape
-import splice.provider.kimi.KimiCredentialShape
-import splice.provider.muse.MuseCredentialShape
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
-import splice.topology.TopologyLoader
+import splice.upstream.credentials.ApiKeyChain
 import splice.upstream.credentials.CredentialShape
+import splice.upstream.credentials.CredentialShapeSource
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
@@ -45,6 +42,7 @@ public class StoredCredential(
     private val json: Json = Json { ignoreUnknownKeys = true },
     /** Where splice's key store says it cannot be read: the daemon log, unless a caller names its own. */
     private val log: LogSink = LogSink(DaemonLog::write),
+    private val shapes: CredentialShapeSource = OAuthCredentialShapes(),
 ) {
     /** Each key store this reader has read, by path ([keyStore]). */
     private val keyStores = ConcurrentHashMap<Path, KeyStore>()
@@ -53,16 +51,11 @@ public class StoredCredential(
      *  the kind's own default. Null when nothing is named for a kind with no default (api-key, client). */
     public fun pathFor(provider: ProviderConfig): Path? =
         provider.auth.loginFile
-            ?.let { Paths.get(TopologyLoader.expandHome(it)) }
+            ?.let { Paths.get(UserHome.expand(it)) }
 
     /** The reader for one wire kind, or null when splice cannot judge that kind's file. */
-    public fun shapeFor(kind: String): CredentialShape? = when (AuthKindRegistry.from(kind)) {
-        AuthKind.ChatgptOAuth -> CodexCredentialShape()
-        AuthKind.GrokOAuth -> GrokCredentialShape()
-        AuthKind.KimiOAuth -> KimiCredentialShape()
-        AuthKind.MuseOAuth -> MuseCredentialShape()
-        AuthKind.Client, null -> null
-    }
+    public fun shapeFor(kind: String): CredentialShape? =
+        if (AuthKindRegistry.from(kind) == null) null else shapes.shapeFor(kind)
 
     /** The token stored for this provider that a request presents ([CredentialShape.presented] — the
      *  access token, or Muse's minted api_key), or null when there is no file, no shape for the kind,
@@ -92,7 +85,7 @@ public class StoredCredential(
     }
 
     private fun rootOrNull(path: Path): JsonObject? {
-        if (!Files.exists(path)) return null
+        if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return null
         return try {
             json.parseToJsonElement(Files.readString(path)).jsonObject
         } catch (failure: IOException) {
@@ -111,25 +104,7 @@ public class StoredCredential(
     public fun apiKey(provider: ProviderConfig, key: String, env: EnvReader): String? {
         if (AuthKindRegistry.from(provider.auth.kind) != null) return null
         val envVar = provider.auth.effectiveApiKeyEnv(key)
-        return env(envVar)?.takeIf { it.isNotBlank() }
-            ?: pathFor(provider)?.let(::keyFileKey)
-            ?: keyStore(env).read(envVar)
-    }
-
-    /** The key the file at [path] supplies, read as the head reads its key file ([ApiKeyFile.key]); null when it holds
-     *  none or cannot be read, and the store is read next, as the head reads it next. A failed read is not said here:
-     *  the head's own read says it, and the daemon's model lists reread this file every two seconds. */
-    private fun keyFileKey(path: Path): String? {
-        if (!Files.exists(path)) return null
-        return try {
-            ApiKeyFile.key(Files.readString(path))
-        } catch (failure: IOException) {
-            HandledFailures.record("oauth.stored_credential.read_api_key", failure)
-            null
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("oauth.stored_credential.parse_api_key", failure)
-            null
-        }
+        return ApiKeyChain(envVar, pathFor(provider), env, keyStore(env), log).resolve()?.value
     }
 
     /** The key store at [env]'s path, one per path for this reader's life. A store that cannot be read is said once

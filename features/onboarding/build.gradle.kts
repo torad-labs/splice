@@ -17,4 +17,10 @@ dependencies {
     implementation(project(":integrations-daemon-client"))
     implementation(project(":features-accounts"))
     implementation(libs.kotlinx.serialization.json)
+    // Credential shapes are provider-owned and discovered by ServiceLoader (StoredCredential); the
+    // verb's tests run the real chatgpt/grok/kimi/muse readers on the test classpath.
+    testImplementation(project(":integrations-providers-codex"))
+    testImplementation(project(":integrations-providers-grok"))
+    testImplementation(project(":integrations-providers-kimi"))
+    testImplementation(project(":integrations-providers-muse"))
 }

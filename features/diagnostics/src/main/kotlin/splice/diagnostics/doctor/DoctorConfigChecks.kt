@@ -10,7 +10,7 @@ import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadTrace
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyFindings
@@ -67,7 +67,7 @@ internal class DoctorConfigChecks(
         topo: DoctorTopology,
         configPath: Path,
         live: Boolean = false,
-        runningTrace: Map<String, DaemonProbe.HeadTrace>? = null,
+        runningTrace: Map<String, HeadTrace>? = null,
         unmappedTiers: Map<String, Map<String, String>>? = null,
     ): List<DoctorCheck> = when (topo) {
         is DoctorTopology.Absent -> listOf(

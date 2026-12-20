@@ -6,7 +6,7 @@ package splice.app.provider
 
 import splice.dialect.anthropic.failure.AnthropicReplies
 import splice.dialect.chat.failure.ChatReplies
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.provider.anthropic.ClaudeReplies
 import splice.provider.codex.failure.CodexReplies
 import splice.provider.grok.GrokReplies

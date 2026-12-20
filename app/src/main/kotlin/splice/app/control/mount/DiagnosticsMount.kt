@@ -13,7 +13,7 @@ import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadResolver
 import splice.app.control.gateway.GatewaySnapshot
 import splice.core.util.LogSink
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadTrace
 import splice.diagnostics.doctor.DaemonAnswers
 import splice.diagnostics.doctor.DaemonAnswersSource
 import splice.diagnostics.doctor.DoctorRoute
@@ -39,7 +39,7 @@ internal class DaemonSelfAnswers(
         health.json(),
         fleet.headsJson(),
         accounts.authJson(),
-        heads.mapValues { (key, head) -> DaemonProbe.HeadTrace(head.sources.trace?.on ?: config.getConfig(key).trace) },
+        heads.mapValues { (key, head) -> HeadTrace(head.sources.trace?.on ?: config.getConfig(key).trace) },
         unmappedTiers = heads.mapValues { (_, head) -> head.statusline.catalog?.unmappedTiers.orEmpty() },
         accounts = accounts.accountsJson(),
         gateway = lineup(),

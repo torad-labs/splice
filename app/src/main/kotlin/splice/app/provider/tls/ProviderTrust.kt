@@ -4,7 +4,7 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.topology.ProviderCaFile
-import splice.upstream.transport.tls.TrustRoots
+import splice.upstream.transport.TrustRoots
 import java.nio.file.Path
 import java.security.cert.X509Certificate
 import javax.net.ssl.X509TrustManager

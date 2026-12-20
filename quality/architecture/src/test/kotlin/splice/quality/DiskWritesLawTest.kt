@@ -670,8 +670,10 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/usage/src/main/kotlin/splice/usage/budgets/BudgetStore.kt" to mapOf("writeAtomic0600(" to 2),
     "integrations/claude-code/src/main/kotlin/splice/client/ClaudeConfigMaterializer.kt" to mapOf(
         "Files.createSymbolicLink(" to 1,
-        "Files.move(" to 1,
         "writeAtomic0600(" to 3,
+    ),
+    "integrations/claude-code/src/main/kotlin/splice/client/MaterializeFiles.kt" to mapOf(
+        "Files.move(" to 1,
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 5),
     "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLogins.kt" to mapOf("writeAtomic0600(" to 2),
@@ -827,7 +829,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 1,
     ),
     // Muse's gateway route moves (Oct 26): one atomic owner-only write of the whole map per move.
-    "integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseGatewayRoutes.kt" to mapOf(
+    "integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseRouteStore.kt" to mapOf(
         "writeAtomic0600(" to 1,
     ),
     "integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt" to mapOf("createNew0600(" to 1),

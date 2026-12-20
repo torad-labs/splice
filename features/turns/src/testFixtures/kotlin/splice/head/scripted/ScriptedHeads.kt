@@ -26,7 +26,7 @@ import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.anthropic.failure.AnthropicReplies
 import splice.dialect.chat.ChatQuirks
 import splice.dialect.chat.failure.ChatReplies
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.awaitListening

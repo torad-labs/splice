@@ -2,8 +2,8 @@
 package splice.dialect.responses.stream
 
 import kotlinx.serialization.json.JsonObject
+import splice.dialect.responses.ResponsesStrictSchema
 import splice.dialect.responses.ResponsesTurnState
-import splice.dialect.responses.schema.ResponsesStrictSchema
 import splice.upstream.sse.ToolInputJson
 import splice.upstream.sse.ToolInputParse
 import splice.upstream.sse.WireSink

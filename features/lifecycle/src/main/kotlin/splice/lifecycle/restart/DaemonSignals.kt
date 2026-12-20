@@ -7,6 +7,8 @@ package splice.lifecycle.restart
 import splice.core.terminal.TerminalOutput
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
+import splice.daemonclient.HealthProcess
 import splice.lifecycle.process.ProcessOutcome
 import splice.lifecycle.process.ProcessRequest
 import splice.lifecycle.process.ProcessRunner
@@ -30,7 +32,7 @@ internal fun interface SignalSend {
 internal data class StopTarget(
     val port: Int,
     val version: String,
-    val process: DaemonProbe.HealthProcess?,
+    val process: HealthProcess?,
     val handle: ProcessHandle?,
     val sharedListener: Boolean,
 ) {
@@ -49,11 +51,11 @@ internal class DaemonPortOwner(
     fun running(port: Int): StopTarget? {
         val probe = DaemonProbe.healthProbe(port)
         val version = when (probe) {
-            is DaemonProbe.HealthProbe.Up -> probe.view.version ?: return null
-            is DaemonProbe.HealthProbe.Slow -> "(slow to answer)"
-            DaemonProbe.HealthProbe.Down, is DaemonProbe.HealthProbe.Odd -> return null
+            is HealthProbe.Up -> probe.view.version ?: return null
+            is HealthProbe.Slow -> "(slow to answer)"
+            HealthProbe.Down, is HealthProbe.Odd -> return null
         }
-        val process = (probe as? DaemonProbe.HealthProbe.Up)?.view?.process
+        val process = (probe as? HealthProbe.Up)?.view?.process
         val pid = process?.pid
         // A busy listener may still be shared by the supervisor and two generations. None is ours to pick.
         val owners = if (pid == null) pidsOnPort(port) else emptyList()

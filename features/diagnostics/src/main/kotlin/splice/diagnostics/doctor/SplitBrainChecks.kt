@@ -6,7 +6,8 @@
 package splice.diagnostics.doctor
 
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadAuthSeen
+import splice.daemonclient.HealthProbe
 
 /** What the running daemon's `/api/auth` said, read ONCE per doctor run: the client heads' verdict
  *  lines and the split-brain comparison both read it (V4-220 item 6b). */
@@ -17,7 +18,7 @@ internal sealed class DaemonAuthSeen {
     /** The daemon is up and its side could not be read, for [reason]. */
     data class Skipped(val reason: String) : DaemonAuthSeen()
 
-    data class Seen(val heads: Map<String, DaemonProbe.HeadAuthSeen>) : DaemonAuthSeen()
+    data class Seen(val heads: Map<String, HeadAuthSeen>) : DaemonAuthSeen()
 }
 
 internal class SplitBrainChecks {
@@ -25,7 +26,7 @@ internal class SplitBrainChecks {
     // DR-174: "no mgmt-key" was also this check's word for a key it simply could not read, so
     // the flagship split-brain diagnosis blamed a missing file on a box where one exists.
     internal fun read(snapshot: DaemonSnapshot, envReader: EnvReader, reads: DaemonReads): DaemonAuthSeen {
-        if (snapshot.probe == DaemonProbe.HealthProbe.Down) return DaemonAuthSeen.Stopped
+        if (snapshot.probe == HealthProbe.Down) return DaemonAuthSeen.Stopped
         snapshot.unanswered?.let { return DaemonAuthSeen.Skipped(it) }
         return when (val seen = reads.auth(snapshot.port, envReader)) {
             is DaemonRead.Answered -> DaemonAuthSeen.Seen(seen.value)

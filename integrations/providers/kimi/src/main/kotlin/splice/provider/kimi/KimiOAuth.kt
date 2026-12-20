@@ -82,7 +82,7 @@ private const val F_ACCESS_TOKEN = "access_token"
 private const val F_EXPIRES_IN = "expires_in"
 
 /** Parsed device_authorization response (expires_in default 1800; interval default 5, clamp >= 1). */
-public data class KimiDeviceAuthorization(
+internal data class KimiDeviceAuthorization(
     val userCode: String,
     val deviceCode: String,
     val verificationUri: String,
@@ -92,7 +92,7 @@ public data class KimiDeviceAuthorization(
 )
 
 /** The kimi device-flow wire builders and response parsers. Collaborators construct one; it holds no state. */
-public class KimiOAuth {
+internal class KimiOAuth {
     /** Device-authorization request body: `client_id=<id>` — NO scope param. */
     public fun kimiDeviceAuthorizationForm(clientId: String = KimiOAuthEndpoints.CLIENT_ID): String =
         FormEncoding.formEncode(F_CLIENT_ID to clientId)

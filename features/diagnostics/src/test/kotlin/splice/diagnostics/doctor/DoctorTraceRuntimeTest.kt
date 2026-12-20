@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadTrace
 import splice.daemonclient.TraceConfigProbe
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -17,11 +17,11 @@ class DoctorTraceRuntimeTest {
     fun `running config parser refuses absent or nonboolean trace instead of guessing off`() {
         val probe = TraceConfigProbe()
         assertEquals(
-            DaemonProbe.HeadTrace(true),
+            HeadTrace(true),
             probe.parse("""{"effective":{"trace":true}}"""),
         )
         assertEquals(
-            DaemonProbe.HeadTrace(false),
+            HeadTrace(false),
             probe.parse("""{"effective":{"trace":false}}"""),
         )
         assertNull(probe.parse("""{"effective":{}}"""))
@@ -90,6 +90,6 @@ class DoctorTraceRuntimeTest {
             ${if (declared == null) "" else "[heads.local.overrides]\ntrace = \"$declared\"\ntraceRetentionDays = \"7\""}
             """.trimIndent(),
         ),
-        running?.let { mapOf("local" to DaemonProbe.HeadTrace(it)) },
+        running?.let { mapOf("local" to HeadTrace(it)) },
     )
 }

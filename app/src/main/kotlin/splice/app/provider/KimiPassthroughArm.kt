@@ -7,8 +7,8 @@ import splice.dialect.anthropic.IdentityHeaders
 import splice.oauth.kimi.KimiRefresh
 import splice.provider.kimi.KimiDeviceIdentity
 import splice.provider.kimi.KimiQuirks
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.topology.TopologyLoader
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Paths
 
 /** Kimi /coding 403s an unrecognized UA; the Anthropic wire needs its version on every request. */

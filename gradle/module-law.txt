@@ -38,7 +38,7 @@
 :integrations-observability -> :core :integrations-storage
 # the OAuth sign-in flows, account files and each vendor's refresh hop: the HTTP half of provider
 # auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
-:integrations-oauth -> :core :integrations-upstream :integrations-providers-codex :integrations-providers-grok :integrations-providers-kimi :integrations-providers-muse :integrations-topology :integrations-storage
+:integrations-oauth -> :core :integrations-upstream :integrations-storage
 :integrations-upstream -> :core :integrations-storage :integrations-observability :integrations-topology
 :integrations-dialects-anthropic -> :core :integrations-upstream
 :integrations-dialects-openai-responses -> :core :integrations-upstream :integrations-storage
@@ -46,11 +46,11 @@
 :integrations-providers-openai-structured-output -> :integrations-dialects-openai-responses
 # Anthropic's own answers to a Claude login (an account its owner must act on): a reading only, so core and upstream.
 :integrations-providers-anthropic -> :core :integrations-upstream
-:integrations-providers-codex -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-providers-openai-structured-output :integrations-storage
-:integrations-providers-grok -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-storage
+:integrations-providers-codex -> :core :integrations-upstream :integrations-oauth :integrations-dialects-openai-responses :integrations-providers-openai-structured-output :integrations-storage
+:integrations-providers-grok -> :core :integrations-upstream :integrations-oauth :integrations-dialects-openai-responses :integrations-storage
 :integrations-providers-antigravity -> :core :integrations-storage
-:integrations-providers-kimi -> :core :integrations-upstream :integrations-dialects-anthropic :integrations-storage
-:integrations-providers-muse -> :core :integrations-upstream :integrations-storage
+:integrations-providers-kimi -> :core :integrations-upstream :integrations-oauth :integrations-dialects-anthropic :integrations-storage
+:integrations-providers-muse -> :core :integrations-upstream :integrations-oauth :integrations-storage
 :integrations-providers-openai -> :core :integrations-upstream :integrations-dialects-openai-responses :integrations-dialects-openai-chat :integrations-providers-openai-structured-output :integrations-storage
 :features-turns -> :core :integrations-upstream :integrations-http :integrations-storage :integrations-topology
 # the capabilities splice.toml declares, their rule and their workers, the Context Getter and the agent's call

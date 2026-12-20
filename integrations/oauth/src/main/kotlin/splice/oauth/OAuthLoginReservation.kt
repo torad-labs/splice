@@ -14,15 +14,15 @@ import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Builds a device-login spec from the leased [OAuthLoginAccount] while the reservation guard is active. */
-internal fun interface ReservedSpecBuilder<T> {
-    operator fun invoke(account: OAuthLoginAccount): T
+public fun interface ReservedSpecBuilder<T> {
+    public operator fun invoke(account: OAuthLoginAccount): T
 }
 
 /** Leases automatic and explicit labels without reading or writing credential contents. */
-internal class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles = OAuthAccountFiles()) {
+public class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles = OAuthAccountFiles()) {
     /** Plan a device-login account, lease its label when non-primary, hand the lease to the account,
      *  and release the lease if constructing the spec fails before handing off to [DeviceLoginFlow]. */
-    fun <T> withReservedAccount(
+    public fun <T> withReservedAccount(
         kind: AuthKind.OAuth,
         authPath: Path,
         label: String?,
@@ -57,7 +57,7 @@ internal class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles
         }
     }
 
-    fun reserveOrdinal(kind: AuthKind.OAuth, poolDir: Path): Lease {
+    private fun reserveOrdinal(kind: AuthKind.OAuth, poolDir: Path): Lease {
         val locks = Files.createDirectories(poolDir.resolve(".login-locks"))
         val base = kind.wire.removeSuffix("-oauth")
         var ordinal = 2
@@ -68,7 +68,7 @@ internal class OAuthLoginReservation(private val accountFiles: OAuthAccountFiles
         }
     }
 
-    fun reserveLabel(poolDir: Path, label: String): Lease {
+    private fun reserveLabel(poolDir: Path, label: String): Lease {
         val locks = Files.createDirectories(poolDir.resolve(".login-locks"))
         return tryLease(locks.resolve("$label.lock"), poolDir, label, rejectOccupied = false)
             ?: throw OAuthAccountRefused("OAuth account label already has a login in progress")

@@ -37,11 +37,11 @@ import splice.dialect.anthropic.PassthroughProvider
 import splice.oauth.OAuthAccountFiles
 import splice.provider.muse.MuseKeyMintCall
 import splice.provider.muse.MuseMintAttempt
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.provider.openai.OpenAiChatProvider
 import splice.provider.openai.OpenAiResponsesProvider
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds

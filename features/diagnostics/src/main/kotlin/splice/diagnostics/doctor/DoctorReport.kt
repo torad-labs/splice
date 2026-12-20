@@ -5,7 +5,7 @@ package splice.diagnostics.doctor
 import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.pool.HeadAccountPoolView
 import splice.core.head.ProviderAnswer
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadTrace
 
 /**
  * V4-127: the `doctor --json` report, as the CLI renders it (JSON TEXT, not a JsonObject, so these
@@ -29,7 +29,7 @@ public data class DaemonAnswers(
     public val health: String,
     public val heads: String,
     public val auth: String,
-    public val trace: Map<String, DaemonProbe.HeadTrace>,
+    public val trace: Map<String, HeadTrace>,
     /** Declared tiers absent from each head's current catalog, read in process. */
     public val unmappedTiers: Map<String, Map<String, String>> = emptyMap(),
     /** The exact /api/accounts roster, not the auth endpoint's different account-pool denominator. */

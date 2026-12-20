@@ -108,7 +108,6 @@ class FailureReadersLawTest {
             "splice.provider.codex.failure",
             "splice.dialect.anthropic.failure",
             "splice.dialect.chat.failure",
-            "splice.dialect.responses.failure",
         )
         assertTrue(packages.containsAll(required)) {
             "failure packages missing from the production source census: ${required - packages}"

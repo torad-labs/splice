@@ -99,7 +99,7 @@ internal object AccountAvailability {
 
     /** The credential's half of [limitReason], or null when the credential can send. A login its provider blocked
      *  until its owner acts names the step, which no sign-in takes. */
-    private fun credentialReason(credential: AccountCredentialEligibility.Status): String? = when {
+    private fun credentialReason(credential: Status): String? = when {
         credential.block != null -> AccountSwitchReason.ownerStep(credential.block.step)
         credential.excludedUntilEpochMillis != null -> AccountSwitchReason.SIGN_IN_NEEDED
         credential.renewable -> AccountSwitchReason.TOKEN_EXPIRED

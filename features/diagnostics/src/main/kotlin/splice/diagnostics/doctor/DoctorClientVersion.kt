@@ -10,7 +10,8 @@ import splice.client.mcp.PluginFlagVerdicts
 import splice.core.config.UserHome
 import splice.core.listen.McpHubPort
 import splice.core.util.HandledFailures
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthMcpHub
+import splice.daemonclient.HealthView
 import splice.storage.config.StatePaths
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -32,7 +33,7 @@ internal class DoctorClientVersion {
     internal fun mcpHub(health: HealthView?, statePaths: StatePaths): DoctorCheck? =
         health?.client?.mcpHub?.let { hub -> hubRow(hub, statePaths) }
 
-    private fun hubRow(hub: DaemonProbe.HealthMcpHub, statePaths: StatePaths): DoctorCheck =
+    private fun hubRow(hub: HealthMcpHub, statePaths: StatePaths): DoctorCheck =
         if (hub.on) {
             front(statePaths)
         } else {

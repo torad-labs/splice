@@ -22,9 +22,9 @@ import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
-import splice.upstream.readiness.ReadinessProbe
-import splice.upstream.readiness.ReadinessReading
-import splice.upstream.readiness.ReadinessRequest
+import splice.upstream.ReadinessProbe
+import splice.upstream.ReadinessReading
+import splice.upstream.ReadinessRequest
 
 public class ChatReadinessProbe(
     /** The field the provider reads the token cap from ([ChatQuirks.maxTokensField]). */

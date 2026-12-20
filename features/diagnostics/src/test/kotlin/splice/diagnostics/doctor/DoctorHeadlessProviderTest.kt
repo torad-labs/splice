@@ -14,7 +14,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 
 class DoctorHeadlessProviderTest {
@@ -22,7 +22,7 @@ class DoctorHeadlessProviderTest {
         DoctorAuth(TerminalOutput(::println)).authChecks(
             DoctorTopology.Parsed(topology),
             EnvReader { env[it] },
-            DaemonSnapshot(4123, DaemonProbe.HealthProbe.Down),
+            DaemonSnapshot(4123, HealthProbe.Down),
             LoopbackDaemon(JdkAccountPoolRead()),
         )
 

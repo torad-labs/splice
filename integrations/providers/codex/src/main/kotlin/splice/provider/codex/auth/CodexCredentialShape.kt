@@ -3,11 +3,17 @@ package splice.provider.codex.auth
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.CredentialExpiry
+import splice.core.topology.AuthKind
 import splice.core.util.JsonScalars
 import splice.upstream.credentials.CredentialShape
+import splice.upstream.credentials.CredentialShapeProvider
 import splice.upstream.credentials.CredentialTokens
 
-public class CodexCredentialShape : CredentialShape {
+internal class CodexCredentialShape : CredentialShape, CredentialShapeProvider {
+    override val kind: String = AuthKind.ChatgptOAuth.wire
+
+    override fun shape(): CredentialShape = this
+
     private val jwt = CodexOAuth()
 
     override fun material(root: JsonObject): CredentialTokens {

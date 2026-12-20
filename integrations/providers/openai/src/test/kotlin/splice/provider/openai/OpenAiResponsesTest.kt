@@ -2,7 +2,6 @@
 // auth/quirk profile (api-key, no account header, summary supported). A real turn through a
 // HeadServer wired with OpenAiResponsesProvider against the shared Responses mock upstream.
 package splice.provider.openai
-
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.defaultRequest
@@ -43,6 +42,7 @@ import splice.storage.model.ClientWindows
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.retry.InflightGate
 import splice.upstream.transport.UpstreamClient
 import java.nio.file.Path

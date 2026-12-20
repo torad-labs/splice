@@ -6,9 +6,9 @@ package splice.app.provider
 
 import splice.core.auth.CommandCredentials
 import splice.core.auth.RefreshableAuthProvider
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Paths
 
 internal class KeyAuth {

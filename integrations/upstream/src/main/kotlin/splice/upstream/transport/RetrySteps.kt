@@ -31,7 +31,6 @@ import splice.upstream.retry.RetryEngine
 import splice.upstream.retry.RetryStep
 import splice.upstream.retry.Spend
 import splice.upstream.retry.TurnFacts
-import splice.upstream.transport.notes.RetryNotes
 import java.io.IOException
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException

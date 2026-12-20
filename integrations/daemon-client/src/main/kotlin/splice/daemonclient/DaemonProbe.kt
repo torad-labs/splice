@@ -9,9 +9,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
-import splice.core.auth.CredentialVerdict
-import splice.core.head.HeldTurnReading
-import splice.core.usage.QuotaFull
 import splice.core.util.Cancellables
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
@@ -35,105 +32,8 @@ public object DaemonProbe {
 
     internal val json = Json { ignoreUnknownKeys = true }
 
-    /** JW-02: what /health actually says — the version AND the head counters the launch shim
-     *  already waits on. */
-    public data class HealthView(
-        public val version: String?,
-        public val ok: Boolean? = null,
-        public val heads: HealthHeads,
-        public val topology: HealthTopology = HealthTopology(),
-        public val client: HealthClient = HealthClient(),
-        public val turns: HealthTurns = HealthTurns(),
-        public val process: HealthProcess = HealthProcess(),
-    ) {
-        public val turnPathStalled: List<String> get() = turns.stalled
-        public val quota: HealthQuota get() = turns.quota
-        public val held: Map<String, List<HeldTurnReading>> get() = turns.held
-    }
-
-    /** #523: which process answered, and the marker of the launcher supervising it, which can start a next daemon
-     *  beside it; null under no such launcher. [pid] is null from a daemon that does not say. */
-    public data class HealthProcess(public val pid: Long? = null, public val launcher: String? = null)
-
-    /** Per-head current turn health: stalled paths, quota readings, retained holds, and (2026-11-09 audit) each head
-     *  refusing every request, keyed to the reason it last refused one (`refusingHeads`). */
-    public data class HealthTurns(
-        public val stalled: List<String> = emptyList(),
-        public val quota: HealthQuota = HealthQuota(),
-        public val held: Map<String, List<HeldTurnReading>> = emptyMap(),
-        public val refusing: Map<String, String> = emptyMap(),
-    )
-
-    /** What /health says about the Claude Code sessions the daemon serves: [versionWarning], the aggregate version
-     *  drift (`clientVersionWarning`), and [mcpHub], whether their MCP servers run under the hub. Each is null when
-     *  the daemon does not say. */
-    public data class HealthClient(
-        public val versionWarning: String? = null,
-        public val mcpHub: HealthMcpHub? = null,
-    )
-
-    /** The daemon's boot decision on the MCP hub: [on], or off with [offReason], in the words its hub routes'
-     *  503 gives. */
-    public data class HealthMcpHub(public val on: Boolean, public val offReason: String? = null)
-
-    /** What /health counts of the heads: how many are configured, how many are ready and how many failed to boot,
-     *  each null when the daemon does not say. [failedReasons] is V4-394: each failed head's key and boot reason;
-     *  empty on a healthy boot or an older daemon. */
-    public data class HealthHeads(
-        public val total: Int?,
-        public val ready: Int?,
-        public val failed: Int?,
-        public val failedReasons: Map<String, String> = emptyMap(),
-    )
-
-    /** Which topology the daemon runs: its digest, and whether the config file has changed since. Each is null when
-     *  the daemon does not say. */
-    public data class HealthTopology(
-        public val digest: String? = null,
-        public val stale: Boolean? = null,
-    )
-
-    /** V4-452: what /health says about each head's quota, the two facts kept apart. [refusedUntil] is the reset of
-     *  a refusal the head HOLDS, epoch seconds (`quotaResetAtEpochSeconds`); [full] is the provider's reading when
-     *  it names a window fully used, beside a head that stays ready (`quotaFull`). Both empty for ready heads or an
-     *  older daemon. */
-    public data class HealthQuota(
-        public val refusedUntil: Map<String, Long> = emptyMap(),
-        public val full: Map<String, QuotaFull> = emptyMap(),
-    )
-
-    /** JW-05: the per-head runtime counters from /api/heads (bearer-guarded) — the
-     *  local-origin vs provider-error split G20 built for exactly this diagnosis. */
-    public data class HeadRuntime(
-        public val key: String,
-        public val localOriginErrors: Long,
-        public val providerErrors: Long,
-        public val rateLimit: splice.core.head.RateLimitHealth? = null,
-    )
-
-    /** The effective head-only trace switch this running head booted with. */
-    public data class HeadTrace(public val enabled: Boolean)
-
     internal fun interface ResponseRead<T> {
         operator fun invoke(connection: HttpURLConnection): T
-    }
-
-    /** V4-230: what a /health probe found, each case its own. The probe read a refused connection, a
-     *  timeout and a non-2xx alike as nothing answering, so a daemon too busy to answer inside
-     *  [PROBE_TIMEOUT_MS] read "stopped" in doctor; in the console's own doctor, whose request that
-     *  busy daemon was serving, 3 page loads in 6 said so (2026-09-25). */
-    public sealed class HealthProbe {
-        /** A splice-shaped listener answered, with [view]. */
-        public data class Up(public val view: HealthView) : HealthProbe()
-
-        /** Something accepted the connection and gave no answer within [waitedMs]. */
-        public data class Slow(public val waitedMs: Int) : HealthProbe()
-
-        /** Nothing listens on the port. */
-        public data object Down : HealthProbe()
-
-        /** A listener answered, but not with splice's /health; [detail] says how. */
-        public data class Odd(public val detail: String) : HealthProbe()
     }
 
     /** What listens on [port], as its /health says. Unlike AdminSupport.daemonUp this accepts a STALE
@@ -228,11 +128,6 @@ public object DaemonProbe {
             }
         }
 
-    /** One head's credential as the DAEMON sees it. [verdict] is what upstream last said about a
-     *  forwarded credential (V4-220 item 6b); [CredentialVerdict.Held] from a daemon that predates it
-     *  (sent none), and [CredentialVerdict.Unverified] for one this build cannot read (V4-293). */
-    public data class HeadAuthSeen(public val present: Boolean, public val verdict: CredentialVerdict)
-
     /** Per-head credential state as the DAEMON sees it (`/api/auth`): [Reading.Refused] when unreachable, [Reading.Malformed] when the body is unreadable.
      *  Doctor compares presence against the shell's to catch the exported-after-boot trap, and reads
      *  a client head's verdict because only the daemon sees upstream's answers. */
@@ -272,7 +167,7 @@ public object DaemonProbe {
  *  request shape doctor uses for a stopped-versus-booted comparison, not a fresh topology read. */
 public class TraceConfigProbe {
     /** Null means no trustworthy answer, never trace off. */
-    public fun read(port: Int, bearer: String, head: String): DaemonProbe.HeadTrace? =
+    public fun read(port: Int, bearer: String, head: String): HeadTrace? =
         Cancellables.runCatchingCancellable {
             val key = FormEncoding.percentEncode(head)
             DaemonProbe.request("http://127.0.0.1:$port/api/config?head=$key", bearer = bearer) {
@@ -284,11 +179,11 @@ public class TraceConfigProbe {
         }
 
     /** Parse only the typed effective switch; a missing or non-Boolean trace is not "off". */
-    public fun parse(body: String): DaemonProbe.HeadTrace? {
+    public fun parse(body: String): HeadTrace? {
         val effective = DaemonProbe.json.parseToJsonElement(body).jsonObject["effective"] as? JsonObject ?: return null
         val enabled = (effective["trace"] as? JsonPrimitive)?.takeUnless { it.isString }
             ?.booleanOrNull ?: return null
-        return DaemonProbe.HeadTrace(enabled)
+        return HeadTrace(enabled)
     }
 }
 

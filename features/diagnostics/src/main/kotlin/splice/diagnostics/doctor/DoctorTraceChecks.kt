@@ -7,7 +7,7 @@ import splice.core.config.Knob
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadTrace
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 
@@ -25,7 +25,7 @@ internal class DoctorTraceChecks(
      *  Its missing head is equally unknown, never silently interpreted as trace off. */
     internal fun traceChecks(
         topology: Topology,
-        running: Map<String, DaemonProbe.HeadTrace>? = null,
+        running: Map<String, HeadTrace>? = null,
     ): List<DoctorCheck> {
         val config = ConfigService(
             statePaths,
@@ -61,7 +61,7 @@ internal class DoctorTraceChecks(
     private fun traceRow(
         key: String,
         declared: Boolean,
-        booted: DaemonProbe.HeadTrace?,
+        booted: HeadTrace?,
         keptDays: Int,
     ): DoctorCheck {
         val pending = booted != null && booted.enabled != declared

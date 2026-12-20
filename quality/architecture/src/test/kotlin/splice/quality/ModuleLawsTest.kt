@@ -79,11 +79,6 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     ":integrations-oauth" to setOf(
         ":core",
         ":integrations-upstream",
-        ":integrations-providers-codex",
-        ":integrations-providers-grok",
-        ":integrations-providers-kimi",
-        ":integrations-providers-muse",
-        ":integrations-topology",
         ":integrations-storage",
     ),
     // the provider contract. Speaks the domain and nothing else.
@@ -102,19 +97,22 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // Anthropic's own answers to a Claude login are a reading only, so the adapter base alone.
     ":integrations-providers-anthropic" to ADAPTER_BASE,
     ":integrations-providers-codex" to ADAPTER_BASE + setOf(
+        ":integrations-oauth",
         ":integrations-dialects-openai-responses",
         ":integrations-providers-openai-structured-output",
         ":integrations-storage",
     ),
     ":integrations-providers-grok" to ADAPTER_BASE + ":integrations-dialects-openai-responses" + setOf(
+        ":integrations-oauth",
         ":integrations-storage",
     ),
     // Antigravity is read from its own agent, `agy acp`, over stdio: the domain alone.
     ":integrations-providers-antigravity" to setOf(":core", ":integrations-storage"),
     ":integrations-providers-kimi" to ADAPTER_BASE + ":integrations-dialects-anthropic" + setOf(
+        ":integrations-oauth",
         ":integrations-storage",
     ),
-    ":integrations-providers-muse" to ADAPTER_BASE + setOf(":integrations-storage"),
+    ":integrations-providers-muse" to ADAPTER_BASE + setOf(":integrations-oauth", ":integrations-storage"),
     ":integrations-providers-openai" to ADAPTER_BASE + setOf(
         ":integrations-providers-openai-structured-output",
         ":integrations-dialects-openai-responses",
@@ -210,6 +208,11 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-oauth",
         ":integrations-daemon-client",
         ":features-accounts",
+        // Tests exercise the provider-owned credential shapes StoredCredential loads through ServiceLoader.
+        ":integrations-providers-codex",
+        ":integrations-providers-grok",
+        ":integrations-providers-kimi",
+        ":integrations-providers-muse",
     ),
     // LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its
     // other machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its

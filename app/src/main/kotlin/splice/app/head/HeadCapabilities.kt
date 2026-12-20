@@ -18,7 +18,7 @@ import splice.harness.hook.ModeHookPort
 import splice.harness.hook.NoModeHooks
 import splice.harness.workers.GathererHeads
 import splice.head.port.TurnHarness
-import splice.provider.openai.ApiKeyAuthProvider
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Path
 
 /** [headsDir] is the state folder's `heads/`, under which each head keeps what it keeps across a restart; null keeps

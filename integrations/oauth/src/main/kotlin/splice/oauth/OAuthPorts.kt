@@ -7,7 +7,7 @@ package splice.oauth
 import kotlinx.serialization.json.JsonObject
 
 // why: 192 bits of entropy for OAuth CSRF state and OIDC nonce parameters.
-internal const val OAUTH_STATE_BYTES = 24
+public const val OAUTH_STATE_BYTES: Int = 24
 
 /**
  * Builds the x-www-form-urlencoded token-exchange body for a real authorization code.

@@ -8,7 +8,7 @@ package splice.diagnostics.doctor
 
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProbe
 import splice.daemonclient.gateway.GatewayRead
 import splice.diagnostics.doctor.codemode.CodeModeHostRead
 
@@ -90,28 +90,28 @@ public enum class DoctorFix(public val wire: String) {
 
 /** JW-02 payload shape now lives on DaemonProbe (concentration, 2026-08-19). The CLI
  *  name stays so same-package FQCN and the one test import do not churn. */
-internal typealias HealthView = DaemonProbe.HealthView
+internal typealias HealthView = splice.daemonclient.HealthView
 
 /** V4-230: [probe] is what /health found, each case its own; a daemon too slow to answer is not a
  *  stopped one. [gateway] is the lineup the daemon serves (GET /api/gateway), read once /health answered; null when
  *  it was not asked (Nov 30, 2026). */
 internal data class DaemonSnapshot(
     val port: Int,
-    val probe: DaemonProbe.HealthProbe,
+    val probe: HealthProbe,
     val gateway: GatewayRead? = null,
 ) {
-    val health: HealthView? get() = (probe as? DaemonProbe.HealthProbe.Up)?.view
+    val health: HealthView? get() = (probe as? HealthProbe.Up)?.view
     val healthVersion: String? get() = health?.version
 
     /** A daemon holds the port: it answered, or it accepted the probe and was too slow to answer. */
-    val running: Boolean get() = probe is DaemonProbe.HealthProbe.Up || probe is DaemonProbe.HealthProbe.Slow
+    val running: Boolean get() = probe is HealthProbe.Up || probe is HealthProbe.Slow
 
     /** Why the daemon's other reads are not asked, or null when /health answered and they are. */
     val unanswered: String? get() = when (probe) {
-        is DaemonProbe.HealthProbe.Up -> null
-        DaemonProbe.HealthProbe.Down -> "daemon stopped"
-        is DaemonProbe.HealthProbe.Slow -> "daemon slow to answer: /health waited ${probe.waitedMs}ms"
-        is DaemonProbe.HealthProbe.Odd -> "the listener on :$port is not splice's daemon: ${probe.detail}"
+        is HealthProbe.Up -> null
+        HealthProbe.Down -> "daemon stopped"
+        is HealthProbe.Slow -> "daemon slow to answer: /health waited ${probe.waitedMs}ms"
+        is HealthProbe.Odd -> "the listener on :$port is not splice's daemon: ${probe.detail}"
     }
 
     /** This snapshot with the lineup [reads] gives, asked only once /health answered. */

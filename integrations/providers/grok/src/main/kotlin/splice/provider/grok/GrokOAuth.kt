@@ -30,7 +30,7 @@ private const val WIRE_REFRESH_TOKEN = "refresh_token"
 private val grokJson = Json { ignoreUnknownKeys = true }
 
 /** The grok OAuth wire builders and response parsers. Stateless — collaborators construct one. */
-public class GrokOAuth {
+internal class GrokOAuth {
 
     public fun makeGrokPkce(random: SecureRandom = SecureRandom()): Pkce =
         PkceGenerator.s256(PKCE_VERIFIER_BYTES, random)

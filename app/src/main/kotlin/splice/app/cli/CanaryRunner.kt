@@ -9,6 +9,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthView
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -101,7 +102,7 @@ internal class CanaryRunner(
 
     private fun await(process: Process, port: Int): AwaitResult {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        var last: DaemonProbe.HealthView? = null
+        var last: HealthView? = null
         while (true) {
             val view = DaemonProbe.healthView(port)
             if (view != null) last = view
@@ -113,8 +114,8 @@ internal class CanaryRunner(
 
     private fun settled(
         process: Process,
-        view: DaemonProbe.HealthView?,
-        last: DaemonProbe.HealthView?,
+        view: HealthView?,
+        last: HealthView?,
         deadline: Long,
     ): AwaitResult? = when {
         !process.isAlive -> AwaitResult(exit = process.exitValue(), view = last)
@@ -123,7 +124,7 @@ internal class CanaryRunner(
         else -> null
     }
 
-    private fun healthy(view: DaemonProbe.HealthView, pid: Long): Boolean =
+    private fun healthy(view: HealthView, pid: Long): Boolean =
         view.process.pid == pid && view.version == GATEWAY_VERSION && view.ok == true
 
     private fun pause(): Boolean = try {
@@ -143,7 +144,7 @@ internal class CanaryRunner(
             "(ready heads ${heads.ready ?: "?"}/${heads.total ?: "?"}, failed heads ${heads.failed ?: "?"})"
     }
 
-    private fun sayHealthFailures(view: DaemonProbe.HealthView?) {
+    private fun sayHealthFailures(view: HealthView?) {
         if (view == null) return
         view.heads.failedReasons.forEach { (key, reason) ->
             said.line("splice:   head $key failed: ${reason.replace(Regex("\\s+"), " ").take(FAILURE_TEXT_CHARS)}")
@@ -180,7 +181,7 @@ internal class CanaryRunner(
     private data class AwaitResult(
         val healthy: Boolean = false,
         val exit: Int? = null,
-        val view: DaemonProbe.HealthView? = null,
+        val view: HealthView? = null,
         val note: String? = null,
     )
 }

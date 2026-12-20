@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.core.failure.FailureCause
 import splice.core.turn.Usage
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.upstream.failure.Replies
 import kotlin.random.Random
 

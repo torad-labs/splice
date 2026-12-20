@@ -17,11 +17,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Runs immediately before the atomic credential write; the provider supplies ensureActive. */
-public fun interface MuseMintWriteGuard {
+internal fun interface MuseMintWriteGuard {
     public fun beforeWrite()
 }
 
-public class MuseMintPersistence {
+internal class MuseMintPersistence {
     /** The login's mint: the key is written to [authPath], or the login says it could not be stored. */
     public fun persistGranted(
         authPath: Path,

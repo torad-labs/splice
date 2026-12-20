@@ -15,6 +15,10 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadAuthSeen
+import splice.daemonclient.HeadRuntime
+import splice.daemonclient.HeadTrace
+import splice.daemonclient.HealthProbe
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.Reading
@@ -46,13 +50,13 @@ internal sealed class DaemonRead<out T> {
 
 /** Everything doctor asks the running daemon. */
 internal interface DaemonReads {
-    fun health(port: Int): DaemonProbe.HealthProbe
+    fun health(port: Int): HealthProbe
 
-    fun heads(port: Int, env: EnvReader): DaemonRead<List<DaemonProbe.HeadRuntime>>
+    fun heads(port: Int, env: EnvReader): DaemonRead<List<HeadRuntime>>
 
-    fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, DaemonProbe.HeadAuthSeen>>
+    fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, HeadAuthSeen>>
 
-    fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, DaemonProbe.HeadTrace>>
+    fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, HeadTrace>>
 
     fun accountPools(port: Int, env: EnvReader): AccountPoolsRead
 
@@ -67,23 +71,23 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
     private val traceConfig = TraceConfigProbe()
     private val lineup = LoopbackGateway()
 
-    override fun health(port: Int): DaemonProbe.HealthProbe = DaemonProbe.healthProbe(port)
+    override fun health(port: Int): HealthProbe = DaemonProbe.healthProbe(port)
 
-    override fun heads(port: Int, env: EnvReader): DaemonRead<List<DaemonProbe.HeadRuntime>> =
+    override fun heads(port: Int, env: EnvReader): DaemonRead<List<HeadRuntime>> =
         when (val key = MgmtKeyFile().read(env)) {
             is MgmtKeyRead.Present -> answered(DaemonProbe.headsRuntime(port, key.key))
             MgmtKeyRead.Absent -> DaemonRead.KeyAbsent
             is MgmtKeyRead.Unreadable -> DaemonRead.KeyUnreadable(key.reason)
         }
 
-    override fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, DaemonProbe.HeadAuthSeen>> =
+    override fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, HeadAuthSeen>> =
         when (val key = MgmtKeyFile().read(env)) {
             is MgmtKeyRead.Present -> answered(DaemonProbe.authSeen(port, key.key))
             MgmtKeyRead.Absent -> DaemonRead.KeyAbsent
             is MgmtKeyRead.Unreadable -> DaemonRead.KeyUnreadable(key.reason)
         }
 
-    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, DaemonProbe.HeadTrace>> =
+    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, HeadTrace>> =
         when (val key = MgmtKeyFile().read(env)) {
             is MgmtKeyRead.Present -> {
                 val values = heads.associateWith { head -> traceConfig.read(port, key.key, head) }
@@ -128,20 +132,20 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
  *  does not parse is a bug in the daemon that wrote it, so heads and auth let it reach the section's
  *  crash row rather than read it as a miss. */
 internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads {
-    override fun health(port: Int): DaemonProbe.HealthProbe =
-        Cancellables.runCatchingCancellable { DaemonProbe.HealthProbe.Up(DaemonProbe.parseHealth(answers.health)) }
+    override fun health(port: Int): HealthProbe =
+        Cancellables.runCatchingCancellable { HealthProbe.Up(DaemonProbe.parseHealth(answers.health)) }
             .getOrElse { failure ->
                 HandledFailures.record("daemon_reads.parse_health", failure)
-                DaemonProbe.HealthProbe.Odd("its own /health answer did not parse")
+                HealthProbe.Odd("its own /health answer did not parse")
             }
 
-    override fun heads(port: Int, env: EnvReader): DaemonRead<List<DaemonProbe.HeadRuntime>> =
+    override fun heads(port: Int, env: EnvReader): DaemonRead<List<HeadRuntime>> =
         DaemonRead.Answered(DaemonProbe.parseHeadsRuntime(answers.heads))
 
-    override fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, DaemonProbe.HeadAuthSeen>> =
+    override fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, HeadAuthSeen>> =
         DaemonRead.Answered(DaemonProbe.parseAuthSeen(answers.auth))
 
-    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, DaemonProbe.HeadTrace>> =
+    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, HeadTrace>> =
         DaemonRead.Answered(answers.trace)
 
     override fun accountPools(port: Int, env: EnvReader): AccountPoolsRead =

@@ -15,8 +15,10 @@ managed installations; a folder package does not require an install record or a 
 with tools, `ui://` views, rows, hooks and routes, and MCP server records. They run as you, unsandboxed, under the
 same grant that lets Claude Code run the folder's `.mcp.json` servers and hooks. The folder's sessions get the tools
 at their door as `mcp__project_<server>__<tool>`; while the folder is served, its mods and `kind = "mcp"` archives
-are also listed as MCP servers under `<name>-<tag>` in a launch's MCP list and in Desktop's `claude_desktop_config.json`
-(its connectors), as a global one is. An untrusted folder gets nothing. Linux
+are also listed as MCP servers under their clean `<name>` (or a readable `<name>-<repo-slug>` when another global mod,
+mode, person's MCP server or repository holds that name) in a launch's MCP list and in Desktop's
+`claude_desktop_config.json` (its connectors), as a global one is. Linked git worktrees share their main checkout's
+project, so one repository is one connector. An untrusted folder gets nothing. Linux
 and macOS. See the [skill](../../plugin/skills/splice-mods/SKILL.md) for naming and verification, and
 [a project's own servers](mcp-hub-and-sync.md#a-projects-own-servers) for the records.
 

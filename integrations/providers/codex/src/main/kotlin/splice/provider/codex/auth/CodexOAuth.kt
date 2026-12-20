@@ -34,7 +34,7 @@ private val jwtJson = Json { ignoreUnknownKeys = true }
 
 /** The codex OAuth wire builders, JWT claim reader and auth.json shaper. Stateless — collaborators
  *  construct one. */
-public class CodexOAuth {
+internal class CodexOAuth {
 
     public fun makePkce(random: SecureRandom = SecureRandom()): Pkce =
         PkceGenerator.s256(PKCE_VERIFIER_BYTES, random)

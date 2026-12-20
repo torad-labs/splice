@@ -165,18 +165,17 @@ async function exercise(artifact: string): Promise<void> {
     assert.equal(await turn("alpha", "", "", process.execPath), "OFFERED:");
     assert.equal(await turn("alpha", "", session("beta")), "OFFERED:");
     const mods = (await run.mods()).map(mod => mod.name);
-    const key = (name: string) => mods.find(mod => mod.startsWith(name + "-"));
-    assert.ok(key("alpha") && key("beta"), "project mods listed: " + mods.join(","));
-    assert.equal(key("untrusted"), undefined, "an untrusted project's mod must not run");
+    assert.ok(mods.includes("alpha") && mods.includes("beta"), "project mods listed: " + mods.join(","));
+    assert.ok(!mods.includes("untrusted"), "an untrusted project's mod must not run");
 
     console.log("4. Archive routes: a trusted project's route answers; an untrusted one's does not exist.");
     assert.equal((await run.daemon.api("/api/folder-fixture/alphajar")).status, 201);
     assert.equal((await run.daemon.api("/api/folder-fixture/untrustedjar")).status, 404);
 
     console.log("5. ui:// views on the project mod's own MCP server.");
-    const views = await FolderMcp.open(run, key("alpha")!, {}, ["probe", "heard"]);
+    const views = await FolderMcp.open(run, "alpha", {}, ["probe", "heard"]);
     assert.match(await views.view("ui://alpha/view"), /alpha view/);
-    const archive = await FolderMcp.open(run, "alphajar-" + key("alpha")!.slice("alpha-".length));
+    const archive = await FolderMcp.open(run, "alphajar");
     await archive.probe(1);
 
     console.log("6. Rows: each project mod lists rows only under its own project's live sessions.");
@@ -184,11 +183,11 @@ async function exercise(artifact: string): Promise<void> {
     const listed = await until("project mod rows", async () => {
       const response = await run.daemon.api("/api/sessions?kind=all");
       const body = await response.json() as { rows: { id: string; mod?: string; parent?: string }[] };
-      const ours = body.rows.filter(row => row.mod === key("alpha") || row.mod === key("beta"));
+      const ours = body.rows.filter(row => row.mod === "alpha" || row.mod === "beta");
       return ours.length >= 2 ? ours : undefined;
     });
     for (const row of listed) {
-      const owner = row.mod === key("alpha") ? "alpha" : "beta";
+      const owner = row.mod === "alpha" ? "alpha" : "beta";
       assert.equal(row.parent, "held-" + owner, JSON.stringify(row));
       assert.equal(row.id, `${row.mod}:held-${owner}`);
     }
@@ -212,7 +211,7 @@ async function exercise(artifact: string): Promise<void> {
     trust("beta");
     assert.equal(await turn("alpha"), "OFFERED:");
     await until("alpha's mod withdrawn", async () =>
-      (await run.mods()).some(mod => mod.name === key("alpha")) ? undefined : true);
+      (await run.mods()).some(mod => mod.name === "alpha") ? undefined : true);
     assert.equal((await run.daemon.api("/api/folder-fixture/alphajar")).status, 404);
     assert.equal((await run.health()).pid, pid);
     for (const child of held) child.kill();

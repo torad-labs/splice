@@ -18,7 +18,7 @@ import splice.core.failure.LoginOwner
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
 import splice.core.usage.PlanLimit
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.upstream.failure.FailedEvent
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.SentKey

@@ -59,7 +59,6 @@
 // `.claude-` literal); a blank key (test shims) parks as `.from-head`.
 package splice.client.wrap
 
-import splice.client.wrap.projects.ProjectsMigrationPlan
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures

@@ -28,11 +28,11 @@ import splice.core.util.EnvReader
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.storage.config.ConfigService
 import splice.storage.config.KeyStore
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView

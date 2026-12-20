@@ -12,7 +12,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonHealth
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthProcess
 import splice.daemonclient.Reading
 import java.util.concurrent.TimeUnit
 
@@ -31,7 +31,7 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
 
     /** An isolated shell can still reach a managed port. Neither its launcher nor a later occupant is
      *  this standalone stop's to act on, even if it accepts the same management key. */
-    fun refused(target: StopTarget, serving: DaemonProbe.HealthProcess? = target.process): Boolean {
+    fun refused(target: StopTarget, serving: HealthProcess? = target.process): Boolean {
         val reason = when {
             target.sharedListener -> "multiple processes share this listener; restart it through its service"
             target.pid != null && serving?.pid != null && target.pid != serving.pid ->

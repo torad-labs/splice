@@ -7,7 +7,6 @@ package splice.daemonclient
 
 import splice.core.GATEWAY_VERSION
 import splice.core.util.HandledFailures
-import splice.daemonclient.DaemonProbe.HealthView
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetSocketAddress
@@ -47,10 +46,10 @@ public class DaemonHealth {
      *  until it either answers or releases the port), or [BoundDaemon.Free]. */
     private fun boundDaemon(port: Int, expected: String): BoundDaemon =
         when (val probe = DaemonProbe.healthProbe(port)) {
-            is DaemonProbe.HealthProbe.Up ->
+            is HealthProbe.Up ->
                 if (probe.view.version == expected) BoundDaemon.Up else BoundDaemon.OtherVersion
-            DaemonProbe.HealthProbe.Down -> BoundDaemon.Free
-            is DaemonProbe.HealthProbe.Slow, is DaemonProbe.HealthProbe.Odd -> BoundDaemon.Starting
+            HealthProbe.Down -> BoundDaemon.Free
+            is HealthProbe.Slow, is HealthProbe.Odd -> BoundDaemon.Starting
         }
 
     /** custom-provider (cp-ready): a bound port may hold a daemon that is up but has not yet answered its first

@@ -157,12 +157,7 @@ integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/
 integrations/http/src/main/kotlin/splice/http/JsonBody.kt	1
 integrations/mcp/src/main/kotlin/splice/control/mcp/compact/McpCompactProjector.kt	1
 integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt	1
-integrations/oauth/src/main/kotlin/splice/oauth/codex/CodexRefresh.kt	1
-integrations/oauth/src/main/kotlin/splice/oauth/codex/LoginCodex.kt	1
-integrations/oauth/src/main/kotlin/splice/oauth/grok/GrokRefresh.kt	1
-integrations/oauth/src/main/kotlin/splice/oauth/kimi/KimiRefresh.kt	1
 integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt	1
-integrations/oauth/src/main/kotlin/splice/oauth/muse/LoginMuse.kt	1
 integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountFiles.kt	1
 integrations/oauth/src/main/kotlin/splice/oauth/StoredCredential.kt	1
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/ClaudeMcpFiles.kt	1

@@ -86,8 +86,7 @@ internal class ReasoningCache(
     // TTL and shares one id namespace, exactly the pre-rework behavior. Documented limitation:
     // that class retains the old mid-conversation-expiry pathology (spike doc, "not fixed"), and with
     // no conversation to name a file after, it is never written to disk.
-    private val nullRounds = LinkedHashMap<String, ReasoningCacheRound>()
-    private val nullByToolId = HashMap<String, String>()
+    private val legacyRounds = LegacyRounds()
 
     private var roundCount = 0
     private var totalBytes = 0L
@@ -151,8 +150,7 @@ internal class ReasoningCache(
             sweepLocked()
             if (conversationKey == null) {
                 val rk = "n${seq++}"
-                nullRounds[rk] = ReasoningCacheRound(toolIds, envelopes, bytes, clock())
-                toolIds.forEach { nullByToolId[it] = rk }
+                legacyRounds.add(rk, ReasoningCacheRound(toolIds, envelopes, bytes, clock()))
                 totalBytes += bytes
                 roundCount++
                 evictToBoundLocked(writing = null, writer = null, offered = null)
@@ -180,7 +178,7 @@ internal class ReasoningCache(
         adopt(conversationKey)
         return synchronized(lock) {
             sweepLocked()
-            if (conversationKey == null) return nullByToolId[toolId]?.let { nullRounds[it]?.envelopes }
+            if (conversationKey == null) return legacyRounds.lookup(toolId)
             val convo = convos.touch(conversationKey) ?: return null
             convo.byToolId[toolId]?.let { convo.rounds[it]?.envelopes }
         }
@@ -198,16 +196,16 @@ internal class ReasoningCache(
 
     fun view(conversationKey: String?, legacyConversationKey: String? = conversationKey): ReasoningCacheView {
         restored.value
-        listOfNotNull(legacyConversationKey, conversationKey).distinct().forEach(::adopt)
+        conversationKeys(conversationKey, legacyConversationKey).forEach(::adopt)
         return synchronized(lock) {
             sweepLocked()
             if (conversationKey == null) {
                 return ReasoningCacheView(
-                    nullRounds.values.flatMap { round -> round.toolIds.map { it to round.envelopes } }.toMap(),
+                    legacyRounds.snapshot(),
                 )
             }
             // Arrival order also orders private history-position indexes sharing a visible boundary.
-            val rounds = listOfNotNull(legacyConversationKey, conversationKey).distinct().flatMap { key ->
+            val rounds = conversationKeys(conversationKey, legacyConversationKey).flatMap { key ->
                 convos.touch(key)?.rounds?.values.orEmpty()
             }
             ReasoningCacheView(
@@ -231,12 +229,12 @@ internal class ReasoningCache(
     override fun evictRejectedRounds(match: CachedReasoningMatch) {
         restored.value
         synchronized(lock) {
-            convos.filterValues { convo -> convo.rounds.values.any { match(it) } }.keys.toList().forEach {
+            convos.keysMatching { convo -> convo.rounds.values.any { match(it) } }.forEach {
                 log("[reasoning-cache] stale-400 evicted conversation ${it.take(KEY_LOG_CHARS)}… whole")
                 holdLocked(it, null)
                 writes.drop(it)
             }
-            nullRounds.filterValues { match(it) }.keys.toList().forEach(::removeNullLocked)
+            legacyRounds.keysMatching(match).forEach(::removeNullLocked)
         }
         writes.wake()
     }
@@ -283,6 +281,9 @@ internal class ReasoningCache(
     }
 
     // ── internals ────────────────────────────────────────────────────────────────────────────
+
+    private fun conversationKeys(conversationKey: String?, legacyConversationKey: String?): List<String> =
+        listOfNotNull(legacyConversationKey, conversationKey).distinct()
 
     private fun putConvoLocked(key: String, toolIds: List<String>, envelopes: List<String>, bytes: Long) {
         val convo = convos.touch(key) ?: ReasoningCacheConvo().also { convos[key] = it }
@@ -339,7 +340,7 @@ internal class ReasoningCache(
             return
         }
         while (roundCount > maxEntries || totalBytes > maxTotalBytes) {
-            val oldestNull = nullRounds.keys.firstOrNull()
+            val oldestNull = legacyRounds.firstKey()
             val neighbor = if (oldestNull == null) convos.keys.firstOrNull { it != writing } else null
             when {
                 oldestNull != null -> removeNullLocked(oldestNull)
@@ -383,8 +384,7 @@ internal class ReasoningCache(
     private fun sweepLocked() {
         val cutoff = clock() - ttlMs
         // Null-class: flat per-round INSERTION TTL (never touched, so insertion order = age order).
-        nullRounds.entries.takeWhile { it.value.at < cutoff }.map { it.key }.toList()
-            .forEach { removeNullLocked(it) }
+        legacyRounds.expiredBefore(cutoff).forEach { removeNullLocked(it) }
         // Keyed conversations do not expire on idle (V4-334): a paused session came back to no
         // reasoning at all. They end at their compaction (dropConversation), a stale 400, or bound
         // pressure, each wholesale.
@@ -410,22 +410,67 @@ internal class ReasoningCache(
     }
 
     private fun removeNullLocked(roundKey: String) {
-        val round = nullRounds.remove(roundKey) ?: return
-        // Remove an id ONLY while it still points at THIS round: the null-key class shares one id
-        // namespace, so a newer round re-using a tool id has already overwritten the index, and an
-        // unconditional remove would delete the LIVE mapping and lose the newer round's reasoning
-        // (review of #72).
-        round.toolIds.forEach { toolId -> if (nullByToolId[toolId] == roundKey) nullByToolId.remove(toolId) }
+        val round = legacyRounds.remove(roundKey) ?: return
         totalBytes -= round.bytes
         roundCount--
     }
 }
 
-/** The keyed conversations, least recently touched first. */
-private class TouchOrdered : LinkedHashMap<String, ReasoningCacheConvo>() {
-    /** Re-insert [key] at the most-recently-touched end, or null if the conversation is not held.
-     *  O(1): the whole point of conversation-primary records. */
-    fun touch(key: String): ReasoningCacheConvo? = remove(key)?.also { this[key] = it }
+/** The legacy null-key class: flat per-round insertion order and one shared tool-id namespace. */
+private class LegacyRounds {
+    private val rounds = LinkedHashMap<String, ReasoningCacheRound>()
+    private val byToolId = HashMap<String, String>()
+
+    fun add(roundKey: String, round: ReasoningCacheRound) {
+        rounds[roundKey] = round
+        round.toolIds.forEach { byToolId[it] = roundKey }
+    }
+
+    fun lookup(toolId: String): List<String>? = byToolId[toolId]?.let { rounds[it]?.envelopes }
+
+    fun snapshot(): Map<String, List<String>> =
+        rounds.values.flatMap { round -> round.toolIds.map { it to round.envelopes } }.toMap()
+
+    fun keysMatching(match: CachedReasoningMatch): List<String> =
+        rounds.filterValues { match(it) }.keys.toList()
+
+    fun firstKey(): String? = rounds.keys.firstOrNull()
+
+    fun expiredBefore(cutoff: Long): List<String> =
+        rounds.entries.takeWhile { it.value.at < cutoff }.map { it.key }.toList()
+
+    fun remove(roundKey: String): ReasoningCacheRound? {
+        val round = rounds.remove(roundKey) ?: return null
+        // Remove an id ONLY while it still points at THIS round: the null-key class shares one id
+        // namespace, so a newer round re-using a tool id has already overwritten the index.
+        round.toolIds.forEach { toolId -> if (byToolId[toolId] == roundKey) byToolId.remove(toolId) }
+        return round
+    }
+}
+
+/** The keyed conversations, least recently touched first (composition, not a map subclass). */
+private class TouchOrdered {
+    private val map = LinkedHashMap<String, ReasoningCacheConvo>()
+
+    operator fun get(key: String): ReasoningCacheConvo? = map[key]
+
+    operator fun set(key: String, value: ReasoningCacheConvo) {
+        map[key] = value
+    }
+
+    fun remove(key: String): ReasoningCacheConvo? = map.remove(key)
+
+    val keys: Set<String> get() = map.keys
+
+    /** Re-insert [key] at the most-recently-touched end, or null if the conversation is not held. */
+    fun touch(key: String): ReasoningCacheConvo? = map.remove(key)?.also { map[key] = it }
+
+    fun keysMatching(predicate: ConvoMatch): List<String> =
+        map.filterValues { predicate(it) }.keys.toList()
+}
+
+private fun interface ConvoMatch {
+    operator fun invoke(convo: ReasoningCacheConvo): Boolean
 }
 
 // The ReasoningCache bounds, at file scope because Kotlin main sources carry no `companion` blocks.

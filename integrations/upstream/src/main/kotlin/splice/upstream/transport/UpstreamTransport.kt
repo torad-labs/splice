@@ -30,33 +30,20 @@ package splice.upstream.transport
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
-import jdk.net.ExtendedSocketOptions
 import kotlinx.coroutines.asCoroutineDispatcher
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Protocol
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.upstream.ProviderProbe
 import splice.upstream.RetryBackoff
 import splice.upstream.Waiter
 import splice.upstream.observability.UpstreamHttpRuntime
 import splice.upstream.observability.UpstreamHttpRuntimeSource
-import java.io.IOException
-import java.net.ConnectException
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.SocketOption
-import java.net.URI
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.SocketFactory
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
-import kotlin.random.Random
 
 /** [trust]: custom-provider (cp-tls), whom a provider's certificate may be signed by (TrustRoots); null keeps the
  *  platform's. */
@@ -213,86 +200,16 @@ public class UpstreamTransport(private val trust: X509TrustManager? = null) {
         baseMs: Long = DEFAULT_BACKOFF_BASE_MS,
         capMs: Long = DEFAULT_BACKOFF_CAP_MS,
         jitterPct: Int = DEFAULT_JITTER_PCT,
-    ): RetryBackoff = RetryBackoff { attempt, minDelayMs ->
-        val base = cappedExponentialBase(baseMs, capMs, attempt)
-        val jittered = (base * jitterMultiplier(jitterPct)).toLong()
-        waiter.wait(maxOf(jittered, minDelayMs))
-    }
+    ): RetryBackoff = UpstreamBackoff(waiter, baseMs, capMs, jitterPct).backoff()
 
     /** [defaultBackoff] over a curve read at every sleep, so a widened cap or base governs the next attempt. */
-    public fun liveBackoff(waiter: Waiter, curve: LiveRetryCurve): RetryBackoff = RetryBackoff { attempt, minDelayMs ->
-        val now = curve()
-        val base = cappedExponentialBase(now.baseMs, now.capMs, attempt)
-        waiter.wait(maxOf((base * jitterMultiplier(now.jitterPct)).toLong(), minDelayMs))
-    }
+    public fun liveBackoff(waiter: Waiter, curve: LiveRetryCurve): RetryBackoff =
+        LiveUpstreamBackoff(waiter, curve).backoff()
 
-    /**
-     * V4-125 fallback: an OUT-OF-BAND reachability probe for [Watchdog], used when a round has sat
-     * past its idle tier and the socket itself cannot say whether anyone is still there.
-     *
-     * It opens a NEW connection to the provider's own host and port and closes it. A **refused**
-     * connection is returned as `false` — a definite "not here", which is the only answer that ends a
-     * round. Everything else (a name that will not resolve, a timeout in the probe itself) is left to
-     * THROW and is read upstream as inconclusive, because the alternative is a probe that turns a
-     * local network hiccup into a dead turn. [Watchdog.probeAgrees] is where that asymmetry lives.
-     *
-     * HONEST ABOUT ITS LIMIT, because it is easy to over-read: this proves the PATH, not THIS CALL.
-     * A refusal is real evidence that no amount of waiting will produce a token, but a success says
-     * nothing about the specific connection the round is parked on — a half-open one still reads
-     * healthy here. It is a weaker instrument than TCP keepalive, which is why keepalive is the
-     * preferred route and this is the fallback (V4-141 carries the engine work).
-     */
     public fun reachabilityProbe(
         url: String,
         timeoutMs: Long = REACHABILITY_PROBE_TIMEOUT_MS,
-    ): ProviderProbe = ProviderProbe {
-        val target = probeTarget(url) ?: return@ProviderProbe true
-        try {
-            Socket().use { socket -> socket.connect(target, timeoutMs.toInt()) }
-            true
-        } catch (failure: ConnectException) {
-            // The ONE answer that is evidence of death: the host answered, and said no.
-            HandledFailures.record("upstream.transport.probe_connect_refused", failure)
-            false
-        } catch (failure: IOException) {
-            // Everything else — a name that will not resolve, a connect that times out, a route that
-            // is briefly gone — is the probe failing to get an answer rather than a refusal. It reads
-            // as reachable, so a local network hiccup cannot kill a healthy turn.
-            HandledFailures.record("upstream.transport.probe_io", failure)
-            true
-        }
-    }
-
-    /** The address a probe dials, or null when the URL names nothing dialable — which is a failure to
-     *  ask rather than an answer, so the caller reads it as reachable. */
-    private fun probeTarget(url: String): InetSocketAddress? {
-        val parsed = try {
-            URI(url)
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("upstream.transport.parse_probe_uri", failure)
-            return null
-        }
-        val host = parsed.host ?: return null
-        val port = when {
-            parsed.port > 0 -> parsed.port
-            parsed.scheme.equals("http", ignoreCase = true) -> DEFAULT_HTTP_PORT
-            else -> DEFAULT_HTTPS_PORT
-        }
-        return InetSocketAddress(host, port)
-    }
-
-    /** A multiplier in [1 - pct/100, 1 + pct/100) — the jitter range of the curve. Zero
-     *  jitter is the exact multiplier, never a zero-width Random range (which would throw). */
-    private fun jitterMultiplier(pct: Int): Double =
-        if (pct == 0) 1.0 else Random.nextDouble((100 - pct) / 100.0, (100 + pct) / 100.0)
-
-    private fun cappedExponentialBase(baseMs: Long, maxMs: Long, attempt: Int): Long {
-        var current = baseMs
-        repeat(attempt.coerceAtLeast(0)) {
-            current = if (current > maxMs / 2) maxMs else current * 2
-        }
-        return minOf(current, maxMs)
-    }
+    ): ProviderProbe = ReachabilityProbe(timeoutMs).reachable(url)
 }
 
 // G11: a blackholed/dead address must fail fast into the existing transport-retry loop
@@ -315,15 +232,12 @@ private const val CONNECT_TIMEOUT_MS = 10_000L
 // is the same number, and here it would be wrong by 7.5x. Unifying them would be worse than the
 // disease, since these are four unrelated probes with genuinely different budgets. So the growth is
 // removed by giving this one the name of the single function that reads it.
-private const val REACHABILITY_PROBE_TIMEOUT_MS = 3_000L
 
 // The port a provider URL without an explicit one means. Tencent/Anthropic-style upstreams are all
 // https, and the probe is a TCP connect, so the scheme only decides this number.
-private const val DEFAULT_HTTPS_PORT = 443
 
 // The same, for an http:// upstream with no port (a gateway on the LAN): dialing 443 there is refused, which the
 // probe reads as a dead path and ends a model that is thinking in silence on a live one.
-private const val DEFAULT_HTTP_PORT = 80
 
 // V4-100: these five numbers are the single source, which is the point rather than a widening.
 // UpstreamClient next door re-typed them as its own private consts, because it budgets a curve
@@ -366,109 +280,3 @@ internal const val UPSTREAM_MAX_REQUESTS: Int = 4096
 // FILE SCOPE ON PURPOSE: the guard is JVM-wide BY CONTRACT — as an UpstreamTransport field, every
 // `UpstreamTransport()` would carry a fresh guard and the once-per-JVM log would fire per client.
 private val nodelayLogged = AtomicBoolean(false)
-
-// V4-141 — the SocketFactory that arms every upstream socket BEFORE it connects.
-//
-// WHY A FACTORY. java.net.http.HttpClient exposes no socket options at all (JDK-8338681), so for as
-// long as it was the upstream engine the daemon's established upstream sockets carried no keepalive
-// timer — `ss -tnpo` showed none, while a standalone probe armed through a SocketFactory showed
-// `timer:(keepalive,...)`. Without keepalive a half-open connection (LB reaped it, the FIN never
-// reached us) reads as HEALTHY to every layer above: the SSE hold V4-125 landed then has no bound but
-// the whole-turn cap. OkHttp is the engine that takes a SocketFactory, and this is the factory. It lives in THIS file
-// rather than its own because the concentration ratchet's denominator is a per-package median: a
-// 60-line sibling in splice.spi moved app/codemode/CodeModeWire.kt into band HIGH without a line of
-// it changing (measured 2026-09-20), which is the ratchet's documented property, not a defect here.
-//
-// ARMED ON THE RAW SOCKET, BEFORE CONNECT. OkHttp asks for `createSocket()` (unconnected), connects it
-// itself, and layers TLS over it with `SSLSocketFactory.createSocket(raw, host, port, autoClose)`;
-// the options live on the raw file descriptor, so the TLS layer inherits them and a probe on the
-// wire is a plain TCP keepalive the peer's kernel answers without the application's help. That is
-// the whole point: it works on a connection whose application layer is silent, which is exactly the
-// case that cannot be told apart from a dead one any other way.
-//
-// THE THREE TIMINGS (10s idle, 5s between probes, 3 probes; named and reasoned at their constants below):
-// a dead peer is declared within 25s of the last byte, and a live-but-quiet SSE hold costs one
-// empty segment every 10s. They are jdk.net.ExtendedSocketOptions, which the JDK supports on Linux
-// and macOS and only partly on Windows; an unsupported one is SKIPPED, not thrown, because
-// SO_KEEPALIVE itself is universal and a probe on the OS's own schedule (Linux: 2h) is still a
-// bound, where the alternative is a client that refuses to connect at all.
-internal class KeepaliveSocketFactory(
-    private val idleSeconds: Int = KEEPALIVE_IDLE_S,
-    private val intervalSeconds: Int = KEEPALIVE_INTERVAL_S,
-    private val probes: Int = KEEPALIVE_PROBES,
-    /** V4-289: a fixed send buffer, for a test that needs the writer to block; null leaves the
-     *  kernel's autotuning, which production always does. */
-    private val sendBufferBytes: Int? = null,
-    /** V4-289: where this client's sockets are found by their addresses, for the request-write watch. */
-    private val ledger: SocketLedger = SocketLedger(),
-) : SocketFactory() {
-
-    /** The one overload OkHttp calls: an unconnected socket it connects itself, counting what it writes. */
-    override fun createSocket(): Socket = arm(CountedSocket(ledger))
-
-    override fun createSocket(host: String, port: Int): Socket =
-        createSocket().also { it.connect(InetSocketAddress(host, port)) }
-
-    override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
-        createSocket().also {
-            it.bind(InetSocketAddress(localHost, localPort))
-            it.connect(InetSocketAddress(host, port))
-        }
-
-    override fun createSocket(host: InetAddress, port: Int): Socket =
-        createSocket().also { it.connect(InetSocketAddress(host, port)) }
-
-    override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
-        createSocket().also {
-            it.bind(InetSocketAddress(localAddress, localPort))
-            it.connect(InetSocketAddress(address, port))
-        }
-
-    /** Internal, not private: the test pins what an armed socket reads back, without a peer. */
-    internal fun arm(socket: Socket): Socket = socket.apply {
-        keepAlive = true
-        // G26 closed: TCP_NODELAY was "unverifiable" only because the JDK engine hid the socket.
-        tcpNoDelay = true
-        setIfSupported(this, ExtendedSocketOptions.TCP_KEEPIDLE, idleSeconds)
-        setIfSupported(this, ExtendedSocketOptions.TCP_KEEPINTERVAL, intervalSeconds)
-        setIfSupported(this, ExtendedSocketOptions.TCP_KEEPCOUNT, probes)
-        sendBufferBytes?.let { sendBufferSize = it }
-    }
-
-    private fun setIfSupported(socket: Socket, option: SocketOption<Int>, value: Int) {
-        if (option in socket.supportedOptions()) socket.setOption(option, value)
-    }
-}
-
-/** V4-289: what a test sets on the client's sockets: the TLS trust for a loopback certificate, a fixed send
- *  buffer and the send-queue table. Production passes none, so its sockets keep the platform trust, autotuned
- *  buffers and the kernel's own table. */
-internal class UpstreamSockets(
-    val trust: X509TrustManager? = null,
-    val sendBufferBytes: Int? = null,
-    /** V4-289: the kernel's send queues; a test hands a missing table to pin the macOS path. Null is the
-     *  kernel's own table, read by a [ProcNetTcp] that logs to the client's log (V4-292). */
-    val queues: SendQueues? = null,
-    /** V4-307: a test's own sockets, in place of the counted, keepalive-armed ones, for a fault on a socket's
-     *  reads. Its sockets are not in the client's ledger, so the request-write watch leaves them alone. */
-    val factory: SocketFactory? = null,
-) {
-    fun tlsFactory(trust: X509TrustManager): SSLSocketFactory =
-        SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }.socketFactory
-}
-
-// The three keepalive timings, 10 + 3 x 5: a dead peer is known within 25s of its last byte (Oct 12:
-// the SSE path probe as strong as the transport allows). The client is HTTP/1.1 only (one stream per connection),
-// so there is no HTTP/2 PING to send and TCP keepalive is the strongest probe this stack has. It cannot reap a model
-// thinking in silence: the probe is answered by the peer's KERNEL, so a live upstream whose application has said
-// nothing for ten minutes answers every probe and the round stays held, as ruled. Only a peer that is gone (a dead
-// host, a NAT or proxy that dropped the flow) leaves probes unanswered, and then the socket errors, the read fails,
-// and the tear goes to the re-anchor machinery. The idle bound is 10s because a held SSE round is silent for minutes
-// while a model thinks, so probing after 10s costs one empty segment per 10s. The interval is 5s because, with 3
-// probes, a live path survives a 15s total blackout (a Wi-Fi roam, a route change) before it is called dead.
-internal const val KEEPALIVE_IDLE_S: Int = 10 // why: seconds of silence before the first probe
-internal const val KEEPALIVE_INTERVAL_S: Int = 5 // why: seconds between unanswered probes
-internal const val KEEPALIVE_PROBES: Int = 3 // why: unanswered probes before the kernel declares the peer dead
-
-// Seconds from a dead peer's last byte to the socket erroring, for the line that holds a round on an open connection.
-internal const val KEEPALIVE_DEAD_PEER_S: Int = KEEPALIVE_IDLE_S + KEEPALIVE_INTERVAL_S * KEEPALIVE_PROBES // why: 25s

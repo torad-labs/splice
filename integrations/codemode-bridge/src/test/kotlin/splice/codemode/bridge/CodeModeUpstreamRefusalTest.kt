@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import splice.core.failure.FailureEvidence
 import splice.core.failure.LoginOwner
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.provider.codex.failure.CodexReplies
 import splice.upstream.RedirectableRoundPost
 import splice.upstream.RoundResult

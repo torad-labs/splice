@@ -20,7 +20,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.daemonclient.DaemonProbe.HeadRuntime
+import splice.daemonclient.HeadRuntime
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
@@ -160,7 +160,7 @@ class DoctorRuntimeSectionTest {
         )
         for ((provider, local, words) in cases) {
             val row = DoctorRuntime().providerRuntimeRows(
-                splice.daemonclient.DaemonProbe.HeadRuntime(
+                splice.daemonclient.HeadRuntime(
                     key = "synthetic",
                     localOriginErrors = local,
                     providerErrors = provider,
@@ -175,7 +175,7 @@ class DoctorRuntimeSectionTest {
     @Test
     fun `one rate-limited turn does not add a sentence about zero cooldown holds`(@TempDir tmp: Path) {
         val row = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(
+            splice.daemonclient.HeadRuntime(
                 key = "synthetic",
                 localOriginErrors = 0,
                 providerErrors = 9,
@@ -192,7 +192,7 @@ class DoctorRuntimeSectionTest {
     fun `rate headline and raw error counts are separate in the report`(@TempDir tmp: Path) {
         val paths = splice.storage.config.StatePaths(baseOverride = tmp)
         val row = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(
+            splice.daemonclient.HeadRuntime(
                 key = "synthetic",
                 localOriginErrors = 91,
                 providerErrors = 57,
@@ -242,7 +242,7 @@ class DoctorRuntimeSectionTest {
     fun `the error-counter row carries its own fix, not one borrowed from a sibling row`(@TempDir tmp: Path) {
         val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
         val rows = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(key = "codex", localOriginErrors = 1, providerErrors = 7),
+            splice.daemonclient.HeadRuntime(key = "codex", localOriginErrors = 1, providerErrors = 7),
             statePaths,
         )
         val counters = rows.single { it.name == "provider codex errors" }
@@ -258,7 +258,7 @@ class DoctorRuntimeSectionTest {
     fun `a clean head states it and offers no fix, so the WARN fix is not a constant`(@TempDir tmp: Path) {
         val statePaths = splice.storage.config.StatePaths(baseOverride = tmp.resolve("state"))
         val rows = DoctorRuntime().providerRuntimeRows(
-            splice.daemonclient.DaemonProbe.HeadRuntime(key = "codex", localOriginErrors = 0, providerErrors = 0),
+            splice.daemonclient.HeadRuntime(key = "codex", localOriginErrors = 0, providerErrors = 0),
             statePaths,
         )
         val counters = rows.single { it.name == "provider codex errors" }

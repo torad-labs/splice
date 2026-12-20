@@ -117,29 +117,29 @@ public data class PoolAccount(
         if (ended.isNotEmpty()) onEarlyReset?.heard(label, ended)
     }
 
-    internal fun acquireCredential(at: Long, now: WallClock): AccountCredentialEligibility.Lease? =
+    internal fun acquireCredential(at: Long, now: WallClock): Lease? =
         credentialEligibility.acquire(at, now)
 
-    internal fun credentialStatus(at: Long): AccountCredentialEligibility.Status = credentialEligibility.status(at)
+    internal fun credentialStatus(at: Long): Status = credentialEligibility.status(at)
 
-    internal fun markCredentialUnavailable(lease: AccountCredentialEligibility.Lease, block: AccountBlock? = null) {
+    internal fun markCredentialUnavailable(lease: Lease, block: AccountBlock? = null) {
         credentialEligibility.reject(lease, block)
     }
 
-    internal fun markCredentialMissing(lease: AccountCredentialEligibility.Lease) {
+    internal fun markCredentialMissing(lease: Lease) {
         credentialEligibility.missing(lease)
     }
 
-    internal fun releaseCredentialProbe(lease: AccountCredentialEligibility.Lease) {
+    internal fun releaseCredentialProbe(lease: Lease) {
         credentialEligibility.release(lease)
     }
 
-    internal fun markTurnSucceeded(lease: AccountCredentialEligibility.Lease): AccountCredentialEligibility.Lease =
+    internal fun markTurnSucceeded(lease: Lease): Lease =
         credentialEligibility.succeeded(lease)
 
     internal fun markCredentialRefreshSucceeded(
-        lease: AccountCredentialEligibility.Lease,
-    ): AccountCredentialEligibility.Lease {
+        lease: Lease,
+    ): Lease {
         identitySource.invalidate()
         identitySource.refresh()
         return credentialEligibility.refreshSucceeded(lease)
@@ -171,7 +171,7 @@ public data class AccountSwitch(
 public class AccountSelection internal constructor(
     public val account: PoolAccount,
     public val switch: AccountSwitch? = null,
-    lease: AccountCredentialEligibility.Lease,
+    lease: Lease,
     /** The head's own switch this choice made, once per change of the login it serves; [switch] is this session's. */
     public val headSwitch: AccountSwitch? = null,
     /** The session stays on the login it was last served on within the hour, so its prompt cache may be warm there:

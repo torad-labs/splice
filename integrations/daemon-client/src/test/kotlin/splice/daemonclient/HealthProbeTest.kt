@@ -41,23 +41,23 @@ class HealthProbeTest {
 
     @Test
     fun `a splice health answer is up, with what it said`() {
-        val probe = assertInstanceOf(DaemonProbe.HealthProbe.Up::class.java, DaemonProbe.healthProbe(listener()))
+        val probe = assertInstanceOf(HealthProbe.Up::class.java, DaemonProbe.healthProbe(listener()))
         assertEquals("0.4.0", probe.view.version)
     }
 
     @Test
     fun `a listener that holds health past the window is slow, never stopped`() {
-        assertEquals(DaemonProbe.HealthProbe.Slow(400), DaemonProbe.healthProbe(listener(held = true)))
+        assertEquals(HealthProbe.Slow(400), DaemonProbe.healthProbe(listener(held = true)))
     }
 
     @Test
     fun `an answer that is not splice health is odd, and says how`() {
         assertEquals(
-            DaemonProbe.HealthProbe.Odd("it answered HTTP 503"),
+            HealthProbe.Odd("it answered HTTP 503"),
             DaemonProbe.healthAnswer(503, ""),
         )
         assertEquals(
-            DaemonProbe.HealthProbe.Odd("its answer is not splice's /health"),
+            HealthProbe.Odd("its answer is not splice's /health"),
             DaemonProbe.healthAnswer(200, "<html>not json</html>"),
         )
     }

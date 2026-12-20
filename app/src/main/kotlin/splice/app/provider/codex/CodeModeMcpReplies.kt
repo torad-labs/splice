@@ -1,7 +1,7 @@
 package splice.app.provider.codex
 
 import kotlinx.serialization.json.JsonObject
-import splice.client.mcp.names.ClaudeMcpToolNames
+import splice.client.mcp.ClaudeMcpToolNames
 import splice.codemode.bridge.callbacks.mcp.CodeModeMcpResults
 import splice.codemode.bridge.callbacks.mcp.CodeModeMcpRpcErrors
 import splice.core.util.LogSafe

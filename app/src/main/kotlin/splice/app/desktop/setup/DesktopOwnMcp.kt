@@ -6,6 +6,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import splice.app.mods.ModNames
 import splice.client.mcp.OwnMcpServers
 import splice.core.util.JsonScalars
 import splice.modes.api.ModeCaller
@@ -19,20 +20,29 @@ internal class DesktopOwnMcp(stateDir: Path, private val live: OwnMcpServers? = 
     private val record = stateDir.resolve(DESKTOP_OWN_MCP_FILE)
 
     /** The servers' names, in name order. The daemon's reading is recorded first, so the bridge and every command
-     *  that writes Desktop's configuration read the same names; writing the record throws IOException. */
+     *  that writes Desktop's configuration read the same names; writing the record throws IOException. Legacy
+     *  `<name>-<8hex>` project tags are pruned on every sync. */
     fun names(): List<String> {
-        val servers = live ?: return recorded()
+        val stored = stored()
+        val servers = live
+        if (servers == null) {
+            val clean = stored.filterNot(ModNames::isLegacyProjectName)
+            if (clean != stored) write(clean)
+            return clean
+        }
         // Desktop runs no head here: the door picks one per turn.
         val names = servers.names("", ModeCaller.DESKTOP.wire)
-        if (names != recorded()) write(names)
+        if (names != stored) write(names)
         return names
     }
 
     /** The names the daemon last recorded; none when it recorded none or the record can't be read as one. */
-    fun recorded(): List<String> {
+    fun recorded(): List<String> = stored().filterNot(ModNames::isLegacyProjectName)
+
+    private fun stored(): List<String> {
         if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)) return emptyList()
         val held = JsonScalars.objectOrNull(Json, Files.readString(record))
-        return (held?.get(DESKTOP_OWN_MCP_KEY) as? JsonArray).orEmpty().mapNotNull { JsonScalars.str(it) }
+        return (held?.get(DESKTOP_OWN_MCP_KEY) as? JsonArray).orEmpty().mapNotNull(JsonScalars::str)
     }
 
     /** [names] recorded, owner-only; the record taken away when there are none. */

@@ -35,7 +35,6 @@ import splice.app.models.PoolAwareHeadModels
 import splice.app.models.PoolCatalogRosters
 import splice.app.models.PoolModelSnapshots
 import splice.app.modes.DaemonModes
-import splice.app.modes.PersonMcpNames
 import splice.app.mods.mcp.ModMcp
 import splice.app.mods.mcp.ModMcpLaunch
 import splice.app.mods.run.ModCallRows
@@ -182,7 +181,11 @@ internal class ControlPlane(
 
     /** The console's stores and its one publisher (ControlStores): Daemon hands [console] to HeadServerFactory before
      *  any head exists, and [start] hands the stores to the ControlServer. */
-    private val stores = ControlStores(daemon, probeScope)
+    private val stores = ControlStores(
+        daemon,
+        probeScope,
+        modeServers = ModeServerNames { modes?.catalog?.modes?.map { it.manifest.server }?.toSet().orEmpty() },
+    )
     internal val teams = stores.teams
     internal val budgets = stores.budgets
     internal val alerts = stores.alerts
@@ -194,7 +197,7 @@ internal class ControlPlane(
     internal val modProjects = stores.modProjects
 
     /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */
-    internal val personMcpNames = PersonMcpNames(UserHome.dir(statePaths.envReader), statePaths)
+    internal val personMcpNames = stores.personMcpNames
     internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
     private val ports = splice.app.control.ConsolePorts()
     private val modeHost = splice.app.modes.ModeHostServices(ports)

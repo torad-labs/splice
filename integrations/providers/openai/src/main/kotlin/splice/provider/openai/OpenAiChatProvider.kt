@@ -4,7 +4,6 @@
 // auth (env or file). The stream machine is the chat translator (different SSE shape from
 // Responses). This proves the dialect axis: one new dialect unlocks a whole family of backends.
 package splice.provider.openai
-
 import splice.core.model.OutputCap
 import splice.core.parse.AnthropicTurnBody
 import splice.core.pool.UpstreamPool
@@ -21,6 +20,9 @@ import splice.dialect.chat.SlotAffinity
 import splice.dialect.chat.failure.ChatReplies
 import splice.dialect.chat.usertext.ChatPlacements
 import splice.upstream.BuiltTurn
+import splice.upstream.ChatPoolModels
+import splice.upstream.PoolRoute
+import splice.upstream.PoolTurnModel
 import splice.upstream.Provider
 import splice.upstream.ProviderIdentity
 import splice.upstream.ProviderTuning

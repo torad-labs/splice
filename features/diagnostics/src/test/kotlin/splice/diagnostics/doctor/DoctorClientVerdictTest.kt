@@ -21,7 +21,9 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthProbe
+import splice.daemonclient.HealthView
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -78,8 +80,8 @@ class DoctorClientVerdictTest {
             "XDG_CONFIG_HOME" to Files.createDirectories(tmp.resolve("config")).toString(),
             "SPLICE_STATE_DIR" to state.toString(),
         )
-        val heads = DaemonProbe.HealthHeads(1, 1, 0)
-        val running = DaemonSnapshot(port, DaemonProbe.HealthProbe.Up(DaemonProbe.HealthView("test", heads = heads)))
+        val heads = HealthHeads(1, 1, 0)
+        val running = DaemonSnapshot(port, HealthProbe.Up(HealthView("test", heads = heads)))
         return DoctorAuth(TerminalOutput {})
             .authChecks(
                 DoctorTopology.Parsed(topology),

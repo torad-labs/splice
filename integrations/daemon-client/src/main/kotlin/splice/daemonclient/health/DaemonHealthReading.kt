@@ -11,14 +11,14 @@ import splice.core.usage.QuotaFull
 import splice.core.usage.QuotaFullWindow
 import splice.core.util.JsonScalars
 import splice.daemonclient.DaemonProbe
-import splice.daemonclient.DaemonProbe.HealthClient
-import splice.daemonclient.DaemonProbe.HealthHeads
-import splice.daemonclient.DaemonProbe.HealthMcpHub
-import splice.daemonclient.DaemonProbe.HealthProcess
-import splice.daemonclient.DaemonProbe.HealthQuota
-import splice.daemonclient.DaemonProbe.HealthTopology
-import splice.daemonclient.DaemonProbe.HealthTurns
-import splice.daemonclient.DaemonProbe.HealthView
+import splice.daemonclient.HealthClient
+import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthMcpHub
+import splice.daemonclient.HealthProcess
+import splice.daemonclient.HealthQuota
+import splice.daemonclient.HealthTopology
+import splice.daemonclient.HealthTurns
+import splice.daemonclient.HealthView
 
 /** Pure decoding of the daemon's health document, independent of an HTTP probe's lifetime. */
 internal object DaemonHealthReading {

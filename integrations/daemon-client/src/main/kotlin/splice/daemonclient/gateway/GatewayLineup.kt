@@ -14,7 +14,7 @@ import splice.core.head.RateLimitHealth
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
-import splice.daemonclient.DaemonProbe
+import splice.daemonclient.HeadRuntime
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 
@@ -47,7 +47,7 @@ public data class GatewayLineup(
     public val providers: List<GatewayProvider>,
     public val unbuilt: Map<String, String> = emptyMap(),
     /** Each served provider's error counters since the daemon started it, by provider key. */
-    public val health: Map<String, DaemonProbe.HeadRuntime> = emptyMap(),
+    public val health: Map<String, HeadRuntime> = emptyMap(),
 ) {
     public val served: List<GatewayProvider> get() = providers.filter { it.served }
 
@@ -127,11 +127,11 @@ public class GatewayLineupJson {
     }
 
     /** A provider's `health`, written under the names a head's /api/heads entry uses. */
-    private fun health(key: String, health: JsonObject): DaemonProbe.HeadRuntime {
+    private fun health(key: String, health: JsonObject): HeadRuntime {
         val providerTurns = JsonScalars.long(health, "provider_rate_limit_turns")?.takeIf { it >= 0 }
         val heldTurns = JsonScalars.long(health, "cooldown_held_turns")?.takeIf { it >= 0 }
         val rates = if (providerTurns == null || heldTurns == null) null else RateLimitHealth(providerTurns, heldTurns)
-        return DaemonProbe.HeadRuntime(
+        return HeadRuntime(
             key = key,
             localOriginErrors = JsonScalars.long(health, "localOriginErrors") ?: 0L,
             providerErrors = JsonScalars.long(health, "providerErrors") ?: 0L,

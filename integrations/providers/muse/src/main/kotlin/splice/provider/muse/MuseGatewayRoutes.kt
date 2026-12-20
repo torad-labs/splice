@@ -23,22 +23,16 @@ package splice.provider.muse
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import splice.core.turn.Usage
-import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
-import splice.core.util.JsonWire
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
-import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
-import splice.storage.io.SecureFile
 import splice.upstream.RoundBody
 import splice.upstream.VendorRoute
 import splice.upstream.failure.FailedReply
 import java.nio.ByteBuffer
-import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.UUID
@@ -57,15 +51,10 @@ private const val MOVED_KEY_PREFIX = "muse:"
 // why: the error code Meta's gateway answers a 504 with when no stream started before its own timeout (Oct 26 trace).
 private const val GATEWAY_TIMEOUT_CODE = "gateway_timeout"
 
-// why: the moves live in the head's own state folder, beside nothing else of Muse's.
-private const val MOVES_FILE = "muse-gateway-routes.json"
-
-// why: what a head whose saved moves cannot be read does instead, said in each log line about it.
-private const val FIRST_ROUTES = "every conversation starts on its first route"
-
 // why: moves are rare (a gateway timeout, a turn left running), so a thousand covers months of conversations. The
 // oldest move goes first, and its conversation returns to its first route long after what it left has ended.
 private const val MOVES_KEPT = 1_000
+private const val MOVES_FILE = "muse-gateway-routes.json"
 
 // why: clear the UUID version nibble before setting version four on the digest-derived ID.
 private const val UUID_VERSION_MASK = -0xF001L
@@ -93,11 +82,12 @@ public data class MuseHeaderWait(
  *  from then on, and [stateDir] keeps that move for the next daemon. */
 public class MuseGatewayRoutes(
     stateDir: Path?,
-    private val log: LogSink,
+    log: LogSink,
     private val headerWait: MuseHeaderWait = MuseHeaderWait(),
 ) {
-    private val file: Path? = stateDir?.resolve(MOVES_FILE)
-    private val moves: LinkedHashMap<String, String> = load()
+    private val log: LogSink = log
+    private val store: MuseRouteStore = MuseRouteFileStore(stateDir?.resolve(MOVES_FILE), log)
+    private val moves: LinkedHashMap<String, String> = store.load()
 
     /** The gateway header [conversation]'s next request carries. Its body carries that route's cache key beside it,
      *  which the turn's [route] writes there. */
@@ -124,7 +114,7 @@ public class MuseGatewayRoutes(
             moves[conversation] = to
             while (moves.size > MOVES_KEPT) moves.remove(moves.keys.first())
             log("[muse] $conversation leaves gateway route $from for $to, with cache key ${movedKey(to)}: $why")
-            save()
+            store.save(moves)
         }
     }
 
@@ -156,38 +146,6 @@ public class MuseGatewayRoutes(
         val most = (buffer.long and UUID_VERSION_MASK) or UUID_VERSION_FOUR
         val least = (buffer.long and UUID_VARIANT_MASK) or Long.MIN_VALUE
         return UUID(most, least).toString()
-    }
-
-    private fun load(): LinkedHashMap<String, String> {
-        val kept = LinkedHashMap<String, String>()
-        val path = file?.takeIf { Files.exists(it) } ?: return kept
-        val text = Cancellables.runCatchingCancellable { Files.readString(path) }
-            .onFailure { t ->
-                val why = SafeFailureText.render(t)
-                log("[muse] could not read the gateway route moves at $path ($why); $FIRST_ROUTES")
-            }
-            .getOrNull()
-        val saved = text?.let { JsonScalars.objectOrNull(museJson, it) }
-        if (text != null && saved == null) {
-            log("[muse] the gateway route moves at $path are not a JSON object; $FIRST_ROUTES")
-        }
-        saved?.forEach { (conversation, route) ->
-            JsonScalars.strIfString(route).takeIf(String::isNotBlank)?.let { kept[conversation] = it }
-        }
-        return kept
-    }
-
-    /** Called under the lock, so the file always holds the moves in the order they were made. */
-    private fun save() {
-        val path = file ?: return
-        val json = buildJsonObject {
-            moves.forEach { (conversation, route) -> put(conversation, JsonPrimitive(route)) }
-        }
-        // CREDENTIAL-WRITE-EXEMPT[2026-10-26]: route moves by conversation key, a file only splice writes or reads.
-        val failed = Cancellables.runCatchingBestEffort { SecureFile.writeAtomic0600(path, JsonWire.string(json)) }
-            .exceptionOrNull() ?: return
-        val why = SafeFailureText.render(failed)
-        log("[muse] could not save the gateway route moves at $path ($why); they hold until a restart")
     }
 
     /** At least half of the request's input was read from Meta's cache, so its cache was already on the route. */

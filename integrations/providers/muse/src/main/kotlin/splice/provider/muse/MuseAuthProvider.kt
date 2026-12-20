@@ -22,13 +22,14 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.storage.auth.CredentialFileIdentity
-import splice.storage.auth.InvalidGrantLatch
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountCredentialIdentitySource
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialEvidence
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialFileEvidenceReader
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
-import splice.upstream.credentials.CredentialLock
+import splice.upstream.credentials.RenewalLockFailure
+import splice.upstream.credentials.RenewalStage
+import splice.upstream.credentials.TokenRenewal
 import splice.upstream.retry.SingleFlight
 import java.nio.file.Path
 import kotlin.coroutines.CoroutineContext
@@ -52,20 +53,28 @@ public class MuseAuthProvider(
     }
     private val kept = MuseKeptKey(authPath, lockLog)
     private val store = MuseCredentialStore(authPath, log, clock, kept.retained)
-    private val singleFlight = SingleFlight<RefreshOutcome>(flightContext)
     private val mintFlight = SingleFlight<MintFlightResult>(flightContext)
-    private val invalidAccountLatch = InvalidGrantLatch()
     private val holds = MuseMintHolds(clock)
     private val pollBackoff = MusePollBackoff(clock, log)
     private val oauth = MuseOAuth()
     private val verdict = MuseMintVerdict(holds, oauth, store, log, clock)
     private val mintPersistence = MuseMintPersistence()
+    private val renewal = TokenRenewal(
+        authPath,
+        "muse-auth",
+        clock,
+        lockLog,
+        prefetchScope,
+        RenewalStage(::renewMuse),
+        kept.retained,
+        probeFile = false,
+        lockFailure = RenewalLockFailure { failure ->
+            lockLog("[muse-auth] credential lock unavailable (${SafeFailureText.render(failure)}); refresh skipped")
+        },
+    )
 
     init {
-        prefetchScope?.coroutineContext?.get(Job)?.invokeOnCompletion {
-            singleFlight.close()
-            mintFlight.close()
-        }
+        prefetchScope?.coroutineContext?.get(Job)?.invokeOnCompletion { mintFlight.close() }
     }
 
     override suspend fun credentials(): Credentials? {
@@ -95,39 +104,30 @@ public class MuseAuthProvider(
 
     override suspend fun refresh(): Credentials? = (exchange() as? RefreshOutcome.Refreshed)?.credentials
 
-    override suspend fun exchange(): RefreshOutcome = exchange(null)
+    override suspend fun exchange(): RefreshOutcome = renewal.exchange()
 
     /** One key mint for a turn whose key stopped working, read whole by the turn's retry engine: a mint that could not
      *  answer is [RefreshOutcome.Unavailable], which the engine asks again, and never a hold (audit, Nov 9, 2026).
      *  [refused] is the key the refused request sent: when the file already holds another key, a mint since replaced
      *  it and that key is the answer, never a second mint that could revoke the one other turns now send (Nov 10). */
-    override suspend fun exchange(refused: Credentials?): RefreshOutcome {
-        val refusedKey = (refused as? Credentials.Bearer)?.token
-        return singleFlight.run(refusedKey) {
-            Cancellables.runCatchingCancellable {
-                CredentialLock.withLock(authPath, log = lockLog) {
-                    kept.retained.flush()
-                    val snapshot = store.read()
-                        ?: return@withLock RefreshOutcome.Rejected("no readable muse credential")
-                    val accessToken = snapshot.accessToken
-                    val replacing = snapshot.keyReplacing(refusedKey)
-                    when {
-                        invalidAccountLatch.isLatched(snapshot.identity) ->
-                            RefreshAttempt.InvalidGrant().rejection
-                        holds.suppresses(snapshot) -> RefreshOutcome.Rejected("key mint held")
-                        replacing != null -> RefreshOutcome.Refreshed(Credentials.Bearer(replacing))
-                        // V4-292: only a missing token says so; a failed exchange ran `?:` into this line too.
-                        accessToken == null -> {
-                            log("[muse-auth] account access token missing; sign in again before refreshing")
-                            RefreshOutcome.NoRefreshToken
-                        }
-                        else -> mint(accessToken, snapshot)
-                    }
-                }
-            }.getOrElse { failure ->
-                lockLog("[muse-auth] credential lock unavailable (${SafeFailureText.render(failure)}); refresh skipped")
-                RefreshOutcome.ReadFailed(failure)
+    override suspend fun exchange(refused: Credentials?): RefreshOutcome = renewal.exchange(refused)
+
+    private suspend fun renewMuse(refusedKey: String?): RefreshOutcome {
+        val snapshot = store.read()
+            ?: return RefreshOutcome.Rejected("no readable muse credential")
+        val accessToken = snapshot.accessToken
+        val replacing = snapshot.keyReplacing(refusedKey)
+        return when {
+            renewal.latch.isLatched(snapshot.identity) ->
+                RefreshAttempt.InvalidGrant().rejection
+            holds.suppresses(snapshot) -> RefreshOutcome.Rejected("key mint held")
+            replacing != null -> RefreshOutcome.Refreshed(Credentials.Bearer(replacing))
+            // V4-292: only a missing token says so; a failed exchange ran `?:` into this line too.
+            accessToken == null -> {
+                log("[muse-auth] account access token missing; sign in again before refreshing")
+                RefreshOutcome.NoRefreshToken
             }
+            else -> mint(accessToken, snapshot)
         }
     }
 
@@ -147,7 +147,7 @@ public class MuseAuthProvider(
         // The probe and its reading are one function since slice 3: this class gained answer(), and splitting the
         // two halves of one poll is what pushed it over the function ceiling, so the holds read as one line here.
         val accessToken = snapshot.accessToken?.takeUnless {
-            invalidAccountLatch.isLatched(snapshot.identity) || holds.suppresses(snapshot) ||
+            renewal.latch.isLatched(snapshot.identity) || holds.suppresses(snapshot) ||
                 pollBackoff.waits(snapshot)
         } ?: return null
         return when (val attempt = attemptFor(accessToken, snapshot)) {
@@ -174,7 +174,7 @@ public class MuseAuthProvider(
     // (a plan limit, never a refused login), so no refresh is planned for it and this provider carries no rule
     // about a body. The default answer — refresh a refused login — is this provider's answer.
 
-    override suspend fun describe(): AuthDescription = store.describe(holds, pollBackoff, invalidAccountLatch)
+    override suspend fun describe(): AuthDescription = store.describe(holds, pollBackoff, renewal.latch)
 
     override fun observedCredentialKey(): String? = store.observedCredentialKey()
 
@@ -239,7 +239,7 @@ public class MuseAuthProvider(
         val currentAccessToken = current?.accessToken
         return when {
             currentAccessToken == usedAccessToken -> {
-                invalidAccountLatch.latch(current.identity)
+                renewal.latch.latch(current.identity)
                 store.clearCache()
                 log("[muse-auth] account access token rejected; sign in again")
                 RefreshAttempt.InvalidGrant().rejection

@@ -114,20 +114,6 @@ internal class ResponsesWsSession(
 
     fun hasChain(key: String): Boolean = synchronized(lock) { chains.containsKey(key) }
 
-    /**
-     * Build the frame for this round — the incremental one when every chaining precondition holds,
-     * else the full frame. [request] is the full request the builder produced.
-     *
-     * TESTS ONLY; production must call [frameAndEpoch], and the `kt-ws-frame-without-epoch` wall
-     * enforces that on src/main. Pairing this with a separate [epochOf] is the F7 defect: two lock
-     * acquisitions leave a window where a concurrent [cleared] bumps the epoch after the frame was
-     * built on invalidated context, and the captured post-bump epoch still matches at commit. There
-     * is no correct way to use this inside a round; it survives only because ~17 unit tests build
-     * frames without ever committing them, which is safe.
-     */
-    fun frameFor(key: String, request: JsonObject, generation: Long, compaction: Boolean = false): WsFrame =
-        frameAndEpoch(key, request, generation, compaction = compaction).frame
-
     /** Build the frame AND capture the commit epoch under ONE lock (F7) — the WS runner must use
      *  this, never frameFor + epochOf, or a concurrent clear between the two invalidates the chain
      *  after the frame is built while the captured epoch still matches at commit. */
@@ -137,44 +123,71 @@ internal class ResponsesWsSession(
         generation: Long,
         clientMetadata: JsonObject? = null,
         compaction: Boolean = false,
-    ): WsFrameAndEpoch = synchronized(lock) {
-        val now = clock()
-        trimLocked(now)
-        val chain = chains.remove(key)?.also {
-            it.at = now
-            chains[key] = it
-        }
+    ): WsFrameAndEpoch {
+        // JSON framing and SHA digesting run outside the global lock (2026-12-19).
         val input = WsFrameInput(request)
-        // Hash the held prefix once, before either chaining path. Diagnostics use the same verdict.
-        val prefixCode = if (chain == null) {
-            "no_prior_chain"
-        } else {
-            val digests = WsItemDigests()
-            WsFullSendDiagnostic.prefixCode(
-                WsSendExpectation(chain.input, chain.generation, chain.props),
-                input,
-                generation,
-                propsOf(request, digests),
-                digests,
+        val digests = WsItemDigests()
+        val props = propsOf(request, digests)
+        val built = synchronized(lock) {
+            val now = clock()
+            trimLocked(now)
+            val chain = chains.remove(key)?.also {
+                it.at = now
+                chains[key] = it
+            }
+            // Hash the held prefix once, before either chaining path. Diagnostics use the same verdict.
+            val prefixCode = if (chain == null) {
+                "no_prior_chain"
+            } else {
+                WsFullSendDiagnostic.prefixCode(
+                    WsSendExpectation(chain.input, chain.generation, chain.props),
+                    input,
+                    generation,
+                    props,
+                    digests,
+                )
+            }
+            val chained = if (chain == null || prefixCode != null) {
+                null
+            } else {
+                chainableDelta(chain, input.items, compaction)
+            }
+            val previousId = chain?.takeIf { chained != null }?.responseId
+            FramePlan(
+                previousResponseId = previousId,
+                input = chained?.send,
+                prefixCode = prefixCode,
+                chain = chain,
+                compaction = compaction,
+                epoch = epochs.getOrPut(key) { ++seq },
+                committed = chained?.committed(request),
             )
         }
-        val chained = if (chain == null || prefixCode != null) null else chainableDelta(chain, input.items, compaction)
-        val frame = if (chain == null || chained == null) {
-            fullSend(chain, input, clientMetadata, compaction, prefixCode)
+        val frame = if (built.previousResponseId == null) {
+            fullSend(built.chain, input, clientMetadata, built.compaction, built.prefixCode)
         } else {
             WsFrame(
-                frame(request, previousResponseId = chain.responseId, input = JsonArray(chained.send), clientMetadata),
+                frame(
+                    request,
+                    previousResponseId = built.previousResponseId,
+                    input = JsonArray(built.input.orEmpty()),
+                    clientMetadata,
+                ),
                 chained = true,
             )
         }
-        // DR-78: materialize the per-key epoch (see epochOf) — the live-seq fallback let an
-        // unrelated conversation's clear void this key's commit.
-        WsFrameAndEpoch(
-            frame,
-            epochs.getOrPut(key) { ++seq },
-            committed = chained?.committed(request),
-        )
+        return WsFrameAndEpoch(frame, built.epoch, committed = built.committed)
     }
+
+    private data class FramePlan(
+        val previousResponseId: String?,
+        val input: List<JsonObject>?,
+        val prefixCode: String?,
+        val chain: Chain?,
+        val compaction: Boolean,
+        val epoch: Long,
+        val committed: JsonObject?,
+    )
 
     /** The whole input for a round that cannot chain, with the code and reason its full-send lines give. */
     private fun fullSend(
@@ -238,41 +251,43 @@ internal class ResponsesWsSession(
         responseId: String?,
         pendingCalls: Set<String> = emptySet(),
         evidence: WsServerEvidence = WsServerEvidence(),
-    ): Unit = synchronized(lock) {
+    ) {
         val request = sent.request
-        val now = clock()
-        trimLocked(now)
         val input = request[FIELD_INPUT] as? JsonArray
-        // A stale epoch means something invalidated this conversation while the round was in flight.
-        val fresh = sent.epoch == (epochs[key] ?: seq)
-        // A stale terminal must not remove a newer response committed after this request was sent.
-        if (!fresh) return
-        chains.remove(key)?.let { totalBytes -= it.bytes }
-        // Two guards rather than one `committable` boolean: the null checks now sit in branches that
-        // RETURN, so past them the compiler itself knows `responseId` and `input` are non-null.
-        if (responseId == null || input == null) {
-            epochs[key] = ++seq
-            return
-        }
         // Digests, not text: the chain only ever asks whether a later input starts with these items.
         val digests = WsItemDigests()
-        val logicalInput = input.map(digests::digest)
+        val logicalInput = input?.map(digests::digest)
         val props = propsOf(request, digests)
-        val bytes = logicalInput.sumOf(JsonWire::byteSize) +
+        val bytes = logicalInput.orEmpty().sumOf(JsonWire::byteSize) +
             JsonWire.byteSize(props) +
             evidence.assistantTexts.sumOf(JsonWire::byteSize) +
             evidence.calls.values.sumOf(JsonWire::byteSize) +
             evidence.reasoning.entries.sumOf { (id, cipher) ->
                 JsonWire.byteSize(id) + JsonWire.byteSize(cipher)
             }
-        chains[key] = Chain(logicalInput, responseId, props, sent.generation, bytes, now, pendingCalls).also {
-            it.evidence = evidence
+        synchronized(lock) {
+            val now = clock()
+            trimLocked(now)
+            // A stale epoch means something invalidated this conversation while the round was in flight.
+            val fresh = sent.epoch == (epochs[key] ?: seq)
+            // A stale terminal must not remove a newer response committed after this request was sent.
+            if (!fresh) return
+            chains.remove(key)?.let { totalBytes -= it.bytes }
+            // Two guards rather than one `committable` boolean: the null checks now sit in branches that
+            // RETURN, so past them the compiler itself knows `responseId` and `input` are non-null.
+            if (responseId == null || logicalInput == null) {
+                epochs[key] = ++seq
+                return
+            }
+            chains[key] = Chain(logicalInput, responseId, props, sent.generation, bytes, now, pendingCalls).also {
+                it.evidence = evidence
+            }
+            totalBytes += bytes
+            // Fence other rounds that were built against the prior state. Only a frame built after
+            // this commit may replace it; a late concurrent terminal cannot roll the chain backward.
+            epochs[key] = ++seq
+            trimLocked(now)
         }
-        totalBytes += bytes
-        // Fence other rounds that were built against the prior state. Only a frame built after
-        // this commit may replace it; a late concurrent terminal cannot roll the chain backward.
-        epochs[key] = ++seq
-        trimLocked(now)
     }
 
     /** Any non-clean ending (tear, cancel, failure, SSE fallback): the next round full-sends, AND
@@ -363,7 +378,7 @@ internal class ResponsesWsSession(
         var verified = true
         for (item in current.drop(previous.size)) {
             val assistantText = WsAssistantText.of(item)
-            if (JsonScalars.str(item[WS_FIELD_TYPE]) in OBSERVED_SERVER_ITEMS) {
+            if (JsonScalars.str(item[WS_FIELD_TYPE]) in observedServerItems) {
                 // Neither a shared key nor a matching call id proves these response bytes.
                 verified = verified && evidence.verifies(item)
                 evidence.trackObserved(item, matchedCalls, matchedReasoning)
@@ -375,34 +390,6 @@ internal class ResponsesWsSession(
             }
         }
         return send.takeIf { verified && evidence.completeEcho(matchedAssistant, matchedCalls, matchedReasoning) }
-    }
-}
-
-/** Suffix shapes are separate from the session's retained connection state. Unknown ones bail. */
-internal object WsSuffixDisposition {
-    private enum class Disposition { SERVER_HAS_IT, SEND, BAIL }
-
-    /** An item the server produced and so already holds: reasoning or a call. */
-    fun isServerItem(item: JsonObject): Boolean = JsonScalars.str(item[WS_FIELD_TYPE]) in OBSERVED_SERVER_ITEMS
-
-    fun accept(item: JsonObject, send: MutableList<JsonObject>): Boolean = when (dispositionOf(item)) {
-        Disposition.SERVER_HAS_IT -> true
-        Disposition.SEND -> {
-            send += item
-            true
-        }
-        Disposition.BAIL -> false
-    }
-
-    private fun dispositionOf(item: JsonObject): Disposition {
-        val type = JsonScalars.str(item[WS_FIELD_TYPE]) ?: item[FIELD_ROLE]?.let { MESSAGE } ?: return Disposition.BAIL
-        val assistantMessage = type == MESSAGE && JsonScalars.str(item[FIELD_ROLE]) == "assistant"
-        return when {
-            assistantMessage -> Disposition.BAIL
-            type in OBSERVED_SERVER_ITEMS -> Disposition.SERVER_HAS_IT
-            type in CLIENT_NEW -> Disposition.SEND
-            else -> Disposition.BAIL
-        }
     }
 }
 
@@ -423,18 +410,18 @@ private const val TTL_MS = 30L * 60 * 1000
  *  model calls, and leaving it out bailed every code-mode round to a full send.
  *  FILE SCOPE ON PURPOSE: one shared immutable set, read per delta item. */
 internal const val REASONING_ITEM_TYPE = "reasoning"
-private val OBSERVED_SERVER_ITEMS = setOf(REASONING_ITEM_TYPE, "function_call", "custom_tool_call")
+internal val observedServerItems = setOf(REASONING_ITEM_TYPE, "function_call", "custom_tool_call")
 
 // Tool-search declarations are synthesized from this request's tool surface, not proof of an
 // item the prior response emitted. An appended declaration must full-send rather than vanish.
 
 /** Item kinds that are genuinely NEW client-side input and must be sent: a tool's output, an exec
  *  script's output (V4-446), a message. */
-private val CLIENT_NEW = setOf("function_call_output", "custom_tool_call_output", "message")
+internal val clientNewItems = setOf("function_call_output", "custom_tool_call_output", "message")
 
 internal const val FIELD_INPUT = "input"
 private const val FIELD_GENERATE = "generate"
 internal const val WS_FIELD_TYPE = "type"
 internal const val FIELD_ROLE = "role"
 internal const val FIELD_CALL_ID = "call_id"
-private const val MESSAGE = "message"
+internal const val MESSAGE = "message"

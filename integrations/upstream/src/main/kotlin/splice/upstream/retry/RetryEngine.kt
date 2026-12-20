@@ -16,7 +16,6 @@ import splice.core.failure.Position
 import splice.core.failure.ProtocolFault
 import splice.core.failure.Stall
 import splice.core.failure.Tear
-import splice.upstream.retry.limits.RetryLimits
 import java.time.Instant
 
 /** What the engine knows of a turn besides its ledger. [pooled]: the head has more than one login; [freeLogin]:

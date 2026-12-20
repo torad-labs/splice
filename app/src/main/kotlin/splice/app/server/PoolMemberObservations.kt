@@ -22,8 +22,8 @@ import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.models.list.ListedModel
 import splice.models.list.ModelList
+import splice.upstream.ReadinessReading
 import splice.upstream.Ticker
-import splice.upstream.readiness.ReadinessReading
 
 /** Owns the watches that produce a pool's health and model evidence; publishes it without copying a roster. */
 internal class PoolMemberObservations(

@@ -12,8 +12,8 @@ import splice.core.model.ModelCatalog
 import splice.core.model.UpstreamWindows
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.topology.TopologyLoader
+import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.local.LocalModel
 import splice.upstream.local.LocalPropsWindow
 import splice.upstream.local.LocalRuntime

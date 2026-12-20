@@ -17,8 +17,8 @@ import splice.head.HeadDeps
 import splice.head.HeadModels
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.storage.compaction.SessionProject
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Path
 
 /** A route's credential and the books it spends from. Forwarding is a property of the wired

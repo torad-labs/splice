@@ -10,15 +10,7 @@ dependencies {
     api(project(":core"))
     implementation(project(":integrations-storage"))
     api(project(":integrations-upstream"))
-    // Each vendor's sign-in spec and refresh hop speaks its provider's own token shapes; the HTTP
-    // half of provider auth lives here rather than in the providers.
-    api(project(":integrations-providers-codex"))
-    api(project(":integrations-providers-grok"))
-    api(project(":integrations-providers-kimi"))
-    api(project(":integrations-providers-muse"))
     api(libs.ktor.client.core)
-    // StoredCredential expands a credential file's `~` the way the topology loader does.
-    implementation(project(":integrations-topology"))
     implementation(libs.ktor.client.java)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)

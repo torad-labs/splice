@@ -18,11 +18,12 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
-import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.provider.antigravity.AGY_SIGN_IN
 import splice.provider.antigravity.AcpConnection
+import splice.provider.antigravity.AcpDispatch
+import splice.provider.antigravity.AcpIncoming
 import splice.provider.antigravity.AgyFolders
 import splice.provider.antigravity.AgyHello
 import splice.provider.antigravity.AgyOpen
@@ -272,6 +273,7 @@ private class PromptDriver(
     private val state: DoorAgySessionState,
 ) {
     private val counts = UsageCounts()
+    private val acp = AcpDispatch()
     private val permission = DoorToolPermission(mcpApplied)
 
     suspend fun drive(): DoorAgyTurnResult {
@@ -350,39 +352,31 @@ private class PromptDriver(
     }
 
     private suspend fun handleAcpMessage(msg: JsonObject): DoorAgyTurnResult? {
-        val method = JsonScalars.str(msg, "method")
-        if (method != null) {
-            handleAgentMessage(method, msg)
-            return null
-        }
-        if (JsonScalars.long(msg, "id") != promptId) return null
-        return DoorPromptReply.read(msg, counts.input, counts.output)
+        val incoming = acp.classify(msg)
+        if (incoming is AcpIncoming.Answer) return promptReply(incoming)
+        handleSideEffect(incoming)
+        return null
     }
 
-    private suspend fun handleAgentMessage(method: String, msg: JsonObject) {
-        val reqId = msg["id"]
-        val params = msg["params"] as? JsonObject ?: JsonObject(emptyMap())
-        when (method) {
-            "session/update" -> handleSessionUpdate(params["update"] as? JsonObject)
-            "session/request_permission" -> if (reqId != null) answerPermission(reqId, params)
-            else -> if (reqId != null) agy.answer(reqId, null)
+    private fun promptReply(incoming: AcpIncoming.Answer): DoorAgyTurnResult? =
+        if (incoming.id == promptId) DoorPromptReply.read(incoming.message, counts.input, counts.output) else null
+
+    private suspend fun handleSideEffect(incoming: AcpIncoming) {
+        when (incoming) {
+            is AcpIncoming.Update -> handleSessionUpdate(incoming.update)
+            is AcpIncoming.Permission -> answerPermission(incoming.id, incoming.params)
+            is AcpIncoming.Refused -> agy.answer(incoming.id, null)
+            is AcpIncoming.Answer, AcpIncoming.Ignore -> Unit
         }
     }
 
-    private suspend fun handleSessionUpdate(update: JsonObject?) {
-        if (update == null) return
-        agy.heard(update)
-        when (JsonScalars.str(update, "sessionUpdate")) {
-            "agent_thought_chunk" -> {
-                val text = JsonScalars.str(update["content"] as? JsonObject, "text").orEmpty()
-                if (text.isNotEmpty()) sink.onThinking(text)
-            }
-            "agent_message_chunk" -> {
-                val text = JsonScalars.str(update["content"] as? JsonObject, "text").orEmpty()
-                if (text.isNotEmpty()) sink.onText(text)
-            }
+    private suspend fun handleSessionUpdate(update: JsonObject) {
+        acp.heard(agy, update)
+        when (acp.sessionUpdate(update)) {
+            "agent_thought_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onThinking(it) }
+            "agent_message_chunk" -> acp.contentText(update).takeIf(String::isNotEmpty)?.let { sink.onText(it) }
             "usage_update" -> {
-                val used = JsonScalars.long(update, "used") ?: 0L
+                val used = acp.usageUsed(update) ?: 0L
                 if (used > 0L) counts.input = used
             }
         }

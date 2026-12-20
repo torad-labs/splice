@@ -22,9 +22,9 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.turn.WatchdogBudget
 import splice.oauth.OAuthAccountFiles
-import splice.provider.openai.ApiKeyAuthProvider
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
+import splice.upstream.credentials.ApiKeyAuthProvider
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds

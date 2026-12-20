@@ -87,7 +87,7 @@ import splice.core.util.WallClock
 import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
 import splice.dialect.responses.ReasoningSettings
-import splice.dialect.responses.failure.ResponsesReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.MockChatGptUpstream

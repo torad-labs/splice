@@ -48,8 +48,9 @@ internal class ProjectTools(
     val jars = ProjectModes(paths, loader, projects, log)
 
     suspend fun offer(session: AgentSession, head: String): AgentOffer {
-        val root = session.project?.root()?.path ?: return AgentOffer()
-        if (!projects.serve(root)) return AgentOffer()
+        val raw = session.project?.root()?.path ?: return AgentOffer()
+        val root = projects.projectRoot(raw)
+        if (!projects.serve(raw)) return AgentOffer()
         folders.ready(root, FIRST_LOAD_MS)
         val caller = ModeSessions.caller(session.caller)
         val archives = caller?.let { asking -> jars.catalog(root).filter { modes.state(it, head, asking).on } }
@@ -100,7 +101,8 @@ internal class ProjectTools(
 
         override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
             val target = targets[tool]
-            val authorized = session.project?.root()?.path == root && projects.served(root)
+            val raw = session.project?.root()?.path
+            val authorized = raw != null && projects.projectRoot(raw) == root && projects.served(raw)
             if (target == null || !authorized) {
                 return AgentToolAnswer("project tool is no longer authorized", true)
             }

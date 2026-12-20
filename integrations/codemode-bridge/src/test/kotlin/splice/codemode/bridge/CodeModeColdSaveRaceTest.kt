@@ -38,12 +38,12 @@ class CodeModeColdSaveRaceTest {
             CodeModeStateJournal.write(path, text)
         }
         val store = CodexCodeModeStore(location, json, {}, writer = writer, access = access)
-        val alpha = CodeModeRecords.of("alpha", 1).also { it.phase = CodeModePhase.COMPLETED }
-        val beta = CodeModeRecords.of("beta", 1).also { it.phase = CodeModePhase.COMPLETED }
+        val alpha = CodeModeRecords.of("alpha", 1).also { it.update { copy(phase = CodeModePhase.COMPLETED) } }
+        val beta = CodeModeRecords.of("beta", 1).also { it.update { copy(phase = CodeModePhase.COMPLETED) } }
         val records = mutableListOf(alpha, beta)
         val markers = listOf(CodeModeExpiredSnapshot("beta", "older-retry", setOf("older-call"), 1L))
         access.monitor.withLock { store.save(records, markers) }
-        alpha.origin.source = "updated alpha"
+        alpha.update { copy(origin = origin.copy(source = "updated alpha")) }
         block.set(true)
         val executor = Executors.newSingleThreadExecutor()
         try {

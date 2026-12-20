@@ -90,10 +90,13 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
         val fixture = completedNative()
         try {
             fixture.registry.changes.save(fixture.record) {
-                it.sourceState = CodeModeSourceState(
-                    complete = true,
-                    usage = CodeModeSourceUsage(10, 2, 0, 0, 0),
-                )
+                it.update {
+                    val nextSourceState = CodeModeSourceState(
+                        complete = true,
+                        usage = CodeModeSourceUsage(10, 2, 0, 0, 0),
+                    )
+                    copy(sourceState = nextSourceState)
+                }
             }
             val rejected = CodeModeOmission(
                 fixture.record,
@@ -138,11 +141,14 @@ internal class CodeModeNativeRetirementTest : CodeModeBridgeTestSupport() {
         val fixture = completedNative()
         try {
             fixture.registry.changes.save(fixture.record) {
-                it.error = CODE_MODE_ABANDONED
-                it.sourceState = CodeModeSourceState(
-                    complete = true,
-                    usage = CodeModeSourceUsage(10, 2, 0, 0, 0),
-                )
+                it.update { copy(error = CODE_MODE_ABANDONED) }
+                it.update {
+                    val nextSourceState = CodeModeSourceState(
+                        complete = true,
+                        usage = CodeModeSourceUsage(10, 2, 0, 0, 0),
+                    )
+                    copy(sourceState = nextSourceState)
+                }
             }
             assertTrue(
                 fixture.record in fixture.registry.completed(fixture.record.key),

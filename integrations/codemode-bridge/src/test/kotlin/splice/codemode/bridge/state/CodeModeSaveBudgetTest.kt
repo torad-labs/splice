@@ -80,7 +80,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     @Test
     fun `an oversized first snapshot is refused before any durable write`() {
         store.load()
-        val record = CodeModeRecords.of("synthetic", 1).apply { origin.source = "x".repeat(256 * 1024) }
+        val record = CodeModeRecords.of("synthetic", 1).apply {
+            update { copy(origin = origin.copy(source = "x".repeat(256 * 1024))) }
+        }
         capacityRefused { store.save(listOf(record), emptyList()) }
         assertEquals(0, writes, "admission precedes snapshot encoding and its durable write")
         assertFalse(Files.exists(location.dir), "refusal creates no misleading durable admission")
@@ -94,7 +96,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         val file = Files.list(location.dir).use { it.filter(Files::isRegularFile).findFirst().orElseThrow() }
         val before = Files.readAllBytes(file)
         val priorWrites = writes
-        record.origin.source = "\u0000".repeat(64 * 1024)
+        record.update { copy(origin = origin.copy(source = "\u0000".repeat(64 * 1024))) }
         capacityRefused {
             store.save(listOf(record), emptyList(), changedRecord = record)
         }
@@ -107,14 +109,14 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         store.load()
         val record = CodeModeRecords.of("synthetic", 1)
         store.save(listOf(record), emptyList())
-        record.progress.output = "completion waiting for force"
+        record.update { copy(progress = progress.copy(output = "completion waiting for force")) }
         refuseWrite = true
         assertThrows<CodeModePersistenceException> {
             store.save(listOf(record), emptyList(), changedRecord = record)
         }
         refuseWrite = false
         val priorWrites = writes
-        record.origin.source = "x".repeat(256 * 1024)
+        record.update { copy(origin = origin.copy(source = "x".repeat(256 * 1024))) }
         capacityRefused { store.save(listOf(record), emptyList(), retryOnly = true) }
         assertEquals(priorWrites, writes)
         assertTrue("synthetic" in store.pendingKeys, "capacity refusal must not erase the retry owner")
@@ -133,7 +135,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             },
             heap = heap,
         )
-        val record = CodeModeRecords.of("synthetic", 1).apply { origin.source = "x".repeat(2_000) }
+        val record = CodeModeRecords.of("synthetic", 1).apply {
+            update { copy(origin = origin.copy(source = "x".repeat(2_000))) }
+        }
         retaining.save(listOf(record), emptyList())
         assertTrue(escaped.contains(record.origin.source))
         assertTrue(heap.available.value <= heap.limitBytes - HeapJson.text(escaped))
@@ -159,7 +163,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             heap = roomy,
         )
         val records = List(8) { index ->
-            CodeModeRecords.of("synthetic", index).apply { origin.source = "x".repeat(8_192) }
+            CodeModeRecords.of("synthetic", index).apply {
+                update { copy(origin = origin.copy(source = "x".repeat(8_192))) }
+            }
         }
         saving.save(records, emptyList())
         val file = Files.list(location.dir).use { it.filter(Files::isRegularFile).findFirst().orElseThrow() }
@@ -170,7 +176,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         }
         val before = Files.size(file)
         val hold = checkNotNull(roomy.reserve(roomy.available.value - 512 * 1024))
-        records.last().progress.output = "completion"
+        records.last().update { copy(progress = progress.copy(output = "completion")) }
         try {
             capacityRefused { saving.save(records, emptyList(), changedRecord = records.last()) }
             assertEquals(1, forcedWrites, "the full envelope must fit before its checkpoint replaces the file")
@@ -207,7 +213,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     fun `capacity refusal before snapshot preparation cannot claim source usage`() {
         val record = CodeModeRecords.of("synthetic", 1)
         val registry = registry(record)
-        record.sourceState = CodeModeSourceState(complete = true, usage = CodeModeSourceUsage(1, 2, 0, 0, 0, 0))
+        record.update {
+            copy(sourceState = CodeModeSourceState(complete = true, usage = CodeModeSourceUsage(1, 2, 0, 0, 0, 0)))
+        }
         try {
             val hold = checkNotNull(heap.reserve(heap.available.value))
             try {
@@ -225,7 +233,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     @Test
     fun `a source streamed larger after its save stays charged while the saved snapshot holds the old one`() {
         val roomy = HeapBudget(Long.MAX_VALUE, 64 * 1024 * 1024)
-        val record = CodeModeRecords.of("synthetic", 1).apply { origin.source = "x".repeat(200_000) }
+        val record = CodeModeRecords.of("synthetic", 1).apply {
+            update { copy(origin = origin.copy(source = "x".repeat(200_000))) }
+        }
         val registry = registry(record, roomy)
         try {
             val saved = record.origin.source
@@ -245,7 +255,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     @Test
     fun `one appended character that re-widens a Latin-1 source is charged at the new width`() {
         val roomy = HeapBudget(Long.MAX_VALUE, 64 * 1024 * 1024)
-        val record = CodeModeRecords.of("synthetic", 1).apply { origin.source = "x".repeat(200_000) }
+        val record = CodeModeRecords.of("synthetic", 1).apply {
+            update { copy(origin = origin.copy(source = "x".repeat(200_000))) }
+        }
         val registry = registry(record, roomy)
         try {
             val saved = record.origin.source
@@ -266,7 +278,9 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     fun `a result supplied again stays charged while the saved snapshot holds the one it replaces`() {
         val roomy = HeapBudget(Long.MAX_VALUE, 64 * 1024 * 1024)
         val saved = CodeModeResult("call-1", "r".repeat(200_000), false)
-        val record = CodeModeRecords.of("synthetic", 1).apply { accepted.accept(mapOf("call-1" to saved), emptyMap()) }
+        val record = CodeModeRecords.of("synthetic", 1).apply {
+            update { copy(accepted = accepted.accepting(mapOf("call-1" to saved), emptyMap())) }
+        }
         val registry = registry(record, roomy)
         try {
             val again = CodeModeResult("call-1", "s".repeat(200_000), false)
@@ -338,12 +352,12 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
     fun `a replaced error remains charged on every retained saved snapshot`() {
         val roomy = HeapBudget(Long.MAX_VALUE, 64 * 1024 * 1024)
         val saved = "r".repeat(200_000)
-        val record = CodeModeRecords.of("synthetic", 1).apply { error = saved }
+        val record = CodeModeRecords.of("synthetic", 1).apply { update { copy(error = saved) } }
         val registry = registry(record, roomy)
         try {
             val first = record.live.heapSnapshots.mapNotNull { it.get() }
             assertTrue(first.isNotEmpty(), "the control must retain a real saved snapshot")
-            record.progress.updatedAt++
+            record.update { copy(progress = progress.copy(updatedAt = progress.updatedAt + 1)) }
             registry.save()
             val snapshots = record.live.heapSnapshots.mapNotNull { it.get() }.filter { it.error === saved }
             assertTrue(snapshots.size >= 2, "each separately retained snapshot must be admitted")
@@ -432,7 +446,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             val roomy = HeapBudget(Long.MAX_VALUE, 64 * 1024 * 1024)
             val witness = "w".repeat(200_000)
             val record = CodeModeRecords.of("synthetic", 1).apply {
-                issued += CodeModeIssuedStep("digest-synthetic-1", emptyList(), witness)
+                update { copy(issued = issued + CodeModeIssuedStep("digest-synthetic-1", emptyList(), witness)) }
             }
             val registry = registry(record, roomy)
             try {
@@ -462,7 +476,10 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
             )
             val weight = CodeModeWeight.STORED.json(JsonArray(native))
             val record = CodeModeRecords.of("synthetic", 1).apply {
-                issued += CodeModeIssuedStep("digest-synthetic-1", emptyList(), deliveredNative = native)
+                update {
+                    val step = CodeModeIssuedStep("digest-synthetic-1", emptyList(), deliveredNative = native)
+                    copy(issued = issued + step)
+                }
             }
             val registry = registry(record, roomy)
             try {
@@ -480,7 +497,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         @Test
         fun `a step with no delivered witness saves the bytes it always did`() {
             val record = CodeModeRecords.of("synthetic", 1).apply {
-                issued += CodeModeIssuedStep("digest-synthetic-1", emptyList())
+                update { copy(issued = issued + CodeModeIssuedStep("digest-synthetic-1", emptyList())) }
             }
             val registry = registry(record)
             try {
@@ -520,7 +537,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         @Test
         fun `reusing the same error object needs no additional snapshot charge`() {
             val saved = "r".repeat(2_000)
-            val record = CodeModeRecords.of("synthetic", 1).apply { error = saved }
+            val record = CodeModeRecords.of("synthetic", 1).apply { update { copy(error = saved) } }
             val registry = registry(record)
             try {
                 val snapshots = record.live.heapSnapshots.mapNotNull { it.get() }
@@ -542,7 +559,7 @@ class CodeModeSaveBudgetTest(@param:TempDir private val dir: Path) {
         @Test
         fun `refused retained snapshot charge preserves the counted old error and terminal fallback`() {
             val saved = "r".repeat(2_000)
-            val record = CodeModeRecords.of("synthetic", 1).apply { error = saved }
+            val record = CodeModeRecords.of("synthetic", 1).apply { update { copy(error = saved) } }
             val registry = registry(record)
             try {
                 val snapshots = record.live.heapSnapshots.mapNotNull { it.get() }

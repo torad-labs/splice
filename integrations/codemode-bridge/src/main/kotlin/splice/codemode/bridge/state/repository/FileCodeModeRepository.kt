@@ -4,6 +4,7 @@ package splice.codemode.bridge.state.repository
 
 import kotlinx.serialization.json.Json
 import splice.codemode.bridge.CodeModeExpiredSnapshot
+import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodeModeRecordSnapshot
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeStore
@@ -13,6 +14,7 @@ import splice.codemode.bridge.history.durable.CodeModeHistoryDeltas
 import splice.codemode.bridge.history.durable.CodeModeHistoryPrepared
 import splice.codemode.bridge.history.durable.CodeModeHistoryState
 import splice.codemode.bridge.history.durable.CodeModeHistoryStorage
+import splice.codemode.bridge.state.CodeModeRecordRestorer
 import splice.codemode.bridge.state.kept.CodeModeKeptCensus
 import splice.codemode.bridge.state.kept.CodeModeStoreArtifacts
 import splice.core.memory.HeapReservations
@@ -66,7 +68,7 @@ internal class FileCodeModeRepository(
         val current = revisions[key] ?: 0L
         if (current != expectedRevision) return CodeModeRepositoryWrite.RevisionConflict(key, expectedRevision, current)
         val markers = expired.filter { it.key == key }
-        store.save(records.map { it.restore() }, markers, dirtyKeys = setOf(key))
+        store.save(records.map(::row), markers, dirtyKeys = setOf(key))
         revisions[key] = current + 1L
         execution[key] = ExecutionState(records, markers)
         return CodeModeRepositoryWrite.Committed(current + 1L)
@@ -141,7 +143,7 @@ internal class FileCodeModeRepository(
             execution.remove(key)
             revisions.remove(key)
         } else {
-            store.save(records.map { it.restore() }, expired, dirtyKeys = setOf(key))
+            store.save(records.map(::row), expired, dirtyKeys = setOf(key))
             execution[key] = ExecutionState(records, expired)
             revisions[key] = (revisions[key] ?: 0L) + 1L
         }
@@ -177,6 +179,9 @@ internal class FileCodeModeRepository(
     override fun close() {
         if (!store.release()) log("[code-mode] file repository closed with unsaved state pending")
     }
+
+    private fun row(saved: CodeModeRecordSnapshot): CodeModeRecord =
+        CodeModeRecordRestorer().value(saved).live()
 
     private fun ensureLoaded() {
         if (!loaded) load(Long.MAX_VALUE)

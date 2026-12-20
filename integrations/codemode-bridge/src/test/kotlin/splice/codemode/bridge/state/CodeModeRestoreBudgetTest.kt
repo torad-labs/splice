@@ -115,11 +115,14 @@ class CodeModeRestoreBudgetTest(@param:TempDir private val dir: Path) {
     }
 
     private fun anchoredRecord(): CodeModeRecord = CodeModeRecords.of("synthetic", 1).apply {
-        replayAnchors = CodeModeReplayAnchors(
-            CodeModeHistoryAnchor(null, 0),
-            emptyMap(),
-            (0 until 2048).associateWith { CodeModeHistoryAnchor(it.toString().padStart(64, '0'), 0) },
-        )
+        update {
+            val nextReplayAnchors = CodeModeReplayAnchors(
+                CodeModeHistoryAnchor(null, 0),
+                emptyMap(),
+                (0 until 2048).associateWith { CodeModeHistoryAnchor(it.toString().padStart(64, '0'), 0) },
+            )
+            copy(replayAnchors = nextReplayAnchors)
+        }
     }
 
     private fun hash(file: Path): String = java.util.HexFormat.of().formatHex(

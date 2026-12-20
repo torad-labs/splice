@@ -63,7 +63,7 @@ internal class CodeModeBatchAdmissions(
         check(items.take(before.size) == before) { "model response batch changed its completed prefix" }
         val growth = items.drop(before.size).sumOf(CodeModeWeight.STORED::json)
         registry.changes.save(owner, growthBytes = growth) {
-            it.nativeBatch = checkNotNull(it.nativeBatch).copy(items = items)
+            it.update { copy(nativeBatch = checkNotNull(nativeBatch).copy(items = items)) }
         }
     }
 

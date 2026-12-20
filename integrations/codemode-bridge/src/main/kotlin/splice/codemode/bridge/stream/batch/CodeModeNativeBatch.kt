@@ -2,6 +2,7 @@ package splice.codemode.bridge.stream.batch
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
+import splice.codemode.bridge.CodeModeDispatchStage
 import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeRecord
 
@@ -34,7 +35,8 @@ internal object CodeModeBatchLinks {
         record.dispatchStarted || record.sourceState?.itemComplete != false ||
             record.issued.isNotEmpty() || record.results.isNotEmpty()
 
-    fun pending(record: CodeModeRecord): Boolean = record.nativeBatch?.dispatched == false
+    fun pending(record: CodeModeRecord): Boolean = record.nativeBatch?.dispatched == false &&
+        record.state.dispatch?.stage == CodeModeDispatchStage.PREPARED
 
     fun retained(record: CodeModeRecord): Boolean {
         val members = record.live.nativeBatchOwner?.live?.nativeBatchMembers.orEmpty().ifEmpty { listOf(record) }

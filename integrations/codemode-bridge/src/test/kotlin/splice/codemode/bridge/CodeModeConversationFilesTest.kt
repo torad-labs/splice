@@ -375,8 +375,8 @@ internal class CodeModeConversationFilesTest : CodeModeFilesTestSupport() {
         val beta = CodeModeRecords.of("beta", 1, updatedAt = futureRecordTs)
         assertTrue(registry.add(alpha))
         assertTrue(registry.add(beta))
-        alpha.phase = CodeModePhase.ACTIVE
-        beta.phase = CodeModePhase.ACTIVE
+        alpha.update { copy(phase = CodeModePhase.ACTIVE) }
+        beta.update { copy(phase = CodeModePhase.ACTIVE) }
         armed.set(true)
         val threads = Executors.newFixedThreadPool(2)
         try {
@@ -599,15 +599,14 @@ internal class CodeModeSweepFailureTest : CodeModeFilesTestSupport() {
         val earlier = registry.script("alpha", 1)
         registry.acceptResults(earlier, "prior", mapOf("one" to CodeModeResult("one", "first")))
         registry.changes.save(earlier) {}
-        val prior = earlier.accepted.copy()
+        val prior = earlier.state
         failOnce.set(true)
         registry.acceptResults(earlier, "failed", mapOf("two" to CodeModeResult("two", "discarded")))
         assertThrows<CodeModePersistenceException> {
             registry.changes.save(
                 earlier,
                 undo = {
-                    it.progress.lastDigest = "prior"
-                    it.accepted.restore(prior)
+                    it.update { prior }
                 },
             ) {}
         }

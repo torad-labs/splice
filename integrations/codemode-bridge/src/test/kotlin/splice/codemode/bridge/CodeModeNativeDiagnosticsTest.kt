@@ -60,7 +60,7 @@ internal class CodeModeNativeDiagnosticsTest {
         val latest = item("""{"role":"user","content":"synthetic latest"}""")
         val baseline = listOf(first) + native + latest
         val original = record(baseline, "legacy-v4")
-        val legacy = original.copy(
+        val state = original.state.copy(
             origin = original.origin.copy(
                 baseline = original.origin.baseline.copy(
                     metadataVersion = 4,
@@ -69,6 +69,7 @@ internal class CodeModeNativeDiagnosticsTest {
                 ),
             ),
         )
+        val legacy = state.live()
         val changed = JsonObject(native.first().jsonObject + ("encrypted_content" to JsonPrimitive("changed")))
         val client = listOf(first, changed) + native.drop(1) + latest + callbacks(legacy)
         assertEquals(
@@ -117,9 +118,9 @@ internal class CodeModeNativeDiagnosticsTest {
         val latest = item("""{"role":"user","content":"synthetic latest"}""")
         val baseline = listOf(first) + native + middle + native + latest
         val captured = record(baseline, "survivor")
-        val delta = captured.copy(carry = captured.carry.copy(segments = captured.carry.segments.drop(1))).also {
-            it.replayAnchors = captured.replayAnchors
-            it.nativeBaseId = "missing-parent"
+        val shortened = captured.carry.copy(segments = captured.carry.segments.drop(1))
+        val delta = captured.state.copy(carry = shortened).live().also {
+            it.update { copy(replayAnchors = captured.replayAnchors, nativeBaseId = "missing-parent") }
         }
         val file = dir.resolve("partial-chain.jsonl")
         val saved = CodeModePersistedState(records = listOf(delta.snapshot()))
@@ -156,9 +157,9 @@ internal class CodeModeNativeDiagnosticsTest {
         val oldOutput = item("""{"type":"custom_tool_call_output","call_id":"older","output":"done"}""")
         val baseline = listOf(first) + native + older.origin.outer + oldOutput + native + latest
         val captured = record(baseline, "survivor")
-        val delta = captured.copy(carry = captured.carry.copy(segments = captured.carry.segments.drop(1))).also {
-            it.replayAnchors = captured.replayAnchors
-            it.nativeBaseId = "missing-parent"
+        val shortened = captured.carry.copy(segments = captured.carry.segments.drop(1))
+        val delta = captured.state.copy(carry = shortened).live().also {
+            it.update { copy(replayAnchors = captured.replayAnchors, nativeBaseId = "missing-parent") }
         }
         val file = dir.resolve("partial-opaque-chain.jsonl")
         val saved = Json.encodeToString(CodeModePersistedState(records = listOf(delta.snapshot())))
@@ -181,8 +182,11 @@ internal class CodeModeNativeDiagnosticsTest {
         val baseline = listOf(first) + native
         val active = record(baseline, "captured-tail")
         for (width in listOf(0, 1, 3)) {
-            active.carry.continuity = List(width) { at ->
-                item("""{"role":"assistant","content":"synthetic commentary $at"}""")
+            active.update {
+                val tail = List(width) { at ->
+                    item("""{"role":"assistant","content":"synthetic commentary $at"}""")
+                }
+                copy(carry = carry.copy(continuity = tail))
             }
             assertNull(history.restoreBaseline(body(baseline + callbacks(active)), active).error)
             val reordered = listOf(first) + native.drop(1) + native.first() + callbacks(active)
@@ -203,11 +207,13 @@ internal class CodeModeNativeDiagnosticsTest {
             listOf(between, native.first(), second.origin.outer, codec.customOutput(second))
         val response = item("""{"type":"reasoning","id":"synthetic-tail","encrypted_content":"synthetic tail"}""")
         val carrier = retainedRecord(captured, "omitted-carrier", listOf(earlier, second), 0).apply {
-            carry.replay = listOf(CodeModeNativeSegment(0, listOf(response)))
+            update { copy(carry = carry.copy(replay = listOf(CodeModeNativeSegment(0, listOf(response))))) }
         }
         val completed = listOf(earlier, second, carrier)
         val source = captured + listOf(response, carrier.origin.outer, codec.customOutput(carrier))
-        val linked = retainedRecord(source, "shortened-tail", completed).apply { phase = CodeModePhase.ACTIVE }
+        val linked = retainedRecord(source, "shortened-tail", completed).apply {
+            update { copy(phase = CodeModePhase.ACTIVE) }
+        }
         val active = CodeModeNativeChain.snapshot(linked, setOf(linked.id)).restore()
         val client = listOf(first, native.first()) + callbacks(earlier) + between +
             callbacks(second) + callbacks(active)
@@ -236,12 +242,15 @@ internal class CodeModeNativeDiagnosticsTest {
         val boundary = checkNotNull(history.anchoredBoundary(body(items), completed))
         val capture = CodeModeNativeChain.capture(boundary.nativeSegments, completed.lastOrNull())
         return record(items, id, callbacks).also {
-            it.replayAnchors = boundary.replayAnchors
-            it.carry.segments = capture.segments
-            it.nativeParent = capture.parent
-            it.nativeBaseId = capture.parent?.id
-            it.phase = CodeModePhase.COMPLETED
-            it.progress.output = "synthetic result"
+            it.update { copy(replayAnchors = boundary.replayAnchors, carry = carry.copy(segments = capture.segments)) }
+            it.live.nativeParent = capture.parent
+            it.update {
+                copy(
+                    nativeBaseId = capture.parent?.id,
+                    phase = CodeModePhase.COMPLETED,
+                    progress = progress.copy(output = "synthetic result"),
+                )
+            }
         }
     }
 
@@ -250,7 +259,7 @@ internal class CodeModeNativeDiagnosticsTest {
         val outer = item(
             """{"type":"custom_tool_call","call_id":"$id","name":"exec","input":"return 'synthetic';"}""",
         ).jsonObject
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
             phase = CodeModePhase.ACTIVE,
@@ -268,15 +277,21 @@ internal class CodeModeNativeDiagnosticsTest {
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
-        ).also {
-            it.replayAnchors = boundary.replayAnchors
+        ).live().also {
+            it.update { copy(replayAnchors = boundary.replayAnchors) }
             repeat(callbacks) { _ ->
-                it.progress.pending +=
-                    CodeModePending("runtime-$id", "callback-$id", "Read", JsonObject(emptyMap()), true)
-                it.accepted.accept(
-                    mapOf("callback-$id" to CodeModeResult("callback-$id", "synthetic result")),
-                    emptyMap(),
-                )
+                it.update {
+                    val pendingCall =
+                        CodeModePending("runtime-$id", "callback-$id", "Read", JsonObject(emptyMap()), true)
+                    copy(progress = progress.copy(pending = progress.pending + pendingCall))
+                }
+                it.update {
+                    val nextAccepted = accepted.accepting(
+                        mapOf("callback-$id" to CodeModeResult("callback-$id", "synthetic result")),
+                        emptyMap(),
+                    )
+                    copy(accepted = nextAccepted)
+                }
             }
         }
     }

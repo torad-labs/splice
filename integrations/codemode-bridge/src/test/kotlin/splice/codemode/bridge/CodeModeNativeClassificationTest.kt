@@ -83,7 +83,7 @@ internal class CodeModeNativeClassificationTest {
         val owner = item(
             """{"type":"custom_tool_call","call_id":"synthetic-owner","name":"exec","input":"return 'synthetic';"}""",
         ).jsonObject
-        val record = CodeModeRecord(
+        val record = CodeModeRecordState(
             id = "synthetic-owner",
             key = "synthetic-conversation",
             phase = CodeModePhase.ACTIVE,
@@ -101,7 +101,7 @@ internal class CodeModeNativeClassificationTest {
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
-        ).also { it.replayAnchors = boundary.replayAnchors }
+        ).live().also { it.update { copy(replayAnchors = boundary.replayAnchors) } }
         return history.restoreBaseline(body(prefix + callback), record)
     }
 

@@ -36,10 +36,13 @@ class CodeModeBatchPublicationTest : CodeModeResponseBatchSupport() {
         val admission = CodeModeBatchAdmissions(
             registry,
             CodeModeStreamAdmission { call ->
-                val record = CodeModeRecords.of("atomic", if (call.callId == firstCall().callId) 0 else 1).copy(
-                    origin = CodeModeOrigin(call.raw, call.callId, "", CodeModeRecords.of("atomic", 0).origin.baseline),
-                )
-                record.sourceState = CodeModeSourceState()
+                val record = CodeModeRecords.of("atomic", if (call.callId == firstCall().callId) 0 else 1)
+                record.update {
+                    copy(
+                        origin = CodeModeOrigin(call.raw, call.callId, "", origin.baseline),
+                        sourceState = CodeModeSourceState(),
+                    )
+                }
                 assertTrue(registry.add(record))
                 record
             },

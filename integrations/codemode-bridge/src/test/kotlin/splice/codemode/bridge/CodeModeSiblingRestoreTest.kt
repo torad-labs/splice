@@ -59,9 +59,13 @@ class CodeModeSiblingRestoreTest : CodeModeBridgeTestSupport() {
     private fun corruptedSibling(): CodexCodeModeRegistry {
         val records = listOf("bad", "healthy").map { key ->
             record(key, 0).also {
-                it.phase = CodeModePhase.COMPLETED
-                it.nativeCellId = "$key-cell"
-                it.progress.output = "accepted $key"
+                it.update {
+                    copy(
+                        phase = CodeModePhase.COMPLETED,
+                        nativeCellId = "$key-cell",
+                        progress = progress.copy(output = "accepted $key"),
+                    )
+                }
             }
         }
         CodexCodeModeStore(stateLocation(), json, {}).save(records, emptyList())
@@ -81,7 +85,7 @@ class CodeModeSiblingRestoreTest : CodeModeBridgeTestSupport() {
     }
 
     private fun record(key: String, n: Int) = CodeModeRecords.of(key, n, clock.millis()).also {
-        it.conversationId = "conversation"
+        it.update { copy(conversationId = "conversation") }
     }
 
     private fun path(key: String) = CodeModeStateDirectory(stateLocation().dir, json, {}).path(key)

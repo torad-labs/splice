@@ -7,6 +7,8 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.sqlite.SQLiteConfig
+import splice.codemode.bridge.CodeModeDispatch
+import splice.codemode.bridge.CodeModeDispatchStage
 import splice.codemode.bridge.CodeModeExpiredSnapshot
 import splice.codemode.bridge.CodeModeIssuedStep
 import splice.codemode.bridge.CodeModeJournaling
@@ -78,6 +80,8 @@ internal abstract class CodeModeSqliteTestSupport {
             nativeCellId = "native-cell",
             nativeCompleted = true,
             dispatchStarted = true,
+            revision = 7,
+            dispatch = CodeModeDispatch(base.id, CodeModeDispatchStage.UNKNOWN),
             deliveredOnly = listOf(buildJsonObject { put("type", "function_call_output") }),
             sourceState = CodeModeSourceState(complete = true, itemComplete = true),
         )

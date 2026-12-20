@@ -8,6 +8,7 @@ import splice.codemode.bridge.state.CodeModeReplayAnchors
 import splice.codemode.bridge.state.CodeModeSourceEnds
 import splice.codemode.bridge.state.lease.CodeModeOwnerExit
 import splice.codemode.bridge.state.lease.CodeModeSessionAlive
+import splice.codemode.bridge.state.repository.CodeModeRecordRepository
 import splice.codemode.bridge.stream.CodeModeSourceLease
 import splice.codemode.bridge.stream.CodeModeSourceState
 import splice.codemode.bridge.stream.batch.CodeModeNativeBatch
@@ -21,7 +22,7 @@ internal const val CODE_MODE_ABANDONED: String = "code-mode history no longer pl
 internal const val CODE_MODE_CLIENT_ID_PREFIX: String = "toolu_splice_"
 
 /** Runtime-only state owned by a live record: its cell, borrowers, deferreds, leases, timers and heap charges.
- *  None of it is persisted; durable fields stay on [CodeModeRecord] and serialize through [CodeModeRecordSnapshot]. */
+ *  Durable fields stay on [CodeModeRecordState] and serialize through [CodeModeRecordSnapshot]. */
 internal class CodeModeLiveHandle {
     /** In-memory snapshot order; a failed save cannot undo a later reserved snapshot. */
     var saveGeneration: Long = 0
@@ -47,6 +48,7 @@ internal class CodeModeLiveHandle {
     var nativeRuntime: Boolean = false
 
     @Volatile var runtimeDispatching: Boolean = false
+    var nativeParent: CodeModeRecord? = null
     var nativeBatchOwner: CodeModeRecord? = null
     var nativeBatchMembers: List<CodeModeRecord> = emptyList()
 
@@ -61,43 +63,69 @@ internal class CodeModeLiveHandle {
     val heapSnapshots: MutableList<WeakReference<CodeModeRecordSnapshot>> = mutableListOf()
 }
 
-internal data class CodeModeRecord(
+/** The repository publishes the entire decision together. The UUID of this source is also its effect ID;
+ * callbacks use their durable client IDs. Neither identity is minted again on retry. */
+internal data class CodeModeRecordState(
     val id: String,
     val key: String,
-    var phase: CodeModePhase,
-    var error: String? = null,
+    val phase: CodeModePhase,
     val origin: CodeModeOrigin,
     val progress: CodeModeProgress,
     val carry: CodeModeNativeContinuity,
+    val error: String? = null,
+    val accepted: CodeModeAccepted = CodeModeAccepted(),
+    val issued: List<CodeModeIssuedStep> = emptyList(),
+    val sessionId: String? = null,
+    val conversationId: String? = null,
+    val nativeBaseId: String? = null,
+    val replayAnchors: CodeModeReplayAnchors? = null,
+    val sourceState: CodeModeSourceState? = null,
+    val postedOn: Long? = null,
+    val nativeCellId: String? = null,
+    val nativeCompleted: Boolean = false,
+    val nativeBatch: CodeModeNativeBatch? = null,
+    val dispatchStarted: Boolean = false,
+    val deliveredOnly: List<JsonElement> = emptyList(),
+    val dispatch: CodeModeDispatch? = CodeModeDispatch(id, CodeModeDispatchStage.PREPARED),
+    val revision: Long = 0,
 ) {
-    val accepted: CodeModeAccepted = CodeModeAccepted()
+    fun live(): CodeModeRecord = CodeModeRecord(this)
+}
+
+/** Stable live identity. Read [state] once for a consistent view across fields. */
+internal class CodeModeRecord(initial: CodeModeRecordState) {
+    private val repository = CodeModeRecordRepository(initial)
+    val live = CodeModeLiveHandle()
+    val state: CodeModeRecordState get() = repository.current
+
+    inline fun update(change: CodeModeRecordState.() -> CodeModeRecordState) {
+        do {
+            val prior = state
+        } while (!repository.replace(prior, prior.change()))
+    }
+
+    val id get() = state.id
+    val key get() = state.key
+    val phase get() = state.phase
+    val error get() = state.error
+    val origin get() = state.origin
+    val progress get() = state.progress
+    val carry get() = state.carry
+    val accepted get() = state.accepted
+    val issued get() = state.issued
     val results: Map<String, CodeModeResult> get() = accepted.results
-    val issued: MutableList<CodeModeIssuedStep> = mutableListOf()
-
-    /** Runtime-only handles; everything here vanishes on restart and is never serialized. */
-    val live: CodeModeLiveHandle = CodeModeLiveHandle()
-
-    var sessionId: String? = null
-
-    /** Optional hashed session/conversation identity; older snapshots remain independent keys. */
-    var conversationId: String? = null
-    var nativeBaseId: String? = null
-    var replayAnchors: CodeModeReplayAnchors? = null
-    var nativeParent: CodeModeRecord? = null
-    var sourceState: CodeModeSourceState? = null
-
-    /** The kept upstream post whose response started this script (CodeModeUpstreamLedger), so a script that made
-     *  no client call is sent after that post and nowhere else. Persisted with its authoritative ledger identity. */
-    @Volatile var postedOn: Long? = null
-
-    /** Identity only; native V8 continuations are never serialized or rerun after restart. */
-    var nativeCellId: String? = null
-    var nativeCompleted: Boolean = false
-    var nativeBatch: CodeModeNativeBatch? = null
-    var dispatchStarted: Boolean = false
-
-    /** Exact display receipts, distinct from canonical native notification tool outputs. */
-    var deliveredOnly: List<JsonElement> = emptyList()
+    val sessionId get() = state.sessionId
+    val conversationId get() = state.conversationId
+    val nativeBaseId get() = state.nativeBaseId
+    val replayAnchors get() = state.replayAnchors
+    val nativeParent get() = live.nativeParent
+    val sourceState get() = state.sourceState
+    val postedOn get() = state.postedOn
+    val nativeCellId get() = state.nativeCellId
+    val nativeCompleted get() = state.nativeCompleted
+    val nativeBatch get() = state.nativeBatch
+    val dispatchStarted get() = state.dispatchStarted
+    val deliveredOnly get() = state.deliveredOnly
 
     fun stampCellStart(now: Long) {
         if (live.cellStartedAt == null) live.cellStartedAt = now

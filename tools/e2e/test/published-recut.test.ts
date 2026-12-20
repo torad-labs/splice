@@ -418,8 +418,10 @@ test.skipIf(!procEvidence)("a saved seatd launched directly shows which build ra
     const here = join(dir, build);
     mkdirSync(here);
     const fixture = seatdFixture(repoRoot, here, build);
-    const asset = fixture.pin.platforms[currentSeatdPlatform()].asset;
-    archives.set(build, { archive: join(fixture.upstream, asset), exe: await executableDigest(join(fixture.upstream, asset), `seatd-0.1.0-${currentSeatdPlatform()}/seatd`) });
+    const platform = currentSeatdPlatform();
+    const archive = join(fixture.upstream, fixture.pin.platforms[platform].asset);
+    const exe = await executableDigest(archive, `seatd-${fixture.pin.version}-${platform}/seatd`);
+    archives.set(build, { archive, exe });
   }
   expect(archives.get("original")!.exe).not.toBe(archives.get("candidate")!.exe);
   const unpack = (build: string, to: string) => {

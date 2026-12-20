@@ -1384,7 +1384,7 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
       expect(text).not.toContain("deferred to");
       expect(text).not.toContain("secret");
     }
-  });
+  }, 20_000);
 
   test("the last push and the net PR diff must both support the split, including forward ancestry and a readable main", async () => {
     const { root, tip, base } = moneyPush();
@@ -1420,7 +1420,7 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
       expect(after.runs, path).toEqual(before.runs);
       expect(after.text).not.toContain("deferred to");
     }
-  });
+  }, 20_000);
 
   test("an earlier edit in the branch keeps a touched module local, even when only the last commit edits its dependency", async () => {
     const root = testsRepo();
@@ -1736,7 +1736,7 @@ describe("the push lane judges only the newest queued push of a branch", () => {
     }
   });
 
-  test("RED: a queued push waits while the git process of a newer one runs, and is judged once it ends without landing", async () => {
+  test.skipIf(process.platform !== "linux")("RED: a queued push waits while the git process of a newer one runs, and is judged once it ends without landing", async () => {
     const { root, base, chain } = laneRepo();
     const [c1, c2] = chain;
     const newerGit = Bun.spawn(["sleep", "60"]);

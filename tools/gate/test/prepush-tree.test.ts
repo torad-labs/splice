@@ -1,7 +1,7 @@
 // The build trees: the pushed commit (or the gated HEAD), clean, and gone with everything built in them once their gate ends.
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { GATE_TREE, PRE_PUSH_TREE, prePushHome, prePushTreesHome, preparePrePushTree } from "../src/lib/prepush-tree.ts";
@@ -12,7 +12,7 @@ const sh = (root: string, ...args: string[]): string => {
 };
 
 function repo(): string {
-  const root = mkdtempSync(join(tmpdir(), "splice-prepush-tree-test-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "splice-prepush-tree-test-")));
   sh(root, "init", "-q");
   writeFileSync(join(root, ".gitignore"), "build/\nnode_modules/\n");
   writeFileSync(join(root, "a.txt"), "first\n");

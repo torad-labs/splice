@@ -6,14 +6,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import splice.codemode.bridge.state.lease.CodeModeOwnerExit
+import splice.codemode.bridge.state.lease.CodeModeSessionAlive
+import splice.codemode.bridge.state.lease.CodeModeSessionIdle
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.provider.codex.state.lease.CodeModeOwnerExit
-import splice.provider.codex.state.lease.CodeModeSessionAlive
-import splice.provider.codex.state.lease.CodeModeSessionIdle
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.ServedLaunchRows
 import splice.sessions.registry.SessionAvailability

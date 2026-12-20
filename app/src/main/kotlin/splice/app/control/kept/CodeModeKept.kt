@@ -5,10 +5,10 @@
 // open heads and CodeModeClosedStore for closed heads instead of walking/unlinking live files directly.
 package splice.app.control.kept
 
+import splice.codemode.bridge.state.kept.CodeModeClosedStore
+import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
-import splice.provider.codex.state.kept.CodeModeClosedStore
-import splice.provider.codex.state.kept.CodeModeKeptStore
 import splice.storage.config.CODE_MODE_DIR
 import splice.storage.config.CODE_MODE_STATE_SUFFIX
 import splice.storage.config.StatePaths

@@ -42,7 +42,7 @@ async function verifiedCli(lock: CurrentReference, cli: Identity): Promise<void>
 }
 
 /** Signed interactive source and the real packaged gateway; no source entry is inferred from a sibling output. */
-export async function appendCurrentCli(java: string, jar: Identity, reference: { cli: Identity; nativeHost: Identity }, evidence: string, runId: string, lock: CurrentReference, execution: ExecutedVerifier): Promise<void> {
+export async function appendCurrentCli(java: string, jar: Identity, probeRunner: Identity, reference: { cli: Identity; nativeHost: Identity }, evidence: string, runId: string, lock: CurrentReference, execution: ExecutedVerifier): Promise<void> {
   const directory = resolve(evidence, `${runId}.current-cli`); await mkdir(directory);
   execution.cliCases = [];
   try {
@@ -50,14 +50,14 @@ export async function appendCurrentCli(java: string, jar: Identity, reference: {
     for (const scenario of controlScenarios) {
       const sourceDirectory = resolve(directory, `${scenario.id}.source`), candidateDirectory = resolve(directory, `${scenario.id}.candidate`);
       const source = await runCliScenario({ reference: { cli: reference.cli, host: reference.nativeHost, sourceRevision: lock.sourceRevision }, scenario, directory: sourceDirectory, catalog });
-      await compareGatewayScenario({ java, jar, source, directory: candidateDirectory });
+      await compareGatewayScenario({ java, jar, probeRunner, source, directory: candidateDirectory });
       const proof: CliControlCase = { schema: 1, runId, scenarioId: scenario.id, inputSha256: source.inputSha256,
         candidateJarSha256: jar.sha256, referenceCliSha256: lock.cliSha256, nativeHostSha256: lock.nativeHostSha256,
         source: await artifact(resolve(sourceDirectory, "result.json")), sourceFiles: await Promise.all(sourceNames.map(name => artifact(resolve(sourceDirectory, name)))),
         candidate: await artifact(resolve(candidateDirectory, "stdout.json")), candidateFiles: await Promise.all(candidateNames.map(name => artifact(resolve(candidateDirectory, name)))) };
       execution.cliCases.push(proof); execution.artifacts.push(proof.source, ...proof.sourceFiles, proof.candidate, ...proof.candidateFiles);
     }
-    const findings = await cliControlFindings(execution, runId, lock, jar, reference);
+    const findings = await cliControlFindings(execution, runId, lock, jar, reference, probeRunner);
     assert.equal(findings.length, 0, findings.join("; "));
   } catch (error) {
     execution.state = "failed"; execution.findings.push(`Actual signed CLI/gateway controls: ${error instanceof Error ? error.message : String(error)}`);
@@ -66,7 +66,7 @@ export async function appendCurrentCli(java: string, jar: Identity, reference: {
   execution.finishedAt = new Date().toISOString();
 }
 
-export async function cliControlFindings(execution: ExecutedVerifier | undefined, runId: string, lock: CurrentReference, jar: Identity, reference: { cli: Identity; nativeHost: Identity }, _inventory?: CurrentInventory): Promise<string[]> {
+export async function cliControlFindings(execution: ExecutedVerifier | undefined, runId: string, lock: CurrentReference, jar: Identity, reference: { cli: Identity; nativeHost: Identity }, probeRunner: Identity, _inventory?: CurrentInventory): Promise<string[]> {
   const findings: string[] = [], seen = new Set<string>();
   try { await verifiedCli(lock, reference.cli); } catch (error) { findings.push(`current signed CLI identity: ${error instanceof Error ? error.message : String(error)}`); }
   let catalog: Buffer;
@@ -105,9 +105,9 @@ export async function cliControlFindings(execution: ExecutedVerifier | undefined
     assert.equal(proof.candidateFiles.length, candidateNames.length); for (const name of candidateNames) await file(proof.candidateFiles, candidateDirectory, name);
     assert.equal((await file(proof.candidateFiles, candidateDirectory, "scenario.json")).toString(), gatewayInputBytes(scenario));
     const candidateLaunch = JSON.parse((await file(proof.candidateFiles, candidateDirectory, "launch.json")).toString()), processProof = JSON.parse((await file(proof.candidateFiles, candidateDirectory, "process.json")).toString());
-    assert.deepEqual(candidateLaunch.jar, { path: jar.path, sha256: jar.sha256 }); assert.equal(candidateLaunch.nonce, source.nonce);
-    assert.deepEqual(candidateLaunch.argv.slice(1), candidateCommand("java", jar.path, "--native-gateway-fixture", "runtime.current-scenario", source.nonce, candidateDirectory, reference.nativeHost.path).slice(1));
-    assert.equal(candidateLaunch.argv[candidateLaunch.argv.indexOf("-cp") + 1], jar.path, "gateway must load only the unmodified candidate JAR");
+    assert.deepEqual(candidateLaunch.jar, { path: jar.path, sha256: jar.sha256 }); assert.deepEqual(candidateLaunch.probeRunner, { path: probeRunner.path, sha256: probeRunner.sha256 }); assert.equal(candidateLaunch.nonce, source.nonce);
+    assert.deepEqual(candidateLaunch.argv.slice(1), candidateCommand("java", jar.path, probeRunner, "--native-gateway-fixture", "runtime.current-scenario", source.nonce, candidateDirectory, reference.nativeHost.path).slice(1));
+    assert.equal(candidateLaunch.argv[candidateLaunch.argv.indexOf("-cp") + 1], `${jar.path}:${probeRunner.path}`, "gateway must load the unmodified candidate JAR beside the pinned probe runner");
     assert.equal(processProof.exitCode, 0); assert.equal(processProof.failure, undefined); assert.ok(Number.isSafeInteger(processProof.pid) && processProof.pid > 0); assert.equal(candidate.pid, processProof.pid);
     assert.equal(candidate.caseId, "runtime.current-scenario"); assert.equal(candidate.scope, "real-native-runtime-through-production-gateway");
     assert.ok(candidate.outcomes.length && candidate.outcomes.every((outcome: string) => outcome === "Success"));

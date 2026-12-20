@@ -28,6 +28,7 @@ import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.KeptHistoryStores
 import splice.app.sources.EconomicsStoreSource
 import splice.app.sources.PerfStatsSource
+import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.core.config.Knob
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
@@ -38,7 +39,6 @@ import splice.head.perf.HistoryWindowStore
 import splice.head.perf.TurnKeptRoutes
 import splice.head.usage.EconomicsStore
 import splice.http.JsonReply
-import splice.provider.codex.state.kept.CodeModeKeptStore
 import splice.sessions.activity.SparedEdges
 import splice.storage.config.ConfigService
 

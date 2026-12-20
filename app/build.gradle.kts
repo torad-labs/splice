@@ -67,6 +67,7 @@ dependencies {
     implementation(project(":integrations-mcp"))
     implementation(project(":integrations-topology"))
     implementation(project(":integrations-codemode"))
+    implementation(project(":integrations-codemode-bridge"))
     implementation(project(":integrations-observability"))
     implementation(project(":integrations-oauth"))
     implementation(project(":integrations-terminal"))

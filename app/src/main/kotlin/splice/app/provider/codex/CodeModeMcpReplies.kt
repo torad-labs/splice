@@ -2,10 +2,10 @@ package splice.app.provider.codex
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.ClaudeMcpToolNames
+import splice.codemode.bridge.callbacks.mcp.CodeModeMcpResults
+import splice.codemode.bridge.callbacks.mcp.CodeModeMcpRpcErrors
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.provider.codex.callbacks.mcp.CodeModeMcpResults
-import splice.provider.codex.callbacks.mcp.CodeModeMcpRpcErrors
 import splice.storage.mcp.McpToolResultStore
 
 /** The transport's retained reply is read only for a callback the head already owns. */

@@ -17,10 +17,10 @@ import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.api.HeadResolver
 import splice.app.control.mount.ControlGuard
+import splice.codemode.bridge.CodeModeInterruptOutcome
+import splice.codemode.bridge.CodeModeInterruptedCell
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.provider.codex.CodeModeInterruptOutcome
-import splice.provider.codex.CodeModeInterruptedCell
 
 /** Only this authenticated control request interrupts native cells; transport cancellation carries no such intent. */
 internal class CodeModeInterruptRoute(

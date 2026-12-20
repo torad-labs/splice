@@ -1,7 +1,8 @@
 import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { homedir } from "node:os";
-import { candidateCommand } from "./candidate-command";
+import { candidateCommand, PROBE_MAIN_CLASS } from "./candidate-command";
+import type { Identity } from "./qualification";
 import { sha256 } from "./qualification";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
@@ -85,11 +86,11 @@ async function descendants(pid: number): Promise<number[]> {
 }
 
 /** Resolve the current endpoint first; operator-provided historical PIDs never select the service. */
-export async function observeCurrentInstallation(java: string, candidateJarHash: string, nativeHash: string, nonce: string): Promise<CurrentInstalledIdentity> {
+export async function observeCurrentInstallation(java: string, candidateJarHash: string, nativeHash: string, nonce: string, probeRunner: Identity): Promise<CurrentInstalledIdentity> {
   if (process.platform !== "linux") throw new Error("current installed deployment driver only qualifies Linux");
   const installedPath = await realpath(resolve(homedir(), ".local/share/splice/splice.jar"));
   if (sha256(await readFile(installedPath)) !== candidateJarHash) throw new Error("installed jar differs from current candidate");
-  const settingsCommand = candidateCommand(java, installedPath, "--installed-settings", nonce);
+  const settingsCommand = candidateCommand(java, installedPath, probeRunner, "--installed-settings", nonce);
   const settingsResult = await execute(settingsCommand);
   if (settingsResult.exitCode !== 0) throw new Error(`installed jar cannot resolve authoritative listener settings: ${settingsResult.stderr.trim()}`);
   let settings: any;
@@ -121,7 +122,7 @@ export async function observeCurrentInstallation(java: string, candidateJarHash:
   const parentPid = await parent(pid);
   if ((pid !== servicePid && parentPid !== servicePid) || await birth(servicePid) !== serviceBirth) throw new Error("the configured service MainPID does not own the authoritative listener");
   const [startTicks, bootId, command] = await Promise.all([birth(pid), readFile("/proc/sys/kernel/random/boot_id", "utf8"), readFile(`/proc/${pid}/cmdline`, "utf8")]);
-  if (basename(await readlink(`/proc/${pid}/exe`)) !== "java" || !command.split("\0").includes("daemon") || command.includes("--internal-code-mode-parity")) throw new Error("configured listener is not the installed Splice daemon JVM");
+  if (basename(await readlink(`/proc/${pid}/exe`)) !== "java" || !command.split("\0").includes("daemon") || command.includes(PROBE_MAIN_CLASS)) throw new Error("configured listener is not the installed Splice daemon JVM");
   let jarFd: string | undefined;
   for (const descriptor of await readdir(`/proc/${pid}/fd`)) {
     const path = `/proc/${pid}/fd/${descriptor}`;

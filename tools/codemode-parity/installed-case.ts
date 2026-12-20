@@ -3,6 +3,7 @@ import { readFile, writeFile, readlink, realpath } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { homedir } from "node:os";
 import { artifact, sha256, type Receipt } from "./qualification";
+import { PROBE_MAIN_CLASS } from "./candidate-command";
 
 export async function runInstalledCase(receipt: Receipt, options: Map<string, string>, evidence: string): Promise<void> {
   const family = receipt.cases.find(item => item.id === "evidence.installed-identity")!;
@@ -27,7 +28,7 @@ export async function runInstalledCase(receipt: Receipt, options: Map<string, st
     assert.equal(basename(await readlink(`/proc/${pid}/exe`)), "java", "installed daemon must be the actual JVM");
     const jarArgument = arguments_.indexOf("-jar");
     assert.ok((jarArgument >= 0 && resolve(arguments_[jarArgument + 1]!) === installedPath || arguments_.includes("splice.app.MainKt")) &&
-      !arguments_.some(value => value.includes("CodeModeParityProbe") || value === "--internal-code-mode-parity"),
+      !arguments_.some(value => value.includes("CodeModeParityProbe") || value === PROBE_MAIN_CLASS || value === "--internal-code-mode-parity"),
       "installed identity must address the installed Splice daemon");
     const ancestry: number[] = [];
     let ancestor = hostPid;

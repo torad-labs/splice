@@ -23,7 +23,7 @@ export type CaseEvidence = {
 export type Receipt = {
   schema: 1; runId: string; startedAt: string; finishedAt: string;
   contractSha256: string; harnessSha256: string;
-  reference: Identity; candidateJar: Identity; candidateNativeHost: Identity;
+  reference: Identity; candidateJar: Identity; probeRunner: Identity; candidateNativeHost: Identity;
   referenceSourceLinkage: "unproven" | "verified";
   referenceSourceEvidence?: { sourceRevision: string; provenance: Artifact };
   cases: CaseEvidence[]; installed?: { pid: number; jarFd: string; jarSha256: string; hostPid: number; hostExeSha256: string };
@@ -83,7 +83,7 @@ export function sealReceipt(receipt: Receipt, key: Uint8Array): string {
 }
 export function structuralFindings(receipt: any, expected: {
   runId?: string; contractSha256: string; harnessSha256: string;
-  referenceSha256: string; candidateJarSha256: string; candidateNativeHostSha256: string;
+  referenceSha256: string; candidateJarSha256: string; probeRunnerSha256?: string; candidateNativeHostSha256: string;
   requireVerifiedSource?: boolean; sourceRevision?: string; provenanceSha256?: string;
   requireInstalled?: boolean; requireRunnerQualified?: boolean;
   now?: number; maxAgeMs?: number;
@@ -95,6 +95,8 @@ export function structuralFindings(receipt: any, expected: {
   if (receipt.harnessSha256 !== expected.harnessSha256) findings.push("harness hash mismatch");
   if (receipt.reference?.sha256 !== expected.referenceSha256) findings.push("reference executable hash mismatch");
   if (receipt.candidateJar?.sha256 !== expected.candidateJarSha256) findings.push("candidate jar hash mismatch");
+  if (!receipt.probeRunner || typeof receipt.probeRunner.path !== "string" || !/^[a-f0-9]{64}$/.test(receipt.probeRunner.sha256 ?? "")) findings.push("probe runner identity is missing or malformed");
+  else if (expected.probeRunnerSha256 && receipt.probeRunner.sha256 !== expected.probeRunnerSha256) findings.push("probe runner hash mismatch");
   if (receipt.candidateNativeHost?.sha256 !== expected.candidateNativeHostSha256) findings.push("candidate native host hash mismatch");
   if (receipt.referenceSourceLinkage === "verified") {
     const proof = receipt.referenceSourceEvidence;

@@ -51,10 +51,10 @@ export function assertFailedToolOutputRestart(write: any, read: any, nonce: stri
     assert.equal(textParts(outputs).some(text => text.includes("unexpected-rejection=")), false);
   }
 }
-export async function appendCurrentApiFlows(java: string, jar: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {
+export async function appendCurrentApiFlows(java: string, jar: string, probeRunner: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {
   const root = resolve(evidence, `${runId}.current-api-flows`); await mkdir(root, { recursive: true });
   const run = async (id: string, state: string) => {
-    const observed = await capturedCommand(candidateCommand(java, jar, "--native-gateway-fixture", id, runId, state, host), root, undefined, 30_000);
+    const observed = await capturedCommand(candidateCommand(java, jar, probeRunner, "--native-gateway-fixture", id, runId, state, host), root, undefined, 30_000);
     const path = resolve(root, `${id}.json`); await writeFile(path, JSON.stringify({ schema: 2, runId, sourceRevision: execution.sourceRevision, ...observed }, null, 2) + "\n"); execution.artifacts.push(await artifact(path));
     assert.equal(observed.exitCode, 0, observed.stderr); const value = JSON.parse(observed.stdout);
     assert.equal(value.pid, observed.pid); assert.equal(value.schema, 1); assert.equal(value.nonce, runId); assert.equal(value.scope, "real-native-runtime-through-production-gateway"); return value;

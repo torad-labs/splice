@@ -127,7 +127,7 @@ internal object DiskWrites {
                 "/proc/<pid>/oom_score_adj of a hosted MCP child: a kernel attribute that ends with the process",
             ),
             NotAFile(
-                "integrations/providers/codex/src/main/kotlin/splice/provider/codex/stream/CodeModeRecoveryHistory.kt",
+                "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/stream/CodeModeRecoveryHistory.kt",
                 ".appendText(",
                 "Prefix.appendText(StringBuilder) joins in-memory recovery segments into a builder, never a file",
                 matches = 2,
@@ -788,15 +788,15 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginReservation.kt" to mapOf("FileChannel.open(" to 1),
     // #525 (2026-11-12): the empty hold file a retiring daemon keeps an OS lock on beside each conversation it
     // still answers.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/handover/CodeModeHoldFiles.kt" to
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/handover/CodeModeHoldFiles.kt" to
         mapOf("FileChannel.open(" to 1),
     // #525 (2026-11-13): the list a retiring daemon leaves of the conversations it lets go, in the let-go.json
     // disk page row.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/letgo/CodeModeLetGoFile.kt" to
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/letgo/CodeModeLetGoFile.kt" to
         mapOf("writeAtomic0600(" to 1),
     // The same per-conversation file now has an atomic checkpoint plus forced cell-delta appends.
     // A torn tail is compacted to its last committed state before another append.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/CodeModeStateJournal.kt" to mapOf(
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/CodeModeStateJournal.kt" to mapOf(
         "FileChannel.open(" to 1,
         "Files.createTempFile(" to 1,
         "Files.move(" to 1,
@@ -805,7 +805,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "JsonlSink.appendLine(" to 1,
     ),
     // Native model authority: owner-only initial journal, forced delta append and uncommitted-tail truncation.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/history/durable/CodeModeHistoryJournal.kt" to
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/history/durable/CodeModeHistoryJournal.kt" to
         mapOf(
             "FileChannel.open(" to 1,
             "JsonlSink.appendLine(" to 1,
@@ -813,14 +813,14 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         ),
     // Nov 9, 2026: the checkpoint rewrites a journal near its 256 MiB bound as its newest posts in a `.checkpoint`
     // staging file and moves that over the journal. In the history row.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/history/durable/CodeModeHistoryStorage.kt" to
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/history/durable/CodeModeHistoryStorage.kt" to
         mapOf("Files.move(" to 1),
     // The forced migration journal replaces its final history path before the legacy snapshot is removed. Moved out
     // of CodeModeHistoryStorage.kt on Nov 10, 2026 (concentration), the same move; in the history row.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/history/durable/CodeModeHistoryMigration.kt" to
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/history/durable/CodeModeHistoryMigration.kt" to
         mapOf("Files.move(" to 1),
     // W3-SQLite trial: creates the DB at 0600, pre-creates 0600 backup targets and writes 0600 downgrade copies.
-    "integrations/providers/codex/src/main/kotlin/splice/provider/codex/state/repository/SqliteCodeModeFiles.kt" to
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/repository/SqliteCodeModeFiles.kt" to
         mapOf("createNew0600(" to 1, "writeAtomic0600(" to 2),
     // The checksum-verified executable is extracted into a private temporary directory and removed at runtime close.
     "integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeHostArtifact.kt" to
@@ -988,7 +988,7 @@ class DiskWritesLawTest {
     @Test
     fun `two in memory recovery joins are not files and a third append still is`(@TempDir root: File) {
         val path =
-            "integrations/providers/codex/src/main/kotlin/splice/provider/codex/stream/CodeModeRecoveryHistory.kt"
+            "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/stream/CodeModeRecoveryHistory.kt"
         val source = File(root, path)
         source.parentFile.mkdirs()
         source.writeText(

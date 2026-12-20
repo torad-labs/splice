@@ -13,6 +13,7 @@ import { appendCurrentApiFlows } from "./current-api-flows";
 import { runCurrentClient } from "./current-client";
 import { appendCurrentCli } from "./current-cli-proof";
 import { runCurrentSourceCli } from "./current-core-cli";
+import { resolveProbeRunner } from "./probe-runner";
 
 /** Explicit qualification runs real production drivers; readiness only validates their sealed raw evidence. */
 export async function qualifyCurrent(options: Map<string, string>): Promise<void> {
@@ -20,14 +21,14 @@ export async function qualifyCurrent(options: Map<string, string>): Promise<void
   const inputs = await loadCurrentInputs(options.get("--source-repo"), options.get("--compiler-bindings"));
   if (inputs.findings.length) throw new Error(inputs.findings.join("; "));
   const { lock, inventory } = inputs;
-  const [candidateJar, candidateNativeHost, reference, key] = await Promise.all([
-    identity(required("--candidate-jar")), identity(required("--candidate-host")), observeCurrentReference(lock), currentSealKey(true),
+  const [candidateJar, candidateNativeHost, probeRunner, reference, key] = await Promise.all([
+    identity(required("--candidate-jar")), identity(required("--candidate-host")), resolveProbeRunner(options), observeCurrentReference(lock), currentSealKey(true),
   ]);
   if (candidateNativeHost.sha256 !== lock.nativeHostSha256) throw new Error("candidate host is not the source-verified current native engine");
   const evidence = resolve(required("--evidence")), java = required("--java"), runId = randomBytes(16).toString("hex");
   await mkdir(evidence, { recursive: true });
   const floorDirectory = resolve(evidence, `${runId}.regression-floor`); await mkdir(floorDirectory, { recursive: true });
-  const floorOptions = new Map(options); floorOptions.set("--evidence", floorDirectory); floorOptions.set("--reference-host", reference.nativeHost.path);
+  const floorOptions = new Map(options); floorOptions.set("--evidence", floorDirectory); floorOptions.set("--reference-host", reference.nativeHost.path); floorOptions.set("--probe-jar", probeRunner.path);
   for (const name of ["--installed-pid", "--host-pid", "--jar-fd"]) floorOptions.delete(name);
   const floorArgs = [...floorOptions.entries()].flatMap(([name, value]) => [name, value]);
   const floorRun = await capturedCommand([process.execPath, resolve(import.meta.dir, "index.ts"), "qualify-floor-current", ...floorArgs], resolve(import.meta.dir, "../.."), undefined, 1_200_000);
@@ -46,16 +47,16 @@ export async function qualifyCurrent(options: Map<string, string>): Promise<void
       candidateJarSha256: candidateJar.sha256, nativeHostSha256: lock.nativeHostSha256, state: found.every(item => item?.state === "executed" && !item.findings.length) ? "executed" : "failed",
       findings: found.flatMap((item, index) => item ? item.findings : [`missing ${cases[index]}`]), artifacts: found.flatMap(item => item?.artifacts ?? []) });
   }
-  executions.push(await runCurrentProtocol(java, candidateJar.path, candidateNativeHost.path, reference.nativeHost.path, evidence, runId, lock, inventory));
+  executions.push(await runCurrentProtocol(java, candidateJar.path, probeRunner.path, candidateNativeHost.path, reference.nativeHost.path, evidence, runId, lock, inventory));
   executions.push(await runCurrentClient(java, candidateJar.path, reference.nativeHost.path, evidence, runId, lock, inventory));
-  const core = await runCurrentCore(java, candidateJar.path, evidence, runId, lock, inventory);
-  await appendCurrentDiscovery(java, candidateJar.path, candidateNativeHost.path, evidence, runId, core);
-  await appendCurrentApiFlows(java, candidateJar.path, candidateNativeHost.path, evidence, runId, core);
+  const core = await runCurrentCore(java, candidateJar.path, probeRunner.path, evidence, runId, lock, inventory);
+  await appendCurrentDiscovery(java, candidateJar.path, probeRunner.path, candidateNativeHost.path, evidence, runId, core);
+  await appendCurrentApiFlows(java, candidateJar.path, probeRunner.path, candidateNativeHost.path, evidence, runId, core);
   executions.push(core);
-  executions.push(await runCurrentSourceCli({ java, jar: candidateJar, nativeHost: candidateNativeHost, lock, inventory, build: await artifact(required("--source-cli-build")), applyPatchBuild: await artifact(required("--apply-patch-build")), evidence, runId }));
-  await appendCurrentCli(java, candidateJar, reference, evidence, runId, lock, executions.find(item => item.id === "current.gateway-history")!);
+  executions.push(await runCurrentSourceCli({ java, jar: candidateJar, probeRunner, nativeHost: candidateNativeHost, lock, inventory, build: await artifact(required("--source-cli-build")), applyPatchBuild: await artifact(required("--apply-patch-build")), evidence, runId }));
+  await appendCurrentCli(java, candidateJar, probeRunner, reference, evidence, runId, lock, executions.find(item => item.id === "current.gateway-history")!);
   const receipt: CurrentReceipt = { schema: 2, claim: "current-complete-CodeMode", runId, startedAt: floor.startedAt, finishedAt: new Date().toISOString(),
-    sourceRevision: lock.sourceRevision, inventorySha256: inventory.denominatorSha256, ...inputs.hashes, reference, candidateJar, candidateNativeHost,
+    sourceRevision: lock.sourceRevision, inventorySha256: inventory.denominatorSha256, ...inputs.hashes, reference, candidateJar, probeRunner, candidateNativeHost,
     ...(inventory.compilerBindings ? { compilerBindings: inventory.compilerBindings } : {}),
     nativeProvenance: await artifact(resolve(import.meta.dir, "../..", lock.nativeProvenanceDefault)), regressionFloor: await artifact(resolve(floorDirectory, "receipt.json")),
     executions, java, candidateConformant: true, qualified: false, seal: "", known_soft_spots: [
@@ -80,7 +81,7 @@ export async function attestCurrentInstallation(options: Map<string, string>): P
   const receipt: CurrentReceipt = JSON.parse(await readFile(resolve(evidence, "receipt-current.json"), "utf8"));
   const conformance = await inspectCurrentReceipt(receipt, inputs, options, key, "candidate");
   if (conformance.length) throw new Error(`Current candidate conformance cannot be finalized: ${conformance.join("; ")}`);
-  const installed = await observeCurrentInstallation(options.get("--java") ?? receipt.java, receipt.candidateJar.sha256, inputs.lock.nativeHostSha256, randomBytes(16).toString("hex"));
+  const installed = await observeCurrentInstallation(options.get("--java") ?? receipt.java, receipt.candidateJar.sha256, inputs.lock.nativeHostSha256, randomBytes(16).toString("hex"), receipt.probeRunner);
   const floor: Receipt = JSON.parse(await readFile(receipt.regressionFloor.path, "utf8"));
   const installOptions = new Map<string, string>([["--installed-pid", String(installed.listener.pid)], ["--host-pid", String(installed.hostPid)], ["--jar-fd", installed.jarFd]]);
   await runInstalledCase(floor, installOptions, resolve(receipt.regressionFloor.path, ".."));

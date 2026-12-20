@@ -21,14 +21,14 @@ package splice.app.head
 
 import splice.app.control.kept.CodeModeLiveStores
 import splice.app.control.kept.NoLiveCodeModeStores
+import splice.codemode.bridge.state.kept.CodeModeClosedStore
+import splice.codemode.bridge.state.kept.CodeModeStoreRemoval
 import splice.core.config.BoolKnobWords
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.head.compact.FileCompactionRecordings
-import splice.provider.codex.state.kept.CodeModeClosedStore
-import splice.provider.codex.state.kept.CodeModeStoreRemoval
 import splice.storage.DayFileStores
 import splice.storage.DayFiles
 import splice.storage.DayPurge

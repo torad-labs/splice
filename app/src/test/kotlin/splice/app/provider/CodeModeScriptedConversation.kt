@@ -23,6 +23,10 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.CodexCodeModeWiring
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -38,10 +42,6 @@ import splice.head.scripted.ScriptedHeads
 import splice.head.scripted.ScriptedReply
 import splice.head.scripted.Transport
 import splice.head.scripted.reply
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.CodexCodeModeWiring
 import splice.provider.codex.CodexProvider
 import splice.provider.codex.CodexQuirks
 import splice.upstream.codemode.CodeModeCall

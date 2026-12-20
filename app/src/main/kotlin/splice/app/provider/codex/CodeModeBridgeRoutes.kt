@@ -1,8 +1,8 @@
 package splice.app.provider.codex
 
+import splice.codemode.bridge.CodeModeRouteLifetime
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.config.SpliceConfig
-import splice.provider.codex.CodeModeRouteLifetime
-import splice.provider.codex.CodexCodeModeBridge
 import java.util.concurrent.CopyOnWriteArraySet
 
 /** One bridge owns a persisted conversation store. A route can stop without ending a sibling's work. */

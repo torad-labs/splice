@@ -37,10 +37,10 @@ export function assertDeferredDiscovery(value: any, nonce: string): void {
     assert.match(exec.description, /await tools\.tool_search/); assert.match(exec.description, /Shared MCP Types:/);
   }
 }
-export async function appendCurrentDiscovery(java: string, jar: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {
+export async function appendCurrentDiscovery(java: string, jar: string, probeRunner: string, host: string, evidence: string, runId: string, execution: ExecutedVerifier): Promise<void> {
   const directory = resolve(evidence, `${runId}.current-discovery`); await mkdir(directory, { recursive: true });
   try {
-    const argv = candidateCommand(java, jar, "--native-gateway-fixture", "runtime.deferred-search", runId, directory, host);
+    const argv = candidateCommand(java, jar, probeRunner, "--native-gateway-fixture", "runtime.deferred-search", runId, directory, host);
     const observed = await capturedCommand(argv, directory, undefined, 30_000);
     const path = resolve(directory, "observed.json"); await writeFile(path, JSON.stringify({ schema: 2, runId, sourceRevision: execution.sourceRevision, ...observed }, null, 2) + "\n");
     execution.artifacts.push(await artifact(path)); assert.equal(observed.exitCode, 0, observed.stderr);

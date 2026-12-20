@@ -647,7 +647,7 @@ export interface ComparisonArgs {
 
 export function validatePromptExperiment(args: { artifact: string; prompt_guidance?: boolean }): void {
   if (!args.prompt_guidance) return;
-  if (zipNames(args.artifact).includes("splice/provider/codex/code-mode-orchestration.txt")) {
+  if (zipNames(args.artifact).includes("splice/codemode/bridge/code-mode-orchestration.txt")) {
     throw new ValueError("prompt-only A/B requires a pre-injection artifact; this build adds guidance automatically");
   }
 }

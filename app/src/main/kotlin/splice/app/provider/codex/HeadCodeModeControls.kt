@@ -1,7 +1,7 @@
 package splice.app.provider.codex
 
-import splice.provider.codex.CodexCodeModeBridge
-import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import java.util.concurrent.ConcurrentHashMap
 
 /** The actual bridge assembled for each head, read by explicit conversation controls at request time. */

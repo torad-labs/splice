@@ -25,9 +25,12 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
-import splice.app.diagnostics.CodeModeHttpInterruptProbe
 import splice.codemode.NativeCodeModeRuntime
 import splice.codemode.WorkerSpawn
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.probes.CodeModeHttpInterruptProbe
 import splice.core.index.WireBlockIndex
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.RoundHandoffs
@@ -35,9 +38,6 @@ import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
 import splice.upstream.RoundResult
 import splice.upstream.codemode.*
 import splice.upstream.sse.WireSink
@@ -55,6 +55,8 @@ object PendingDeliveryPrototype {
         val forbidden = recipe.getValue("forbidden").jsonPrimitive.content
         val expectedJar = Path.of(recipe.getValue("candidateJar").jsonObject.getValue("path").jsonPrimitive.content)
         check(digest(expectedJar) == recipe.getValue("candidateJar").jsonObject.getValue("sha256").jsonPrimitive.content)
+        val expectedRunner = Path.of(recipe.getValue("probeRunner").jsonObject.getValue("path").jsonPrimitive.content)
+        check(digest(expectedRunner) == recipe.getValue("probeRunner").jsonObject.getValue("sha256").jsonPrimitive.content)
         val spawn = WorkerSpawn { builder ->
             val executable = Path.of(builder.command().first())
             check(digest(executable) == "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4")
@@ -157,7 +159,7 @@ object PendingDeliveryPrototype {
                     Files.writeString(directory.resolve("posted.json"), JsonWire.string(JsonArray(posted)))
                     Files.writeString(directory.resolve("result.json"), JsonWire.string(buildJsonObject {
                         put("schema", 1); put("qualified", false); put("candidateEquivalent", false); put("scope", "development-prototype-only")
-                        put("candidateJar", recipe.getValue("candidateJar")); put("pid", ProcessHandle.current().pid())
+                        put("candidateJar", recipe.getValue("candidateJar")); put("probeRunner", recipe.getValue("probeRunner")); put("pid", ProcessHandle.current().pid())
                         put("classOrigins", buildJsonObject {
                             for (type in listOf(NativeCodeModeRuntime::class.java, CodexCodeModeBridge::class.java, CodeModeHttpInterruptProbe::class.java)) {
                                 put(type.name, Path.of(type.protectionDomain.codeSource.location.toURI()).toString())
@@ -176,7 +178,7 @@ object PendingDeliveryPrototype {
         } finally {
             bridge.onProviderStop()
             actual.close()
-            trace.event("closed", buildJsonObject { put("candidateJarSha256", digest(expectedJar)) })
+            trace.event("closed", buildJsonObject { put("candidateJarSha256", digest(expectedJar)); put("probeRunnerSha256", digest(expectedRunner)) })
         }
     }
 

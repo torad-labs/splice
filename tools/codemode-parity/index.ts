@@ -17,6 +17,7 @@ import { runAudioCases } from "./audio-cases";
 import { runInstalledCase } from "./installed-case";
 import { runNativeGatewayCases } from "./native-gateway-cases";
 import { candidateCommand } from "./candidate-command";
+import { resolveProbeRunner } from "./probe-runner";
 import { assertCandidateWorkerLoss } from "./candidate-loss";
 import { resolveEvidenceDirectory } from "./evidence-location";
 import { currentReadiness, loadCurrentInputs } from "./current-readiness";
@@ -32,7 +33,7 @@ for (let i = 0; i < args.length; i += 2) {
   if (!name?.startsWith("--") || !value || value.startsWith("--") || options.has(name)) throw new Error("arguments must be unique --name VALUE pairs");
   options.set(name, value);
 }
-const known = ["--candidate-jar", "--candidate-host", "--reference-host", "--baseline-jar", "--java", "--evidence", "--installed-pid", "--host-pid", "--jar-fd", "--source-repo", "--source-cli-build", "--apply-patch-build", "--compiler-bindings"];
+const known = ["--candidate-jar", "--probe-jar", "--candidate-host", "--reference-host", "--baseline-jar", "--java", "--evidence", "--installed-pid", "--host-pid", "--jar-fd", "--source-repo", "--source-cli-build", "--apply-patch-build", "--compiler-bindings"];
 for (const option of options.keys()) if (!known.includes(option)) throw new Error(`unknown option ${option}`);
 let evidence = resolve(options.get("--evidence") ?? defaultEvidence);
 let evidenceSelected = false;
@@ -66,12 +67,14 @@ const currentExpected = async (receipt: Receipt) => ({
   contractSha256: sha256(await readFile(resolve(directory, "contract.json"))),
   harnessSha256: await harnessHash(directory), referenceSha256: activeReferenceHash,
   candidateJarSha256: (await identity(options.get("--candidate-jar") ?? receipt.candidateJar.path)).sha256,
+  ...(options.has("--probe-jar") ? { probeRunnerSha256: (await resolveProbeRunner(options)).sha256 } : {}),
   candidateNativeHostSha256: (await identity(options.get("--candidate-host") ?? receipt.candidateNativeHost.path)).sha256,
   ...(currentInputs ? { requireVerifiedSource: true, sourceRevision: currentInputs.lock.sourceRevision, provenanceSha256: currentInputs.lock.nativeProvenanceSha256 } : {}),
 });
 async function verifyFiles(receipt: Receipt): Promise<string[]> {
   const findings: string[] = [];
-  for (const [name, value] of [["reference", receipt.reference], ["candidate jar", receipt.candidateJar], ["candidate native host", receipt.candidateNativeHost]] as const) {
+  for (const [name, value] of [["reference", receipt.reference], ["candidate jar", receipt.candidateJar], ["probe runner", receipt.probeRunner], ["candidate native host", receipt.candidateNativeHost]] as const) {
+    if (!value) { findings.push(`${name} artifact is missing`); continue; }
     try { if ((await identity(value.path)).sha256 !== value.sha256) findings.push(`${name} artifact changed`); }
     catch (err) { recordHandledError("parity.index.verify-artifact", err); findings.push(`${name} artifact is unavailable`); }
   }
@@ -113,6 +116,7 @@ async function qualify(): Promise<void> {
   const required = (name: string) => { const value = options.get(name); if (!value) throw new Error(`qualify requires ${name}`); return value; };
   const reference = await identity(required("--reference-host"));
   const candidateJar = await identity(required("--candidate-jar"));
+  const probeRunner = await resolveProbeRunner(options);
   const candidateNativeHost = await identity(required("--candidate-host"));
   const java = required("--java");
   if (reference.sha256 !== activeReferenceHash) throw new Error("reference executable differs from the pinned native oracle");
@@ -123,7 +127,7 @@ async function qualify(): Promise<void> {
   const cases: CaseEvidence[] = requiredCaseIds.map(id => ({ id, state: "missing", verifier: verifiers[id] ?? "unavailable", runId,
     artifacts: [], findings: [missingDimensions[id] ?? "Not executed in this run."] }));
   const receipt: Receipt = { schema: 1, runId, startedAt: new Date().toISOString(), finishedAt: "",
-    contractSha256, harnessSha256: currentHarnessHash, reference, candidateJar, candidateNativeHost,
+    contractSha256, harnessSha256: currentHarnessHash, reference, candidateJar, probeRunner, candidateNativeHost,
     referenceSourceLinkage: currentInputs ? "verified" : "unproven",
     ...(currentInputs ? { referenceSourceEvidence: { sourceRevision: currentInputs.lock.sourceRevision,
       provenance: await artifact(resolve(repo, currentInputs.lock.nativeProvenanceDefault)) } } : {}), cases, qualified: false, seal: "" };
@@ -132,7 +136,7 @@ async function qualify(): Promise<void> {
     item.findings = [];
     for (const side of ["reference", "candidate"] as const) {
       const host = side === "reference" ? (currentFloor ? new CurrentGrpcReference(reference.path) : new NativeReference(reference.path)) :
-        new NativeReference(java, candidateCommand(java, candidateJar.path, candidateNativeHost.path).slice(1));
+        new NativeReference(java, candidateCommand(java, candidateJar.path, probeRunner, candidateNativeHost.path).slice(1));
       let failure: string | null = null, observedIdentity: any = null;
       if (side === "candidate") host.crashNativeHost = async () => {
         observedIdentity = await productionIdentity(host, candidateJar.sha256, candidateNativeHost.sha256);
@@ -158,12 +162,12 @@ async function qualify(): Promise<void> {
     item.state = item.findings.length ? "failed" : "executed";
     console.log(`${item.state === "executed" ? "EXECUTED" : "UNQUALIFIED"} ${item.id}`);
   }
-  await runNativeGatewayCases(java, candidateJar.path, candidateNativeHost.path, evidence, runId, cases);
+  await runNativeGatewayCases(java, candidateJar.path, probeRunner.path, candidateNativeHost.path, evidence, runId, cases);
   // This is the preserved historical formatter regression, not the current formatter claim.
   // The current core verifier additionally executes the exact current output/adapter/truncation source.
-  await runFormatterCases(java, candidateJar.path, evidence, runId, cases);
-  await runAudioCases(java, candidateJar.path, evidence, runId, cases, currentInputs?.lock.sourceRevision);
-  await runGatewayCases(java, candidateJar.path, evidence, runId, cases);
+  await runFormatterCases(java, candidateJar.path, probeRunner.path, evidence, runId, cases);
+  await runAudioCases(java, candidateJar.path, probeRunner.path, evidence, runId, cases, currentInputs?.lock.sourceRevision);
+  await runGatewayCases(java, candidateJar.path, probeRunner.path, evidence, runId, cases);
   await runPackagingCase(java, candidateJar.path, candidateNativeHost.sha256, evidence, runId, cases, currentInputs ? {
     release: currentInputs.lock.release, sourceRevision: currentInputs.lock.sourceRevision,
     platforms: Object.fromEntries(currentInputs.provenance!.artifacts.map(item => [item.platform, item.sha256])),

@@ -24,6 +24,9 @@ import splice.app.head.HeadServerFactory
 import splice.app.head.HeadStores
 import splice.app.head.HeadTelemetryStores
 import splice.codemode.WorkerSpawn
+import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeStateLocation
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -50,9 +53,6 @@ import splice.head.perf.PerfStats
 import splice.head.usage.EconomicsStore
 import splice.head.usage.QuotaTracker
 import splice.head.usage.UsageStore
-import splice.provider.codex.CodeModeBridgeConfig
-import splice.provider.codex.CodeModeStateLocation
-import splice.provider.codex.CodexCodeModeBridge
 import splice.provider.codex.CodexProvider
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey

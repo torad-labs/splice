@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -130,7 +131,7 @@ describe("current completeness gate", () => {
       referenceRelease: "0.164.0", referenceCliSha256: digest, nativeHostSha256: digest, provenanceSha256: digest };
     const receipt = { schema: 2, claim: "current-complete-CodeMode", runId: "a".repeat(32), startedAt: now, finishedAt: now, sourceRevision: revision,
       inventorySha256: digest, dispositionsSha256: digest, referenceLockSha256: digest, harnessSha256: digest, reference: { release: "0.164.0", cli: { sha256: digest }, nativeHost: { sha256: digest } },
-      candidateNativeHost: { sha256: digest }, nativeProvenance: { sha256: digest }, installed: {}, candidateConformant: true, qualified: true, seal: "" } as unknown as CurrentReceipt;
+      probeRunner: { path: "/test/probes.jar", sha256: digest }, candidateNativeHost: { sha256: digest }, nativeProvenance: { sha256: digest }, installed: {}, candidateConformant: true, qualified: true, seal: "" } as unknown as CurrentReceipt;
     receipt.seal = sealCurrentReceipt(receipt, key); expect(currentReceiptFindings(receipt, expected, key)).toEqual([]);
     const beforeInstall = structuredClone(receipt); delete beforeInstall.installed; beforeInstall.qualified = false;
     beforeInstall.seal = sealCurrentReceipt(beforeInstall, key);
@@ -166,7 +167,7 @@ describe("configured listener identity", () => {
 });
 
 test("source inventory discovers new crates, helpers, schema fields, enums and RPCs from immutable Git objects", async () => {
-  const root = await mkdtemp(resolve(tmpdir(), "splice-current-inventory-test-"));
+  const root = realpathSync(await mkdtemp(resolve(tmpdir(), "splice-current-inventory-test-")));
   const run = (args: string[]) => { const result = Bun.spawnSync(["git", ...args], { cwd: root }); if (result.exitCode) throw new Error(result.stderr.toString()); return result.stdout.toString().trim(); };
   try {
     await mkdir(resolve(root, "codex-rs/code-mode-future/src"), { recursive: true });

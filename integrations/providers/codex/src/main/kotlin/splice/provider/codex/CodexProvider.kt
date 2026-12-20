@@ -5,6 +5,9 @@
 // (CodexRoutingHeaders) and the codex quirk profile.
 package splice.provider.codex
 
+import splice.codemode.bridge.CODE_MODE_TOOL_NAME
+import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
+import splice.codemode.bridge.CodexCodeModeWiring
 import splice.core.auth.Credentials
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.TurnMeta
@@ -51,7 +54,7 @@ public class CodexProvider(
     replies = Replies(ResponsesReplies, CodexReplies),
 ) {
 
-    private val codeModeTurns = codeMode.turnBuilder(ResponsesToolResultMedia(quirks))
+    private val media = ResponsesToolResultMedia(quirks)
 
     /** Proven against the live ChatGPT backend by the WS-0 spike
      *  (.dev/research/spikes/responses-websocket.md): handshake, event vocabulary and
@@ -71,7 +74,7 @@ public class CodexProvider(
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
         val availability = ResponsesDynamicToolChanges.availability(body.typed)
         val base = buildResponsesTurn(body, compact, sessionId, availability)
-        val built = routing.oneThread(codeModeTurns.prepare(body, sessionId, base, availability))
+        val built = routing.oneThread(codeMode.prepareTurn(media, body, sessionId, base, availability))
         return speed.applied(built, sessionId, body.agentId)
     }
 

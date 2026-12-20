@@ -70,6 +70,7 @@ bun tools/codemode-parity inventory-check
 bun tools/codemode-parity qualify-current \
   --java /absolute/java \
   --candidate-jar /absolute/candidate/splice.jar \
+  --probe-jar /absolute/candidate/codemode-probes.jar \
   --candidate-host /absolute/candidate/codex-code-mode-host \
   --baseline-jar /absolute/frozen-baseline/splice.jar \
   --evidence /absolute/current-artifacts
@@ -150,12 +151,15 @@ bun tools/codemode-parity qualify \
   --java /absolute/java \
   --reference-host /absolute/reference/codex-code-mode-host \
   --candidate-jar /absolute/candidate/splice.jar \
+  --probe-jar /absolute/candidate/codemode-probes.jar \
   --candidate-host /absolute/candidate/codex-code-mode-host \
   --baseline-jar /absolute/frozen-baseline/splice.jar \
   --evidence /absolute/artifacts
 ```
 
-The adapter runs through `splice.app.MainKt --internal-code-mode-parity` in the candidate jar.
+The adapter runs through `splice.codemode.probes.CodeModeProbeMainKt` in the separate
+`codemode-probes.jar`, laid beside the candidate fat jar on the classpath. Production
+classes load only from the candidate jar and probe classes only from the runner jar.
 It speaks host protocol V1 over little-endian length-prefixed JSON and exercises
 the production runtime. Its first argument is the expected native executable;
 the production packaged resolver chooses the actual executable. The harness

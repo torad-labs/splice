@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.mount.KeptHistoryStores
-import splice.provider.codex.state.kept.CodeModeKeptCensus
-import splice.provider.codex.state.kept.CodeModeKeptStore
+import splice.codemode.bridge.state.kept.CodeModeKeptCensus
+import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.storage.config.ASSISTANT_PHASES_DIR
 import splice.storage.config.CODE_MODE_DIR
 import splice.storage.config.CODE_MODE_STATE_SUFFIX

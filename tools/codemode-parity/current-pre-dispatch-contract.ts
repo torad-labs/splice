@@ -47,6 +47,7 @@ export type PreDispatchEvent = { kind: string; at?: number; atMs?: number; value
 export type PreDispatchFacts = {
   runId: string; inputSha256: string; sourcePid: number; profilePid: number; sourceStartTicks: string;
   sourceCliSha256: string; candidateJarSha256: string; expectedCandidateJarSha256: string;
+  probeRunnerSha256: string; expectedProbeRunnerSha256: string;
   sourceUnit: { id: string; sha256: string }; sourceCount: number;
   sourceEvents: PreDispatchEvent[]; candidateEvents: PreDispatchEvent[];
   sourceTaskRequests: number; candidateTaskRequests: number;
@@ -63,6 +64,8 @@ export function assertPreDispatchFacts(facts: PreDispatchFacts): void {
   assert.match(facts.sourceStartTicks, /^\d+$/);
   assert.equal(facts.sourceCliSha256, preDispatchControl.sourceCliSha256);
   assert.equal(facts.candidateJarSha256, facts.expectedCandidateJarSha256);
+  assert.match(facts.probeRunnerSha256, /^[a-f0-9]{64}$/);
+  assert.equal(facts.probeRunnerSha256, facts.expectedProbeRunnerSha256, "probe runner digest differs");
   assert.deepEqual(facts.sourceUnit, { id: preDispatchControl.sourceUnit.id, sha256: preDispatchControl.sourceUnit.sha256 });
   assert.equal(facts.sourceCount, 1, "the actual gate removal must have one positive exact-source entry");
   assert.equal(facts.loaderBreakpointDisclosed, true, "debugger loader mechanics were not disclosed");

@@ -31,7 +31,7 @@ Every verb the parser accepts, grouped by what you are doing. `splice <verb> --h
 | Mods | `mod install\|list\|enable\|disable\|remove` | [Mod commands](#mod-commands) |
 | Plugin | `plugin install\|uninstall\|status\|show` | [Plugin commands](#plugin-commands) |
 | MCP | `mcp status\|import\|sync\|stdio\|install NAME`, `splice-mcp-front`, `splice-mcp-holder` | [MCP commands](#mcp-commands) |
-| Launchers and internal entry points | `splice-launch`, installed command links, Desktop shims, `--internal-code-mode-parity` | [Installed launchers and internal process entry points](#installed-launchers-and-internal-process-entry-points) |
+| Launchers and internal entry points | `splice-launch`, installed command links, Desktop shims, `codemode-probes.jar` | [Installed launchers and internal process entry points](#installed-launchers-and-internal-process-entry-points) |
 | Installer | `install.sh` and the release package | [Bootstrap installer and release package](#bootstrap-installer-and-release-package) |
 | HTTP routes | every route each listener mounts | [HTTP API](#http-api) |
 
@@ -63,7 +63,7 @@ Optional switches are off unless stated otherwise. A named option takes its valu
   - **No arguments:** the start screen when the JVM has a console, otherwise the daemon.
   - **`daemon`:** runs the daemon in the foreground.
   - **`start`:** goes through the supervisor unit when one serves this install. It exits 0 once the daemon answers on the control port and 1 if it never does. Without a unit, it runs the daemon in this process.
-  - **`peer-host` and `--internal-code-mode-parity`:** internal; see [Peer messaging](#peer-messaging) and [Installed launchers and internal process entry points](#installed-launchers-and-internal-process-entry-points).
+  - **`peer-host`: internal; see [Peer messaging](#peer-messaging) and [Installed launchers and internal process entry points](#installed-launchers-and-internal-process-entry-points).
   - **Anything else** goes to the CLI.
   - None of these routes reads `-h`/`--help`. `splice daemon --help` starts a daemon. [LifecycleWiring.kt](../../app/src/main/kotlin/splice/app/LifecycleWiring.kt); [DaemonColdStart.kt](../../features/lifecycle/src/main/kotlin/splice/lifecycle/start/DaemonColdStart.kt)
 - **What `splice daemon` reads.** It checks one argument, `--stderr-is-boot-log`, and ignores every other word. A launcher passes that switch when the daemon's stderr already goes into the boot log; daemon.log lines then stop being copied there once the control plane is up.
@@ -1439,7 +1439,7 @@ When the control port the launcher resolves is the same port as a `splice.servic
 
 **Desktop bridge argv.** What the Code-tab wrapper reads from Claude Code's words under `splice desktop launch` is listed with [`splice desktop`](#claude-desktop-splice-desktop).
 
-**Internal parity runner.** The first-argument dispatch `splice --internal-code-mode-parity <tail>` is separate from normal help. It requires exactly one of these tails. An argument miss throws, and there is no default mode. Output goes to stdout as JSON, and diagnostics go to stderr. Sources: [Main.kt](../../app/src/main/kotlin/splice/app/Main.kt), [CodeModeParityProbe.kt](../../app/src/main/kotlin/splice/app/diagnostics/CodeModeParityProbe.kt).
+**Internal parity runner.** The probe runner lives in its own executable `codemode-probes.jar` and is entered through `splice.codemode.probes.CodeModeProbeMainKt <tail>`; it is not part of the production jar or normal help. It requires exactly one of these tails. An argument miss throws, and there is no default mode. Output goes to stdout as JSON, and diagnostics go to stderr. Sources: [CodeModeProbeMain.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeProbeMain.kt), [CodeModeParityProbe.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeParityProbe.kt).
 
 | Tail | Effect |
 |---|---|
@@ -1458,7 +1458,7 @@ When the control port the launcher resolves is the same port as a `splice.servic
 {"schema":1,"caseId":"history.append-only","nonce":"0123456789abcdef0123456789abcdef","phase":"single","pid":12345,"scope":"production-provider-components","observed":{}}
 ```
 
-A native gateway fixture prints `schema`, `caseId`, `nonce`, `pid`, `scope`, `retentionPerConversation`, `posted` and `outcome` for the session-store and wait-suffix cases. The other native cases print the shapes their own probes define. Probe sources: [CodeModeGatewayProbe.kt](../../integrations/providers/codex/src/main/kotlin/splice/provider/codex/diagnostics/CodeModeGatewayProbe.kt), [CodeModeGatewayNativeProbe.kt](../../integrations/providers/codex/src/main/kotlin/splice/provider/codex/diagnostics/CodeModeGatewayNativeProbe.kt), [CodeModeGatewayNativePlan.kt](../../integrations/providers/codex/src/main/kotlin/splice/provider/codex/diagnostics/CodeModeGatewayNativePlan.kt), [CodeModeParityCore.kt](../../app/src/main/kotlin/splice/app/diagnostics/CodeModeParityCore.kt), [CodeModeParityFormat.kt](../../app/src/main/kotlin/splice/app/diagnostics/CodeModeParityFormat.kt).
+A native gateway fixture prints `schema`, `caseId`, `nonce`, `pid`, `scope`, `retentionPerConversation`, `posted` and `outcome` for the session-store and wait-suffix cases. The other native cases print the shapes their own probes define. Probe sources: [CodeModeGatewayProbe.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeGatewayProbe.kt), [CodeModeGatewayNativeProbe.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeGatewayNativeProbe.kt), [CodeModeGatewayNativePlan.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeGatewayNativePlan.kt), [CodeModeParityCore.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeParityCore.kt), [CodeModeParityFormat.kt](../../integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeParityFormat.kt).
 
 ### Optional Linux x86-64 MCP binaries
 

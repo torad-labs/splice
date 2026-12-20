@@ -12,7 +12,7 @@ const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest(
 
 /** The packaged application's existing diagnostic entry runs the actual gateway and native runtime. */
 export async function compareGatewayScenario(options: {
-  java: string; jar: { path: string; sha256: string }; source: CliRun; directory: string; timeoutMs?: number;
+  java: string; jar: { path: string; sha256: string }; probeRunner: { path: string; sha256: string }; source: CliRun; directory: string; timeoutMs?: number;
 }): Promise<{ candidate: ObjectValue; directory: string }> {
   if (options.source.scenario.review) await assertReviewProviderRun(options.source);
   const directory = resolve(options.directory);
@@ -20,10 +20,10 @@ export async function compareGatewayScenario(options: {
   if (digest(await readFile(options.source.reference.host.path)) !== options.source.reference.host.sha256) throw Error("Reference host identity differs");
   await mkdir(directory, { recursive: false, mode: 0o700 });
   await writeFile(resolve(directory, "scenario.json"), sourceGatewayInputBytes(options.source), { mode: 0o600 });
-  const argv = candidateCommand(options.java, resolve(options.jar.path), "--native-gateway-fixture", "runtime.current-scenario", options.source.nonce, directory, options.source.reference.host.path);
+  const argv = candidateCommand(options.java, resolve(options.jar.path), options.probeRunner, "--native-gateway-fixture", "runtime.current-scenario", options.source.nonce, directory, options.source.reference.host.path);
   const environment: Record<string, string | undefined> = { ...process.env };
   for (const name of ["JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS", "CLASSPATH"]) delete environment[name];
-  await writeFile(resolve(directory, "launch.json"), JSON.stringify({ argv, sourceRun: options.source.directory, jar: options.jar, nonce: options.source.nonce }, null, 2) + "\n", { mode: 0o600 });
+  await writeFile(resolve(directory, "launch.json"), JSON.stringify({ argv, sourceRun: options.source.directory, jar: options.jar, probeRunner: options.probeRunner, nonce: options.source.nonce }, null, 2) + "\n", { mode: 0o600 });
   const child = spawn(options.java, argv.slice(1), { env: environment, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
   let stdout = "", stderr = "", failure: string | undefined;
   const stop = () => {

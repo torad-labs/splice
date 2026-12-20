@@ -10,7 +10,7 @@ dependencies {
     implementation(project(":integrations-oauth"))
     implementation(project(":integrations-dialects-openai-responses"))
     implementation(project(":integrations-providers-openai-structured-output"))
-    implementation(libs.sqlite.jdbc)
+    implementation(project(":integrations-codemode-bridge"))
     testImplementation(testFixtures(project(":integrations-dialects-openai-responses")))
     implementation(libs.ktor.client.core)
     implementation(libs.kotlinx.coroutines.core)
@@ -18,16 +18,4 @@ dependencies {
     testImplementation(libs.ktor.client.mock)
     testImplementation(testFixtures(project(":integrations-oauth")))
     testImplementation(libs.kotlinx.coroutines.test)
-}
-
-// The journal's streaming test loads a journal larger than a child JVM's whole heap; the child runs
-// from this module's own test runtime classpath, as :integrations-codemode's worker tests do.
-tasks.test {
-    jvmArgumentProviders.add(
-        splice.testing.MachineLocalProperties(
-            provider {
-                mapOf("codex.testClasspath" to sourceSets.test.get().runtimeClasspath.asPath)
-            },
-        ),
-    )
 }

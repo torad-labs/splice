@@ -575,6 +575,7 @@ class SpliceLinesPropertyTest {
                 OwnerStep.ACCEPT_TERMS -> "accepts $terms"
                 OwnerStep.ALLOW_SUBSCRIPTION_ACCESS -> "its organization allows subscription access"
                 OwnerStep.CHANGE_PLAN -> "has no access on its current plan"
+                OwnerStep.ADD_CREDIT -> "Add credit"
             }
             assertTrue(step in line, "names the step its owner takes: $line")
             assertTrue("in ${block.where} " in line, "names where its owner takes it: $line")

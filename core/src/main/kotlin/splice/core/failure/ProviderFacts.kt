@@ -25,6 +25,9 @@ public enum class OwnerStep {
     /** Change the account's plan: the plan it holds grants no access to the provider's service (Kimi Code on a plan
      *  without it, an xAI team whose rate limit is 0). No sign-in and no wait changes it. */
     CHANGE_PLAN,
+
+    /** The account has no balance; waiting for a rate window cannot fund it. */
+    ADD_CREDIT,
 }
 
 /**

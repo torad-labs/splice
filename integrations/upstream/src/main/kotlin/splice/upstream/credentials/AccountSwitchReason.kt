@@ -32,7 +32,10 @@ public object AccountSwitchReason {
     /** The provider refused the account until its owner changes its plan, which no sign-in or wait changes. */
     internal const val PLAN_HAS_NO_ACCESS = "previous login's plan has no access"
 
+    internal const val BALANCE_SPENT = "previous login has insufficient balance"
+
     private val reasons = setOf(
+        BALANCE_SPENT,
         CALLER_LOGIN,
         PINNED,
         ORDERED,
@@ -62,6 +65,7 @@ public object AccountSwitchReason {
         OwnerStep.ACCEPT_TERMS -> TERMS_NOT_ACCEPTED
         OwnerStep.ALLOW_SUBSCRIPTION_ACCESS -> SUBSCRIPTION_ACCESS_OFF
         OwnerStep.CHANGE_PLAN -> PLAN_HAS_NO_ACCESS
+        OwnerStep.ADD_CREDIT -> BALANCE_SPENT
     }
 
     /** Why a login moved from [previous] to [chosen]. What stopped the previous login is named before any order, a

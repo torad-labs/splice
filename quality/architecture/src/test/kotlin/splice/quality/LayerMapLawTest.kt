@@ -155,12 +155,15 @@ class LayerMapLawTest {
     private fun scanned(): List<ScannedFile> = layerMap.modulesOf
         .flatMap { (layer, modules) -> modules.flatMap { scanModule(it, layer) } }
 
-    private fun scanModule(module: String, layer: Layer): List<ScannedFile> {
-        if (!map.mainSources(module).isDirectory) return emptyList()
-        return LawScopes.main(map, module).files.map { file ->
-            ScannedFile(module, layer, file.name, file.packagee?.name, file.imports.map { it.name })
+    private fun productionRoots(module: String): List<File> =
+        listOf(map.mainSources(module), File(map.dir(module), "src/linuxX64Main/kotlin")).filter { it.isDirectory }
+
+    private fun scanModule(module: String, layer: Layer): List<ScannedFile> =
+        productionRoots(module).flatMap { root ->
+            LawScopes.of(map, root).files.map { file ->
+                ScannedFile(module, layer, file.name, file.packagee?.name, file.imports.map { it.name })
+            }
         }
-    }
 
     @Test
     fun `every Gradle module plays exactly one layer`() {
@@ -199,7 +202,7 @@ class LayerMapLawTest {
     fun `tooling is scanned, every module with main sources is read, and the scan reads imports`() {
         val files = scanned()
         assertTrue(files.any { it.layer == Layer.TOOLING }) { "no tooling file was scanned, so it is not graded" }
-        val withSources = layerMap.modulesOf.values.flatten().filter { map.mainSources(it).isDirectory }
+        val withSources = layerMap.modulesOf.values.flatten().filter { productionRoots(it).isNotEmpty() }
         val unread = unreadModules(withSources, files)
         assertTrue(unread.isEmpty()) {
             "modules with main sources that yielded no file, so their imports are not graded: $unread"

@@ -12,6 +12,7 @@
 //   RATCHET — recorded in quality/architecture/src/test/resources/const-single-source-baseline.json
 //            and then held: COPY (the same const NAME in 2+ files with the same NORMALISED value)
 //            and COLLISION (the same NAME with DIFFERENT values — one name, two meanings). The
+//            four generic field spellings are not COPY growth (see commonField). The
 //            resource is lowered BY HAND; nothing here rewrites it, so every movement of the
 //            ratchet is a line in a diff a human wrote.
 //
@@ -139,7 +140,7 @@ internal object ConstSingleSource {
     private const val DEFAULT_POSITION = 3
     private const val TYPED_DEFAULT_POSITION = 2
 
-    private val REQUIRED_KEYS = listOf("recorded", "total", "denominator", "groups")
+    private val COMMON_FIELDS = setOf("id", "type", "role", "content")
 
     /** One `const val` declaration, its value already normalised. */
     data class Konst(val name: String, val rel: String, val line: Int, val value: String, val comment: String) {
@@ -172,9 +173,6 @@ internal object ConstSingleSource {
     data class ShadowHit(val konst: Konst, val knob: String, val value: String)
     data class Subject(val files: List<File>, val root: File, val knob: File, val knobRel: String)
     data class Baseline(
-        val recorded: String,
-        val denominator: Int,
-        val total: Int,
         val groups: Map<String, List<String>>,
         val problems: List<String>,
     )
@@ -317,8 +315,7 @@ internal object ConstSingleSource {
         }
     }
 
-    /** The baseline document's shape, read off JSON. Its own object so [loadBaseline] stays a
-     *  sentence: parse or say why, then four fields with a written default for each. */
+    /** Read only the group ledger: Git records dates and the totals are derivable. */
     private object Doc {
         fun parsed(text: String?): Pair<JsonObject?, String?> {
             if (text == null) {
@@ -333,11 +330,8 @@ internal object ConstSingleSource {
             }
         }
 
-        fun intAt(document: JsonObject, key: String): Int =
-            (document[key] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-
-        fun groups(document: JsonObject): Map<String, List<String>> =
-            ((document["groups"] as? JsonObject) ?: JsonObject(emptyMap())).mapValues { (_, value) ->
+        fun groups(groups: JsonObject): Map<String, List<String>> =
+            groups.mapValues { (_, value) ->
                 ((value as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { (it as? JsonPrimitive)?.content }
             }
     }
@@ -604,6 +598,13 @@ internal object ConstSingleSource {
             "— a name cannot be both baselined and strict; delete the baseline entry"
     }
 
+    // ID = "id" on JSON-RPC and FIELD_CONTENT = "content" across dialects are local vocabulary.
+    // This is only a growth decision: strict checks still see every declaration and duplicate.
+    private fun commonField(group: Group): Boolean {
+        val field = group.name.removePrefix("FIELD_").lowercase()
+        return group.kind == "COPY" && field in COMMON_FIELDS && group.members.first().value == "\"$field\""
+    }
+
     /** GROWTH over the COPY/COLLISION plane, keyed by (class, name) with sorted files. */
     fun ratchetProblems(groups: List<Group>, baseline: Baseline, scars: Map<String, String>): List<String> {
         val recorded = baseline.groups.mapValues { (_, files) -> files.sorted() }
@@ -612,8 +613,8 @@ internal object ConstSingleSource {
         for (key in measured.keys.sorted()) {
             val group = measured.getValue(key)
             // a NAMED_SCARS name is handled by the strict plane; reporting it twice buries the reason
-            val problem = if (group.name in scars) null else moved(group, recorded[key])
-            if (problem != null) problems += problem
+            if (group.name in scars || commonField(group)) continue
+            moved(group, recorded[key])?.let { problems += it }
         }
         for (key in recorded.keys.sorted()) {
             val problem = doubleBooked(key, scars)
@@ -624,16 +625,9 @@ internal object ConstSingleSource {
 
     fun loadBaseline(text: String?): Baseline {
         val (document, unreadable) = Doc.parsed(text)
-        val missing = REQUIRED_KEYS.firstOrNull { document != null && it !in document }
-        val problem = unreadable ?: missing?.let { "$BASELINE_PATH: missing required key '$it'" }
-        if (document == null || problem != null) return Baseline("", 0, 0, emptyMap(), listOfNotNull(problem))
-        return Baseline(
-            (document["recorded"] as? JsonPrimitive)?.content.orEmpty(),
-            Doc.intAt(document, "denominator"),
-            Doc.intAt(document, "total"),
-            Doc.groups(document),
-            emptyList(),
-        )
+        val groups = document?.get("groups") as? JsonObject
+            ?: return Baseline(emptyMap(), listOf(unreadable ?: "$BASELINE_PATH: missing groups object"))
+        return Baseline(Doc.groups(groups), emptyList())
     }
 
     /** The GATE: an untrustworthy instrument first, then the strict findings and the ratchet moves. */
@@ -809,6 +803,21 @@ class ConstSingleSourceLawTest {
     }
 
     @Test
+    fun `only identical generic keys leave the growth ledger, never the strict checks`(@TempDir root: File) {
+        with(Tree(root)) {
+            val key = dup("FIELD_ID", "\"id\"")
+            write(A_KT to key, B_KT to key)
+            assertEquals(emptyList<String>(), audit(baseline()))
+            val scars = mapOf("FIELD_ID" to "one shared protocol field")
+            assertHit(audit(baseline(), scars), "NAMED-SCAR (COPY)", "FIELD_ID") { "strict beats generic" }
+            write(A_KT to key, B_KT to dup("FIELD_ID", "\"other\""))
+            assertHit(audit(baseline()), "GROWTH (COLLISION)", "FIELD_ID") { "different keys still collide" }
+            write(A_KT to dup("ID", "7"), B_KT to dup("ID", "7"))
+            assertHit(audit(baseline()), "GROWTH (COPY)", "ID") { "a generic name alone is not enough" }
+        }
+    }
+
+    @Test
     fun `two modes declaring one name are apart, and a mode beside other code is not`() {
         fun konst(rel: String, value: String) = ConstSingleSource.Konst("SAY_BACK", rel, 1, value, "")
         val template = konst("modes/template/src/main/kotlin/splice/modes/template/TemplateMode.kt", "\"say_back\"")
@@ -887,9 +896,7 @@ class ConstSingleSourceLawTest {
             write(A_KT to dup("SEAM_WIDTH", "8"), B_KT to dup("SEAM_WIDTH", "8"))
             assertHit(audit(null), "has no recorded census") { "a missing baseline cannot gate" }
             assertHit(audit("{"), "unreadable") { "an unparsable baseline cannot gate" }
-            assertHit(audit("{\"recorded\": \"x\", \"total\": 0, \"groups\": {}}"), "missing required key") {
-                "a baseline without its required keys cannot gate"
-            }
+            assertHit(audit("{}"), "missing groups object") { "a baseline without a ledger cannot gate" }
             assertHit(
                 ConstSingleSource.parseTree(emptyList(), root).problems,
                 "the denominator is absent",
@@ -915,8 +922,7 @@ class ConstSingleSourceLawTest {
         const val KNOB_REL = "core/src/main/kotlin/${ConstSingleSource.KNOB_IN_CORE}"
 
         /** A baseline document with [entries] spelled the way the resource spells them. */
-        fun baseline(entries: String = ""): String =
-            "{\n  \"recorded\": \"selftest\",\n  \"denominator\": 0,\n  \"total\": 0,\n  \"groups\": {$entries}\n}\n"
+        fun baseline(entries: String = ""): String = """{"groups": {$entries}}"""
 
         fun dup(name: String, value: String): String = "package splice.dup\n\nprivate const val $name = $value\n"
 

@@ -190,19 +190,18 @@ class CodeModeSessionLivenessTest {
     @Test
     fun `a served headless client needs its own exit proof not a gone launch row`() = runTest {
         val ticks = Channel<Unit>(Channel.UNLIMITED)
+        val current = ProcessHandle.current().pid()
+        var state = SessionAvailability.LIVE
         val probe = CodeModeSessionLiveness(
             backgroundScope,
             ListingSource(SessionListing(emptyList())),
             Ticker { ticks.receive(); true },
             StandardTestDispatcher(testScheduler),
+            served = object : ServedLaunchRows {
+                override fun rows() = listOf(record("headless", state).withPid(current))
+            },
         )
-        val current = ProcessHandle.current().pid()
-        var state = SessionAvailability.LIVE
-        probe.served = object : ServedLaunchRows {
-            override fun rows() = listOf(record("headless", state).withPid(current))
-        }
-        ticks.send(Unit)
-        runCurrent()
+        // The very first sample drives startup trimming, before the ticker can fire.
         val owner = checkNotNull(probe.owner("headless"))
         assertEquals(true, probe("headless"))
         state = SessionAvailability.GONE

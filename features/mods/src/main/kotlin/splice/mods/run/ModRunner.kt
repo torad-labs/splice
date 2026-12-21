@@ -17,6 +17,7 @@ import splice.mods.ModRuntimeStatus
 import splice.mods.handover.ModAcceptedBatches
 import splice.mods.handover.ModHandover
 import splice.mods.handover.ModHandoverBatch
+import splice.mods.handover.ModHandoverStarts
 import splice.mods.install.InstalledMod
 import splice.mods.install.InstalledMods
 import splice.mods.install.ModFolderSource
@@ -43,9 +44,7 @@ public class ModRunner(
     projects: ModProjects? = null,
 ) : ModRuntimeStatus {
     public val events: ModEventHub = ModEventHub()
-    private val calls = ModCalls()
     private val catalog = ModSurfaceCatalog(installed)
-    private val setup = ModProcessSetup(paths, log, calls, installed.bun, catalog, io)
     private val scope = LifecycleScope(io)
     private val roster = ConcurrentHashMap<String, ModSupervisor>()
     private val watches = ModFolderWatches(this, installed, roster, catalog, log)
@@ -55,8 +54,15 @@ public class ModRunner(
     public val projectFolders: ModProjectFolders? = projects?.let { ModProjectFolders(paths, it, watches, log) }
     private val acceptedBatches = ModAcceptedBatches()
     private var handover: ModHandover? = null
-    private var startup: Job? = null
-    public var handoverStarts: splice.mods.handover.ModHandoverStarts? = null
+
+    /** Publish the host API, recovery barrier and predecessor together before any watcher can launch a mod. */
+    private inner class Run(sessions: ModSessions?, val recovered: Job?, val starts: ModHandoverStarts) {
+        val calls = ModCalls(sessions)
+        val setup = ModProcessSetup(paths, log, calls, installed.bun, catalog, io)
+    }
+
+    @Volatile private var run: Run? = null
+    private var stopped = false
 
     override val handoverDropped: Long get() = events.handoverDropped
     public val revision: Long get() = catalog.revision
@@ -65,10 +71,7 @@ public class ModRunner(
     @Synchronized
     public fun surfaces(): List<ModSurface> = roster.values.mapNotNull { it.surface }.sortedBy(ModSurface::name)
 
-    public fun hostRows(): JsonArray = calls.hostRows()
-
-    private enum class Phase { NEW, RUNNING, STOPPED }
-    private var phase = Phase.NEW
+    public fun hostRows(): JsonArray = run?.calls?.hostRows() ?: JsonArray(emptyList())
 
     @Synchronized
     public fun beginHandover(port: Int, key: MgmtKey) {
@@ -79,25 +82,21 @@ public class ModRunner(
         fence("handover", forwarding)
     }
 
-    public fun attachSessions(sessions: ModSessions) {
-        calls.sessions = sessions
-    }
-
     public fun leave(starts: Collection<splice.mods.sessions.ModPendingSession> = emptyList()) {
         handover?.leave(starts)
     }
 
     @Synchronized
     public fun acceptHandover(batch: ModHandoverBatch): Boolean {
-        if (phase != Phase.RUNNING || handoverStarts?.holds(batch) == true) return false
+        val active = run ?: return false
+        if (stopped || active.starts.holds(batch)) return false
         val sender = batch.sender
         val last = sender?.let(acceptedBatches::of) ?: -1L
         if (sender != null && batch.ordinal <= last) return true
         if (batch.startsComplete) acceptedBatches.record(batch.accepted, batch.acceptedAgeMs)
         batch.events.forEach(::receive)
-        val confirmed = batch.uncertain?.takeIf { it.ordinal <= last }?.count ?: 0
-        events.deliveryLoss.add((batch.dropped - confirmed).coerceAtLeast(0))
-        handoverStarts?.accept(batch)
+        events.deliveryLoss.add(batch.droppedAfter(last))
+        active.starts.accept(batch)
         if (sender != null) acceptedBatches.record(sender, batch.ordinal)
         return true
     }
@@ -133,7 +132,7 @@ public class ModRunner(
 
     @Synchronized
     override fun changed(name: String) {
-        if (phase != Phase.RUNNING) return
+        if (run == null || stopped) return
         val prior = roster[name]
         val mod = installed.find(name)
         folders.managed(name)
@@ -152,12 +151,13 @@ public class ModRunner(
     }
 
     internal fun supervisor(mod: InstalledMod, prior: ModSupervisor?): ModSupervisor {
+        val active = checkNotNull(run)
         val replacing = mod.generation != null && prior?.mod?.generation != null
         return ModSupervisor(
             scope,
-            if (replacing) startup else prior?.job ?: startup,
+            if (replacing) active.recovered else prior?.job ?: active.recovered,
             ModBoot(mod, if (replacing) prior.guardian else null),
-            setup,
+            active.setup,
             events,
             prior?.output ?: ModOutput(paths, mod.name, log, clock),
             waiter,
@@ -175,13 +175,15 @@ public class ModRunner(
 
     /** Arms intake before listeners open. Only the mod jobs wait for the post-bind history and process checks. */
     @Synchronized
-    public fun start(sessions: ModSessions? = null, recoveredSessions: Job? = null) {
-        if (phase != Phase.NEW) return
-        calls.sessions = sessions
-        startup = recoveredSessions
+    public fun start(
+        sessions: ModSessions? = null,
+        recoveredSessions: Job? = null,
+        handoverStarts: ModHandoverStarts = ModHandoverStarts(false),
+    ) {
+        if (run != null || stopped) return
+        run = Run(sessions, recoveredSessions, handoverStarts)
         installed.runtime = this
         installed.unreadable?.let { log("[mods] $it\n") }
-        phase = Phase.RUNNING
         installed.all().filter { it.enabled }.forEach { changed(it.name) }
         if (installed.unreadable == null) {
             folders.start(scope)
@@ -191,7 +193,7 @@ public class ModRunner(
 
     @Synchronized
     private fun fence(reason: String, forwarding: ModHandover? = null): List<ModSupervisor> {
-        phase = Phase.STOPPED
+        stopped = true
         val others = folders.fence() + projectFolders?.fence().orEmpty()
         others.forEach { it.stop(reason) }
         return roster.values.toList().onEach { it.stop(reason, forwarding) } + others

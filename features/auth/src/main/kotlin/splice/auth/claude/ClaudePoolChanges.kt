@@ -30,7 +30,7 @@ public fun interface LoginJoined {
     public fun joined(head: String)
 }
 
-public class ClaudePoolChanges {
+public class ClaudePoolChanges(private val onJoined: LoginJoined = LoginJoined {}) {
     private val heads = ConcurrentHashMap<String, ClaudePoolChange>()
     private val accounts = ConcurrentHashMap<String, List<WiredAccount>>()
     private val followers = ConcurrentHashMap<String, MutableSet<String>>()
@@ -39,9 +39,6 @@ public class ClaudePoolChanges {
         accounts.putIfAbsent(head, initial.toList())
         return WiredAccountsRead { accounts.getValue(head) }
     }
-
-    /** Called with a head whenever a login joins its pool; the daemon wires what a new login sets off. */
-    public var onJoined: LoginJoined = LoginJoined {}
 
     /** The account each head's label last proved, so a login to another account in the same place is a new login. */
     private val proved = ConcurrentHashMap<String, String>()

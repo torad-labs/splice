@@ -374,7 +374,7 @@ public class Daemon internal constructor(
     )
 
     /** LAN share: the commands this machine runs on another's heads, and the listener that offers its own. */
-    private val share = DaemonShare(topology, log, statePaths.stateDir)
+    private val share = DaemonShare(topology, log, statePaths.stateDir, controlPlane.ownership::peers)
 
     /** Server mode: a team's keys and the listener that answers them, when splice.toml has a `[server]`. */
     private val server = DaemonServer(
@@ -415,11 +415,13 @@ public class Daemon internal constructor(
         performance.start()
         // The key the operator's Prometheus scrapes /api/perf/metrics with, where it can be copied (exporters.md).
         if (config.getConfig().telemetryPrometheusEnabled) MetricsKey(mgmtKey).writeCredentials(statePaths, log)
-        controlPlane.prepareModObservations(topology.providers)
         val cfg = config.getConfig()
         // TOML feeds ConfigService's topology layer; state/env/runtime override it consistently.
         // Resolved before the head loop so every launch recipe points at the actual listener.
         val controlPort = cfg.controlPort
+        // Mods and control read the same live head map, including heads added as startup progresses.
+        val sessions = controlPlane.sessions(heads, controlPort)
+        controlPlane.prepareModObservations(topology.providers, sessions)
         // PER-HEAD BOOT ISOLATION (audit 2026-07-18): one head that fails to assemble (a valid
         // TOML the builder can't wire, e.g. a registered auth kind on an incompatible dialect) must
         // NOT abort the whole daemon with a stack trace to /dev/null. Log the degraded head and
@@ -464,7 +466,7 @@ public class Daemon internal constructor(
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         openDesktop(controlPort)
         joinAntigravity()
-        val control = controlPlane.start(
+        controlPlane.start(
             controlPort = controlPort,
             heads = heads,
             failedHeads = object : FailedHeads {
@@ -474,10 +476,9 @@ public class Daemon internal constructor(
             },
             headCount = topology.heads.size,
             probes = headProbes,
+            sessions = sessions,
             services = ControlStart(adopted, startup.handOver, providers, remotes, server, desktop, startup.accounts),
         ) ?: return closeListeners()
-        // Peers on the tailnet: the share listener opened above takes messages for the peer routes from here on.
-        share.peers = control.sharePeers
         // The launch composition above wires Claude's native login places and publishes them into the provider's pool.
         // Publish the door's catalog and Desktop configuration again so a login usable at boot (Claude Code's own
         // login) is in the models and Desktop's list from the first read, not only after the next roster beat.

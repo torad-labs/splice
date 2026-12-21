@@ -70,7 +70,7 @@ class SessionWakeTest {
             SessionWakePolicy(SessionTurnEnded { record, _ -> record.sessionId != "escaped" }, clock = { NOW }),
         )
         resume.acted("stopped")
-        val pool = ClaudePoolChanges().also { it.onJoined = LoginJoined(resume::joined) }
+        val pool = ClaudePoolChanges(LoginJoined(resume::joined))
         pool.view("claude", listOf(account("one", dir)))
         pool.accounts("claude", listOf(account("one", dir), account("two", dir)))
         pool.accounts("claude", listOf(account("one", dir), account("two", dir), account("three", dir)))

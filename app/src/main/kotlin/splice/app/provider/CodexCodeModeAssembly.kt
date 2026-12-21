@@ -46,8 +46,10 @@ internal class CodexCodeModeAssembly(
     /** The heads that run code mode. The liveness poller is one per daemon, so each of its lines carries every
      *  such head's tag, and each head's log view keeps it (gap 480). */
     private val codeModeHeads: MutableSet<String> = ConcurrentHashMap.newKeySet(),
+    served: splice.sessions.registry.ServedLaunchRows? = null,
     private val sessionAlive: CodeModeSessionAlive = CodeModeSessionLiveness(
         probeScope,
+        served = served,
         log = LogSink { line ->
             codeModeHeads.fold(log) { sink, head -> HeadScopedLogs.headScopedLog(head, sink) }(line)
         },
@@ -56,7 +58,7 @@ internal class CodexCodeModeAssembly(
         (sessionAlive as? CodeModeSessionLiveness)?.idle ?: CodeModeSessionIdle { false },
     private val performance: splice.usage.observability.PerfTelemetry? = null,
 ) {
-    internal val controls: HeadCodeModeControls = HeadCodeModeControls(sessionAlive as? CodeModeSessionLiveness)
+    internal val controls: HeadCodeModeControls = HeadCodeModeControls()
     internal val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs()
 
     private val owners = ConcurrentHashMap<String, CodeModeBridgeRoutes>()

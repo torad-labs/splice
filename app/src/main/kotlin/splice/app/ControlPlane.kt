@@ -65,6 +65,7 @@ import splice.lifecycle.restart.ShutdownDaemon
 import splice.modeshost.DaemonModes
 import splice.mods.run.ModCallRows
 import splice.oauth.codex.CodexRefresh
+import splice.sessions.registry.SessionSource
 import splice.storage.compaction.CompactionInstructions
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -166,7 +167,7 @@ internal class ControlPlane(
     )
 
     private val wrap = WrappedHead(statePaths.homeDir)
-    private val loginChanges = ClaudePoolChanges()
+    private val loginChanges = ClaudePoolChanges(LoginJoined(ownership::joined))
     private val claudeLogin = ClaudeLoginWiring(
         statePaths,
         probeScope,
@@ -218,6 +219,7 @@ internal class ControlPlane(
         log,
         refreshCall,
         performance = performance,
+        served = splice.mods.sessions.HeadlessSessionRows { modLaunches },
         claudeChanges = loginChanges,
         claudeAccounts = ClaudeAccountWiring(
             statePaths,
@@ -255,12 +257,23 @@ internal class ControlPlane(
         statePaths.envReader(splice.app.daemon.SPLICE_SUCCEEDS).let { predecessor ->
             splice.mods.handover.ModHandoverStarts(predecessor != null, predecessor?.toLongOrNull())
         },
-    ).also { modRunner.handoverStarts = it.starts }
+    )
 
-    internal fun prepareModObservations(providers: Map<String, splice.core.topology.ProviderConfig>) {
+    internal fun sessions(heads: Map<String, ManagedHead>, controlPort: Int): SessionSource =
+        sessionWiring.source(heads, LaunchDoors(topology.launches.remote, controlPort), console, foregroundTools)
+
+    internal fun prepareModObservations(
+        providers: Map<String, splice.core.topology.ProviderConfig>,
+        sessions: SessionSource,
+    ) {
         stores.rememberModCredentials(providers)
-        modRunner.start(recoveredSessions = modTracking.ready)
+        modRunner.start(
+            ModCallRows(sessions, modLaunches, stores.modText, modSessions),
+            recoveredSessions = modTracking.ready,
+            handoverStarts = modTracking.starts,
+        )
     }
+
     internal val sessionFallbacks = stores.sessionFallbacks
     internal val playgroundProviders = stores.playgroundProviders
     internal val playground = stores.playground
@@ -296,6 +309,7 @@ internal class ControlPlane(
         headCount: Int,
         probes: HeadProbeReadings,
         services: ControlStart = ControlStart(),
+        sessions: SessionSource = sessions(heads, controlPort),
     ): ControlServer? {
         // Knob.DEBUG is the daemon-wide verbose-logging switch (env CLAUDEX_DEBUG / CODEX_PROXY_DEBUG):
         // when it is on, the daemon marks its own log so the extra verbosity can be told apart. This
@@ -306,11 +320,6 @@ internal class ControlPlane(
         providerAssembly.codeModeCatalogs.attach(bound.host)
         val mcpServices = mcp.services(bound)
         val health = ControlHealth(topology, clientVersions, bound.verdict)
-        // One session source serves the sessions routes and the heads route's client pids. A session launched on a
-        // door (this machine's, on this control port, or a `[remote.*]` one) is placed on it (door-sessions).
-        val doors = LaunchDoors(topology.launches.remote, controlPort)
-        val sessions = sessionWiring.source(heads, doors, console, foregroundTools)
-        modRunner.attachSessions(ModCallRows(sessions, modLaunches, stores.modText, modSessions))
         val signals = health.signals(heads, sessions, probes, statePaths.homeDir)
         val guard = parts.guard()
         val listen = services.adopted.control(controlPort)
@@ -340,9 +349,6 @@ internal class ControlPlane(
             ),
             webhooks = stores.webhooks,
         )
-        providerAssembly.codeModeControls.liveness?.served =
-            splice.mods.sessions.HeadlessSessionRows { srv.ports.modLaunches }
-        providerAssembly.claudePoolChanges.onJoined = LoginJoined { head -> srv.sessionWake?.joined(head) }
         providerAssembly.claudePoolChanges.watch(probeScope, log)
         stores.loginAlerting(srv, topology).watch(probeScope)
         return if (ownership.bind(srv, controlPort, listen.handOn(guard))) {

@@ -35,6 +35,7 @@ internal class CodeModeSessionLiveness(
     private val ticker: Ticker = ProcessTicker(),
     private val ioDispatcher: CoroutineDispatcher = ProcessDispatchers().io(),
     private val log: LogSink = LogSink { },
+    private val served: ServedLaunchRows? = null,
 ) : CodeModeSessionAlive {
     /** One poll's reading, published together so a turn never pairs one poll's liveness with another's idleness. */
     private data class Sample(
@@ -47,8 +48,6 @@ internal class CodeModeSessionLiveness(
     // A normal exit can unlink the registration before the next scan. Keep identity-bearing handles,
     // not just pids, while the processes live. No process or file probes run under a registry lock.
     private val tracked = mutableSetOf<ProcessHandle>()
-
-    @Volatile var served: ServedLaunchRows? = null
 
     // The first sample is taken here, on the constructing thread. The registry's start trim reads this
     // port in its own init, right after the daemon builds the probe, and an unknown conversation is

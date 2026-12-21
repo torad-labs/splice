@@ -32,6 +32,7 @@ internal class ProviderAssembly(
     private val claudeAccounts: ClaudeAccountWiring = ClaudeAccountWiring(statePaths, log),
     private val claudeChanges: splice.auth.claude.ClaudePoolChanges = splice.auth.claude.ClaudePoolChanges(),
     performance: splice.usage.observability.PerfTelemetry? = null,
+    served: splice.sessions.registry.ServedLaunchRows? = null,
 ) {
     /** gpt-speed: each Claude Code session's speed, kept across restarts, read by every ChatGPT head's turns and set by
      *  the speed hook (the daemon's one record). */
@@ -62,7 +63,7 @@ internal class ProviderAssembly(
         log,
         refreshCall,
         sessionSpeeds,
-        codeMode = CodexCodeModeAssembly(statePaths, probeScope, log, performance = performance),
+        codeMode = CodexCodeModeAssembly(statePaths, probeScope, log, served = served, performance = performance),
     )
     internal val codeModeControls get() = codexResponsesArm.codeModeControls
     internal val codeModeCatalogs get() = codexResponsesArm.codeModeCatalogs

@@ -289,7 +289,10 @@ jobs:
           work="$(mktemp -d)"
           mkdir "$work/home"
           cp install.sh "$work/install.sh"
+          # The candidate isn't published yet. Fetch its exact seatd release; the jar verifies the pinned archive.
+          seatd_base="$(jq -er '.repository + "/releases/download/v" + .version' tools/release/seatd.json)"
           env -i HOME="$work/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$RUNNER_TEMP" \
+            SPLICE_RELEASE_BASE_URL="$seatd_base" \
             SPLICE_JAR="$PWD/app/build/libs/app-all.jar" SPLICE_SHIM="$PWD/app/src/main/dist/bin/splice-launch" \
             /bin/bash "$work/install.sh"
           ls -la "$work/home/.local/share/splice/java"

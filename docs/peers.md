@@ -181,8 +181,10 @@ with no peer bound and no `--as`. It replies the same way: `splice peer send gar
   `tailscale` CLI is missing or not logged in is refused with 403 and a sentence saying why. The message is then
   resolved and delivered exactly as a local send is, under the sender's rate (20 at once, 60 a minute per
   `<from>@<machine>`), with the same text limit and the same `id` rules. It never goes through seatd.
-- **What another machine can read.** `GET /peers` gives each session's `name`, `displayName`, `seat`, `alive` and
-  `transport`, and nothing else: no socket, key, pid, session id, scope or webhook.
+- **What another machine can read.** `GET /peers` gives each peer's and seat's `name`, `displayName`, `seat`, `alive`
+  and `transport`, and each plain Claude Code session's `name`, `sessionId`, `alive`, `transport` and
+  `"source": "session"` ([below](#sessions-on-your-other-machines)); nothing else: no socket, key, pid, path, working
+  folder, scope or webhook.
 - **No reply socket.** The frame names no `from` address on this machine, so a reply or receipt cannot be sent back
   over the socket; the recipient replies with `splice peer send <from>@<machine>`. (A named sender on one of your
   machines has a stand-in here, below, and a reply to it does go back over the socket.)
@@ -195,8 +197,16 @@ one you are at. Nothing names the other machine unless two sessions share a name
 ```
 splice peer list                              # this machine's sessions, then walk-b, which runs on build-box
 splice peer send walk-b "is the build green?" # nothing here is walk-b, so it goes to build-box
+splice peer send "can we please check the storage" "it is at 91%"   # a Claude Desktop session on laptop
 ```
 
+- **Which sessions.** Each machine lists its named peers and its seats, and also its plain Claude Code sessions: every
+  live session in Claude Code's session registry with an inbox socket of its own, Claude Desktop's Code-tab sessions
+  included, that no peer or seat already stands for. A plain session is listed under its session name, free text
+  with spaces and all (its short session id, the first 8 characters, when it has none or one that cannot be shown: a
+  name holding a quote, `<`, `>`, `@` or a control character, or longer than 128 characters). On the wire it also
+  carries its session id, and a message to it names that id, so it reaches that one session even where two share a
+  name. Two plain sessions of one name on one machine are listed as `<short id>@<machine>` each.
 - **Which machines.** Tailscale's own list (`tailscale status --json`): every node that is online, untagged and
   logged in as the same Tailscale user as this one. An offline node, a tagged server, and another person's node
   shared into the tailnet are never asked. Each is asked for its `GET /peers` in parallel, at most every 10 seconds,
@@ -212,17 +222,22 @@ splice peer send walk-b "is the build green?" # nothing here is walk-b, so it go
   `choices`; none is the 404 it always was. A bound peer's `sendTo` applies to the plain name (or the whole address).
   `<name>@<machine>` still works, and `splice peer list --machine` still asks one machine.
 - **Who it is from.** The session that receives a message sees the sender's plain name, unless a session on its own
-  machine has that name too; then it sees `<name>@<machine>`. A send from a shell still arrives as `shell@<machine>`.
-  The sender is listed on the receiving machine from that moment, so a reply by the name it was shown goes back.
+  machine has that name too; then it sees `<name>@<machine>`. A plain Claude Code session that writes through a
+  stand-in is shown by its session name, as it is listed, not as `shell`: its message carries `from`, its session
+  name, with `fromSession`, its session id, and the receiving machine accepts such a name only beside a well-formed
+  session id and only when an envelope can carry it as written. A send from a shell, or a CLI send from an unbound
+  session, still arrives as `shell@<machine>`. The sender is listed on the receiving machine from that moment, a plain
+  session by its id, so a reply by the name it was shown, or through its stand-in, goes back to that one session.
 - **In Claude Code's own tools.** For each live session on another machine the daemon keeps a stand-in in Claude
   Code's session registry (`~/.claude/sessions`), under the name the lists show, with an inbox socket of its own. So
   Claude Code's `ListAgents` lists the remote session, and `SendMessage` to it is sent on over the tailnet, as from
   the session that wrote it and within that session's `sendTo` if it is a registered peer. A message from a session on
   another machine names its stand-in as `from`, so a native reply goes back the same way. A stand-in is marked
   (`spliceStandIn`) so splice itself never lists, resolves, or shares it with another machine; there is never one for
-  a session of this machine; at most 32 exist at once; and one whose session or machine goes away is removed, record,
+  a session of this machine; at most 256 exist at once; and one whose session or machine goes away is removed, record,
   socket and anchor process, as they all are when the daemon stops.
-- **No loops.** A machine's `GET /peers` lists only its own sessions: never another machine's, and never a stand-in.
+- **No loops.** A machine's `GET /peers` lists only its own sessions: never another machine's, and never a stand-in
+  (splice's registry read skips every record marked `spliceStandIn`, so none is listed as a plain session).
 
 ## Push each message to a webhook
 
@@ -468,7 +483,8 @@ on top of it carries no key of its own.
 - **The machine name is Tailscale's.** The `@<machine>` a recipient sees is the name Tailscale gives the caller's node,
   never one taken from the request.
 - **The peer name is the other machine's claim.** The `from` in front of the `@` is whatever that machine's splice
-  says sent it, checked only for the shape of a peer name. Any process of your Tailscale user on that machine can send
-  as `anything@that-machine`. Treat it as you treat a same-user process here: a label, not a proof.
+  says sent it, checked only for the shape of a peer name (or, beside a `fromSession`, for the shape of a session name
+  and id). Any process of your Tailscale user on that machine can send as `anything@that-machine`. Treat it as you
+  treat a same-user process here: a label, not a proof.
 - **Nothing reaches other users.** A node another user shared into your tailnet, or a tagged server, is refused even
   when it can reach the port.

@@ -7,6 +7,8 @@
 //
 // Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): from such a shell, `send <name>` asks the daemon
 // where the plain name is (`POST /api/peers/locate`); a session on another machine is sent to straight, as above.
+// A plain Claude Code session there is sent to by the session id the daemon names as its `to` (docs/specs/
+// door-network.md decision 8, addendum of Dec 21, 2026).
 package splice.app.cli.peer
 
 import kotlinx.serialization.json.JsonArray
@@ -210,7 +212,8 @@ internal class PeerCommand(
                 if (peer == null || machine == null) {
                     null
                 } else {
-                    tailnet.send(PeerDestination.Machine(peer, machine), text, id, json)
+                    val wire = JsonScalars.str(answer.body, "to") ?: peer
+                    tailnet.send(PeerDestination.Machine(peer, machine, wire), text, id, json)
                 }
             }
         }

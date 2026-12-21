@@ -4,8 +4,12 @@
 // (TailnetOwnerCheck) and names its machine as Tailscale does; the daemon's peer routes implement this, so delivery is
 // the local one, and this module depends on nothing of them.
 //
-//   GET  /peers         the sessions here a caller may address: name, displayName, seat, alive, transport
-//   POST /peers/send    {"from"?, "to", "text", "id"?}: one message to one session here
+//   GET  /peers         the sessions here a caller may address: name, displayName, seat, alive, transport; and for
+//                       a plain Claude Code session, name, sessionId, alive, transport and source "session"
+//   POST /peers/send    {"from"?, "fromSession"?, "to", "text", "id"?}: one message to one session here
+//
+// Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): `fromSession` is a plain Claude Code
+// session's id, sent with its session name as `from`, for a sender that is no named peer.
 package splice.share.server
 
 import kotlinx.serialization.json.JsonObject

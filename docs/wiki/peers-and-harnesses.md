@@ -285,16 +285,20 @@ The full rules and the trust boundary are in [Message a session on another machi
 With `splice share on` on your machines, their sessions show up and are messaged as if they ran on the one you are at.
 `splice peer list`, `GET /api/peers` and `list_peers` list them under their plain names, and `splice peer send walk-b
 "…"` reaches `walk-b` on build-box when nothing on this machine is called `walk-b`. Claude Code's own `ListAgents`
-lists them too, and its `SendMessage` reaches them, through a stand-in the daemon keeps in the session registry.
+lists them too, and its `SendMessage` reaches them, through a stand-in the daemon keeps in the session registry. Plain
+Claude Code sessions, Claude Desktop's Code-tab sessions included, are listed and reached by their session names
+(`splice peer send "can we please check the storage" "…"`), and a message from one is shown by its session name.
 
 | Rule | Value |
 | --- | --- |
 | Machines asked | Online, untagged nodes of this machine's own Tailscale user, from `tailscale status --json`; each `GET /peers` in parallel, every 10 s at most, 1.5 s to answer; a silent machine adds nothing |
-| Names | Plain; `<name>@<machine>` only when the name is taken here or on two of the other machines |
+| Sessions listed | Named peers and seats, and each live plain Claude Code session with an inbox socket of its own that none of them stands for, under its session name (spaces allowed; its short session id when it has none that can be shown) |
+| Names | Plain; `<name>@<machine>` only when the name is taken here or on two of the other machines; two plain sessions of one name on one machine are `<short id>@<machine>` |
+| On the wire | A plain session's row carries its `sessionId` and `"source": "session"`; a message to it names that id as `to`, from the CLI, the MCP tools or a stand-in |
 | A plain-name send | This machine first; then the one machine that has it; several is 409 with `choices`; none is 404 |
-| Sender a session sees | The sender's plain name, or `<name>@<machine>` when a session here has that name; a shell is `shell@<machine>` |
+| Sender a session sees | The sender's plain name, or `<name>@<machine>` when a session here has that name; a plain Claude Code session by its session name (it sends `from` with `fromSession`, its session id); a shell is `shell@<machine>` |
 | Replies | By the name shown, from the CLI, the MCP tools or Claude Code's `SendMessage`; the sender is listed here from the moment its message arrives |
-| Never | A machine lists only its own sessions in `GET /peers`: no other machine's, and no stand-in |
+| Never | A machine lists only its own sessions in `GET /peers`: no other machine's, and no stand-in; never a socket, pid, path or working folder |
 
 The full rules are in [Sessions on your other machines](../peers.md#sessions-on-your-other-machines).
 

@@ -2,6 +2,10 @@
 // asked (Tailscale's peers that are online, untagged and the same user's, never this machine), how their lists merge
 // into one directory a lookup reads, and the names it shows them by: plain, or `<name>@<machine>` on a collision. A
 // machine that does not answer adds nothing. No network: Tailscale and each machine's list are faked.
+//
+// Plain Claude Code sessions (Dec 21, 2026, door-network decision 8's addendum): a machine's list holds them by a
+// free-text name and a session id; the name is shown, spaces and all, the id is what a message names, a twin on one
+// machine is listed by its short id, and an entry whose name an envelope cannot carry, or whose id is none, is skipped.
 package splice.share
 
 import kotlinx.coroutines.Dispatchers
@@ -9,12 +13,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.ElapsedClock
 import splice.share.client.ListedPeer
 import splice.share.client.RemotePeer
 import splice.share.client.RemotePeerDirectory
+import splice.share.client.RemotePeerEntries
 import splice.share.client.RemotePeerLabels
 import splice.share.client.RemotePeerReads
 import splice.share.client.TailnetMachine
@@ -25,6 +31,9 @@ import splice.share.server.TailscaleReply
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
+
+private const val STORAGE = "can we please check the storage"
+private const val STORAGE_ID = "5b7e19c4-2d8a-4f61-a3e0-9c4d7b2e8f15"
 
 internal class RemotePeersTest {
     private fun status(
@@ -113,8 +122,60 @@ internal class RemotePeersTest {
     @Test
     fun `a sender heard from is listed at once, so a reply by its name finds it`() {
         val directory = directory(machines("build-box"), RemotePeerReads { emptyList() })
-        directory.heard("build-box", "gary")
+        directory.heard(RemotePeer("gary", "build-box"))
         assertEquals(listOf("gary@build-box"), runBlocking { directory.lookup("gary") }.map { it.address })
+    }
+
+    @Test
+    fun `a plain session is listed by its name, spaces and all, and beside a twin on its machine by its short id`() {
+        val peers = listOf(
+            RemotePeer(STORAGE, "laptop", sessionId = STORAGE_ID),
+            RemotePeer("fix the build", "laptop", sessionId = "11112222-aaaa"),
+            RemotePeer("fix the build", "laptop", sessionId = "33334444-bbbb"),
+            RemotePeer("walk-a", "laptop", sessionId = "55556666-cccc"),
+            RemotePeer(STORAGE, "laptop", sessionId = STORAGE_ID),
+        )
+        val listed = RemotePeerLabels(setOf("walk-a")).of(peers)
+        assertEquals(
+            listOf(STORAGE, "11112222@laptop", "33334444@laptop", "walk-a@laptop"),
+            listed.map(ListedPeer::label),
+        )
+        assertEquals(
+            listOf(STORAGE_ID, "11112222-aaaa", "33334444-bbbb", "55556666-cccc"),
+            listed.map { it.peer.target },
+            "a message names each one's session id",
+        )
+    }
+
+    @Test
+    fun `a machine's list is read with its plain sessions by name and id, and an unsafe name or a bad id is skipped`() {
+        val text = """
+            {"peers":[
+              {"name":"harbor","displayName":"harbor","alive":true,"transport":"helper"},
+              {"name":"$STORAGE","sessionId":"$STORAGE_ID","alive":true,"transport":"native","source":"session"},
+              {"name":"a \"quoted\" name","sessionId":"6f708192-0001","source":"session"},
+              {"name":"two\nlines","sessionId":"6f708192-0002","source":"session"},
+              {"name":"<b>","sessionId":"6f708192-0003","source":"session"},
+              {"name":"no id","source":"session"},
+              {"name":"bad id","sessionId":"abc","source":"session"}
+            ]}
+        """.trimIndent()
+        val peers = RemotePeerEntries().of("laptop", Json.parseToJsonElement(text).jsonObject)
+        assertEquals(listOf("harbor@laptop", "$STORAGE@laptop"), peers.map(RemotePeer::address))
+        val session = peers.last()
+        assertEquals(STORAGE_ID, session.target)
+        assertEquals("native", session.transport)
+        assertEquals("harbor", peers.first().target)
+        listOf(STORAGE, STORAGE_ID, STORAGE_ID.take(8)).forEach { assertTrue(session.answers(it), it) }
+        assertFalse(session.answers(STORAGE_ID.take(6)), "a prefix that short names no one session")
+    }
+
+    @Test
+    fun `a plain session heard from is listed once beside its machine's list, by its id`() {
+        val desktop = RemotePeer(STORAGE, "laptop", sessionId = STORAGE_ID)
+        val directory = directory(machines("laptop"), RemotePeerReads { listOf(desktop.copy(transport = "native")) })
+        directory.heard(desktop)
+        assertEquals(listOf(STORAGE_ID), runBlocking { directory.lookup(STORAGE) }.map(RemotePeer::target))
     }
 
     private fun machines(vararg names: String) =

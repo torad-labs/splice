@@ -12,6 +12,13 @@
 // another machine as a session of this one. Never one for a session of this machine (the directory lists only other
 // machines), at most MAX_STAND_INS at once, and only with `[share] enabled`. A stand-in whose session or machine
 // leaves the directory is removed, record, socket and anchor; the daemon's stop removes them all.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"; docs/specs/door-network.md decision 8, addendum of
+// Dec 21, 2026): a plain Claude Code session on another machine gets a stand-in too, its record under the session's own
+// name (spaces and all), and what is written to it goes to that session by its id. A message a plain session here
+// writes to a stand-in was sent on as `shell`, since its name is no peer name; it now goes as `from` its session name
+// with `fromSession` its session id, so the other machine shows it by that name and a reply reaches it. Its rate is
+// counted by that id; a named peer's send is as it was.
 package splice.app.control.peer
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,9 +46,11 @@ import splice.sessions.peer.store.ConnectionInbox
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
+import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.SenderCheck
 import splice.share.client.ListedPeer
 import splice.share.client.RemotePeer
+import splice.share.client.SessionNames
 import splice.share.client.TailnetPeerReply
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
@@ -66,6 +75,7 @@ internal class TailnetStandIns(
     private val held = LinkedHashMap<String, StandIn>()
     private val rate = PeerSendRate(clock)
     private val peerName = Regex(PEER_NAME_PATTERN)
+    private val sessions = SessionNames()
     private val callerId = Regex(CALLER_ID_PATTERN)
     private val random = SecureRandom()
 
@@ -105,10 +115,10 @@ internal class TailnetStandIns(
                 ).let { at -> if (at < 0) TRANSPORT_ORDER.size else at }
             }
             .take(MAX_STAND_INS)
-            .associateBy { it.peer.address }
+            .associateBy { it.peer.key }
         lock.withLock {
-            held.keys.filter { address -> wanted[address]?.label != held[address]?.label }.forEach(::remove)
-            wanted.values.filter { it.peer.address !in held }.forEach { listed -> open(places, listed) }
+            held.keys.filter { key -> wanted[key]?.label != held[key]?.label }.forEach(::remove)
+            wanted.values.filter { it.peer.key !in held }.forEach { listed -> open(places, listed) }
             val now = clock()
             held.values.filter { now - it.beat >= STAND_IN_BEAT_MS }.forEach { standIn ->
                 standIn.beat = now
@@ -122,8 +132,8 @@ internal class TailnetStandIns(
     suspend fun socketOf(peer: RemotePeer, label: String): String? {
         val places = parts.services.services().standIns ?: return null
         return lock.withLock {
-            if (held[peer.address]?.label != label) remove(peer.address)
-            (held[peer.address] ?: open(places, ListedPeer(peer, label)))?.socket?.toString()
+            if (held[peer.key]?.label != label) remove(peer.key)
+            (held[peer.key] ?: open(places, ListedPeer(peer, label)))?.socket?.toString()
         }
     }
 
@@ -156,14 +166,14 @@ internal class TailnetStandIns(
             PeerInboxServer(bound.channel, token, inbox, PeerTargets(parts.registry), places.log, io, places.user)
         val serving = places.scope.launch { server.serve() }
         val standIn = StandIn(listed.label, anchor, socket, bound.channel, record, serving, clock())
-        held[listed.peer.address] = standIn
+        held[listed.peer.key] = standIn
         return standIn
     }
 
-    /** The stand-in for [address] gone: its loop stopped, its record and key file withdrawn, its socket and anchor
-     *  closed. */
-    private fun remove(address: String) {
-        val standIn = held.remove(address) ?: return
+    /** The stand-in for the session [key] names gone: its loop stopped, its record and key file withdrawn, its socket
+     *  and anchor closed. */
+    private fun remove(key: String) {
+        val standIn = held.remove(key) ?: return
         standIn.serving.cancel()
         standIn.record.withdraw()?.let { parts.log("[peers] a stand-in's record stays: ${LogSafe.str(it)}\n") }
         close(standIn.server, standIn.socket, standIn.anchor)
@@ -194,31 +204,49 @@ internal class TailnetStandIns(
         },
     )
 
-    /** A message written to [listed]'s stand-in, sent on to the session it stands for: from the name of the session
-     *  here that wrote it (a shell's, there, when it has none a peer name can carry), within a registered sender's
-     *  sendTo and the sender's rate. No receipt is written back: the other machine's answer is logged. */
+    /** A message written to [listed]'s stand-in, sent on to the session it stands for: from the named peer here that
+     *  wrote it, or from a plain session of the registry by its session name and id, or else by the peer name it
+     *  claims (a shell's, there, when it has none), within a registered sender's sendTo and the sender's rate. No
+     *  receipt is written back: the other machine's answer is logged. */
     private suspend fun forward(listed: ListedPeer, frame: InboundFrame.Message, sender: SenderCheck) {
         val peer = listed.peer
-        val from = sender.name?.takeIf(peerName::matches)
-        val config = from?.let { parts.store.snapshot.peers[it] }
-        val who = from ?: sender.address ?: UNNAMED_SENDER
+        val origin = origin(sender)
+        val config = origin.config
+        val who = origin.id ?: origin.name ?: sender.address ?: UNNAMED_SENDER
         val refusal = when {
             config != null && !parts.store.mayReach(config, listed.label, null, listOf(peer.name, peer.address)) ->
                 "outside the sender's sendTo"
             rate.take(who) is SendAllowance.Wait -> "over the send rate"
             else -> null
         }
-        val outcome = refusal ?: sent(peer, from, frame)
+        val outcome = refusal ?: sent(peer, origin, frame)
         parts.log(
             "[peers] a message from ${LogSafe.str(who)} to ${LogSafe.str(peer.address)} through its stand-in: " +
                 "${LogSafe.str(outcome)}\n",
         )
     }
 
-    private suspend fun sent(peer: RemotePeer, from: String?, frame: InboundFrame.Message): String {
+    /** Who a forwarded message names as its sender: a peer's or a plain session's [name], the session's [id], and a
+     *  named peer's registration [config], whose sendTo the send meets. */
+    private data class Origin(val name: String?, val id: String?, val config: PeerConfig? = null)
+
+    /** Who [sender] is to the other machine: a named peer by its name; a plain session of the registry (one a live
+     *  record on its socket names, and no named peer) by its session name and id; else the peer name it claims, if
+     *  any, which there is a shell's message when there is none. */
+    private fun origin(sender: SenderCheck): Origin {
+        val named = sender.name?.takeIf(peerName::matches)
+        val config = named?.let { parts.store.snapshot.peers[it] }
+        if (config != null) return Origin(named, null, config)
+        val session = sender.sessionId?.takeIf { sender.registered && sessions.id(it) }
+            ?: return Origin(named, null)
+        return Origin(sessions.shown(sender.name, session), session)
+    }
+
+    private suspend fun sent(peer: RemotePeer, origin: Origin, frame: InboundFrame.Message): String {
         val body = buildJsonObject {
-            from?.let { put("from", it) }
-            put("to", peer.name)
+            origin.name?.let { put("from", it) }
+            origin.id?.let { put("fromSession", it) }
+            put("to", peer.target)
             put("text", frame.text)
             frame.msgId?.takeIf(callerId::matches)?.let { put("id", it) }
         }

@@ -9,6 +9,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import splice.core.head.TraceSetting
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -17,7 +18,6 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.HeadAuthSeen
 import splice.daemonclient.HeadRuntime
-import splice.daemonclient.HeadTrace
 import splice.daemonclient.HealthProbe
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
@@ -56,7 +56,7 @@ internal interface DaemonReads {
 
     fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, HeadAuthSeen>>
 
-    fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, HeadTrace>>
+    fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, TraceSetting>>
 
     fun accountPools(port: Int, env: EnvReader): AccountPoolsRead
 
@@ -87,7 +87,7 @@ internal class LoopbackDaemon(private val pools: AccountPoolRead) : DaemonReads 
             is MgmtKeyRead.Unreadable -> DaemonRead.KeyUnreadable(key.reason)
         }
 
-    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, HeadTrace>> =
+    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, TraceSetting>> =
         when (val key = MgmtKeyFile().read(env)) {
             is MgmtKeyRead.Present -> {
                 val values = heads.associateWith { head -> traceConfig.read(port, key.key, head) }
@@ -145,7 +145,7 @@ internal class AnsweredDaemon(private val answers: DaemonAnswers) : DaemonReads 
     override fun auth(port: Int, env: EnvReader): DaemonRead<Map<String, HeadAuthSeen>> =
         DaemonRead.Answered(DaemonProbe.parseAuthSeen(answers.auth))
 
-    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, HeadTrace>> =
+    override fun trace(port: Int, env: EnvReader, heads: Set<String>): DaemonRead<Map<String, TraceSetting>> =
         DaemonRead.Answered(answers.trace)
 
     override fun accountPools(port: Int, env: EnvReader): AccountPoolsRead =

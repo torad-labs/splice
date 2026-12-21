@@ -16,7 +16,6 @@ import splice.core.util.EnvReader
 import splice.diagnostics.doctor.codemode.CODE_MODE_REFUSED_EXIT
 import splice.diagnostics.doctor.codemode.CodeModeHostReading
 import splice.diagnostics.doctor.codemode.CodeModePreflight
-import splice.upstream.codemode.availability.CodeModeAvailability
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -40,10 +39,10 @@ code_mode = false
 
 class DoctorCodeModeCheckTest {
     private val builtForAnotherMachine =
-        CodeModeHostReading(CodeModeAvailability.Unavailable(NO_HOST), anotherBuildHolds = true)
+        CodeModeHostReading(NO_HOST, anotherBuildHolds = true)
     private val noHostExists =
-        CodeModeHostReading(CodeModeAvailability.Unavailable(NO_HOST), anotherBuildHolds = false)
-    private val held = CodeModeHostReading(CodeModeAvailability.Available, anotherBuildHolds = true)
+        CodeModeHostReading(NO_HOST, anotherBuildHolds = false)
+    private val held = CodeModeHostReading(null, anotherBuildHolds = true)
 
     @Test
     fun `a build made for another machine fails the report, naming the platform and the fix`(@TempDir tmp: Path) {

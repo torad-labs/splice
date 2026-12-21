@@ -36,7 +36,10 @@ internal object AdminSupport {
     /** True only when the listener answers splice's versioned HTTP health contract. */
     fun daemonUp(port: Int = controlPort()): Boolean = health.daemonUp(port)
 
-    /** Use the executable's own resource, falling back to the installed build for exploded classes. */
+    /** Relaunch this very build. The class loader resolves [SELF_CLASS_RESOURCE] in the jar containing
+     *  the executable, or in an exploded classes directory (a dev build) where we use the installed copy.
+     *  HD-18: java.class.path describes the launcher, not this class. Even a single jar can be an IDE or
+     *  JUnit pathing wrapper whose manifest points at the real classes but lacks splice's Main-Class. */
     fun selfJar(): Path? {
         val loc = files.runningJar(SELF_CLASS_RESOURCE).onFailure {
             System.err.println(
@@ -45,6 +48,8 @@ internal object AdminSupport {
             )
         }.getOrNull()
         if (loc != null) return loc
+        // DR-70: an unreadable installed jar is not a dev build. Return it so a launch reports the
+        // actual access error rather than telling the operator that splice isn't installed.
         val installed = files.installedJar() ?: return null
         installed.failure?.let {
             println(

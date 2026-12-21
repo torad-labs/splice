@@ -3,6 +3,7 @@
 // consistent (provider references resolve, JW-13 port collisions named before a bind error).
 package splice.diagnostics.doctor
 
+import splice.core.head.TraceSetting
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
@@ -10,7 +11,6 @@ import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.daemonclient.HeadTrace
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyFindings
@@ -67,7 +67,7 @@ internal class DoctorConfigChecks(
         topo: DoctorTopology,
         configPath: Path,
         live: Boolean = false,
-        runningTrace: Map<String, HeadTrace>? = null,
+        runningTrace: Map<String, TraceSetting>? = null,
         unmappedTiers: Map<String, Map<String, String>>? = null,
     ): List<DoctorCheck> = when (topo) {
         is DoctorTopology.Absent -> listOf(

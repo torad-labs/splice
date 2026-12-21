@@ -51,6 +51,8 @@ internal sealed class ColdStartRoute {
  *  operator must not see as if it were the cold start's own failure. */
 internal fun interface Systemctl {
     operator fun invoke(args: List<String>): Int
+
+    fun knows(unit: String): Boolean = invoke(listOf("cat", unit)) == 0
 }
 
 /** The real one: bounded, output discarded; a missing systemctl or a timeout is a non-zero answer. */
@@ -60,6 +62,13 @@ internal class JdkSystemctl(
 ) : Systemctl {
     override fun invoke(args: List<String>): Int =
         client.status(args, timeoutMs, "supervised_start.systemctl", SYSTEMCTL_TIMED_OUT, SYSTEMCTL_ABSENT)
+
+    /** Unlike cat, show asks the running manager. A unit file on disk alone cannot own a listener. */
+    override fun knows(unit: String): Boolean {
+        val query = listOf("show", "--property=LoadState", "--value", unit)
+        val state = client.output(query, timeoutMs, "supervised_start.load_state")?.trim()
+        return !state.isNullOrEmpty() && state != "not-found"
+    }
 }
 
 /** The supervisor unit a cold start routes to: the operator's SPLICE_SUPERVISOR_UNIT (default
@@ -95,7 +104,7 @@ public class SupervisedStart internal constructor(
         val candidate = candidate(unit, stateDir)
         val selector = separateSelector(candidate.owner)
         if (selector != null) return isolated(candidate, selector, port)
-        if (systemctl(listOf("cat", unit)) != 0) return ColdStartRoute.Raw("no $unit on this machine")
+        if (!systemctl.knows(unit)) return ColdStartRoute.Raw("no user manager serving $unit")
         // A named head in another HOME on its own port is private even without an explicit selector.
         return if (wrapper && candidate.separateHome(port)) {
             ColdStartRoute.Raw("$unit belongs to a different HOME on another port")
@@ -121,7 +130,7 @@ public class SupervisedStart internal constructor(
     private fun isolated(candidate: ColdStartRoute.Unit, selector: String, port: Int?): ColdStartRoute {
         val unit = candidate.unit
         val mayServe = port != null && candidate.owner?.mayServe(port) == true
-        return if (mayServe && systemctl(listOf("cat", unit)) == 0) {
+        return if (mayServe && systemctl.knows(unit)) {
             ColdStartRoute.Refused(
                 "splice: $selector selects a separate daemon, but $unit may own :$port. " +
                     "Set SPLICE_CONTROL_PORT to an isolated port. Nothing was stopped, started or restarted.",

@@ -222,6 +222,76 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   return runRemote(run, argv, output, artifact === undefined ? undefined : join(run.buildRoot, artifact));
 }
 
+/** One ladder leg's result as the machine that ran it reports it. */
+export interface LegResult {
+  readonly status: number;
+  readonly output: string;
+  readonly seconds: number;
+}
+
+/** Where a batch of ladder legs ran. `here`: no runner is named, so they run on this machine by policy. `unrun`: a runner
+ *  is named and missing, so nothing ran anywhere. `broken`: the runner ran and ended before the legs reported, so they
+ *  have no verdict. `ran`: each leg's own result, in the order asked. */
+export type LegsElsewhere =
+  | { readonly kind: "here" }
+  | { readonly kind: "unrun"; readonly why: string }
+  | { readonly kind: "broken"; readonly why: string; readonly output: string }
+  | { readonly kind: "ran"; readonly through: string; readonly results: readonly LegResult[] };
+
+const LEGS_MARK = "splice-legs: ";
+const LEG_OUTPUT_LINES = 200;
+/** What runs on the other machine: every leg at once, as runDirectLegs runs them here, and one line on stdout carrying each
+ *  leg's status, output tail and seconds. The line is the only proof the legs ran: a runner that ends without it (no worker,
+ *  a lost connection, a snapshot that failed) has judged nothing. Self-contained, so it does not depend on the gate version
+ *  the pushed tree carries. A runner's snapshot carries no node_modules, so the tree's pinned dependencies (the ast-grep the
+ *  walls are written for) are installed from its lockfile first; an install that fails has judged nothing either. */
+const REMOTE_LEGS = `
+const commands = JSON.parse(process.argv.at(-1));
+if (!require("node:fs").existsSync("node_modules")) {
+  const install = Bun.spawnSync(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  if (install.exitCode !== 0) {
+    process.stderr.write(install.stdout.toString() + install.stderr.toString() + "\\nbun install failed (exit " + install.exitCode + ")\\n");
+    process.exit(1);
+  }
+}
+const tail = (text) => text.split("\\n").slice(-${LEG_OUTPUT_LINES}).join("\\n");
+const results = await Promise.all(commands.map(async (argv) => {
+  const started = performance.now();
+  try {
+    const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [out, err, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { status, output: tail(out + err), seconds: (performance.now() - started) / 1000 };
+  } catch (error) {
+    return { status: 127, output: String(error && error.message || error), seconds: (performance.now() - started) / 1000 };
+  }
+}));
+process.stdout.write("\\n${LEGS_MARK}" + Buffer.from(JSON.stringify(results)).toString("base64") + "\\n");
+`;
+
+/** Runs ladder legs (each an argv, from the tree's root) through the portable runner this checkout names, in ONE job, so a
+ *  push sends one snapshot however many legs it has. Undefined runners mean the legs run here (`here`). */
+export async function legsElsewhere(run: Location, commands: readonly (readonly string[])[]): Promise<LegsElsewhere> {
+  const runners = runnersFor(run);
+  if (runners === undefined) return { kind: "here" };
+  const runner = runners.portable ?? runners.matching ?? runners.other;
+  if (runner === null) return { kind: "unrun", why: NO_RUNNER };
+  let output = "";
+  const label = "pre-push legs";
+  const argv = [runner.bin, ...runner.prefix, "sh", "-c", REMOTE_SLOT, "splice-legs", "", "", "bun", "-e", REMOTE_LEGS, JSON.stringify(commands)];
+  const status = await runRemote({ buildRoot: run.buildRoot, env: run.env, label, args: [] }, argv, { log: (text) => void (output += text) });
+  const line = output.split("\n").findLast((text) => text.startsWith(LEGS_MARK));
+  if (line !== undefined) {
+    try {
+      const results = JSON.parse(Buffer.from(line.slice(LEGS_MARK.length).trim(), "base64").toString("utf8")) as LegResult[];
+      if (Array.isArray(results) && results.length === commands.length) return { kind: "ran", through: runner.display, results };
+    } catch (error) {
+      recordHandledError("elsewhere.legsResult", error);
+    }
+  }
+  const rest = output.split("\n").filter((text) => !text.startsWith(LEGS_MARK)).join("\n").trim();
+  return { kind: "broken", why: `${runner.display} exited ${status} before the legs reported a result`, output: rest };
+}
+
 async function pump(stream: ReadableStream<Uint8Array> | undefined, log: RunOutput["log"]): Promise<void> {
   if (!stream || log === undefined) return;
   const decoder = new TextDecoder();

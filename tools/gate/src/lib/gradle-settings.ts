@@ -9,7 +9,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { astGrepBin } from "./astgrep.ts";
+import { astGrepBin, SCAN_THREADS } from "./astgrep.ts";
 
 interface CallMatch {
   readonly line: number;
@@ -43,7 +43,7 @@ function callsOf(repoRoot: string, settingsText: string): CallMatch[] {
     const rule = join(dir, "include-build.yml");
     writeFileSync(file, settingsText);
     writeFileSync(rule, CALLS_RULE);
-    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", "--rule", rule, "--json=compact", file], {
+    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--rule", rule, "--json=compact", file], {
       stdout: "pipe",
       stderr: "pipe",
     });

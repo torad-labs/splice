@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { astGrepBin } from "../../lib/astgrep.ts";
+import { astGrepBin, SCAN_THREADS } from "../../lib/astgrep.ts";
 import { type Layout } from "../../lib/repo.ts";
 import { type LintVerdict, lintable, type StagedLint, stagedLinters } from "../../lib/lint-staged.ts";
 import { commitLegs, type Leg } from "../../lib/prepush-scope.ts";
@@ -79,7 +79,7 @@ export function parseScan(status: number, stdout: string, stderr: string): Findi
 
 /** The walls over the mirrored files, with the repository's sgconfig. */
 export function scanMirror(root: string, dir: string, targets: readonly string[]): Finding[] {
-  const proc = spawnSync(astGrepBin(root), ["scan", "--config", join(root, "sgconfig.yml"), "--json=compact", ...targets], {
+  const proc = spawnSync(astGrepBin(root), ["scan", ...SCAN_THREADS, "--config", join(root, "sgconfig.yml"), "--json=compact", ...targets], {
     cwd: dir,
     encoding: "utf8",
     maxBuffer: 1 << 28,

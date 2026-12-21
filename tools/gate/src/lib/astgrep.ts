@@ -18,6 +18,11 @@ const ROOT_KIND: Readonly<Record<string, string>> = {
   css: "stylesheet",
 };
 
+/** ast-grep takes one thread per core unless told otherwise, so every scan on the shared 16-core machine took all of them, and four
+ *  pushes at once held its load at 20 to 30 (Dec 20, 2026). A scan reads a few thousand files; four threads keep it to seconds.
+ *  Every `scan` passes this; `ast-grep test` has no such flag. */
+export const SCAN_THREADS: readonly string[] = ["--threads", "4"];
+
 /** npm puts node_modules/.bin first on PATH; `npm run gate:rules` therefore prefers the pinned CLI. */
 export function astGrepBin(repoRoot: string): string {
   const local = join(repoRoot, "node_modules", ".bin", "ast-grep");
@@ -80,7 +85,7 @@ export function probeFileSets(repoRoot: string, rules: readonly Rule[]): ProbeRe
       );
     }
     writeFileSync(join(dir, "sgconfig.yml"), Bun.YAML.stringify({ ruleDirs: ["rules"] }));
-    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", "--config", join(dir, "sgconfig.yml"), "--format", "github"], {
+    const proc = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--config", join(dir, "sgconfig.yml"), "--format", "github"], {
       cwd: repoRoot,
     });
     const out = proc.stdout.toString();

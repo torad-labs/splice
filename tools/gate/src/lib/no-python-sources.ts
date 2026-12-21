@@ -21,7 +21,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import ts from "typescript";
-import { astGrepBin } from "./astgrep.ts";
+import { astGrepBin, SCAN_THREADS } from "./astgrep.ts";
 import { errorMessage } from "./handled-error.ts";
 import type { ShellWord } from "./no-python-shell.ts";
 
@@ -265,7 +265,7 @@ export function sourceFactsJvm(repoRoot: string, files: readonly { path: string;
         LITERAL_RULE(language),
         ...patterns(language).map((p) => `id: ${p.id}\nlanguage: ${language}\nseverity: hint\nrule:\n  pattern: ${JSON.stringify(p.pattern)}`),
       ].join("\n---\n");
-      const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", "--inline-rules", rules, "--json=compact", dir], {
+      const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--inline-rules", rules, "--json=compact", dir], {
         stdout: "pipe",
         stderr: "pipe",
       });

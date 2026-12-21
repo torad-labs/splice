@@ -117,6 +117,7 @@ internal class TurnStreamer(
     suspend fun stream(call: ApplicationCall, inputs: TurnInputs): Boolean {
         val built = inputs.built
         val perf = inputs.perf
+        detachTurns.supersede(inputs, provider.key, deps.log)
         val replayKey = if (built.meta.compact) {
             replay.key(built.meta, built.requestBody, inputs.slot.reply.usage, inputs.policyDigest)
         } else {

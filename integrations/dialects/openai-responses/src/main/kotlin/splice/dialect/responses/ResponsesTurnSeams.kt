@@ -191,10 +191,10 @@ internal class ResponsesTurnSeams(private val deps: ResponsesTurnSeamsDeps) {
     // ENDS without response.completed — the WebSocket's status=1006, or an SSE body that closes
     // clean — reaches the translator, not G5, and the turn surfaced as overloaded_error to the
     // client (5 compactions in the daemon log, plus 3 server_is_overloaded events). Codex retries the
-    // same event for its RemoteCompactionV2 (responses_retry.rs) and the user never sees it. A
-    // compaction's partial is usage-only (ResponsesOutcomePayload), so the controller can only ever
-    // answer with the verbatim whole-request restart — the shape a buffered turn needs — and the
-    // deterministic verdicts (cyber_policy, refusals, content filter) are never re-POSTed: RetryEngine
+    // same event for its RemoteCompactionV2 (responses_retry.rs) and the user never sees it. When a
+    // compaction tears before emitting prose it restarts verbatim; once summary prose has streamed it
+    // continues from the partial summary instead of duplicating `<summary>`, and deterministic
+    // verdicts (cyber_policy, refusals, content filter) are never re-POSTed: RetryEngine
     // ends each at once, whatever salvage its round carries (failure-handling slice 4). NB: fold-eligible
     // turns get re-anchor via FoldRunner's trigger-B, not
     // ReanchorRunner (driveOneTurn routes fold first).

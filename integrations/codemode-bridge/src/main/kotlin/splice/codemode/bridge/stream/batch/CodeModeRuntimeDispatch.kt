@@ -1,5 +1,6 @@
 package splice.codemode.bridge.stream.batch
 
+import kotlinx.coroutines.withContext
 import splice.codemode.bridge.CodeModeAdvanceRequest
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodeModeRunContext
@@ -16,6 +17,7 @@ import splice.core.failure.Moment
 import splice.core.failure.Position
 import splice.core.turn.TurnOutcome
 import splice.core.turn.noRequestUsage
+import splice.upstream.codemode.CodeModePerfContext
 
 /** Dispatch proof, runtime adoption and the first foreground observation share one selected item identity. */
 internal class CodeModeRuntimeDispatch(
@@ -53,17 +55,24 @@ internal class CodeModeRuntimeDispatch(
         val outcome = if (!registry.attach(record, cell)) {
             failure(record, stream)
         } else {
-            machine.advance(
-                CodeModeAdvanceRequest(
-                    record,
-                    context.turn,
-                    context.disableParallel,
-                    emptyList(),
-                    streams.attach(record, context.link.sink),
-                    stream,
-                    context.recovery?.delivery(record),
+            withContext(
+                CodeModePerfContext(
+                    context.link.post.perf?.observations,
+                    context.link.post.perf?.upstream?.observations?.links,
                 ),
-            )
+            ) {
+                machine.advance(
+                    CodeModeAdvanceRequest(
+                        record,
+                        context.turn,
+                        context.disableParallel,
+                        emptyList(),
+                        streams.attach(record, context.link.sink),
+                        stream,
+                        context.recovery?.delivery(record),
+                    ),
+                )
+            }
         }
         return record to outcome
     }

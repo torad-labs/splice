@@ -165,6 +165,9 @@ internal class CodexCodeModeMachine(
                 registry.changes.edit(request.record) {
                     it.update { copy(progress = progress.copy(rounds = progress.rounds + 1)) }
                 }
+                if (request.results.isNotEmpty() && allPendingAnswered(request.record)) {
+                    nativeSteps.observation(cell)?.reobserveDeferred()
+                }
                 dispatchStep(request, cell, cell.advance(request.results))
             }
         } catch (error: CancellationException) {
@@ -235,6 +238,9 @@ internal class CodexCodeModeMachine(
         is CodeModeStep.Yielded -> nativeSteps.yielded(request, cell, step)
         is CodeModeStep.Completed -> complete(request.record, step, nativeSteps.observation(cell))
     }
+
+    private fun allPendingAnswered(record: CodeModeRecord): Boolean =
+        record.progress.pending.none { it.clientId !in record.results }
 
     private fun checkIssuable(record: CodeModeRecord, cell: CodeModeCell?) {
         val streaming = cell as? CodeModeStreamingCell ?: return

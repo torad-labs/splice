@@ -88,6 +88,32 @@ class NativeCodeModeRecoveryTest {
     }
 
     @Test
+    fun `handles from a retired runtime cannot wait on or terminate a new execution`() = nativeProcessTest {
+        val oldId = NativeCodeModeRuntime().use { runtime ->
+            val cell = runtime.startSession("reopened", "text('prior');", emptySet())
+            assertEquals("prior", (cell.advance() as CodeModeStep.Completed).output)
+            (cell as splice.upstream.codemode.NativeCodeModeCell).cellId
+        }
+        NativeCodeModeRuntime().use { runtime ->
+            val live = runtime.startNativeSession(
+                "reopened",
+                "yield_control(); text('still-live');",
+                emptySet(),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            assertTrue(live.advance() is CodeModeStep.Yielded)
+            assertNotEquals(oldId, live.cellId)
+            val stale = runtime.controlNativeSession("reopened", oldId)
+            val wait = Cancellables.runCatchingBestEffort { stale.observe(1) }
+            val stop = Cancellables.runCatchingBestEffort { stale.terminate() }
+            assertTrue(wait.exceptionOrNull() is CodeModeToolException)
+            assertTrue(stop.exceptionOrNull() is CodeModeToolException)
+            assertEquals("still-live", (live.advance() as CodeModeStep.Completed).output)
+        }
+    }
+
+    @Test
     fun `completed modules release capacity before delayed callers collect their output`() = nativeProcessTest {
         DelayedCaller().use { caller ->
             NativeCodeModeRuntime(limits = PoolLimits(maxWorkers = 1)).use { runtime ->

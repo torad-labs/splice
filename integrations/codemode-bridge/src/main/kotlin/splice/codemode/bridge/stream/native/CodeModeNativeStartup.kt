@@ -1,7 +1,6 @@
 package splice.codemode.bridge.stream.native
 
 import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
-import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodeModeRunContext
 import splice.codemode.bridge.CodexCodeModeRegistry
@@ -111,17 +110,18 @@ internal class CodeModeNativeStartup(private val registry: CodexCodeModeRegistry
         owner: String,
     ): CodeModeHeldNativeCell {
         val id = checkNotNull(invocation.cellId)
-        val recorded = registry.completed(record.key, record.conversationId).filter { it.nativeCellId == id }
-        val terminal = recorded.firstOrNull { it.nativeCompleted && it.phase == CodeModePhase.COMPLETED }
-        terminal?.let { registry.nativeCells.completed(owner, id, it.origin.outerCallId) }
         registry.nativeCells.takeRetained(owner, id)?.let { return it }
-        // A cell recorded running whose engine this process never held was lost with the process that ran it.
-        // Codex's missing-cell result would mark it completed; the wait fails as lost, and its source is not rerun.
-        check(terminal != null || recorded.isEmpty() || registry.nativeCells.owns(owner, id)) {
+        // Public ids restart at one. Never look through a newer running yield to a prior boot's completion.
+        val latest = registry.completed(record.key, record.conversationId).lastOrNull { it.nativeCellId == id }
+        // A completed receipt describes an exhausted cell, never a control request against a new host.
+        if (latest?.nativeCompleted == true) {
+            return registry.nativeCells.missing(owner, id, latest.origin.outerCallId)
+        }
+        check(latest == null || registry.nativeCells.owns(owner, id)) {
             "Native cell is unavailable; its source was not rerun"
         }
-        val control = host.controlNativeSession(owner, id) ?: return registry.nativeCells.take(owner, id)
-        return CodeModeHeldNativeCell(control, terminal?.origin?.outerCallId ?: record.origin.outerCallId)
+        val control = host.controlNativeSession(owner, id) ?: return registry.nativeCells.missing(owner, id)
+        return CodeModeHeldNativeCell(control, record.origin.outerCallId)
     }
 
     private fun validatePayload(record: CodeModeRecord, waiting: Boolean) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## splice v0.7.5: Desktop permission mode compatibility - 2026-12-21
+
+### Fixed
+- Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
+
 ## splice v0.7.3: live cloud model discovery, non-freezing gateway policy, and `seatd` 0.1.2 - 2026-12-11
 
 ### Highlights

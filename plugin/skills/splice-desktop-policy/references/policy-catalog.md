@@ -26,7 +26,7 @@ Every key below can be inspected via `GET /api/desktop/policy` and overridden vi
 | --- | --- | --- | --- | --- |
 | `defaultModelEffort` | Default effort | `enum`: `low`, `medium`, `high`, `xhigh`, `max` | `"high"` (or Claude Code `effortLevel`) | Effort a new session starts at |
 | `modelPrefer1mContext` | Prefer 1M context | `boolean` | `true` | Use the long window where a model has one |
-| `codeDefaultPermissionMode` | Permission mode | `enum`: `manual`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` | unset (`null`, or Claude Code `permissions.defaultMode` with `"default"` -> `"manual"`) | How Code asks first |
+| `codeDefaultPermissionMode` | Permission mode | `enum`: `default` (alias of `manual`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` | unset (`null`, or Claude Code `permissions.defaultMode` with `"default"` -> `"manual"`) | How Code asks first |
 | `autoModeEnabled` | Auto mode | `boolean` | `true` (built-in floor) | Code sessions may run in auto mode |
 | `promptSuggestionEnabled` | Prompt suggestions | `boolean` | `true` (or Claude Code `promptSuggestionEnabled`) | Suggest the next prompt |
 
@@ -68,7 +68,7 @@ Every key below can be inspected via `GET /api/desktop/policy` and overridden vi
 ## 2. Complex Value Types & Validation Rules (`DesktopPolicyKind`)
 
 - **`boolean` (`Switch`):** Strict JSON boolean (`true` or `false`; string `"true"` is rejected).
-- **`enum` (`Choice`):** Exact JSON string from the allowed options list.
+- **`enum` (`Choice`):** Exact JSON string from the options list or a declared `aliases` key. Permission mode accepts `default` and writes `manual`.
 - **`integer` (`WholeNumber`):** Strict JSON integer (not a quoted string) within `[min, max]`.
 - **`hosts` (`Hosts`):** JSON array of up to **200** strings. Each entry (max 253 chars) must be `*`, a hostname (`example.com`), or a wildcard hostname (`*.example.com`), with an optional TCP port `:1`..`:65535`.
 - **`plugin_refs` (`PluginRefs`):** JSON array of up to **200** strings (max 256 chars each) formatted as `name@marketplace` (letters, digits, `_`, `.`, `-` on each side of `@`).
@@ -88,7 +88,7 @@ Every key below can be inspected via `GET /api/desktop/policy` and overridden vi
 
 ## 3. All 15 Locked Splice-Owned Keys
 
-These keys are managed exclusively by Splice. Any `PATCH /api/desktop/policy` attempt naming one is refused with `400` (`set by splice itself; the console does not change it`):
+These keys are managed exclusively by Splice. `PATCH /api/desktop/policy` lists each locked key in `keys` without changing it. Valid siblings still apply; if none are valid the status is `400`:
 
 | Key | Owned by Splice for |
 | --- | --- |

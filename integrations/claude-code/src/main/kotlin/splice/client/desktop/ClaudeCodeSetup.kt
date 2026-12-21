@@ -24,14 +24,7 @@ internal class ClaudeCodeSetup(private val claudeDir: Path) {
 
     /** The default permission mode in Claude Code (`permissions.defaultMode`), mapped to Desktop's
      *  `codeDefaultPermissionMode` vocabulary when recognized. */
-    fun permissionMode(): String? {
-        val raw = settingPermissionDefaultMode()?.trim() ?: return null
-        return when (raw) {
-            "default" -> "manual"
-            in desktopPermissionModes -> raw
-            else -> null
-        }
-    }
+    fun permissionMode(): String? = settingPermissionDefaultMode()?.trim()?.let(desktopPermissionModes::canonical)
 
     /** Whether prompt suggestions are explicitly configured in Claude Code `settings.local.json` or `settings.json`. */
     fun promptSuggestionEnabled(): Boolean? =
@@ -110,8 +103,10 @@ private const val EXTRA_KNOWN_MARKETPLACES = "extraKnownMarketplaces"
 internal val desktopEffortLevels: List<String> = listOf("low", "medium", "high", "xhigh", "max")
 
 // The values Desktop's `codeDefaultPermissionMode` accepts.
-internal val desktopPermissionModes: List<String> =
-    listOf("manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
+internal val desktopPermissionModes: DesktopPolicyKind.Choice = DesktopPolicyKind.Choice(
+    listOf("manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"),
+    aliases = mapOf("default" to "manual"),
+)
 
 // Where Claude Code keeps every marketplace it knows, under its config folder: one entry per name, each with `source`.
 private const val KNOWN_MARKETPLACES_FILE = "plugins/known_marketplaces.json"

@@ -1,7 +1,7 @@
 {
   "name": "splice",
   "private": true,
-  "version": "0.7.3",
+  "version": "0.7.5",
   "engines": {
     "node": ">=24"
   },

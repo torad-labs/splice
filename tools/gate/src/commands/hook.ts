@@ -57,7 +57,6 @@
 // read the commit, those that need nothing of the machine (the ast-grep walls, the no-Python scan, the allowlist, the module
 // law) go through the same runner in one job; only the title, the attribution trailers and the hub-binaries test, which read
 // .git or this machine's build output, run there. A runner that ends before those legs report fails the push and says so.
-// (Dec 20, 2026: four pushes at once ran the walls on the shared machine and held its load at 20 to 30.)
 // The hook owns remote dispatch: an older pushed commit may still carry a slot that builds in place.
 
 import { resolve } from "node:path";

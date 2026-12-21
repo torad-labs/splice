@@ -18,8 +18,8 @@ const ROOT_KIND: Readonly<Record<string, string>> = {
   css: "stylesheet",
 };
 
-/** ast-grep takes one thread per core unless told otherwise, so every scan on the shared 16-core machine took all of them, and four
- *  pushes at once held its load at 20 to 30 (Dec 20, 2026). A scan reads a few thousand files; four threads keep it to seconds.
+/** ast-grep takes one thread per core unless told otherwise, so a few scans at once took every core
+ *  of a machine others were using. A scan reads a few thousand files; four threads keep it to seconds.
  *  Every `scan` passes this; `ast-grep test` has no such flag. */
 export const SCAN_THREADS: readonly string[] = ["--threads", "4"];
 

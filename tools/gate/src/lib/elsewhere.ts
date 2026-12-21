@@ -1,9 +1,11 @@
 // A machine sends its Gradle runs to another through a runner it names in this checkout's git config:
 // `git config splice.gradleRunnerLinux <command>` for Linux work, `splice.gradleRunnerMacos <command>` for macOS
-// work, and optionally `splice.gradleRunnerPortable <command>` for platform-agnostic work (e.g. `rig run --`,
-// `rig run --kind mac --`, `rig run --kind portable --`).
+// work, and optionally `splice.gradleRunnerPortable <command>` for platform-agnostic work (any command
+// prefix that runs its arguments on another machine).
 // A runner is any command (single binary or binary with arguments) that runs its trailing arguments on that platform
 // from a snapshot of the worktree and exits with the command's status. With none set, Gradle runs here.
+// Pre-push sends its CPU-heavy legs that need nothing of this machine through the same runner (legsElsewhere). The
+// setting is opt-in and lives only in untracked config: with none set, every leg and Gradle run here, as they always did.
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -140,8 +142,8 @@ export function noMachineFor(run: Location, args: readonly string[] = []): strin
 // Check the actual host before judging anything; a runner may send the run to another machine than it says. Derive
 // the remote UTF-8 locale from the host's own uname so portable runners work across Linux and macOS. Base64-encode
 // artifact bytes on stdout (with build logs on stderr) so both raw-byte SSH transports and UTF-8 daemon transports
-// like `rig run` return jars bit-for-bit. Probe stdin with a one-line handshake: stdin-forwarding runners (SSH) arm
-// EOF cancellation without relying on remote signal forwarding, while non-stdin runners (`rig run` daemon mode) rely
+// that re-encode as UTF-8 return jars bit-for-bit. Probe stdin with a one-line handshake: stdin-forwarding runners (SSH) arm
+// EOF cancellation without relying on remote signal forwarding, while non-stdin runners (daemon-backed ones) rely
 // on SIGTERM forwarding without falsely killing the slot on an immediate /dev/null EOF.
 const REMOTE_SLOT = `
 system=$1 artifact=$2

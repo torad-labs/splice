@@ -224,7 +224,7 @@ export async function judgeIn(
     console.error(`── not run on this machine, which runs no builds, checks or tests: ${names}. The pull request's checks run them ──`);
   }
   // There, the legs that read the commit and need nothing of this machine go through its runner too, in one job before
-  // gradle starts: the walls and the no-Python scan are ast-grep over the whole tree, and four pushes at once ran them here.
+  // gradle starts: the walls and the no-Python scan are ast-grep over the whole tree, and a few pushes at once took every core here.
   const sentLegs = offHere ? directLegs.filter((leg) => !NEEDS_THIS_MACHINE.has(leg.task)) : [];
   const noCodeLegs = directLegs.filter((leg) => NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
   const codeLegs = directLegs.filter((leg) => !NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));

@@ -117,10 +117,10 @@ describe("where the push's legs run on a machine that names a runner", () => {
   });
 
   test("RED: a runner that fails before the legs run is reported as the runner's failure, not as a rule violation or a pass", () => {
-    runner("echo 'rig: no worker accepted the job' >&2\nexit 1");
+    runner("echo 'runner: no machine accepted the job' >&2\nexit 1");
     const { status, stderr } = push("feat/runner-down", "tools/probe2.py", 'print("hi")\n');
     expect(stderr).toContain("could not run off this machine");
-    expect(stderr).toContain("rig: no worker accepted the job");
+    expect(stderr).toContain("runner: no machine accepted the job");
     expect(stderr).not.toContain("PRE-PUSH: PASS");
     expect(stderr).not.toMatch(/✗ noPython \(exit/);
     expect(status).not.toBe(0);

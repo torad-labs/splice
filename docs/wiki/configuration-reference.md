@@ -16,7 +16,7 @@ Use `splice.toml` to choose what splice serves and how it runs. Find the file yo
 - **API-key store.** `keys.toml` (owner-only) sits beside the selected configuration file, even if you gave it another name. An empty selector does not select the working directory. If an older version stored a key there, Splice does not import it automatically. Use `splice key set NAME` to enter it for the intended configuration. For an `api-key` provider, the key is read from its environment variable first, then the provider's `auth.file`, then `keys.toml`. OAuth logins use the provider's `auth.file` or the kind's default file, never `keys.toml`.
 - **Serving knobs** follow the order in [Knob precedence](#knob-precedence). Standing prompts, providers, heads and server settings are not knobs: they come from `splice.toml` alone.
 
-Sources: `integrations/topology/src/main/kotlin/splice/topology/{TopologyLoader,TopologyStatePaths}.kt`, `core/src/main/kotlin/splice/core/config/{InstallPaths,StatePaths,UserHome,ConfigService,KeyStore}.kt`, `features/lifecycle/src/main/kotlin/splice/lifecycle/start/{LaunchTarget,WarmLaunch}.kt`, `app/src/main/kotlin/splice/app/cli/TargetCommand.kt`, [ApiKeyAuthProvider.kt](../../integrations/providers/openai/src/main/kotlin/splice/provider/openai/ApiKeyAuthProvider.kt).
+Sources: `integrations/topology/src/main/kotlin/splice/topology/{TopologyLoader,TopologyStatePaths}.kt`, `integrations/storage/src/main/kotlin/splice/storage/config/{InstallPaths,StatePaths,ConfigService,KeyStore}.kt`, `core/src/main/kotlin/splice/core/config/UserHome.kt`, `features/lifecycle/src/main/kotlin/splice/lifecycle/start/{LaunchTarget,WarmLaunch}.kt`, `app/src/main/kotlin/splice/app/cli/TargetCommand.kt`, [ApiKeyAuthProvider.kt](../../integrations/upstream/src/main/kotlin/splice/upstream/credentials/ApiKeyAuthProvider.kt).
 
 ### Knob precedence
 
@@ -31,7 +31,7 @@ The daemon resolves every serving knob from these layers, lowest first. A later 
 
 After the merge, splice applies the bounds in [Normalization and bounds](#normalization-and-bounds). Effort set by a turn or by Claude Code's effort selection still beats the `effort` knob, which is only a fallback; provider and dialect clamps then apply. Compaction keeps the session's model and effort.
 
-Sources: [ConfigService.kt](../../core/src/main/kotlin/splice/core/config/ConfigService.kt), [ConfigSnapshotCache.kt](../../core/src/main/kotlin/splice/core/config/ConfigSnapshotCache.kt), [TopologyKnobLayer.kt](../../core/src/main/kotlin/splice/core/topology/TopologyKnobLayer.kt), [HeadOverrideLayer.kt](../../core/src/main/kotlin/splice/core/config/HeadOverrideLayer.kt), [HeadFallbacks.kt](../../core/src/main/kotlin/splice/core/topology/gateway/HeadFallbacks.kt), [KnobKind.kt](../../core/src/main/kotlin/splice/core/config/KnobKind.kt).
+Sources: [ConfigService.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt), [ConfigSnapshotCache.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/ConfigSnapshotCache.kt), [TopologyKnobLayer.kt](../../core/src/main/kotlin/splice/core/topology/TopologyKnobLayer.kt), [HeadOverrideLayer.kt](../../core/src/main/kotlin/splice/core/config/HeadOverrideLayer.kt), [HeadFallbacks.kt](../../core/src/main/kotlin/splice/core/topology/gateway/HeadFallbacks.kt), [KnobKind.kt](../../core/src/main/kotlin/splice/core/config/KnobKind.kt).
 
 ### Reading the configuration answer
 
@@ -356,7 +356,7 @@ The answer is the page's overview with `"applied": true` (200), or `{"error": ".
 | `rates` | map of rate cards | unset | Head-only price cards by model row ID. |
 | `picker` | bool | unset | The head's own override of the provider's `picker`. |
 
-`[heads.<key>.claude]`: `command` (string, unset means the head key) is the wrapper command; `config_dir` (string, unset means `~/.claude-<head>`) is the head's Claude folder; `isolate` (string array, empty) opts named shared items out for this head; `readable` (table, unset) gives a readable alternate selector with `prefix` (string, required) and `strip` (string, `""`, a leading text removed from the model ID). `[claude] share` (string array) defaults to `["settings","mcps","skills","hooks","agents","commands","plugins","claude_md","sessions","projects"]`, the sharing policy for every wrapper. Sources also [HeadConfigDirs.kt](../../core/src/main/kotlin/splice/core/config/HeadConfigDirs.kt).
+`[heads.<key>.claude]`: `command` (string, unset means the head key) is the wrapper command; `config_dir` (string, unset means `~/.claude-<head>`) is the head's Claude folder; `isolate` (string array, empty) opts named shared items out for this head; `readable` (table, unset) gives a readable alternate selector with `prefix` (string, required) and `strip` (string, `""`, a leading text removed from the model ID). `[claude] share` (string array) defaults to `["settings","mcps","skills","hooks","agents","commands","plugins","claude_md","sessions","projects"]`, the sharing policy for every wrapper. Sources also [HeadConfigDirs.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/HeadConfigDirs.kt).
 
 ## Door, launch profiles, local harnesses and LAN sharing
 
@@ -551,7 +551,7 @@ A mode manifest (`mode.toml`; see [modes/README.md](../../modes/README.md)) chan
 
 ### Mods
 
-`[mods]` and `[[mods.jar]]` load external mode archives ([ModsToml.kt](../../core/src/main/kotlin/splice/core/topology/mods/ModsToml.kt), [ModArtifacts.kt](../../app/src/main/kotlin/splice/app/modes/ModArtifacts.kt)). Values must be nonempty quoted strings.
+`[mods]` and `[[mods.jar]]` load external mode archives ([ModsToml.kt](../../core/src/main/kotlin/splice/core/topology/mods/ModsToml.kt), [ModArtifacts.kt](../../features/modes/src/main/kotlin/splice/modeshost/ModArtifacts.kt)). Values must be nonempty quoted strings.
 
 | Key | Meaning |
 |---|---|
@@ -695,7 +695,7 @@ Under socket activation the daemon matches each inherited socket by its `LISTEN_
 | `otlp_headers` | string | `{}` | A string holding a JSON object of header strings: at most 16 headers, each value at most 4096 printable ASCII characters. Not a TOML table. |
 | `otlp_signals` | string | `""` | Comma-separated subset of `metrics`, `traces`, `logs`; empty exports none. |
 
-Sources: `core/src/main/kotlin/splice/core/topology/telemetry/{OperatorTelemetryConfig,OperatorTelemetryRules}.kt`, `core/src/main/kotlin/splice/core/perf/export/PerfExportValidation.kt`, [TelemetryKnobValue.kt](../../core/src/main/kotlin/splice/core/config/TelemetryKnobValue.kt). See [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry) and [Prometheus metrics](interpretability-and-observability.md#prometheus-metrics).
+Sources: `core/src/main/kotlin/splice/core/topology/telemetry/{OperatorTelemetryConfig,OperatorTelemetryRules}.kt`, `core/src/main/kotlin/splice/core/perf/export/PerfExportValidation.kt`, [TelemetryKnobValue.kt](../../integrations/storage/src/main/kotlin/splice/storage/config/TelemetryKnobValue.kt). See [OTLP telemetry](interpretability-and-observability.md#otlp-telemetry) and [Prometheus metrics](interpretability-and-observability.md#prometheus-metrics).
 
 Local console budgets are not in `splice.toml`: they live in `<state>/budgets.json` and are read and written with `GET` and `PUT /api/budgets`. A budget created without an action takes `budgetDefaultAction`, not `[server.budgets] action`. See [Daily budgets](console-and-sessions.md#daily-budgets). Source: `features/usage/src/main/kotlin/splice/usage/budgets/{BudgetStore,BudgetRoutes}.kt`.
 
@@ -820,7 +820,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 
 | Variable(s) | Meaning | Source |
 |---|---|---|
-| `SPLICE_CONFIG`, `XDG_CONFIG_HOME`, `HOME` | Which `splice.toml` and home are used; see [Locations and precedence](#locations-and-precedence). `XDG_CONFIG_HOME` also locates Claude Desktop's MCP configuration on Linux. | [ConfigPaths](../../core/src/main/kotlin/splice/core/config/InstallPaths.kt), `UserHome.kt` |
+| `SPLICE_CONFIG`, `XDG_CONFIG_HOME`, `HOME` | Which `splice.toml` and home are used; see [Locations and precedence](#locations-and-precedence). `XDG_CONFIG_HOME` also locates Claude Desktop's MCP configuration on Linux. | [ConfigPaths](../../integrations/storage/src/main/kotlin/splice/storage/config/InstallPaths.kt), `UserHome.kt` |
 | `SPLICE_STATE_DIR`, `CLAUDEX_STATE_DIR` | State directory, below a usable `[daemon] state_dir`. | `StatePaths.kt` |
 | `SPLICE_BIN_DIR`, `SPLICE_SHARE_DIR` | Install destinations; defaults `~/.local/bin` and `~/.local/share/splice`. | `install.sh`, `InstallPaths.kt` |
 | `XDG_DATA_HOME` | Parent of splice's systemd user units (`$XDG_DATA_HOME/systemd/user`) and the Linux side-by-side launcher; default `~/.local/share`. | `InstallWiring.kt`, `SpliceUnits.kt`, `SideBySideLaunchers.kt` |
@@ -866,7 +866,7 @@ The knob aliases, including older `CLAUDEX_*` and `CODEX_*` spellings, are liste
 
 A test home isolates local files. It does not change the endpoint rule: splice accepts these endpoint overrides only for loopback hosts and logs a refused variable once before using the built-in address.
 
-Codex `CODEX_OAUTH_ISSUER`, `CODEX_OAUTH_AUTHORIZE_URL`, `CODEX_OAUTH_TOKEN_URL`; Grok `GROK_OAUTH_ISSUER`, `GROK_OAUTH_AUTHORIZE_URL`, `GROK_OAUTH_TOKEN_URL`; Kimi `KIMI_OAUTH_HOST`; Muse `MUSE_OAUTH_DEVICE_AUTHORIZATION_URL`, `MUSE_OAUTH_TOKEN_URL`, `MUSE_OAUTH_KEY_URL`; native Claude account and usage `CLAUDE_OAUTH_PROFILE_URL`, `CLAUDE_OAUTH_USAGE_URL`. Only `localhost`, `127.0.0.1` and IPv6 loopback are accepted; other hosts and invalid URLs are ignored in favor of the built-in endpoint. `KIMI_OAUTH_HOST` also accepts Kimi's own two auth hosts, written exactly as `https://auth.kimi.ai` (the default, the international sign-in page) or `https://auth.kimi.com` (the page for mainland China): either picks the page a Kimi sign-in opens and leaves the token URL, `auth.kimi.com`, where it is. The client IDs `CODEX_OAUTH_CLIENT_ID`, `GROK_OAUTH_CLIENT_ID` and Codex's `CODEX_OAUTH_ORIGINATOR` are plain reads, not URL overrides. Sources: [LoopbackOverride.kt](../../core/src/main/kotlin/splice/core/util/LoopbackOverride.kt), `integrations/providers/{codex,grok,kimi,muse}/src/main` (`CodexOAuthEndpoints.kt`, `GrokAuthDescribe.kt`, `KimiOAuth.kt`, `MuseOAuth.kt`), [ClaudeCredentialProfiles.kt](../../app/src/main/kotlin/splice/app/auth/claude/ClaudeCredentialProfiles.kt), `features/usage/src/main/kotlin/splice/usage/quota/{QuotaProbes,ClaudeUsageProbe}.kt`.
+Codex `CODEX_OAUTH_ISSUER`, `CODEX_OAUTH_AUTHORIZE_URL`, `CODEX_OAUTH_TOKEN_URL`; Grok `GROK_OAUTH_ISSUER`, `GROK_OAUTH_AUTHORIZE_URL`, `GROK_OAUTH_TOKEN_URL`; Kimi `KIMI_OAUTH_HOST`; Muse `MUSE_OAUTH_DEVICE_AUTHORIZATION_URL`, `MUSE_OAUTH_TOKEN_URL`, `MUSE_OAUTH_KEY_URL`; native Claude account and usage `CLAUDE_OAUTH_PROFILE_URL`, `CLAUDE_OAUTH_USAGE_URL`. Only `localhost`, `127.0.0.1` and IPv6 loopback are accepted; other hosts and invalid URLs are ignored in favor of the built-in endpoint. `KIMI_OAUTH_HOST` also accepts Kimi's own two auth hosts, written exactly as `https://auth.kimi.ai` (the default, the international sign-in page) or `https://auth.kimi.com` (the page for mainland China): either picks the page a Kimi sign-in opens and leaves the token URL, `auth.kimi.com`, where it is. The client IDs `CODEX_OAUTH_CLIENT_ID`, `GROK_OAUTH_CLIENT_ID` and Codex's `CODEX_OAUTH_ORIGINATOR` are plain reads, not URL overrides. Sources: [LoopbackOverride.kt](../../core/src/main/kotlin/splice/core/util/LoopbackOverride.kt), `integrations/providers/{codex,grok,kimi,muse}/src/main` (`CodexOAuthEndpoints.kt`, `GrokAuthDescribe.kt`, `KimiOAuth.kt`, `MuseOAuth.kt`), [ClaudeCredentialProfiles.kt](../../features/auth/src/main/kotlin/splice/auth/claude/ClaudeCredentialProfiles.kt), `features/usage/src/main/kotlin/splice/usage/quota/{QuotaProbes,ClaudeUsageProbe}.kt`.
 
 ## Related pages
 

@@ -274,6 +274,10 @@ non-null authenticated caller. See the [external JAR guide](../plugin/skills/spl
 - `routes` lists the management routes the mode answers (`ModeRoute`: method, path, and a handler from a
   `ModeRequest` to a `ModeResponse`). splice serves them under `/api/` behind the management key; two modes, or a mode
   and splice, claiming one path refuses boot.
+  Trusted project archives load later. They cannot replace control routes or take precedence over the operator's
+  modes. If multiple active project modes match the same method and request path, Splice returns HTTP 409 to
+  the management key holder and invokes neither handler. This includes raw routes and overlapping parameters;
+  unrelated paths and other methods still work.
 - `serve(request)` answers a team server's key holders under `/server/mod/<name>/...`, once splice.toml's
   `[modes.<name>] server_routes` is true (`server_admin_only = true` keeps it to the server's admins). The
   `ModRequest` names who is asking (`caller`: person, team, admin) and never their key, and carries the method, the

@@ -33,6 +33,11 @@ import splice.lifecycle.restart.RestartCommand
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
+import splice.modes.api.ModeRawRequest
+import splice.modes.api.ModeRawResponse
+import splice.modes.api.ModeRawRoute
+import splice.modes.api.ModeRawRouteHandler
+import splice.modes.api.ModeRawRoutes
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeRoute
 import splice.modeshost.DaemonModes
@@ -449,7 +454,7 @@ internal fun modRow(name: String, source: String, location: String, pin: String)
 internal fun pin(bytes: ByteArray): String =
     HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-private fun modJar(
+internal fun modJar(
     name: String = "demo",
     message: String = "from the pinned archive",
     extras: Map<String, ByteArray> = emptyMap(),
@@ -502,14 +507,21 @@ internal fun JarOutputStream.put(name: String, bytes: ByteArray) {
     closeEntry()
 }
 
-class PinnedDemoMode : Mode {
+class PinnedDemoMode : Mode, ModeRawRoutes, ModeRawRouteHandler {
+    private fun claims(file: String) = javaClass.getResourceAsStream(file)?.bufferedReader()?.use { claims ->
+        claims.readLines().map { it.split(' ', limit = 2) }
+    }.orEmpty()
+
     override val routes: List<ModeRoute>
-        get() = javaClass.getResourceAsStream("/pinned-claim.txt")?.bufferedReader()?.use { claims ->
-            claims.readLines().map { claim ->
-                val (method, path) = claim.split(' ', limit = 2)
-                ModeRoute(method, path) { ModeResponse(200, JsonPrimitive("demo")) }
-            }
-        }.orEmpty()
+        get() = claims("/pinned-claim.txt").map { (method, path) ->
+            ModeRoute(method, path) { ModeResponse(200, JsonPrimitive(resource("ui://demo"))) }
+        }
+
+    override val rawRoutes: List<ModeRawRoute>
+        get() = claims("/raw-claim.txt").map { (method, path) -> ModeRawRoute(method, path, handler = this) }
+
+    override suspend fun handle(request: ModeRawRequest): ModeRawResponse =
+        ModeRawResponse.Json(200, JsonPrimitive(resource("ui://demo")))
 
     override fun answer(call: ModeCall): ModeAnswer =
         ModeAnswer.Text((call.input["value"] as? JsonPrimitive)?.content ?: resource("ui://demo").orEmpty())

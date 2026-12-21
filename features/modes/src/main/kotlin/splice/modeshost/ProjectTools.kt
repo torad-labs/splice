@@ -36,7 +36,7 @@ private const val FIRST_LOAD_MS = 10_000L
  *  folder is offered them, and the root is verified again on every call. */
 public class ProjectTools(
     paths: StatePaths,
-    loader: ClassLoader,
+    boot: ModeBoot,
     private val runner: ModRunner,
     private val modes: DaemonModes,
     log: LogSink,
@@ -45,7 +45,7 @@ public class ProjectTools(
     private val projects = folders.projects
 
     /** The served projects' archives, for the routes, hooks and MCP servers beside these tools. */
-    public val jars: ProjectModes = ProjectModes(paths, loader, projects, log)
+    public val jars: ProjectModes = boot.projectModes(paths, projects, log)
 
     public suspend fun offer(session: AgentSession, head: String): AgentOffer {
         val raw = session.project?.root()?.path ?: return AgentOffer()

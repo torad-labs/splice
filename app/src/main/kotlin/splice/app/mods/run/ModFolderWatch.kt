@@ -51,8 +51,11 @@ internal class ModFolderWatch(
             do {
                 Cancellables.runCatchingBestEffort { scan() }
                     .onFailure { log("[mods] folder discovery: ${SafeFailureText.render(it)}\n") }
-                scans.value++
-                scanned.complete(Unit)
+                    .onSuccess {
+                        scans.value++
+                        // Even an empty first scan can withdraw a remembered project connector.
+                        if (scanned.complete(Unit) && source.project != null) catalog.invalidate()
+                    }
             } while (ticker.awaitTick(FOLDER_SCAN_MS))
         }
     }

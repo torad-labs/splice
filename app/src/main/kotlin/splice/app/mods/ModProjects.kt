@@ -301,12 +301,9 @@ internal class ModProjects(
         }.onFailure { HandledFailures.record("mods.projects.write_record", it) }
     }
 
-    /** Read the grant again only when the operator's `.claude.json` has changed, and at most once per [SESSION_TTL_MS]:
-     *  Claude Code rewrites that file often while it runs. */
+    /** Session registrations may be cached, but a changed or withdrawn grant takes effect on the next lookup. */
     private fun granted(root: Path): Boolean {
-        val now = clock()
         val held = trust
-        if (held != null && now - held.at < SESSION_TTL_MS) held.roots[root]?.let { return it }
         val file = home.resolve(".claude.json")
         val stamp = if (!Files.exists(file, NOFOLLOW_LINKS)) {
             null
@@ -315,12 +312,16 @@ internal class ModProjects(
                 Files.getLastModifiedTime(file, NOFOLLOW_LINKS) to Files.size(file)
             }.onFailure { HandledFailures.record("mods.project.claude_json_stamp", it) }.getOrNull()
         }
+        if (stamp == null) {
+            trust = null
+            return false
+        }
         val known = held?.takeIf { it.stamp == stamp }
         val verdict = known?.roots?.get(root)
             ?: Cancellables.runCatchingBestEffort { registration.granted(root) }
                 .onFailure { HandledFailures.record("mods.projects.trust_check", it) }
                 .getOrDefault(false)
-        trust = Trust(stamp, now, known?.roots.orEmpty() + (root to verdict))
+        trust = Trust(stamp, known?.roots.orEmpty() + (root to verdict))
         return verdict
     }
 
@@ -330,5 +331,5 @@ internal class ModProjects(
 
     private data class Seen(val root: Path?, val at: Long)
 
-    private data class Trust(val stamp: Pair<FileTime, Long>?, val at: Long, val roots: Map<Path, Boolean>)
+    private data class Trust(val stamp: Pair<FileTime, Long>, val roots: Map<Path, Boolean>)
 }

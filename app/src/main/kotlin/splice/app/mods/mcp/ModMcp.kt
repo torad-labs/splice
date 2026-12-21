@@ -43,10 +43,11 @@ internal class ModMcp(
      *  For Desktop, remembered trusted projects keep their names across daemon restarts and idle expiry until their
      *  trust or `.splice/mods` is removed, or an active scan sees the mod itself removed. */
     fun modNames(caller: String): List<String> {
-        val offered = runner.surfaces().mapNotNull { surface -> offered(surface, caller)?.let { surface to it.name } }
+        val surfaces = runner.surfaces()
+        val offered = surfaces.mapNotNull { surface -> offered(surface, caller)?.let { surface to it.name } }
         val live = offered.map { it.second }.toSet()
         val combined = if (caller == ModeCaller.DESKTOP.wire) {
-            live + rememberedDesktopNames(offered)
+            live + rememberedDesktopNames(offered, surfaces.map { it.name }.toSet())
         } else {
             live
         }
@@ -66,19 +67,21 @@ internal class ModMcp(
         return offered(surface, caller)?.takeUnless { name in theirs.names() }
     }
 
-    private fun rememberedDesktopNames(offered: List<Pair<ModSurface, String>>): Set<String> {
+    private fun rememberedDesktopNames(offered: List<Pair<ModSurface, String>>, ready: Set<String>): Set<String> {
         val folders = runner.projectFolders ?: return emptySet()
         val projects = folders.projects
         val byRoot = offered.mapNotNull { (surface, name) -> surface.project?.root?.let { it to name } }
             .groupBy({ it.first }, { it.second })
             .mapValues { it.value.toSet() }
-        val scannedActive = projects.active().filter(folders::scanned).toSet()
+        val scannedActive = projects.active().filter { folders.canRecord(it, ready) }.toSet()
         scannedActive.forEach { root -> projects.recordDesktopServers(root, byRoot[root].orEmpty()) }
         return projects.rememberedServers(excluding = scannedActive)
     }
 
     private fun offered(mod: ModSurface, caller: String?): ModMcpServer? {
         if (jars.reserves(mod.name)) return null
+        val root = mod.project?.root
+        if (root != null && runner.projectFolders?.projects?.served(root) != true) return null
         val server = ModMcpServer(mod, sessions, caller == ModeCaller.DESKTOP.wire)
         return server.takeIf { it.offered }
     }

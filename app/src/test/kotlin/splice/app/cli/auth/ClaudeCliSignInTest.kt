@@ -1,5 +1,6 @@
 package splice.app.cli.auth
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -25,10 +26,13 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.oauth.BrowserOpener
+import splice.storage.config.MgmtKey
+import splice.storage.config.StatePaths
 import splice.topology.TopologyStatePaths
 import splice.upstream.Ticker
 import java.io.BufferedReader
 import java.io.StringReader
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -52,8 +56,7 @@ class ClaudeCliSignInTest {
             Files.createDirectories(home)
             val lines = mutableListOf<String>()
             val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
-            val local = DefaultLocalClaudeSignIn(
-                installation = installation(home, state),
+            val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { child },
                 profileCall = ClaudeProfileCall { null },
@@ -65,6 +68,7 @@ class ClaudeCliSignInTest {
                 ticker = immediateTicker,
                 client = offlineClient(),
                 localSignIn = local,
+                installation = installation(home, state),
             )
 
             val ok = cli.login("claude", Topology())
@@ -82,8 +86,7 @@ class ClaudeCliSignInTest {
             Files.createDirectories(home)
             val lines = mutableListOf<String>()
             val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
-            val local = DefaultLocalClaudeSignIn(
-                installation = installation(home, state),
+            val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
                     val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
@@ -108,6 +111,7 @@ class ClaudeCliSignInTest {
                 ticker = immediateTicker,
                 client = offlineClient(),
                 localSignIn = local,
+                installation = installation(home, state),
             )
 
             val ok = cli.login("claude", Topology())
@@ -129,8 +133,7 @@ class ClaudeCliSignInTest {
             Files.createDirectories(home)
             val lines = mutableListOf<String>()
             val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
-            val local = DefaultLocalClaudeSignIn(
-                installation = installation(home, state),
+            val local = LocalClaudeSignIn(
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
                     val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
@@ -155,6 +158,7 @@ class ClaudeCliSignInTest {
                 ticker = immediateTicker,
                 client = offlineClient(),
                 localSignIn = local,
+                installation = installation(home, state),
             )
 
             val declared = Topology(daemon = DaemonConfig(stateDir = tmp.resolve("selected").toString()))
@@ -175,8 +179,7 @@ class ClaudeCliSignInTest {
         Files.createDirectories(home)
         val lines = mutableListOf<String>()
         val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
-        val local = DefaultLocalClaudeSignIn(
-            installation = installation(home, state),
+        val local = LocalClaudeSignIn(
             wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
             start = NativeAuthStart { builder ->
                 val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
@@ -198,6 +201,7 @@ class ClaudeCliSignInTest {
             ticker = immediateTicker,
             client = offlineClient(),
             localSignIn = local,
+            installation = installation(home, state),
         )
 
         val ok = cli.login("claude", Topology())
@@ -205,6 +209,38 @@ class ClaudeCliSignInTest {
         assertFalse(ok, "failed profile verification must not exit 0: $lines")
         assertTrue(ClaudeAccountFolders(state).accounts("claude").isEmpty())
     }
+
+    @Test
+    fun `daemon login sends the key beside the selected state, not the environment default`(@TempDir tmp: Path) =
+        runBlocking {
+            val state = tmp.resolve("selected")
+            val defaults = tmp.resolve("other")
+            val expected = MgmtKey(StatePaths(baseOverride = state)).get()
+            MgmtKey(StatePaths(baseOverride = defaults)).get()
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/api/auth/claude/login") { request ->
+                val matched = request.requestHeaders.getFirst("Authorization") == "Bearer $expected"
+                val status = if (matched) "signed_in" else "failed"
+                val reply = """{"id":"login","state":"$status","label":"selected"}""".toByteArray()
+                request.sendResponseHeaders(HttpStatus.OK, reply.size.toLong())
+                request.responseBody.use { it.write(reply) }
+            }
+            server.start()
+            try {
+                val output = mutableListOf<String>()
+                val local = LocalClaudeSignIn(start = NativeAuthStart { error("unexpected offline login") })
+                val cli = ClaudeCliSignIn(
+                    TerminalOutput { output += it },
+                    localSignIn = local,
+                    installation = installation(tmp, defaults),
+                )
+                val config = DaemonConfig(stateDir = state.toString(), controlPort = server.address.port)
+                assertTrue(cli.login("claude", Topology(daemon = config)))
+                assertEquals(listOf("splice: signed in as selected"), output)
+            } finally {
+                server.stop(0)
+            }
+        }
 
     @Test
     fun `rejected paste-back surfaces refusal detail and retries without marking code sent`() = runBlocking {
@@ -223,7 +259,7 @@ class ClaudeCliSignInTest {
             put("label", "account-2")
         }
         val stubClient = object : ClaudeCliSignInClient {
-            override fun mgmtKey(): String = "mgmt-key"
+            override fun mgmtKey(file: Path): String = "mgmt-key"
 
             override fun getJson(url: String, key: String): JsonObject {
                 polls++
@@ -265,7 +301,7 @@ class ClaudeCliSignInTest {
     }
 
     private fun offlineClient(): ClaudeCliSignInClient = object : ClaudeCliSignInClient {
-        override fun mgmtKey(): String? = null
+        override fun mgmtKey(file: Path): String? = null
         override fun getJson(url: String, key: String): JsonObject? = null
         override fun postJson(url: String, key: String, body: String): JsonObject? = null
         override fun post(url: String, key: String, body: String): CliHttpResponse = CliHttpResponse(0, null, "offline")

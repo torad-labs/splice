@@ -3,17 +3,18 @@
 package splice.app.cli.auth
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.cli.AdminSupport
 import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.http.HttpClients
 import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Path
 import java.time.Duration
 
 // why: bounds each control-plane poll during a CLI Claude sign-in so a stuck daemon cannot hang forever.
@@ -28,7 +29,7 @@ internal data class CliHttpResponse(
 }
 
 internal interface ClaudeCliSignInClient {
-    fun mgmtKey(): String?
+    fun mgmtKey(file: Path): String?
     fun getJson(url: String, key: String): JsonObject?
     fun postJson(url: String, key: String, body: String): JsonObject?
     fun post(url: String, key: String, body: String): CliHttpResponse
@@ -38,7 +39,7 @@ internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
     private val json = SpliceJson.ignoreUnknown
     private val http = HttpClients().jdk(Duration.ofSeconds(SIGNIN_HTTP_TIMEOUT_S))
 
-    override fun mgmtKey(): String? = when (val read = AdminSupport.readMgmtKey()) {
+    override fun mgmtKey(file: Path): String? = when (val read = MgmtKeyFile().read(file)) {
         is MgmtKeyRead.Present -> read.key
         is MgmtKeyRead.Absent, is MgmtKeyRead.Unreadable -> null
     }

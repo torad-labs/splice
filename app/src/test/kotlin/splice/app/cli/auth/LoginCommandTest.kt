@@ -126,7 +126,7 @@ class LoginCommandTest {
             put("label", "Max")
         }
         val daemon = object : ClaudeCliSignInClient {
-            override fun mgmtKey(): String = "mgmt-key"
+            override fun mgmtKey(file: Path): String = "mgmt-key"
             override fun getJson(url: String, key: String): JsonObject = signedIn
             override fun postJson(url: String, key: String, body: String): JsonObject = signedIn.also { posted += url }
             override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, signedIn)

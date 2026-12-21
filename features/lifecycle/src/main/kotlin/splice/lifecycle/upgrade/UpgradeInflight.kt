@@ -16,6 +16,7 @@ import splice.core.util.SafeFailureText
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.http.HttpClients
+import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetSocketAddress
@@ -23,6 +24,7 @@ import java.net.Socket
 import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Path
 import java.time.Duration
 
 // why: how often a waiter re-reads the count — `splice upgrade` for every turn, `splice restart` for
@@ -62,16 +64,17 @@ internal fun interface UpgradeInflight {
 }
 
 internal class JdkUpgradeInflight(
-    private val env: EnvReader,
+    env: EnvReader,
     private val port: Int,
     private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+    private val keyFile: Path = TopologyStatePaths(env).current().mgmtKeyFile,
 ) : UpgradeInflight {
     private val json = SpliceJson.ignoreUnknown
     private val client = HttpClients().jdk()
 
     /** POST /api/daemon/compactions/hold with the mgmt key, the daemon that reads /api/heads for the same restart. */
     override fun hold(forMs: Long, heads: Collection<String>?): String? {
-        val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key ?: return "the mgmt key is not readable"
+        val key = (MgmtKeyFile().read(keyFile) as? MgmtKeyRead.Present)?.key ?: return "the mgmt key is not readable"
         val query = if (heads.isNullOrEmpty()) "ms=$forMs" else "ms=$forMs&heads=${heads.joinToString(",")}"
         return Cancellables.runCatchingBestEffort {
             val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/daemon/compactions/hold?$query"))
@@ -89,7 +92,7 @@ internal class JdkUpgradeInflight(
 
     override fun invoke(): InflightRead {
         absent()?.let { return it }
-        val key = (MgmtKeyFile().read(env) as? MgmtKeyRead.Present)?.key
+        val key = (MgmtKeyFile().read(keyFile) as? MgmtKeyRead.Present)?.key
             ?: return InflightRead.Unknown("the mgmt key is not readable")
         return Cancellables.runCatchingBestEffort {
             val request = HttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/heads"))

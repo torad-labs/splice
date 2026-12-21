@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.cli.AdminSupport
 import splice.auth.claude.NativeAuthLink
 import splice.auth.claude.NativeClaudeAuthRun
 import splice.core.terminal.TerminalOutput
@@ -20,6 +19,8 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.oauth.BrowserOpener
 import splice.oauth.SystemBrowserOpener
+import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessTicker
 import java.io.BufferedReader
@@ -40,18 +41,20 @@ internal class ClaudeCliSignIn(
     private val stdin: BufferedReader = BufferedReader(InputStreamReader(System.`in`)),
     private val ticker: Ticker = ProcessTicker(),
     private val client: ClaudeCliSignInClient = ClaudeCliSignInHttp(),
-    private val localSignIn: LocalClaudeSignIn = DefaultLocalClaudeSignIn(),
+    private val localSignIn: LocalClaudeSignIn = LocalClaudeSignIn(),
+    private val installation: TopologyStatePaths = TopologyStatePaths(),
 ) {
     /** Adds an account to the provider keyed [headKey], under [label] when one is given, else a name minted for it. */
     internal suspend fun login(headKey: String, topology: Topology, label: String? = null): Boolean {
-        val port = AdminSupport.controlPort(topology)
-        val key = client.mgmtKey()
+        val paths = installation.of(topology)
+        val port = installation.controlPort(topology, paths)
+        val key = client.mgmtKey(paths.mgmtKeyFile)
         if (key != null) {
             val body = buildJsonObject { label?.let { put("label", it) } }.toString()
             val started = client.postJson("http://127.0.0.1:$port/api/auth/$headKey/login", key, body)
             if (started != null) return followDaemon(port, key, headKey, started)
         }
-        return runLocally(headKey, topology, label)
+        return runLocally(headKey, topology, paths, label)
     }
 
     private suspend fun followDaemon(port: Int, key: String, headKey: String, initial: JsonObject): Boolean {
@@ -134,8 +137,8 @@ internal class ClaudeCliSignIn(
         }
     }
 
-    private suspend fun runLocally(headKey: String, topology: Topology, label: String?): Boolean =
-        when (val result = localSignIn.run(headKey, topology, LocalSignInDriver(::driveLocal), label)) {
+    private suspend fun runLocally(headKey: String, topology: Topology, paths: StatePaths, label: String?): Boolean =
+        when (val result = localSignIn.run(headKey, topology, paths, LocalSignInDriver(::driveLocal), label)) {
             is LocalSignInResult.SignedIn -> {
                 output.line("splice: signed in as ${result.label}")
                 true

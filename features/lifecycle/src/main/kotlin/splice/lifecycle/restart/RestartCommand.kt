@@ -171,7 +171,7 @@ public class RestartCommand(
             } else {
                 CompactionWaitMode.STOPS_WHOLE_ONLY
             }
-            CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
+            CompactionWait(output, JdkUpgradeInflight(env, port, keyFile = targets.state.mgmtKeyFile)).await(mode)
         }
         sockets.prepare(unit, targets.listeners)
         val restarted = coldStart.restartUnit(unit, port, expectedVersion)
@@ -213,13 +213,14 @@ public class RestartCommand(
         val port = running.port
         val key = if (daemonStop.refused(running)) null else stopKeyOrExplain(state)
         if (key == null) return false
+        val active = JdkUpgradeInflight(env, port, keyFile = state.mgmtKeyFile)
         if (policy != WaitPolicy.NONE) {
             val mode = if (policy == WaitPolicy.ALL) {
                 CompactionWaitMode.ALL_REQUESTED
             } else {
                 CompactionWaitMode.ALL_NO_UNIT
             }
-            CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
+            CompactionWait(output, active).await(mode)
         }
         val scope = StopScope(DaemonProbe.headPorts(port, key), tomlPorts)
         scope.unseen?.let { why ->
@@ -231,7 +232,7 @@ public class RestartCommand(
         }
         output.line("splice: stopping daemon ${running.version} on :$port…")
         // The daemon's own count, heads and gateway routes alike; a read that could not count is no zero.
-        val inFlight = (JdkUpgradeInflight(env, port)() as? InflightRead.Count)?.turns
+        val inFlight = (active() as? InflightRead.Count)?.turns
         return daemonStop.stopDaemon(running, key, scope.ports, drainSeconds, inFlight)
     }
 

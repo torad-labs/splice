@@ -21,8 +21,8 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
-import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import splice.usage.quota.ClientUserAgent
 import java.io.IOException
@@ -42,26 +42,20 @@ internal fun interface LocalSignInDriver {
     suspend fun drive(run: NativeClaudeAuthRun): Boolean
 }
 
-internal fun interface LocalClaudeSignIn {
-    /** Adds an account under [label], or a name minted for it when [label] is null. */
-    suspend fun run(headKey: String, topology: Topology, driver: LocalSignInDriver, label: String?): LocalSignInResult
-}
-
 /** Runs native Claude sign-in locally when the daemon is unavailable and persists credentials into the real store. */
-internal class DefaultLocalClaudeSignIn(
-    private val installation: TopologyStatePaths = TopologyStatePaths(),
+internal class LocalClaudeSignIn(
     private val wrapOverride: WrapStateRead? = null,
     private val start: NativeAuthStart = NativeAuthStart(ProcessBuilder::start),
     private val profileCall: ClaudeProfileCall? = null,
-) : LocalClaudeSignIn {
-    override suspend fun run(
+) {
+    suspend fun run(
         headKey: String,
         topology: Topology,
+        paths: StatePaths,
         driver: LocalSignInDriver,
         label: String?,
     ): LocalSignInResult =
         coroutineScope {
-            val paths = installation.of(topology)
             val home = paths.homeDir
             val dispatcher = ProcessDispatchers().io()
             val log = LogSink { }

@@ -118,7 +118,7 @@ internal class DesktopProfileSync(
         return DesktopMcpEntries(bridge).merged(before, bridged, missing).takeIf { it != before }
     }
     private fun resolveClaudeDir(env: EnvReader, home: Path): Path =
-        DesktopCodeConfigDir(env).path().takeIf(String::isNotBlank)?.let(Path::of)
+        DesktopLaunchToml(env).codeConfigDir().takeIf(String::isNotBlank)?.let(Path::of)
             ?: env(SYNC_CLAUDE_CONFIG_DIR)?.takeIf(String::isNotBlank)?.let { UserHome.declared(it, home) }
             ?: home.resolve(UserHome.CLAUDE_DIR)
 }

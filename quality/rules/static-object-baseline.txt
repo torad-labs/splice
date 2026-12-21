@@ -213,7 +213,7 @@ core/src/main/kotlin/splice/core/perf/observation/PerfLegacyMetrics.kt::PerfLega
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricRegistry.kt::PerfMetricRegistry
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricSchema.kt::PerfMetricSchema
 core/src/main/kotlin/splice/core/perf/observation/PerfObjectives.kt::PerfObjectives
-integrations/observability/src/main/kotlin/splice/observability/aggregate/PerfObservationBudget.kt::PerfObservationBudget
+integrations/observability/src/main/kotlin/splice/observability/aggregate/PerfMemoryBudget.kt::PerfObservationBudget
 core/src/main/kotlin/splice/core/perf/observation/PerfProvenance.kt::PerfProvenance
 core/src/main/kotlin/splice/core/perf/observation/PerfRecorders.kt::PerfRecorders
 core/src/main/kotlin/splice/core/perf/observation/PerfRequestMetrics.kt::PerfRequestMetrics
@@ -517,7 +517,7 @@ integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeRequests.
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeTiming.kt::NativeTiming
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeToolInputs.kt::NativeToolInputs
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeUnaryOperations.kt::NativeUnaryOperations
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcContent.kt::NativeGrpcContent
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcFields.kt::NativeGrpcContent
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcDeadlines.kt::NativeGrpcDeadlines
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcErrors.kt::NativeGrpcErrors
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcFields.kt::NativeGrpcFields
@@ -525,11 +525,11 @@ integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpc
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcInvocations.kt::NativeGrpcInvocations
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcRequests.kt::NativeGrpcRequests
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcResponses.kt::NativeGrpcResponses
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcToolNames.kt::NativeGrpcToolNames
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcValues.kt::NativeGrpcValues
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcFields.kt::NativeGrpcToolNames
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcWire.kt::NativeGrpcValues
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcWire.kt::NativeGrpcWire
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcAbandonedCells.kt::NativeGrpcAbandonedCells
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcCallbackIds.kt::NativeGrpcCallbackIds
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcExecutionRecord.kt::NativeGrpcCallbackIds
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativePerfContext.kt::NativePerfContext
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeRuntimeMeasurements.kt::NativeRuntimeMeasurements
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeStartMeasurements.kt::NativeStartTiming
@@ -585,7 +585,6 @@ integrations/observability/src/main/kotlin/splice/observability/export/Prometheu
 integrations/observability/src/main/kotlin/splice/observability/profile/ProfileAdmission.kt::ProfileAdmission
 integrations/observability/src/main/kotlin/splice/observability/profile/ProfileCopy.kt::ProfileCopy
 integrations/observability/src/main/kotlin/splice/observability/profile/ProfileReplies.kt::ProfileReplies
-integrations/observability/src/main/kotlin/splice/observability/profile/ProfileThreads.kt::ProfileThreads
 integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeOwnerSampling.kt::RuntimeOwnerSampling
 integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeUnknowns.kt::RuntimeUnknowns
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyLaunch.kt::AgyStartFailure

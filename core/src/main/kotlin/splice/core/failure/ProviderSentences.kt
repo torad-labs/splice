@@ -166,6 +166,7 @@ internal class ProviderSentences(private val spoken: Spoken) {
         RefusedBy.CLIENT_APP -> Said(
             "$head serves its subscription logins only to ${cause.app ?: "its own app"}, and refused this request " +
                 "because it did not come from there",
+            cause.said,
             next = Next.Then("Choose a model on another provider, or connect $head with an API key."),
         )
     }

@@ -82,9 +82,10 @@ class ClaudeCodeOnlyThroughHeadsTest {
 
             val answer = head.client.send()
 
+            // A limit is waited on and asked again, where the refused client is answered after one send.
+            assertTrue(provider.requests.size > 1, "a limit is asked again: ${answer.describe()}")
             val line = answer.error?.message.orEmpty()
-            assertEquals("rate_limit_error", answer.error?.type, answer.describe())
-            assertFalse("only to Claude Code" in line, "not a refused client: $line")
+            assertFalse("only to Claude Code" in line, "not a refused client: ${answer.describe()}")
         }
     }
 

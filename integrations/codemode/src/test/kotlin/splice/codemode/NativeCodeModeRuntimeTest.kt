@@ -279,10 +279,10 @@ class NativeCodeModeRuntimeTest {
                 "text('before-tool'); const answer = await tools.Read({key:'slow'}); text('after-tool:' + answer);",
                 setOf("Read"),
                 emptyMap(),
-                NativeCodeModeOptions(yieldTimeMs = 1),
+                NativeCodeModeOptions(),
             )
-            val call = (cell.observe(1) as CodeModeStep.Calls).calls.single()
-            yielded.ready.await()
+            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
+            yielded.whileCallbackPending(cell)
             cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
             val completed = cell.observe(1) as CodeModeStep.Completed
             assertEquals(null, completed.error)
@@ -300,10 +300,10 @@ class NativeCodeModeRuntimeTest {
                     "text('after-tool:' + answer); await new Promise(() => {});",
                 setOf("Read"),
                 emptyMap(),
-                NativeCodeModeOptions(yieldTimeMs = 1),
+                NativeCodeModeOptions(),
             )
-            val call = (cell.observe(1) as CodeModeStep.Calls).calls.single()
-            yielded.ready.await()
+            val call = (cell.advance() as CodeModeStep.Calls).calls.single()
+            yielded.whileCallbackPending(cell)
             cell.submitResults(listOf(CodeModeResult(call.id, "tool-value")))
             val running = cell.observe(1) as CodeModeStep.Yielded
             assertEquals(cell.cellId, running.cellId)
@@ -336,10 +336,10 @@ class NativeCodeModeRuntimeTest {
                 "image('data:image/png;base64,YQ=='); text(await tools.Read({})); text(await tools.Edit({}));",
                 setOf("Read", "Edit"),
                 emptyMap(),
-                NativeCodeModeOptions(yieldTimeMs = 1),
+                NativeCodeModeOptions(),
             )
-            val read = (cell.observe(1) as CodeModeStep.Calls).calls.single()
-            settled.ready.await()
+            val read = (cell.advance() as CodeModeStep.Calls).calls.single()
+            settled.whileCallbackPending(cell)
             cell.submitResults(listOf(CodeModeResult(read.id, "one")))
             val edit = (cell.observe(1) as CodeModeStep.Calls).calls.single()
             assertEquals("Edit", edit.name)
@@ -352,7 +352,13 @@ class NativeCodeModeRuntimeTest {
     }
 
     private class InitialObservationSettled : SpanExporter {
-        val ready = CompletableDeferred<Unit>()
+        private val ready = CompletableDeferred<Unit>()
+
+        // Force the real host response after the tool is issued, not a race with first dispatch on a busy JVM.
+        suspend fun whileCallbackPending(cell: splice.upstream.codemode.NativeCodeModeCell) {
+            cell.yieldObservation()
+            ready.await()
+        }
 
         override fun export(spans: Collection<SpanData>): CompletableResultCode {
             if (spans.any { it.name == "code_mode.grpc.execute" }) ready.complete(Unit)

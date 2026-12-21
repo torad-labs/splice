@@ -82,21 +82,28 @@ internal class PerfCollection(
     /** A read-only view over this collector, shared by control queries and alerts. */
     fun sources(
         configuration: PerfConfigHistory,
-        runtime: PerfRuntimeSource,
-        objectives: PerfObjectiveStore,
-        names: PerfAccountNames,
-    ): PerfQuerySources = object : PerfQuerySources {
+        runtime: PerfRuntimeSource? = null,
+        objectives: PerfObjectiveStore? = null,
+        names: PerfAccountNames = PerfAccountNames { null },
+    ): Sources = Sources(configuration, runtime, objectives, names)
+
+    internal inner class Sources(
+        private val configuration: PerfConfigHistory,
+        private val sampling: PerfRuntimeSource?,
+        private val objectives: PerfObjectiveStore?,
+        private val names: PerfAccountNames,
+    ) : PerfQuerySources {
         override fun heads(): Set<String> = heads
         override fun collectionMode(): String = if (enabled) "local" else "minimal"
         override fun rows(head: String): PerfRowsSource? = rows.rowsFor(head).takeIf { head in heads }
         override fun history(): PerfHistory = aggregate
         override fun evidence(): PerfEvidenceSource = evidence
         override fun provenance(): PerfConfigProvenance = configuration
-        override fun runtime(): PerfRuntimeSource = runtime
+        override fun runtime(): PerfRuntimeSource? = sampling
         override fun accountNames(head: String): HeadAccountNames? = names.forHead(head)
-        override fun objectiveSelection(id: String): PerfObjectiveSelection? = objectives.selection(id)
-        override fun objective(id: String): PerfObjectiveSet? = objectives.objective(id)
-        override fun objectiveCohort(id: String): Map<String, String>? = objectives.cohort(id)
+        override fun objectiveSelection(id: String): PerfObjectiveSelection? = objectives?.selection(id)
+        override fun objective(id: String): PerfObjectiveSet? = objectives?.objective(id)
+        override fun objectiveCohort(id: String): Map<String, String>? = objectives?.cohort(id)
 
         // A live query retains its observed interval even when collection is disabled.
         override fun live(): PerfAggregateSnapshot = accumulator.snapshot().let { snapshot ->

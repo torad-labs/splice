@@ -2,28 +2,17 @@
 // the families that have a choice (HarnessFamily), and the harness map as Settings and Accounts draw it: each family
 // with its words, the harnesses it can run on, splice's default, its harness now and who chose it, the providers and
 // prefixes it covers, and whether splice serves it; then every prefix's switch, as the file holds them.
-package splice.app.control.api.desktop
+package splice.desktop.harness
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.harness.HarnessDefinition
 import splice.core.util.JsonScalars
-import splice.desktop.harness.FamilyState
-import splice.desktop.harness.HARNESS_KEY_ENABLED
-import splice.desktop.harness.HARNESS_KEY_FAMILIES
-import splice.desktop.harness.HARNESS_KEY_HARNESS
-import splice.desktop.harness.HarnessChoice
-import splice.desktop.harness.HarnessFamily
-import splice.desktop.harness.HarnessFileRead
-import splice.desktop.harness.HarnessSwitch
-import splice.desktop.harness.HarnessTarget
-import splice.desktop.harness.HarnessWords
 
 /** What a PATCH asks of one family: a harness, a switch, or both; null leaves that part as it is. */
 internal data class HarnessEdit(val harness: HarnessDefinition?, val enabled: Boolean?)
@@ -71,19 +60,17 @@ internal class DesktopHarnessRouteOps {
     }
 
     /** The map as the console draws it, from [target] and the file as [read] holds it. */
-    fun snapshot(target: HarnessTarget, read: HarnessFileRead, restartRequired: Boolean): JsonObject {
+    fun snapshot(target: HarnessTarget, read: HarnessFileRead): JsonObject {
         val harnesses = target.harnesses
         val states = harnesses.states(harnesses.choicesOf(read))
         val switches = harnesses.switches(states)
-        val document = harnesses.document(states)
         val families = states.map { state -> familyJson(state, switches.filter { it.family == state.family }, target) }
         return JsonObject(
-            document + mapOf(
-                HARNESS_KEY_FAMILIES to JsonArray(families),
+            harnesses.document(states, switches, families) + mapOf(
                 "file" to JsonPrimitive(harnesses.file.file.fileName.toString()),
                 "overrides_error" to ((read as? HarnessFileRead.Unreadable)?.why?.let(::JsonPrimitive) ?: JsonNull),
                 "ignored" to JsonArray((read as? HarnessFileRead.Held)?.ignored.orEmpty().map(::JsonPrimitive)),
-                "restart_required" to JsonPrimitive(restartRequired),
+                "restart_required" to JsonPrimitive(harnesses.restartPending(states)),
             ),
         )
     }
@@ -131,7 +118,7 @@ internal class DesktopHarnessRouteOps {
     private fun fieldRefusal(family: HarnessFamily, field: String, value: JsonElement): String? = when (field) {
         HARNESS_KEY_HARNESS -> harnessRefusal(family, value)
         HARNESS_KEY_ENABLED -> when {
-            switchOf(value) == null -> "enabled must be true or false"
+            words.switchOf(value) == null -> "enabled must be true or false"
             !family.toggleable -> "${family.wire} sessions always run; only their harness changes"
             else -> null
         }
@@ -148,9 +135,6 @@ internal class DesktopHarnessRouteOps {
 
     private fun edit(family: HarnessFamily, value: JsonObject): HarnessEdit {
         val id = JsonScalars.str(value, HARNESS_KEY_HARNESS)
-        return HarnessEdit(family.choices.firstOrNull { it.wire == id }, switchOf(value[HARNESS_KEY_ENABLED]))
+        return HarnessEdit(family.choices.firstOrNull { it.wire == id }, words.switchOf(value[HARNESS_KEY_ENABLED]))
     }
-
-    private fun switchOf(element: JsonElement?): Boolean? =
-        (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 }

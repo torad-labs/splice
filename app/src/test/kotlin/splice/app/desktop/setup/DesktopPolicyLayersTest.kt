@@ -15,6 +15,7 @@ import splice.client.desktop.DesktopAppConfig
 import splice.core.util.EnvReader
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.setup.DesktopPolicyOverrides
+import splice.desktop.setup.PolicyOverridesRead
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -33,6 +34,20 @@ class DesktopPolicyLayersTest {
     private val config by lazy { DesktopAppConfig(env, osName = "Linux") }
     private val overrides by lazy { DesktopPolicyOverrides(tmp.resolve("state/desktop-policy-overrides.json")) }
     private val library by lazy { DesktopAppLibrary(config, managedPaths = emptyList(), overrides = overrides) }
+
+    @Test
+    fun `malformed overrides never contribute a partial policy`() {
+        Files.createDirectories(overrides.file.parent)
+        for (invalid in listOf(
+            """{"keepAwakeEnabled":false,"desktopHome":simple}""",
+            """{"keepAwakeEnabled":false,"keepAwakeEnabled":true}""",
+        )) {
+            Files.writeString(overrides.file, invalid)
+            assertTrue(overrides.read() is PolicyOverridesRead.Unreadable)
+            assertTrue(overrides.values().isEmpty())
+            assertEquals(invalid, Files.readString(overrides.file))
+        }
+    }
 
     @Test
     fun `the console's value wins over the build's default and the person's Claude Code, never over splice's keys`() {

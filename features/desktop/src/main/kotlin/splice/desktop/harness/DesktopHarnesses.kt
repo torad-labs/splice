@@ -110,13 +110,17 @@ public class DesktopHarnesses(
         return (served + desktopOnly).distinctBy { it.prefix }
     }
 
-    /** The file's whole body under [states]. */
-    public fun document(states: List<FamilyState>): JsonObject = buildJsonObject {
+    /** The file and Settings use the same resolved switches; Settings supplies its richer family rows. */
+    internal fun document(
+        states: List<FamilyState>,
+        switches: List<HarnessSwitch> = switches(states),
+        families: List<JsonObject> = states.map(::familyJson),
+    ): JsonObject = buildJsonObject {
         put(HARNESS_KEY_VERSION, HARNESS_FILE_VERSION)
         put("default_harness", McpHarness.CLAUDE.definition.wire)
         put("harnesses", JsonArray(catalog.entries.map(::harnessJson)))
-        put(HARNESS_KEY_FAMILIES, JsonArray(states.map(::familyJson)))
-        put("switches", JsonArray(switches(states).map(::switchJson)))
+        put(HARNESS_KEY_FAMILIES, JsonArray(families))
+        put("switches", JsonArray(switches.map(::switchJson)))
     }
 
     /** The map written again as it resolves now, at the daemon's start; a file that can't be read is left as it is. A

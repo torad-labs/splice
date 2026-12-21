@@ -12,7 +12,7 @@
 //
 // One change at a time: the file is read, changed and written under one lock, off the request thread, and answered
 // after the lock is let go. No answer is kept by a cache.
-package splice.app.control.api.desktop
+package splice.desktop.harness
 
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -29,30 +29,28 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.desktop.harness.HarnessFileRead
-import splice.desktop.harness.HarnessTarget
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 
 /** The daemon's harness map, asked at each request; null while the daemon has not wired it. */
-internal fun interface HarnessTargetSource {
-    operator fun invoke(): HarnessTarget?
+public fun interface HarnessTargetSource {
+    public operator fun invoke(): HarnessTarget?
 }
 
-internal class DesktopHarnessRoutes(private val target: HarnessTargetSource) {
+public class DesktopHarnessRoutes(private val target: HarnessTargetSource) {
     private val ops = DesktopHarnessRouteOps()
     private val mutation = Mutex()
     private val io = ProcessDispatchers().io()
 
-    suspend fun read(call: ApplicationCall) {
+    public suspend fun read(call: ApplicationCall) {
         val desktop = target() ?: return reply(call, unwired())
-        val body = withContext(io) { snapshot(desktop, desktop.harnesses.file.read()) }
+        val body = withContext(io) { ops.snapshot(desktop, desktop.harnesses.file.read()) }
         reply(call, Answer(HttpStatusCode.OK, body))
     }
 
-    suspend fun patch(call: ApplicationCall) {
+    public suspend fun patch(call: ApplicationCall) {
         val desktop = target() ?: return reply(call, unwired())
-        val body = JsonScalars.objectOrNull(Json, call.receiveText())
+        val body = JsonScalars.strictObjectOrNull(Json, call.receiveText())
             ?: return reply(call, Answer(HttpStatusCode.BadRequest, refused("expected a JSON object of families")))
         val answer = when (val patch = ops.parse(body)) {
             is HarnessPatch.Refused -> {
@@ -79,13 +77,7 @@ internal class DesktopHarnessRoutes(private val target: HarnessTargetSource) {
             val why = "the Desktop harnesses were not saved: ${SafeFailureText.render(failure)}"
             return Answer(HttpStatusCode.InternalServerError, refused(why))
         }
-        return Answer(HttpStatusCode.OK, snapshot(desktop, harnesses.file.read()))
-    }
-
-    private fun snapshot(desktop: HarnessTarget, read: HarnessFileRead): JsonObject {
-        val harnesses = desktop.harnesses
-        val restart = harnesses.restartPending(harnesses.states(harnesses.choicesOf(read)))
-        return ops.snapshot(desktop, read, restart)
+        return Answer(HttpStatusCode.OK, ops.snapshot(desktop, harnesses.file.read()))
     }
 
     /** A status and the body it is answered with. */

@@ -2,16 +2,14 @@ package splice.app.peer.owner
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.core.util.Cancellables
-import splice.core.util.HandledFailures
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
-import splice.upstream.Ticker
-import splice.upstream.codemode.ProcessTicker
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicReference
 
-// why: periodic liveness probe catches zombie or orphaned helper processes even when onExit() has not fired yet.
+// why: the owner is a process this host did not start, so the kernel tells it nothing when it ends: onExit() of a
+// non-child is the JDK looking too, and a zombie or orphan never fires it. Only this look sees those; seatd's events
+// cannot stand in, since an owner need not be a seat. One cheap /proc read per owner every 2 s.
 private const val OWNER_WATCH_POLL_MS = 2_000L
 
 /** The helper owns this cancellable process-exit wait; a daemon restart has no bearing on it. */
@@ -39,16 +37,6 @@ internal class PeerOwnerWatch(
             pending.set(null)
             observer.cancel(false)
             exited.cancel()
-        }
-    }
-
-    /** Periodically sweeps dead, zombie, orphaned, and gone-seat peers until the ticker stops. */
-    suspend fun sweepLoop(retirement: PeerOwnerRetirement, ticker: Ticker = ProcessTicker()) {
-        retirement.sweep()
-        while (ticker.awaitTick(pollIntervalMs)) {
-            Cancellables.runCatchingBestEffort { retirement.sweep() }.onFailure { failure ->
-                HandledFailures.record("peer_owner_watch.sweep", failure)
-            }
         }
     }
 }

@@ -3,6 +3,12 @@
 // starts one where none runs. Every 10 s it reconciles: a dead helper restarts after min(60 s, 2^(n-1) s), counted from
 // its last start. It starts nothing, reads nothing and writes nothing while no peer is registered.
 //
+// Dec 20, 2026 (seat events): which seats run comes from seatd's events (SeatdSeatEvents), which this holds while any
+// peer is registered, and a seat seatd says ended reconciles at once, so its peer is revoked then rather than at the
+// next tick. The tick spawns no `seatd list` while the subscription holds. The tick stays for what sends no event:
+// a helper and a native owner are processes the daemon did not start (setsid or a systemd scope), whose end the JVM
+// hears of only by looking, and a restart's backoff is a deadline from the last start.
+//
 // A helper outlives the daemon, which restarts many times a day. The spawn is HubHolders' shape: under a systemd unit
 // it runs in its own `systemd-run --user --scope`, because a process left in splice.service's cgroup is killed with the
 // unit (KillMode=mixed); elsewhere it runs under setsid. Every standard stream is discarded. A helper is signalled only
@@ -15,10 +21,18 @@
 package splice.app.peer
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import splice.app.control.peer.PeerHelpers
 import splice.app.control.peer.RunningHelper
 import splice.app.control.peer.SeatdPeerBridge
+import splice.app.control.peer.SeatdSeatEvents
 import splice.app.peer.codex.CodexEnds
 import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.util.Cancellables
@@ -85,6 +99,8 @@ internal class PeerSupervisor(
     private val log: LogSink,
     private val waiter: Waiter = ProcessWaiter(),
     private val seatd: SeatdPeerBridge? = null,
+    /** seatd's event subscription, held while any peer is registered; its seat ends reconcile at once. */
+    private val seats: SeatdSeatEvents? = null,
 ) : PeerHelpers {
     private val clock = WallClock { System.currentTimeMillis() }
     private val build = PeerBuild()
@@ -100,14 +116,41 @@ internal class PeerSupervisor(
     /** Peers being revoked: never restarted until they are registered again. */
     private val held: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** Adopts what runs, then reconciles every 10 s until the daemon stops. */
-    suspend fun run(ticker: Ticker = ProcessTicker()) {
+    /** One reconcile at a time: the tick's and a seat end's. */
+    private val passes = Mutex()
+
+    /** The subscription's run, while any peer is registered. */
+    private var following: Job? = null
+
+    /** Adopts what runs, then reconciles every 10 s and at each seat seatd says ended, until the daemon stops. */
+    suspend fun run(ticker: Ticker = ProcessTicker()) = coroutineScope {
+        val scope = this
         adopt()
+        seats?.let { events -> launch { events.exits.collect { pass() } } }
+        follow(scope)
         while (ticker.awaitTick(RECONCILE_MS)) {
-            Cancellables.runCatchingBestEffort { reconcile() }.onFailure { failure ->
-                HandledFailures.record("peer_supervisor.reconcile", failure)
-            }
+            Cancellables.runCatchingBestEffort {
+                pass()
+                follow(scope)
+            }.onFailure { failure -> HandledFailures.record("peer_supervisor.tick", failure) }
         }
+        coroutineContext.cancelChildren()
+    }
+
+    private suspend fun pass() = passes.withLock {
+        Cancellables.runCatchingBestEffort { reconcile() }.onFailure { failure ->
+            HandledFailures.record("peer_supervisor.reconcile", failure)
+        }
+    }
+
+    /** Holds seatd's event subscription in [scope] while any peer is registered, and lets it go when none is: a person
+     *  with no peer gets no subscriber in their seatd. */
+    private fun follow(scope: CoroutineScope) {
+        val events = seats ?: return
+        val wanted = store.list().isNotEmpty()
+        val running = following?.isActive == true
+        if (wanted && !running) following = scope.launch { events.run() }
+        if (!wanted && running) following?.cancel()
     }
 
     /** Starts [name]'s helper unless one runs, and waits at most 10 s for it to register: its pid, or null while it
@@ -164,8 +207,11 @@ internal class PeerSupervisor(
     /** At daemon start: a helper on this build is kept, one on another build restarted, a dead one started. */
     private suspend fun adopt() {
         val current = build.current()
-        for (peer in store.list()) {
-            if (owners.retired(peer.name) || !store.inboxRouting.runsHelper(peer.name)) continue
+        val peers = store.list()
+        // One look at the seats for every peer, not one `seatd list` per peer bound to a seat.
+        val liveSeats = if (peers.isEmpty()) null else seatd?.liveSeatNames()
+        for (peer in peers) {
+            if (owners.retired(peer.name, liveSeats) || !store.inboxRouting.runsHelper(peer.name)) continue
             adopt(peer.name, peer.sessionId, current)
         }
     }
@@ -187,8 +233,11 @@ internal class PeerSupervisor(
 
     private suspend fun reconcile() {
         held.retainAll { store.get(it) != null }
-        val liveSeats = seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
-        for (peer in store.list()) {
+        val peers = store.list()
+        // No peer, no seat to ask about: the tick reads nothing while none is registered.
+        if (peers.isEmpty()) return
+        val liveSeats = seatd?.liveSeatNames()
+        for (peer in peers) {
             sessions[peer.name] = peer.sessionId
             if (peer.name in held || owners.retired(peer.name, liveSeats)) continue
             if (store.inboxRouting.runsHelper(peer.name)) reconcile(peer.name, peer.sessionId)

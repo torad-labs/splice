@@ -113,6 +113,25 @@ class ProcessEnvironmentTest {
         assertEquals(SessionRoute.Unknown, reused.route(52, doors, heads), "a reused pid has another birth")
     }
 
+    // Dec 20, 2026: Claude Desktop starts its Code tab through the wrapper splice installs, which records no launch; its
+    // base URL is this machine's door, so it is a door session. It read as Direct, "unknown head", while it wrote.
+    @Test
+    fun `a session with no launch record whose base URL is this machine's door is on the door`(@TempDir root: Path) {
+        environ(root, 91, "HOME=/home/me", "ANTHROPIC_BASE_URL=http://127.0.0.1:$CONTROL_PORT/door")
+        environ(root, 92, "ANTHROPIC_BEDROCK_MANTLE_BASE_URL=http://127.0.0.1:$CONTROL_PORT/desktop/")
+        environ(root, 93, "ANTHROPIC_BASE_URL=http://devbox.lan:3097/door")
+        environ(root, 94, "ANTHROPIC_BASE_URL=http://127.0.0.1:${CONTROL_PORT + 1}/door")
+        environ(root, 95, "SPLICE=1", "ANTHROPIC_BASE_URL=http://127.0.0.1:$CONTROL_PORT/door")
+        val env = environment(root)
+        val local = "http://127.0.0.1:$CONTROL_PORT"
+        assertEquals(SessionRoute.Door(LaunchDoor("claude", "$local/door", null)), env.route(91, doors, heads))
+        assertEquals(SessionRoute.Door(LaunchDoor("claude", "$local/desktop", null)), env.route(92, doors, heads))
+        assertEquals(SessionRoute.Direct, env.route(93, doors, heads), "another machine's door needs a launch record")
+        assertEquals(SessionRoute.Direct, env.route(94, doors, heads), "another port is not this machine's door")
+        assertEquals(SessionRoute.Unknown, env.route(95, doors, heads), "a splice launch nothing recorded")
+        assertEquals(SessionRoute.Direct, env.route(91, null, heads), "an unread topology places no door")
+    }
+
     @Test
     fun `a splice marker without a launch record is not placed on a head`(@TempDir root: Path) {
         environ(root, 11, "SPLICE=1", "ANTHROPIC_BASE_URL=http://127.0.0.1:3099", "SECRET_TOKEN=never-read")

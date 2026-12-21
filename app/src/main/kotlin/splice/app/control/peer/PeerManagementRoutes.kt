@@ -136,7 +136,7 @@ internal class PeerManagementRoutes(
 
     private suspend fun staleOwnerCandidates(): List<String> {
         val snap = store.snapshot
-        val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
+        val liveSeats = parts.seatd?.liveSeatNames()
         return snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
             val owner = snap.nativeOwners[peer.name]
             val deadOwner = owner != null && !ownerProcesses.live(owner)

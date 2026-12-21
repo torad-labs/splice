@@ -5,6 +5,8 @@
 // how a refusal is said.
 package splice.app.cli.share
 
+import splice.core.server.RemoteAnswer
+import splice.core.server.ServerProfile
 import splice.core.terminal.CYAN
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
@@ -14,8 +16,6 @@ import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
 import splice.core.util.HandledFailures
-import splice.share.client.Asked
-import splice.share.server.ServerProfile
 import java.net.URI
 
 internal class RemoteNames(
@@ -46,9 +46,9 @@ internal class RemoteNames(
 
     /** The commands the profile [read] at [server] lists, each at `<server>/<command>`, with whose key asked and the
      *  telemetry relay it names; null, said, when the server refused the key. */
-    fun profiled(server: String, read: Asked<ServerProfile>): ServerOffer? = when (read) {
-        is Asked.Refused -> refused(read.why)
-        is Asked.Had -> ServerOffer(
+    fun profiled(server: String, read: RemoteAnswer<ServerProfile>): ServerOffer? = when (read) {
+        is RemoteAnswer.Refused -> refused(read.why)
+        is RemoteAnswer.Had -> ServerOffer(
             read.value.key.person,
             read.value.commands.associate { it.command to at(server, it.command) },
             read.value.telemetry?.otlp,

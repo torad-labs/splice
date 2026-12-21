@@ -21,11 +21,16 @@ public object OpenAiErrorEnvelope {
     /** The error a reply's [body] carries, or null when the body is no JSON object (a gateway page, plain text). */
     public fun of(body: String): OpenAiError? = JsonScalars.objectOrNull(envelopes, body)?.let(::of)
 
+    /** The raw nested object for providers which add their own structured fields. */
+    public fun nested(body: String): JsonObject? = JsonScalars.objectOrNull(envelopes, body)?.let(::nested)
+
+    public fun nested(obj: JsonObject): JsonObject? = obj["error"] as? JsonObject
+
     /** The error [obj] carries: its error object's code and type, else its own code (xAI writes
      *  {"code":"personal-team-blocked:spending-limit","error":"You have run out of credits."}), and the provider's own
      *  message as [ErrorMessage] reads it. An event's own `type` names the event, never the error: it is not read. */
     public fun of(obj: JsonObject): OpenAiError {
-        val error = obj["error"] as? JsonObject
+        val error = nested(obj)
         val code = JsonScalars.str(error, "code") ?: JsonScalars.str(obj, "code")
         return OpenAiError(code.orEmpty(), JsonScalars.str(error, "type").orEmpty(), ErrorMessage.inObject(obj))
     }

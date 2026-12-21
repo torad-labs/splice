@@ -227,7 +227,7 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a cell reclaimed from an ended session lets its owed round bill the posting row`() = runTest {
         val state = SourceState(lease = CodeModeCellLease(sessionAlive = CodeModeSessionAlive { false }))
-        state.record.sessionId = "synthetic-ended-session"
+        state.record.update { copy(sessionId = "synthetic-ended-session") }
         val round = CodeModeLiveRound(
             state.config,
             state.registry,
@@ -331,9 +331,9 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
         val registry = CodexCodeModeRegistry(config, Json, 1.hours, writer)
         val wire = CodexCodeModeWire(Json, {})
         val record = CodeModeRecords.of("synthetic-disposal-key", 0, config.clock.millis()).also {
-            it.origin.source = ""
+            it.update { copy(origin = origin.copy(source = "")) }
             assertTrue(registry.add(it))
-            it.phase = CodeModePhase.ACTIVE
+            it.update { copy(phase = CodeModePhase.ACTIVE) }
         }
         val outcome = TurnOutcome.Success(
             false,
@@ -346,7 +346,12 @@ class CodeModeDisposedSourceTest : CodeModeBridgeTestSupport() {
             when (disposition) {
                 "lost" -> registry.lose(record, "synthetic disposal")
                 "expired" -> {
-                    registry.changes.edit(record) { it.progress.updatedAt -= 25.hours.inWholeMilliseconds }
+                    registry.changes.edit(record) {
+                        it.update {
+                            val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
+                            copy(progress = progress.copy(updatedAt = stale))
+                        }
+                    }
                     registry.recordsFor(record.key)
                     assertTrue(stateFiles.records().isEmpty())
                 }

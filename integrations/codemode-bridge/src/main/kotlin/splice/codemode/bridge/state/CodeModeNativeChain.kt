@@ -48,7 +48,7 @@ internal object CodeModeNativeChain {
         CodeModeBatchLinks.link(records)
         val prior = mutableMapOf<Pair<String, String>, CodeModeRecord>()
         records.forEach { record ->
-            record.nativeParent = record.nativeBaseId?.let { prior[record.key to it] }
+            record.live.nativeParent = record.nativeBaseId?.let { prior[record.key to it] }
             if (!retired(record) && !record.abandoned()) prior[record.key to record.id] = record
         }
     }
@@ -76,16 +76,17 @@ internal object CodeModeNativeChain {
         } else {
             // Inheriting the dropped parent's history promotes this record to a root: publishRoot sees the
             // cleared base id after the checkpoint is forced and drops the live parent link.
-            state.copy(nativeSegments = replay(record), nativeBaseId = null)
+            state.copy(nativeSegments = replay(record), nativeBaseId = null, revision = state.revision + 1)
         }
     }
 
     /** Publish a newly independent root only after its checkpoint was forced successfully. */
     fun publishRoot(record: CodeModeRecord, state: CodeModeRecordSnapshot) {
         if (record.nativeBaseId != state.nativeBaseId) {
-            record.carry.segments = state.nativeSegments
-            record.nativeBaseId = state.nativeBaseId
-            record.nativeParent = null
+            record.update {
+                copy(carry = carry.copy(segments = state.nativeSegments), nativeBaseId = state.nativeBaseId)
+            }
+            record.live.nativeParent = null
         }
     }
 

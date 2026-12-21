@@ -21,6 +21,10 @@
 // answers no door is refused with what to run on it instead.
 package splice.app.cli.share
 
+import splice.core.server.RemoteAnswer
+import splice.core.server.ServerProfile
+import splice.core.server.ShareInfo
+import splice.core.server.ShareOffer
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.DOOR_SEGMENT
@@ -29,13 +33,9 @@ import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
 import splice.core.topology.RemoteConfig
 import splice.core.topology.Topology
-import splice.share.client.Asked
 import splice.share.server.ServerLogins
-import splice.share.server.ServerProfile
 import splice.share.server.ServerProfiles
 import splice.share.server.ShareDirectory
-import splice.share.server.ShareInfo
-import splice.share.server.ShareOffer
 /** What an add wrote: the file as it now is, the [commands] added, the [machine] they run on, and whether every one
  *  asked for was ([complete]); one that was not is said already. */
 internal data class RemoteAdded(
@@ -120,22 +120,22 @@ internal class RemoteAdd(
         }
         // A door that is only starting is said, not mistaken for a machine with none.
         return when (val read = door(names.onSharePort(server), name)) {
-            is Asked.Had -> read.value
-            is Asked.Refused -> names.refused(read.why)
+            is RemoteAnswer.Had -> read.value
+            is RemoteAnswer.Refused -> names.refused(read.why)
         }
     }
 
     /** [server]'s door as [name], or `claude`; refused when [server] answers no door. */
-    private suspend fun door(server: String, name: String?): Asked<Offered> {
+    private suspend fun door(server: String, name: String?): RemoteAnswer<Offered> {
         val entry = mapOf((name ?: CLAUDE_COMMAND) to names.at(server, DOOR_SEGMENT))
         return when (val read = asks.directory.door(server)) {
-            is Asked.Refused -> read
-            is Asked.Had -> Asked.Had(Offered(read.value.machine, entry))
+            is RemoteAnswer.Refused -> read
+            is RemoteAnswer.Had -> RemoteAnswer.Had(Offered(read.value.machine, entry))
         }
     }
 
     /** Every command the profile [read] at [server] lists. */
-    private fun profiled(server: String, read: Asked<ServerProfile>): Offered? {
+    private fun profiled(server: String, read: RemoteAnswer<ServerProfile>): Offered? {
         val offer = names.profiled(server, read) ?: return null
         if (offer.entries.isEmpty()) return names.refused("$server serves no command to ${offer.person}")
         return Offered(server, offer.entries, server, offer)
@@ -170,8 +170,8 @@ internal class RemoteAdd(
             return names.refused(why)
         }
         return when (val read = door(address.server, name)) {
-            is Asked.Had -> read.value
-            is Asked.Refused -> names.refused(read.why)
+            is RemoteAnswer.Had -> read.value
+            is RemoteAnswer.Refused -> names.refused(read.why)
         }
     }
 
@@ -186,8 +186,8 @@ internal class RemoteAdd(
     }
 
     private suspend fun info(server: String): ShareInfo? = when (val read = asks.directory.read(server)) {
-        is Asked.Had -> read.value
-        is Asked.Refused -> names.refused(read.why)
+        is RemoteAnswer.Had -> read.value
+        is RemoteAnswer.Refused -> names.refused(read.why)
     }
 
     private fun notOffered(info: ShareInfo, head: String): String {

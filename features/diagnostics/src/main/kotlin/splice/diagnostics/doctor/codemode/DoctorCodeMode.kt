@@ -12,11 +12,10 @@ import splice.core.util.EnvReader
 import splice.diagnostics.doctor.CheckStatus
 import splice.diagnostics.doctor.DoctorCheck
 import splice.topology.TopologyStatePaths
-import splice.upstream.codemode.availability.CodeModeAvailability
 
-/** Code mode's host in the build that is running: [availability], the answer a turn gets, and [anotherBuildHolds],
+/** Code mode's host in the build that is running: [missingReason] is null when available. [anotherBuildHolds] says
  *  whether a build made for this machine would hold the host this one lacks (false where none exists for it). */
-public data class CodeModeHostReading(val availability: CodeModeAvailability, val anotherBuildHolds: Boolean)
+public data class CodeModeHostReading(val missingReason: String?, val anotherBuildHolds: Boolean)
 
 /** The running build's reading; null where nothing reads it. */
 public fun interface CodeModeHostRead {
@@ -44,14 +43,14 @@ internal class DoctorCodeModeCheck(private val read: CodeModeHostRead) {
 
     /** The row for a build read as [reading], with code mode [on] for the providers named. */
     private fun row(reading: CodeModeHostReading, on: String): DoctorCheck {
-        val absent = reading.availability as? CodeModeAvailability.Unavailable
+        val reason = reading.missingReason
             ?: return DoctorCheck(CODE_MODE_CHECK, CheckStatus.OK, "this build holds this machine's host ($on)")
         val fails = "Models that run tools only through code mode fail every tool call on $on."
         return if (reading.anotherBuildHolds) {
             DoctorCheck(
                 CODE_MODE_CHECK,
                 CheckStatus.FAIL,
-                "this build cannot run code mode on this machine: ${absent.reason}. $fails",
+                "this build cannot run code mode on this machine: $reason. $fails",
                 CODE_MODE_FIX,
             )
         } else {
@@ -60,7 +59,7 @@ internal class DoctorCodeModeCheck(private val read: CodeModeHostRead) {
             DoctorCheck(
                 CODE_MODE_CHECK,
                 CheckStatus.WARN,
-                "code mode cannot run on this machine, in this or any build: ${absent.reason}. $fails",
+                "code mode cannot run on this machine, in this or any build: $reason. $fails",
             )
         }
     }
@@ -102,9 +101,9 @@ public class CodeModePreflight(private val read: CodeModeHostRead, private val s
      *  nothing of what splice.toml holds, which an absent or unreadable file leaves unknown. */
     private fun unused() {
         val reading = read()?.takeIf { it.anotherBuildHolds } ?: return
-        val absent = reading.availability as? CodeModeAvailability.Unavailable ?: return
+        val reason = reading.missingReason ?: return
         said.line(
-            "splice: note: ${absent.reason}. On this build, a provider with code mode on fails every tool call " +
+            "splice: note: $reason. On this build, a provider with code mode on fails every tool call " +
                 "of the models that run tools only through it.",
         )
         said.line("splice:   fix: $CODE_MODE_FIX")

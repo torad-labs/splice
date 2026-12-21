@@ -29,6 +29,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.core.server.RemoteAnswer
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerSignin
 import splice.core.util.HandledFailures
@@ -40,7 +41,6 @@ import splice.http.RefusalVoice
 import splice.server.load.DrainGate
 import splice.server.routes.KeyApi
 import splice.server.routes.ServerAnswer
-import splice.share.client.Asked
 
 /** What a sign-in is checked and minted with, on a server whose `[server.signin]` is set. */
 internal data class SigninParts(
@@ -51,8 +51,8 @@ internal data class SigninParts(
 ) {
     suspend fun verify(code: String, verifier: String, redirect: String, nonce: String): IdVerdict =
         when (val traded = issuer.trade(code, verifier, redirect)) {
-            is Asked.Refused -> IdVerdict.Refused(traded.why)
-            is Asked.Had -> tokens.person(traded.value, nonce)
+            is RemoteAnswer.Refused -> IdVerdict.Refused(traded.why)
+            is RemoteAnswer.Had -> tokens.person(traded.value, nonce)
         }
 }
 
@@ -94,8 +94,8 @@ internal class SigninRoute(
     /** The sign-in config a laptop starts from. */
     private suspend fun config(call: ApplicationCall, parts: SigninParts) {
         val doc = when (val found = parts.issuer.doc()) {
-            is Asked.Refused -> return voice.refuse(call, HttpStatus.BAD_GATEWAY, found.why)
-            is Asked.Had -> found.value
+            is RemoteAnswer.Refused -> return voice.refuse(call, HttpStatus.BAD_GATEWAY, found.why)
+            is RemoteAnswer.Had -> found.value
         }
         val body = buildJsonObject {
             put("issuer", parts.signin.issuer)

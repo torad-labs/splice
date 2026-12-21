@@ -37,7 +37,8 @@ internal class PeerOwnerRetirement(
         return revoked
     }
 
-    /** Sweeps every registered peer once using a single `seatd list` probe and returns the retired peer names. */
+    /** Sweeps every registered peer once against one look at the seats (seatd's events, else one `seatd list`) and
+     *  returns the retired peer names. */
     suspend fun sweep(): List<String> {
         val liveSeats = fetchLiveSeats()
         return store.list().mapNotNull { peer ->
@@ -46,5 +47,5 @@ internal class PeerOwnerRetirement(
     }
 
     private suspend fun fetchLiveSeats(): Set<String>? =
-        seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
+        seatd?.liveSeatNames()
 }

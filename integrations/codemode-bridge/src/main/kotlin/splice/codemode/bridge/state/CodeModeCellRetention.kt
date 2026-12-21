@@ -172,7 +172,6 @@ internal class CodeModeCellRetention(
     fun park(record: CodeModeRecord, message: String, reclaim: Boolean = false) {
         check(!running(record)) { "an executing code-mode cell cannot be reclaimed" }
         admissions.remove(record.id)
-        record.phase = CodeModePhase.LOST
         record.live.cellStartedAt = null
         CodeModeRecordErrors.replace(record, "$message; source was not rerun")
         record.live.sourceEnd?.let { lease ->

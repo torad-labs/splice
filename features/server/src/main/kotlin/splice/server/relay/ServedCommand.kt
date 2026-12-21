@@ -4,8 +4,8 @@
 // neither a head's port and launch nor a stand-in for them.
 package splice.server.relay
 
+import splice.core.server.SharedHead
 import splice.core.topology.DOOR_SEGMENT
-import splice.share.server.SharedHead
 internal sealed class ServedCommand {
     /** The key its ledger rows and upstream pool are asked by: the head's key, or the provider's. */
     abstract val key: String

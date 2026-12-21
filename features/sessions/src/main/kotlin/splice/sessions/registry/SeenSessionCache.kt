@@ -112,7 +112,8 @@ internal class SeenSessionCache(private val heap: HeapReservations? = null) {
     // Includes space for the lazy projection, whose strings are the same recorded metadata.
     private fun retainedBytes(seen: SeenSession): Long {
         val characters = seen.sessionId.length + (seen.name?.length ?: 0) +
-            (seen.cwd?.length ?: 0) + (seen.head?.length ?: 0)
+            (seen.cwd?.length ?: 0) + (seen.head?.length ?: 0) +
+            (seen.door?.let { it.command.length + it.address.length + (it.machine?.length ?: 0) } ?: 0)
         return SEEN_METADATA_BYTES + 2L * characters
     }
 
@@ -120,7 +121,9 @@ internal class SeenSessionCache(private val heap: HeapReservations? = null) {
         sessionId = kept.sessionId,
         name = kept.name,
         status = SessionStatus(),
-        route = kept.head?.let { SessionRoute.Head(it) } ?: SessionRoute.Unknown,
+        route = kept.head?.let { SessionRoute.Head(it) }
+            ?: kept.door?.let { SessionRoute.Door(it) }
+            ?: SessionRoute.Unknown,
         availability = SessionAvailability.GONE,
         process = SessionProcess(
             pid = null,

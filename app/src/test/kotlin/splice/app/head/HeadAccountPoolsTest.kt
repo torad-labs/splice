@@ -30,8 +30,8 @@ import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
 import splice.dialect.chat.ChatQuirks
+import splice.dialect.chat.OpenAiChatProvider
 import splice.head.usage.QuotaTracker
-import splice.provider.openai.OpenAiChatProvider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning

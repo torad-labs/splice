@@ -44,9 +44,14 @@ internal class CodeModeBatchPreparation(
                 context.scripts++
                 val item = checkNotNull(CodeModeItemPrefix.of(outcome, call))
                 val record = checkNotNull(factory.create(context, call, body, item, sent.clientStart(context)))
-                record.phase = CodeModePhase.STARTING
-                record.sourceState = CodeModeSourceState(itemComplete = false)
-                record.postedOn = sent.newest(context)
+                val postId = sent.newest(context)
+                record.update {
+                    copy(
+                        phase = CodeModePhase.STARTING,
+                        sourceState = CodeModeSourceState(itemComplete = false),
+                        postedOn = postId,
+                    )
+                }
                 check(registry.add(record)) { "code-mode registry capacity reached" }
                 records += record
                 record
@@ -60,7 +65,9 @@ internal class CodeModeBatchPreparation(
         admissions.capture(outcome)
         val owner = records.first()
         registry.changes.save(owner, wholeKey = true) {
-            records.forEach { it.sourceState = checkNotNull(it.sourceState).copy(complete = true, consumed = true) }
+            records.forEach {
+                it.update { copy(sourceState = checkNotNull(sourceState).copy(complete = true, consumed = true)) }
+            }
         }
         admissions.release()
         return owner

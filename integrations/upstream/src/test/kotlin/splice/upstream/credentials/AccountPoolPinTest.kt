@@ -245,6 +245,9 @@ class AccountPoolPinTest {
             RetryNotice {},
         )
 
+        assertEquals("primary", pool.savedPins.head)
+        pool.effectiveOrder()
+        assertNull(pool.savedPins.head, "reading candidate order releases the saved pin on a new limit")
         assertNull(pool.pinned(), "Use now lets go on the first provider limit reading")
         assertSame(healthy, pool.chosen("new-session").account)
     }

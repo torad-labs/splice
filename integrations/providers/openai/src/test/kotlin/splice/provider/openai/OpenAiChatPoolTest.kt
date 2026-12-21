@@ -35,6 +35,7 @@ import splice.core.topology.UpstreamConfig
 import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatQuirks
+import splice.dialect.chat.OpenAiChatProvider
 import splice.head.HeadServer
 import splice.head.awaitListening
 import splice.head.headDeps

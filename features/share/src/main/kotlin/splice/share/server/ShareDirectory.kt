@@ -5,8 +5,10 @@
 package splice.share.server
 
 import kotlinx.coroutines.CoroutineDispatcher
+import splice.core.server.HEAD_LAUNCH_ROUTE
+import splice.core.server.RemoteAnswer
+import splice.core.server.ShareInfo
 import splice.core.topology.DOOR_SEGMENT
-import splice.share.client.Asked
 import splice.share.client.ShareHttp
 import java.net.URI
 
@@ -20,7 +22,7 @@ public class ShareDirectory(
     /** What [server] (`http://devbox.lan:3097`) offers, or why it could not be had, in words naming it. Only a
      *  server-mode server answers 401 (a LAN share holds no identity): its key is missing, expired or revoked, so the
      *  refusal says how to sign in. */
-    public suspend fun read(server: String): Asked<ShareInfo> = http.read(
+    public suspend fun read(server: String): RemoteAnswer<ShareInfo> = http.read(
         server,
         http.get(URI.create("$server/"), logins?.of(server)),
         not = "not as a machine sharing splice commands",
@@ -29,7 +31,7 @@ public class ShareDirectory(
 
     /** What [server]'s door (door-network) launches `claude` with, or why it could not be had: a machine on an older
      *  splice, or a team server, answers no door. */
-    public suspend fun door(server: String): Asked<SharedDoorLaunch> = http.read(
+    public suspend fun door(server: String): RemoteAnswer<SharedDoorLaunch> = http.read(
         server,
         http.get(URI.create("$server/$DOOR_SEGMENT/$HEAD_LAUNCH_ROUTE")),
         not = "not as a machine whose door is on its network",

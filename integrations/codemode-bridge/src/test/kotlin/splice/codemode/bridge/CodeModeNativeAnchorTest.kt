@@ -33,7 +33,7 @@ internal class CodeModeNativeAnchorTest {
 
     private fun record(items: List<JsonElement>, completed: List<CodeModeRecord>, id: String): CodeModeRecord {
         val baseline = checkNotNull(history.anchoredBoundary(body(items), completed))
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
             phase = CodeModePhase.ACTIVE,
@@ -51,10 +51,12 @@ internal class CodeModeNativeAnchorTest {
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(baseline.nativeSegments, emptyList(), emptyList()),
-        ).also {
-            it.replayAnchors = baseline.replayAnchors
-            it.progress.pending +=
-                CodeModePending("runtime-$id", "callback-$id-0", "Read", JsonObject(emptyMap()), true)
+        ).live().also {
+            it.update { copy(replayAnchors = baseline.replayAnchors) }
+            it.update {
+                val pendingCall = CodeModePending("runtime-$id", "callback-$id-0", "Read", JsonObject(emptyMap()), true)
+                copy(progress = progress.copy(pending = progress.pending + pendingCall))
+            }
         }
     }
 
@@ -95,9 +97,13 @@ internal class CodeModeNativeAnchorTest {
     @Test
     fun `duplicated canonical prose does not shift a later unchanged native out of its claim`() {
         val old = record(listOf(first), emptyList(), "old").apply {
-            phase = CodeModePhase.COMPLETED
-            carry.continuity = listOf(preface)
-            progress.output = "done"
+            update {
+                copy(
+                    phase = CodeModePhase.COMPLETED,
+                    carry = carry.copy(continuity = listOf(preface)),
+                    progress = progress.copy(output = "done"),
+                )
+            }
         }
         val baseline = listOf(first, preface, outer("old"), output("old"), preface, native, latest)
         val active = record(baseline, listOf(old), "active")
@@ -184,8 +190,7 @@ internal class CodeModeNativeAnchorTest {
     fun `a later repeated native is counted inside its own stable anchor bounds`() {
         val middle = item("""{"role":"user","content":"middle synthetic request"}""")
         val old = record(listOf(first, native, middle), emptyList(), "old").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         val baseline = listOf(first, native, middle, outer("old"), output("old"), native, latest)
         val active = record(baseline, listOf(old), "active")
@@ -202,13 +207,12 @@ internal class CodeModeNativeAnchorTest {
         val middle = item("""{"role":"user","content":"middle synthetic request"}""")
         val parentBaseline = listOf(first, outer("retired"), output("retired"), native, middle)
         val parent = record(parentBaseline, emptyList(), "parent").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         val baseline = parentBaseline + listOf(outer("parent"), output("parent"), native, latest)
         val active = record(baseline, listOf(parent), "active")
-        parent.replayAnchors = parent.replayAnchors?.copy(nativeFollowing = emptyMap())
-        active.replayAnchors = active.replayAnchors?.copy(nativeFollowing = emptyMap())
+        parent.update { copy(replayAnchors = parent.replayAnchors?.copy(nativeFollowing = emptyMap())) }
+        active.update { copy(replayAnchors = active.replayAnchors?.copy(nativeFollowing = emptyMap())) }
         val client = listOf(first) + callbacks("retired", 2) + native + middle +
             callbacks("parent", 1) + native + latest + callbacks("active", 1)
         val request = body(client)
@@ -217,9 +221,8 @@ internal class CodeModeNativeAnchorTest {
         val capture = CodeModeNativeChain.capture(active.carry.segments, parent)
         assertEquals(parent, capture.parent)
         assertEquals(listOf(6), capture.segments.map { it.logicalOffset })
-        active.carry.segments = capture.segments
-        active.nativeBaseId = parent.id
-        active.nativeParent = parent
+        active.update { copy(carry = carry.copy(segments = capture.segments), nativeBaseId = parent.id) }
+        active.live.nativeParent = parent
 
         val restored = history.restoreBaseline(request, active)
         assertNull(restored.error)
@@ -285,13 +288,11 @@ internal class CodeModeNativeAnchorTest {
     @Test
     fun `an owned opaque successor witnesses an absent native across an older callback expansion`(@TempDir dir: Path) {
         val retired = record(listOf(first), emptyList(), "retired").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         val baseline = listOf(first, outer("retired"), output("retired"), native, outer("old"), output("old"), latest)
         val old = record(baseline.take(4), listOf(retired), "old").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         val active = record(baseline, listOf(retired, old), "active")
         val prefix = listOf(first) + callbacks("retired", 2)
@@ -330,27 +331,42 @@ internal class CodeModeNativeAnchorTest {
     @Test
     fun `an owned successor places native history after the real next turn rewrite`() {
         val retired = record(listOf(first), emptyList(), "retired").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
-        retired.accepted.accept(
-            (0 until 2).associate { "callback-retired-$it".let { id -> id to CodeModeResult(id, "synthetic result") } },
-            emptyMap(),
-        )
+        retired.update {
+            val nextAccepted = accepted.accepting(
+                (0 until 2).associate {
+                    val id = "callback-retired-$it"
+                    id to CodeModeResult(id, "synthetic result")
+                },
+                emptyMap(),
+            )
+            copy(accepted = nextAccepted)
+        }
         val oldBaseline = history.canonicalize(body(listOf(first) + callbacks("retired", 2)), listOf(retired))
         val old = record(input(checkNotNull(oldBaseline.bodyJson)), listOf(retired), "old").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
-            carry.replay = listOf(CodeModeNativeSegment(0, listOf(native)))
+            update {
+                copy(
+                    phase = CodeModePhase.COMPLETED,
+                    progress = progress.copy(output = "done"),
+                    carry = carry.copy(replay = listOf(CodeModeNativeSegment(0, listOf(native)))),
+                )
+            }
         }
-        old.accepted.accept(mapOf("callback-old-0" to CodeModeResult("callback-old-0", "synthetic result")), emptyMap())
+        old.update {
+            val supplied = mapOf("callback-old-0" to CodeModeResult("callback-old-0", "synthetic result"))
+            copy(accepted = accepted.accepting(supplied, emptyMap()))
+        }
         val completed = listOf(retired, old)
         val raw = listOf(first) + callbacks("retired", 2) + callbacks("old", 1) + latest
         val capture = history.canonicalize(body(raw), completed)
         assertTrue(capture.omitted.isEmpty())
         val active = record(input(checkNotNull(capture.bodyJson)), completed, "active")
-        old.origin.source = "return 'changed synthetic source';"
-        old.origin.outer = JsonObject(old.origin.outer + ("input" to item("\"changed synthetic source\"")))
+        old.update { copy(origin = origin.copy(source = "return 'changed synthetic source';")) }
+        old.update {
+            val next = JsonObject(old.origin.outer + ("input" to item("\"changed synthetic source\"")))
+            copy(origin = origin.copy(outer = next))
+        }
         val next = history.canonicalize(body(raw + native + callbacks("active", 1)), completed)
         assertTrue(next.omitted.isEmpty())
 
@@ -416,7 +432,7 @@ internal class CodeModeNativeLogTest {
 
     private fun record(items: List<JsonElement>, completed: List<CodeModeRecord>, id: String): CodeModeRecord {
         val baseline = checkNotNull(history.anchoredBoundary(body(items), completed))
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
             phase = CodeModePhase.ACTIVE,
@@ -434,10 +450,12 @@ internal class CodeModeNativeLogTest {
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(baseline.nativeSegments, emptyList(), emptyList()),
-        ).also {
-            it.replayAnchors = baseline.replayAnchors
-            it.progress.pending +=
-                CodeModePending("runtime-$id", "callback-$id-0", "Read", JsonObject(emptyMap()), true)
+        ).live().also {
+            it.update { copy(replayAnchors = baseline.replayAnchors) }
+            it.update {
+                val pendingCall = CodeModePending("runtime-$id", "callback-$id-0", "Read", JsonObject(emptyMap()), true)
+                copy(progress = progress.copy(pending = progress.pending + pendingCall))
+            }
         }
     }
 
@@ -477,8 +495,8 @@ internal class CodeModeNativeLogTest {
         val baseline = listOf(first, outer("retired"), output("retired"), native, middle) +
             if (branch == "nativeOrder") listOf(outer("older"), output("older"), native, latest) else listOf(latest)
         val owner = record(baseline, emptyList(), "active").apply {
-            sessionId = "synthetic-session-hidden"
-            if (!following) replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap())
+            update { copy(sessionId = "synthetic-session-hidden") }
+            if (!following) update { copy(replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap())) }
         }
         val repetitions = if (branch == "nativeOrder") listOf(native, native, native) else emptyList()
         val client = listOf(first) + callbacks("retired", 2) + repetitions + latest + callbacks("active", 1)

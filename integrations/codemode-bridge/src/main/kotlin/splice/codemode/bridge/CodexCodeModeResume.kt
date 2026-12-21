@@ -178,7 +178,10 @@ internal class CodexCodeModeResume(
             if (batch.isNotEmpty()) {
                 val delivered = batch.map(CodeModeResult::id).toSet()
                 registry.changes.edit(record) { live ->
-                    live.progress.pending.removeAll { it.runtimeId in delivered }
+                    live.update {
+                        val remaining = progress.pending.filterNot { it.runtimeId in delivered }
+                        copy(progress = progress.copy(pending = remaining))
+                    }
                 }
             }
             machine.advance(
@@ -218,7 +221,15 @@ internal class CodexCodeModeResume(
         supplied: Map<String, CodeModeResult>,
         sink: WireSink,
     ): TurnOutcome {
-        registry.changes.save(record) { live -> live.progress.pending.first { !it.exposed }.exposed = true }
+        registry.changes.save(record) { live ->
+            live.update {
+                val next = progress.pending.indexOfFirst { !it.exposed }
+                val pending = progress.pending.mapIndexed { index, call ->
+                    if (index == next) call.copy(exposed = true) else call
+                }
+                copy(progress = progress.copy(pending = pending))
+            }
+        }
         val pending = record.visiblePending().filter {
             it.clientId !in record.results && it.clientId !in supplied
         }

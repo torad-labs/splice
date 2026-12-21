@@ -70,7 +70,7 @@ public class UpgradeChecks(
 
     private val last = AtomicReference(UpgradeSnapshot(UpgradeReadState.NEVER, null, null, null))
     private val running = AtomicBoolean(false)
-    private var lastStartedAt: Long? = null
+    private val lastStartedAt = AtomicReference<Long?>(null)
 
     /** What the last tap found; never fetches. */
     public fun snapshot(): UpgradeSnapshot = last.get()
@@ -80,9 +80,9 @@ public class UpgradeChecks(
         if (!running.compareAndSet(false, true)) return UpgradeCheckOutcome.Busy
         try {
             val now = clock()
-            val wait = lastStartedAt?.let { it + MIN_GAP_MS - now } ?: 0L
+            val wait = lastStartedAt.get()?.let { it + MIN_GAP_MS - now } ?: 0L
             if (wait > 0) return UpgradeCheckOutcome.TooSoon(TimeUnit.MILLISECONDS.toSeconds(wait - 1) + 1)
-            lastStartedAt = now
+            lastStartedAt.set(now)
             return UpgradeCheckOutcome.Done(read(now).also { last.set(it) })
         } finally {
             running.set(false)

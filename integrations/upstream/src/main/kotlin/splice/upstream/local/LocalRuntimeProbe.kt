@@ -33,7 +33,7 @@ import kotlinx.serialization.json.put
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
-import splice.upstream.transport.LocalHttp
+import splice.core.wire.ProbeHttp
 
 private const val HTTP_OK = 200
 
@@ -74,7 +74,7 @@ public data class LocalRowVerdict(val id: String, val ok: Boolean, val reason: S
 /** doctor --live: one tiny streamed request with one tool. */
 public data class LocalLiveProbe(val streams: Boolean, val toolCalls: Boolean, val detail: String)
 
-public class LocalRuntimeProbe(baseUrl: String, private val http: LocalHttp) {
+public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
     private val json = Json { ignoreUnknownKeys = true }
     private val shapes = LocalRuntimeShapes()
     private val v1 = baseUrl.trimEnd('/')

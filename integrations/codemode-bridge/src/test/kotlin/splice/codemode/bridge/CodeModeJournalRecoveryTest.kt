@@ -90,7 +90,7 @@ class CodeModeConversationIdentityTest {
         val store = store().also { it.load() }
         store.save(listOf(record), emptyList())
         val before = record.snapshot()
-        record.conversationId = "synthetic-conversation"
+        record.update { copy(conversationId = "synthetic-conversation") }
         assertFalse(CodeModeStateJournal.same(before, record.snapshot()))
         if (changedCell) {
             store.save(listOf(record), emptyList(), dirtyKeys = setOf(record.key), changedRecord = record)
@@ -130,21 +130,24 @@ class CodeModeJournalRecoveryTest {
     @Test
     fun `a source-only save neither rewrites nor reencodes a large root history`(reporter: TestReporter) {
         val root = CodeModeRecords.of("alpha", 1).apply {
-            carry.segments = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("x".repeat(1024 * 1024)))))
+            update {
+                val next = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("x".repeat(1024 * 1024)))))
+                copy(carry = carry.copy(segments = next))
+            }
         }
         val store = store().also { it.load() }
         store.save(listOf(root), emptyList())
         val file = Files.list(location().dir).use { it.toList().single { path -> path.toString().endsWith(".jsonl") } }
         // Warm the append implementation and coverage instrumentation, not the measured source change.
-        root.progress.output = "warm append"
+        root.update { copy(progress = progress.copy(output = "warm append")) }
         store.save(listOf(root), emptyList(), dirtyKeys = setOf(root.key), changedRecord = root)
-        root.progress.output = null
+        root.update { copy(progress = progress.copy(output = null)) }
         store.save(listOf(root), emptyList(), dirtyKeys = setOf(root.key), changedRecord = root)
         val beforeBytes = Files.size(file)
         val bean = checkNotNull(ManagementFactory.getThreadMXBean() as? ThreadMXBean)
         bean.isThreadAllocatedMemoryEnabled = true
         val thread = Thread.currentThread().threadId()
-        root.origin.source += "; next source fragment"
+        root.update { copy(origin = origin.copy(source = origin.source + "; next source fragment")) }
         val beforeAllocated = bean.getThreadAllocatedBytes(thread)
         store.save(listOf(root), emptyList(), dirtyKeys = setOf(root.key), changedRecord = root)
         val allocated = bean.getThreadAllocatedBytes(thread) - beforeAllocated
@@ -256,7 +259,7 @@ class CodeModeJournalRecoveryTest {
     @Test
     fun `a cell write compacts a journal that outgrew its cells while the head ran`() {
         val (store, file) = bloatedConversation()
-        first.progress.output = "again"
+        first.update { copy(progress = progress.copy(output = "again")) }
         store.save(listOf(first, second), listOf(marker), dirtyKeys = setOf("alpha"), changedRecord = first)
         assertCompacted(file, listOf("again", "kept"))
     }
@@ -264,7 +267,7 @@ class CodeModeJournalRecoveryTest {
     @Test
     fun `a whole conversation save compacts a journal that outgrew its cells while the head ran`() {
         val (store, file) = bloatedConversation()
-        first.progress.output = "whole"
+        first.update { copy(progress = progress.copy(output = "whole")) }
         store.save(listOf(first, second), listOf(marker))
         assertCompacted(file, listOf("whole", "kept"))
     }
@@ -274,7 +277,7 @@ class CodeModeJournalRecoveryTest {
     @Test
     fun `an outgrown journal holding an unpaired surrogate compacts as an append writes it`() {
         val (store, file) = bloatedConversation()
-        first.progress.output = "ok" + Char(0xD83D)
+        first.update { copy(progress = progress.copy(output = "ok" + Char(0xD83D))) }
         store.save(listOf(first, second), listOf(marker), dirtyKeys = setOf("alpha"), changedRecord = first)
         assertCompacted(file, listOf("ok?", "kept"))
     }
@@ -350,7 +353,8 @@ class CodeModeJournalRecoveryTest {
               "nativeBatch":{"ownerId":"synthetic owner","ordinal":81,"dispatched":false,"size":82,"settled":true,
               "items":[{"type":"message"}]},
               "deliveredOnly":[{"type":"message"}],"nativeOutput":{"type":"reasoning"},
-              "nativeNotifications":[{"type":"notification"}]
+              "nativeNotifications":[{"type":"notification"}],
+              "revision":83,"dispatch":{"effectId":"synthetic-effect","stage":"unknown"}
             }
             """.trimIndent(),
         ).jsonObject
@@ -447,6 +451,27 @@ class CodeModeJournalRecoveryTest {
     }
 
     @Test
+    fun `legacy insertions need no new fields but only explicit failed boot can reopen their source`() {
+        val file = dir.resolve("legacy-insert.json")
+        val first = CodeModeRecords.of("alpha", 1).snapshot()
+        val checkpoint = codec.encodeToString(CodeModePersistedState(records = listOf(first)))
+        val inserted = CodeModeRecords.of("alpha", 2).snapshot().copy(dispatchStarted = true)
+        val fields = codec.encodeToJsonElement(inserted).jsonObject
+        val legacy = JsonObject(fields - "revision" - "dispatch")
+        fun insert(row: JsonObject): CodeModeRecordSnapshot {
+            CodeModeStateJournal.write(file, checkpoint)
+            val cell = """{"id":"${inserted.id}","fields":$row}"""
+            CodeModeStateJournal.write(file, """{"key":"alpha","patches":[$cell],"expired":[]}""")
+            return CodeModeStateJournal.read(file, codec).records.last().restore().snapshot()
+        }
+        assertEquals(CodeModeDispatch(inserted.id, CodeModeDispatchStage.UNKNOWN), insert(legacy).dispatch)
+        val unstarted = insert(JsonObject(legacy + ("phase" to JsonPrimitive("STARTING"))))
+        assertEquals(CodeModeDispatch(inserted.id, CodeModeDispatchStage.PREPARED), unstarted.dispatch)
+        assertThrows<IllegalArgumentException> { insert(JsonObject(fields - "dispatch")) }
+        assertThrows<IllegalArgumentException> { insert(JsonObject(fields - "revision")) }
+    }
+
+    @Test
     fun `a new patch cell missing only defaulted source state has no complete base`() {
         val original = CodeModeRecords.of("alpha", 1).snapshot()
         val inserted = CodeModeRecords.of("alpha", 2).snapshot()
@@ -491,7 +516,7 @@ class CodeModeJournalRecoveryTest {
         store.save(listOf(first, second), listOf(marker))
         val file = Files.list(location().dir).use { it.toList().single() }
         Files.delete(file)
-        first.origin.source = "recovered source"
+        first.update { copy(origin = origin.copy(source = "recovered source")) }
         store.save(listOf(first, second), listOf(marker), dirtyKeys = setOf("alpha"), changedRecord = first)
         val recovered = CodeModeStateJournal.read(file, codec)
         assertEquals(listOf(first.id, second.id), recovered.records.map { it.id })
@@ -510,7 +535,9 @@ class CodeModeJournalRecoveryTest {
     }
 
     private val first = CodeModeRecords.of("alpha", 1, UPDATED_AT)
-    private val second = CodeModeRecords.of("alpha", 2, UPDATED_AT + 1).apply { progress.output = "kept" }
+    private val second = CodeModeRecords.of("alpha", 2, UPDATED_AT + 1).apply {
+        update { copy(progress = progress.copy(output = "kept")) }
+    }
     private val marker = CodeModeExpiredSnapshot("alpha", "digest-gone", setOf("gone-result"), UPDATED_AT - 1)
 
     /** A store holding [first], [second] and [marker], whose journal then re-appends [first]'s cell until
@@ -661,7 +688,9 @@ class CodeModeJournalIsolationTest {
             val fixture = corruptConversation(index, cell)
             Files.writeString(fixture.file, """{"key":""", StandardOpenOption.APPEND)
             val before = Files.readString(fixture.file)
-            val first = fixture.records.first().apply { progress.output = "new alpha output" }
+            val first = fixture.records.first().apply {
+                update { copy(progress = progress.copy(output = "new alpha output")) }
+            }
             val failure = assertThrows<CodeModePersistenceException> {
                 fixture.store.save(fixture.records, emptyList(), dirtyKeys = setOf(first.key), changedRecord = first)
             }
@@ -670,7 +699,9 @@ class CodeModeJournalIsolationTest {
             assertEquals("code-mode journal has corrupt committed state", failure.cause?.message)
             assertEquals(before, Files.readString(fixture.file), "corrupt committed bytes must not be appended")
             assertEquals(setOf(first.key), fixture.store.pendingKeys)
-            val second = fixture.records.last().apply { progress.output = "healthy beta output" }
+            val second = fixture.records.last().apply {
+                update { copy(progress = progress.copy(output = "healthy beta output")) }
+            }
             fixture.store.save(fixture.records, emptyList(), dirtyKeys = setOf(second.key), changedRecord = second)
             val stored = CodeModeStateJournal.read(fixture.healthy, codec).records.single()
             assertEquals(second.progress.output, stored.output)
@@ -705,7 +736,9 @@ class CodeModeJournalIsolationTest {
             val fixture = corruptConversation(index, complete)
             Files.writeString(fixture.file, entry + "\n" + """{"key":""", StandardOpenOption.APPEND)
             val before = Files.readString(fixture.file)
-            val first = fixture.records.first().apply { progress.output = "new alpha output" }
+            val first = fixture.records.first().apply {
+                update { copy(progress = progress.copy(output = "new alpha output")) }
+            }
             val failure = assertThrows<CodeModePersistenceException> {
                 fixture.store.save(fixture.records, emptyList(), dirtyKeys = setOf(first.key), changedRecord = first)
             }
@@ -792,7 +825,7 @@ class CodeModeLiveSwitchPartialAndInterruptTest : CodeModeBridgeTestSupport() {
         val beforeHistory = Files.readAllBytes(historyFile)
 
         on = false
-        record.progress.output = "edited-while-off"
+        record.update { copy(progress = progress.copy(output = "edited-while-off")) }
         store.save(listOf(record), emptyList(), dirtyKeys = setOf("alpha"), changedRecord = record)
         val secondPost = listOf(JsonPrimitive("post-1"), JsonPrimitive("post-2"))
         history.record("alpha", CodeModeLedgerEntry(secondPost, secondPost, emptyList()), baseId = firstId)

@@ -28,7 +28,7 @@ class CodeModeNotificationHistoryTest {
             val first = ledger.record(fixture.record.key, CodeModeLedgerEntry(emptyList(), input, emptyList()))
             val sibling = ledger.record(fixture.record.key, CodeModeLedgerEntry(emptyList(), emptyList(), emptyList()))
             val notice = notice(fixture, "same notification")
-            fixture.record.progress.nativeNotifications = listOf(notice, notice)
+            fixture.record.update { copy(progress = progress.copy(nativeNotifications = listOf(notice, notice))) }
             ledger.inject(fixture.record.key, first, fixture.record)
             ledger.inject(fixture.record.key, first, fixture.record)
             val model = buildJsonObject { put("role", "assistant"); put("content", "actual later model output") }

@@ -100,7 +100,9 @@ class CodeModeCountPolicyTest : CodeModeBridgeTestSupport() {
     @Test
     fun `default callbacks continue beyond the old call count while explicit limits still reject`() {
         val config = config()
-        val record = CodeModeRecords.of("history", 1, 1_000).also { it.progress.totalCalls = 64 }
+        val record = CodeModeRecords.of("history", 1, 1_000).also {
+            it.update { copy(progress = progress.copy(totalCalls = 64)) }
+        }
         val calls = listOf(call("next", "Read"))
         assertNull(CodexCodeModeValidation(config).calls(record, setOf("Read"), calls))
         assertEquals(
@@ -114,7 +116,9 @@ class CodeModeCountPolicyTest : CodeModeBridgeTestSupport() {
     fun `a default parked cell advances beyond the old round count`() = runTest {
         val config = config()
         val registry = registry(config)
-        val record = CodeModeRecords.of("history", 1, 1_000).also { it.progress.rounds = 32 }
+        val record = CodeModeRecords.of("history", 1, 1_000).also {
+            it.update { copy(progress = progress.copy(rounds = 32)) }
+        }
         val cell = ScriptedCell(ArrayDeque(listOf(CodeModeStep.Completed("done"))))
         assertTrue(registry.add(record))
         assertTrue(registry.attach(record, cell))

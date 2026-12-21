@@ -21,8 +21,7 @@ internal object CodexCodeModeIncrementalOutcomes {
     ): TurnOutcome.Failure {
         if (step.output != null) {
             registry.changes.save(record) { live ->
-                live.progress.output = step.output
-                live.progress.completionError = step.error
+                live.update { copy(progress = progress.copy(output = step.output, completionError = step.error)) }
             }
         }
         return TurnOutcome.Failure(
@@ -47,8 +46,7 @@ internal object CodexCodeModeIncrementalOutcomes {
     fun saveOutput(registry: CodexCodeModeRegistry, record: CodeModeRecord, step: CodeModeStep.Calls) {
         val output = step.output ?: return
         registry.changes.save(record) { live ->
-            live.progress.output = output
-            live.progress.completionError = step.error
+            live.update { copy(progress = progress.copy(output = output, completionError = step.error)) }
         }
     }
 }

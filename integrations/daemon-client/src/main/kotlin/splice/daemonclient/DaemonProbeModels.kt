@@ -3,6 +3,7 @@ package splice.daemonclient
 
 import splice.core.auth.CredentialVerdict
 import splice.core.head.HeldTurnReading
+import splice.core.head.TraceSetting
 import splice.core.usage.QuotaFull
 
 /** JW-02: what /health actually says — the version AND the head counters the launch shim
@@ -82,7 +83,7 @@ public data class HeadRuntime(
 )
 
 /** The effective head-only trace switch this running head booted with. */
-public data class HeadTrace(public val enabled: Boolean)
+public data class HeadTrace(override val enabled: Boolean) : TraceSetting
 
 /** V4-230: what a /health probe found, each case its own. The probe read a refused connection, a
  *  timeout and a non-2xx alike as nothing answering, so a daemon too busy to answer inside

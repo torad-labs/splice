@@ -13,6 +13,7 @@ import splice.codemode.bridge.CodeModeOrigin
 import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeProgress
 import splice.codemode.bridge.CodeModeRecord
+import splice.codemode.bridge.CodeModeRecordState
 import splice.codemode.bridge.CodeModeRunContext
 import splice.codemode.bridge.CodexCodeModeWire
 import splice.codemode.bridge.state.CodeModeNativeChain
@@ -37,7 +38,7 @@ internal class CodeModeRecordFactory(private val config: CodeModeBridgeConfig, p
     ): CodeModeRecord = checkNotNull(
         create(context, outer, body, TurnOutcome.Success(false, false, noRequestUsage), client),
     )
-        .also { it.sourceState = CodeModeSourceState() }
+        .also { it.update { copy(sourceState = CodeModeSourceState()) } }
 
     fun create(
         context: CodeModeRunContext,
@@ -58,12 +59,17 @@ internal class CodeModeRecordFactory(private val config: CodeModeBridgeConfig, p
         val continuity = recovery?.continuity(outcome, wire) ?: rawContinuity
         val native = CodeModeNativeChain.capture(boundary.nativeSegments, context.completed.lastOrNull())
         return record(context, outer, boundary, native, continuity).also {
-            it.replayAnchors = boundary.replayAnchors?.copy(client = client)
-            it.sessionId = context.turn.sessionId
+            val conversation = CodeModeTurnIdentity().conversationId(context.turn)
+            it.update {
+                copy(
+                    replayAnchors = boundary.replayAnchors?.copy(client = client),
+                    sessionId = context.turn.sessionId,
+                    conversationId = conversation,
+                    nativeBaseId = native.parent?.id,
+                )
+            }
             it.live.subagent = AgentConversationKey.subagent(context.turn.conversationKey)
-            it.conversationId = CodeModeTurnIdentity().conversationId(context.turn)
-            it.nativeBaseId = native.parent?.id
-            it.nativeParent = native.parent
+            it.live.nativeParent = native.parent
             recovery?.remember(
                 it,
                 postedBoundary,
@@ -80,7 +86,7 @@ internal class CodeModeRecordFactory(private val config: CodeModeBridgeConfig, p
         boundary: CodeModeInputBoundary,
         native: CodeModeNativeChain.Capture,
         continuity: CodeModeContinuity,
-    ): CodeModeRecord = CodeModeRecord(
+    ): CodeModeRecord = CodeModeRecordState(
         id = UUID.randomUUID().toString(),
         key = context.key,
         phase = CodeModePhase.LOST,
@@ -103,5 +109,5 @@ internal class CodeModeRecordFactory(private val config: CodeModeBridgeConfig, p
             continuity.replayItems,
             continuity.nativeAfterExec,
         ),
-    )
+    ).live()
 }

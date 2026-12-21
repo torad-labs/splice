@@ -91,7 +91,8 @@ internal class CodexCodeModeDriver(
             )?.let { error(it) }
             context.scripts++
             val record = factory.pending(context, call, admissionBody, clientStart)
-            record.postedOn = sent.newest(context)
+            val postId = sent.newest(context)
+            record.update { copy(postedOn = postId) }
             check(registry.add(record)) { "code-mode registry capacity reached" }
             record
         }
@@ -235,7 +236,8 @@ internal class CodexCodeModeDriver(
         validation.outer(outer)?.let { return null to protocol.failure(it) }
         val record = factory.create(context, outer, body, outcome, sent.clientStart(context))
             ?: return null to protocol.failure("code mode requires a Responses input array")
-        record.postedOn = sent.newest(context)
+        val postId = sent.newest(context)
+        record.update { copy(postedOn = postId) }
         return if (!registry.add(record)) {
             null to protocol.failure("code-mode registry capacity reached")
         } else {

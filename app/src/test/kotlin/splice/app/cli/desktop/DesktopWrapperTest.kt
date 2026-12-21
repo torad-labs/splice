@@ -110,6 +110,31 @@ class DesktopWrapperTest(@TempDir tmp: Path) : DesktopWrapperFixture(tmp) {
     }
 
     @Test
+    fun `check calls a launcher stale until it carries the seat group splice toml names, and refuses a bad name`() {
+        layLauncher()
+        file(bothRight)
+        assertEquals(0, wrapper("--check"), printed())
+
+        Files.writeString(config, "[desktop]\nseat_group = \"crew-7\"\n")
+        assertEquals(1, wrapper("--check"))
+        val stale = "splice: $launch does not start seats in seatd group \"crew-7\", as splice.toml names: run " +
+            "`splice desktop on` to lay it again."
+        assertEquals(stale, said.last(), printed())
+        layLauncher()
+        assertEquals(0, wrapper("--check"), printed())
+
+        Files.writeString(config, "[desktop]\n")
+        assertEquals(1, wrapper("--check"))
+        assertTrue("starts seats in a seatd group splice.toml no longer names" in said.last(), printed())
+        layLauncher()
+        assertEquals(0, wrapper("--check"), printed())
+
+        Files.writeString(config, "[desktop]\nseat_group = \"Crew 7\"\n")
+        assertEquals(1, wrapper("--check"))
+        assertTrue(said.last().startsWith("splice: splice.toml's desktop.seat_group must be a seatd group"), printed())
+    }
+
+    @Test
     fun `another program's wrapper is named beside the one wanted, check exits 1, and no effect is said`() {
         file("""{"processWrapper":"/usr/local/bin/other","parentSettingsBehavior":"merge"}""")
         for (laid in listOf(false, true)) {

@@ -49,9 +49,20 @@ internal data class SeatdActionResult(
 
 internal class SeatdPeerBridge(
     private val runner: SeatdCommandRunner = ProcessSeatdCommandRunner(),
+    /** The daemon's one subscription to seatd's events (SeatdSeatEvents), which answers while it holds the seats. */
+    private val events: SeatdHeldSeats = SeatdHeldSeats { null },
 ) {
+    /** Live and recently exited seats, as seatd's events keep them, else from `seatd list`; null when seatd is
+     *  unreachable. */
+    suspend fun listSeats(): List<SeatdSeat>? = events.held()?.seats() ?: listed()
+
+    /** The names of the seats that run, as seatd's events keep them, else from `seatd list`; null when seatd is
+     *  unreachable. Never lists while the subscription holds them. */
+    suspend fun liveSeatNames(): Set<String>? =
+        events.held()?.liveSeatNames() ?: listed()?.filter { it.alive }?.mapTo(HashSet()) { it.seat }
+
     /** Live and recently exited seats from `seatd list --by none --json`, or null when seatd is unreachable. */
-    suspend fun listSeats(): List<SeatdSeat>? {
+    suspend fun listed(): List<SeatdSeat>? {
         val exec = runner.run(listOf("list", "--by", "none", SEATD_JSON_FLAG), SEATD_QUICK_TIMEOUT_MS)
         val result = Wire.okResult(exec) ?: return null
         val seats = result["seats"] as? JsonArray ?: return emptyList()

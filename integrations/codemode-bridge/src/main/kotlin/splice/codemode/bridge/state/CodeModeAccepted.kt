@@ -1,4 +1,4 @@
-// NEW: accepted results and their rendered follow-ups share one ordered mutable owner.
+// NEW: accepted results and their rendered follow-ups share one ordered immutable value.
 package splice.codemode.bridge.state
 
 import kotlinx.serialization.json.JsonElement
@@ -12,13 +12,12 @@ import splice.upstream.codemode.CodeModeResultOrigin
 import java.util.Collections
 
 /** Acceptance order is durable sequence order. A result and its media never disagree on keys. */
-internal class CodeModeAccepted(entries: Map<String, CodeModeAcceptedResult> = emptyMap()) {
-    private val entries: MutableMap<String, CodeModeAcceptedResult> = LinkedHashMap(entries)
+internal data class CodeModeAccepted(private val entries: Map<String, CodeModeAcceptedResult> = emptyMap()) {
     private val weight = CodeModeAcceptedWeight(this.entries)
 
     val results: Map<String, CodeModeResult> get() = entries.mapValues { (_, entry) -> entry.result }
 
-    /** The accepted ids in acceptance order, as a read-only view: read it now, never keep it. */
+    /** The accepted ids in the durable acceptance order. */
     fun ids(): Set<String> = Collections.unmodifiableSet(entries.keys)
 
     fun holds(id: String): Boolean = id in entries
@@ -41,14 +40,16 @@ internal class CodeModeAccepted(entries: Map<String, CodeModeAcceptedResult> = e
     fun durableMedia(): List<JsonElement> = entries.values.flatMap { it.media.orEmpty() }
 
     /** A supplied id without media is explicitly captured as having none, never left legacy. */
-    fun accept(
+    fun accepting(
         supplied: Map<String, CodeModeResult>,
         media: Map<String, List<JsonElement>>,
         clientOutputDigests: Map<String, String> = emptyMap(),
-    ) {
-        supplied.forEach { (id, result) ->
-            entries[id] = CodeModeAcceptedResult(result, media[id].orEmpty(), clientOutputDigests[id])
+    ): CodeModeAccepted {
+        if (supplied.isEmpty()) return this
+        val additions = supplied.mapValues { (id, result) ->
+            CodeModeAcceptedResult(result, media[id].orEmpty(), clientOutputDigests[id])
         }
+        return CodeModeAccepted(entries + additions)
     }
 
     /** What accepting [supplied] adds to the record, at stored width. */
@@ -63,19 +64,6 @@ internal class CodeModeAccepted(entries: Map<String, CodeModeAcceptedResult> = e
         snapshot: CodeModeRecordSnapshot,
         supplied: Map<String, CodeModeResult>,
     ): Long = weight.kept(snapshot, supplied)
-
-    fun copy(): CodeModeAccepted = CodeModeAccepted(entries)
-
-    fun restore(prior: CodeModeAccepted) {
-        entries.clear()
-        entries.putAll(prior.entries)
-    }
-
-    /** Rehydrate durable order and the distinction between uncaptured and captured-empty media. */
-    fun restore(saved: Map<String, CodeModeResultSnapshot>) {
-        entries.clear()
-        saved.forEach { (id, value) -> entries[id] = value.restore(id) }
-    }
 
     fun snapshot(): Map<String, CodeModeResultSnapshot> = entries.mapValues { (_, entry) ->
         CodeModeResultSnapshot(

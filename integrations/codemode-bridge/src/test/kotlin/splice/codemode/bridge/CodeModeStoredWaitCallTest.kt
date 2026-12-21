@@ -97,7 +97,7 @@ internal class CodeModeStoredWaitCallTest {
             """{"type":"function_call","id":"fc-synthetic","call_id":"$id","name":"wait",""" +
                 """"arguments":"{\"cell_id\":\"1\",\"yield_time_ms\":1000}"}""",
         ).jsonObject
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
             phase = CodeModePhase.COMPLETED,
@@ -120,16 +120,22 @@ internal class CodeModeStoredWaitCallTest {
                 replay = emptyList(),
                 nativeAfterExec = listOf(outer),
             ),
-        ).also { record ->
-            record.replayAnchors = boundary.replayAnchors
-            record.accepted.accept(
-                mapOf("callback-$id" to CodeModeResult("callback-$id", CLIENT_RESULT)),
-                emptyMap(),
-            )
-            record.issued += CodeModeIssuedStep(
-                "synthetic-request",
-                listOf(CodeModePending("runtime-$id", "callback-$id", "Read", JsonObject(emptyMap()), true)),
-            )
+        ).live().also { record ->
+            record.update { copy(replayAnchors = boundary.replayAnchors) }
+            record.update {
+                val nextAccepted = accepted.accepting(
+                    mapOf("callback-$id" to CodeModeResult("callback-$id", CLIENT_RESULT)),
+                    emptyMap(),
+                )
+                copy(accepted = nextAccepted)
+            }
+            record.update {
+                val nextIssued = CodeModeIssuedStep(
+                    "synthetic-request",
+                    listOf(CodeModePending("runtime-$id", "callback-$id", "Read", JsonObject(emptyMap()), true)),
+                )
+                copy(issued = issued + nextIssued)
+            }
         }
     }
 

@@ -13,7 +13,9 @@ import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
 import splice.server.profile.ServerMode
 import splice.server.profile.ServerReach
+import splice.server.profile.ServerRelay
 import splice.server.relay.TeamGateway
+import splice.share.relay.AuthenticatedRelay
 import splice.share.server.ShareMachine
 import splice.storage.config.ConfigService
 import splice.storage.config.TurnKey
@@ -53,7 +55,8 @@ internal class DaemonServerBinding(
         val folder = stateDir.resolve(SERVER_STATE)
         val env = EnvReader(System::getenv)
         val io = ProcessDispatchers().io()
-        val reach = ServerReach(turnKey, attached.served, env, attached.gateway, attached.mods, adopted)
+        val relay = ServerRelay(AuthenticatedRelay(turnKey)::open)
+        val reach = ServerReach(relay, attached.served, env, attached.gateway, attached.mods, adopted)
         ServerBackupStore(
             topology.server.backup,
             folder,

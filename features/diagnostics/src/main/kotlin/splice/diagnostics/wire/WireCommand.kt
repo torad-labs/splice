@@ -23,7 +23,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
-import splice.daemonclient.ControlReply
+import splice.core.wire.ProbeHttpReply
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
 import splice.topology.TopologyLoader
@@ -68,7 +68,7 @@ public class WireCommand(
     }
 
     /** What the head answered, in the head's own words when it refused. */
-    private fun report(opts: WireOpts, port: Int, reply: ControlReply?): Boolean = when (reply?.status) {
+    private fun report(opts: WireOpts, port: Int, reply: ProbeHttpReply?): Boolean = when (reply?.status) {
         null -> fail("head ${opts.head} is not answering on :$port. Is the daemon running? (splice status)")
         HttpURLConnection.HTTP_OK -> printPayload(reply.body, opts.json)
         HttpURLConnection.HTTP_NOT_FOUND -> fail(JsonScalars.str(parse(reply.body), "error") ?: reply.body)

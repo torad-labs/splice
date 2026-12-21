@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import splice.core.server.StreamEdit
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerLimits
 import splice.core.turn.SERVED_NOTICE_HEADER
@@ -33,7 +34,6 @@ import splice.server.relay.ProviderFilter
 import splice.server.relay.RoutedTeamTurn
 import splice.server.relay.TeamGateway
 import splice.server.routes.ServerAnswer
-import splice.share.relay.StreamEdit
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.io.InputStream

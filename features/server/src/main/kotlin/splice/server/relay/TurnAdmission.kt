@@ -30,7 +30,7 @@ import splice.server.profile.HeldPlaces
 import splice.server.profile.LimitVerdict
 import splice.server.profile.ServerKey
 import splice.server.profile.ServerParts
-import splice.share.server.ShareCatalog
+import splice.server.routes.ShareCatalog
 internal class TurnAdmission(
     private val parts: ServerParts,
     private val voice: RefusalVoice,

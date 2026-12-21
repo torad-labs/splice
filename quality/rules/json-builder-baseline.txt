@@ -107,7 +107,7 @@ features/sessions/src/main/kotlin/splice/sessions/registry/SessionRegistry.kt	1
 features/sessions/src/main/kotlin/splice/sessions/teams/TeamStore.kt	1
 features/share/src/main/kotlin/splice/share/client/RemoteLaunches.kt	1
 features/share/src/main/kotlin/splice/share/server/ServerSignins.kt	1
-features/share/src/main/kotlin/splice/share/server/ShareCatalog.kt	1
+features/server/src/main/kotlin/splice/server/routes/ShareCatalog.kt	1
 features/share/src/main/kotlin/splice/share/client/ShareHttp.kt	1
 features/share/src/main/kotlin/splice/share/server/ShareListener.kt	1
 integrations/storage/src/main/kotlin/splice/storage/io/FileStateFile.kt	1
@@ -170,7 +170,6 @@ integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthProvide
 integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokOAuth.kt	1
 integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiOAuth.kt	1
 integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseOAuth.kt	1
-integrations/providers/openai/src/main/kotlin/splice/provider/openai/local/LocalRuntimeReplies.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/codemode/CodeModeProtocol.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/failure/ErrorMessage.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/failure/OpenAiErrorEnvelope.kt	1

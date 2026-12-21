@@ -7,13 +7,15 @@
 // what splice read and which file holds each key, the places it could not read, what Desktop does (only as the
 // condition), and the file to edit. `--print` (the default) also shows the wanted keys as a file, and the commands
 // that put it in place only where nothing is at its path and no drop-in was read. `--check` exits 0 where the
-// launcher is laid and the files splice read, merged, name it, and 1 otherwise: it confirms no more than that.
+// launcher is laid, starts seats in the seatd group splice.toml's `[desktop] seat_group` names (none where it names
+// none), and the files splice read, merged, name it, and 1 otherwise: it confirms no more than that.
 package splice.app.cli.desktop
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.capability.AFTER_CHANGE
 import splice.app.capability.WrapperSettings
+import splice.app.desktop.setup.DesktopLaunchToml
 import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.core.terminal.TerminalOutput
@@ -32,7 +34,8 @@ internal class DesktopWrapper(
     private val installer: ManagedSettingsInstaller = ManagedSettingsInstaller(env, osName, managed),
 ) {
     private val windows = osName.lowercase().startsWith("windows")
-    private val launch: Path get() = DesktopPrograms(TopologyStatePaths(env).current().stateDir).launch
+    private val programs: DesktopPrograms get() = DesktopPrograms(TopologyStatePaths(env).current().stateDir, env)
+    private val launch: Path get() = programs.launch
 
     fun run(args: List<String>): Int = when (args) {
         emptyList<String>(), listOf(WRAPPER_PRINT_FLAG) -> print(settings())
@@ -142,11 +145,26 @@ internal class DesktopWrapper(
         }
     }
 
-    /** The same things as [print], each line marked; 0 where the launcher is laid and the merged files name it. */
+    /** The same things as [print], each line marked; 0 where the launcher is laid, starts seats in the seatd group
+     *  splice.toml names, and the merged files name it. */
     private fun check(settings: WrapperSettings): Int {
         (listOf(settings.wantedLine()) + settings.facts()).forEach { out.line("splice: $it.") }
         settings.pointed()?.let { out.line("splice: what to do: $it.") }
-        return if (settings.starts && settings.laid) 0 else 1
+        val group = seatGroup(settings)?.also { out.line("splice: $it.") }
+        val current = settings.starts && settings.laid
+        return if (current && group == null) 0 else 1
+    }
+
+    /** What keeps the laid launcher from starting seats in the seatd group splice.toml names; null where nothing does
+     *  or no launcher is laid, which the facts already say. */
+    private fun seatGroup(settings: WrapperSettings): String? {
+        if (!settings.laid) return null
+        val toml = DesktopLaunchToml(env)
+        toml.seatGroupFault()?.let { return "splice.toml's $it; splice refuses to start until it is fixed" }
+        if (programs.seatGroupLaid()) return null
+        val stale = toml.seatGroup()?.let { "does not start seats in seatd group \"$it\", as splice.toml names" }
+            ?: "starts seats in a seatd group splice.toml no longer names"
+        return "$launch $stale: run `splice desktop on` to lay it again"
     }
 }
 

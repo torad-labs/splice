@@ -6,6 +6,14 @@ on_door() {
     *) return 1 ;;
   esac
 }
+# Claude (Splice) on another machine's door is on this machine's relay, which takes the desktop key on loopback and
+# sends the other machine `splice-lan` in its place.
+on_relay() {
+  case "${1%/}" in
+    "http://127.0.0.1:$port/remote-door"|"http://localhost:$port/remote-door"|"http://[::1]:$port/remote-door") return 0 ;;
+    *) return 1 ;;
+  esac
+}
 if [ "${CLAUDE_SPLICE_DESKTOP:-}" = 1 ]; then
   unset XDG_CONFIG_HOME CHROME_DESKTOP CLAUDE_SPLICE_DESKTOP CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS
 fi
@@ -37,12 +45,15 @@ if [ "${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST:-}" = 1 ] && [ -r "$desktop_key" ];
     IFS= read -r AWS_BEARER_TOKEN_BEDROCK <"$desktop_key"
     export AWS_BEARER_TOKEN_BEDROCK
   fi
-  if on_door "${ANTHROPIC_BASE_URL:-}"; then
+  if on_door "${ANTHROPIC_BASE_URL:-}" || on_relay "${ANTHROPIC_BASE_URL:-}"; then
     case "${CLAUDE_CODE_HOST_AUTH_ENV_VAR:-}" in
       ANTHROPIC_API_KEY) IFS= read -r ANTHROPIC_API_KEY <"$desktop_key"; export ANTHROPIC_API_KEY ;;
       *) IFS= read -r ANTHROPIC_AUTH_TOKEN <"$desktop_key"; export ANTHROPIC_AUTH_TOKEN ;;
     esac
   fi
+fi
+if on_relay "${ANTHROPIC_BASE_URL:-}"; then
+  [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
 fi
 apply_windows=0
 perl_bin=

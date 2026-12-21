@@ -31,6 +31,8 @@ internal class DesktopService(
     val door: DesktopDoor,
     val switch: DesktopSwitch,
     val claude: ClaudeLane,
+    /** The relay Claude (Splice) reaches another machine's door through (desktop-remote-door). */
+    val remote: RemoteDoorRelay,
     private val providers: DesktopProviders,
     private val records: DesktopRecords,
 ) {
@@ -49,10 +51,20 @@ internal class DesktopService(
             put("on", record.on)
             val other = switch.app.other(record)
             put("mode", mode.wire)
-            put("mode_said", mode.said(other))
+            put("mode_said", switch.app.said(record))
             put("other", other)
             put("relaunched", switch.app.relaunched(record))
             put("door", switch.door)
+            // desktop-remote-door: the other machine's door Claude (Splice) runs on, or null on this one's own.
+            val remote = record.remoteDoor
+            if (remote == null) {
+                put("remote_door", JsonNull)
+            } else {
+                putJsonObject("remote_door") {
+                    put("url", remote.url)
+                    put("machine", remote.machine)
+                }
+            }
             put("default_model", default)
             put("models", catalog.desktopJson())
             // What Desktop's picker holds, and whether it is still what the door would list now: Desktop discovers
@@ -60,7 +72,9 @@ internal class DesktopService(
             val picker = catalog.desktopRead(default)
             val gatewayMode = mode == DesktopMode.APP || mode == DesktopMode.SIDE_BY_SIDE
             put("picker", pickerJson(picker))
-            put("picker_current", record.pickerRead?.rows?.let { it == picker }?.takeIf { gatewayMode })
+            // On another machine's door Desktop reads that door's list, which this one does not see.
+            val current = record.pickerRead?.rows?.let { it == picker }
+            put("picker_current", current?.takeIf { gatewayMode && remote == null })
             put("left_out", lineupJson.leftOut(lineup.leftOut))
             // Each of Desktop's backend-dependent features in each mode, working or why not (df-features).
             put("features", DesktopFeatures(lineup).json())

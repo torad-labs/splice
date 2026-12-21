@@ -42,4 +42,26 @@ class DesktopSaidTest {
             said("off"),
         )
     }
+
+    // desktop-remote-door: on another machine's door, `splice desktop` names that machine and its door, and lists none
+    // of this machine's models, which are not what Claude (Splice) runs on.
+    @Test
+    fun `Claude (Splice) on another machine's door is said as that machine's, with none of this one's models`() {
+        val lines = mutableListOf<String>()
+        val state = Json.parseToJsonElement(
+            """{"mode":"side_by_side","mode_said":"on: Claude (Splice) gateway mode on devbox's door at """ +
+                """http://devbox.lan:3097/door","door":"http://127.0.0.1:3096/door","features":$features,""" +
+                """"models":[{"model":"m","label":"M","provider":"p"}],""" +
+                """"remote_door":{"url":"http://devbox.lan:3097/door","machine":"devbox"}}""",
+        ).jsonObject
+        DesktopSaid(TerminalOutput { lines += it }).state(state)
+        assertEquals(
+            listOf(
+                "Desktop: on: Claude (Splice) gateway mode on devbox's door at http://devbox.lan:3097/door",
+                "Door: http://devbox.lan:3097/door (devbox's), through this machine's relay",
+                "Models: what devbox's door serves; `splice share status` there lists them",
+            ),
+            lines,
+        )
+    }
 }

@@ -11,7 +11,9 @@ import splice.app.control.peer.PeerServiceSource
 import splice.app.control.peer.PeerServices
 import splice.app.control.peer.PeersMount
 import splice.app.control.peer.ProcessSeatdCommandRunner
+import splice.app.control.peer.ProcessSeatdSubscribe
 import splice.app.control.peer.SeatdPeerBridge
+import splice.app.control.peer.SeatdSeatEvents
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -51,13 +53,15 @@ internal class PeersWiring(
         services: PeerServiceSource,
     ): PeersMount {
         val outbox = PeerNoteSocket(ProcessDispatchers().io(), registryDirs = registryDirs())
-        val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env))
+        // The seats come from the subscription the services hold once the daemon starts them, else from `seatd list`.
+        val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env)) { services.services().seats }
         return PeersMount(PeerParts(store, sessions, outbox, services, log, seatd = seatd), guard, policies)
     }
 
     /**
      * The helper supervisor and the journal over the same [store] the routes and the PEER door use. The supervisor
-     * adopts the helpers still running, then reconciles every 10 s, in [scope], which the daemon cancels at stop.
+     * adopts the helpers still running, then reconciles every 10 s and at each seat seatd says ended, in [scope], which
+     * the daemon cancels at stop; it holds seatd's event subscription while any peer is registered.
      * No store means no peers at all, and nothing is started. [slice] is the mcpSlice knob's slice, where the host's
      * scope runs under a unit.
      */
@@ -65,10 +69,13 @@ internal class PeersWiring(
         if (store == null) return PeerServices()
         val runtimeDir = resolveRuntimeDir(log)
         val places = PeerPlaces(settingsDir(), stateDir, registryDirs(), runtimeDir, slice)
-        val seatd = SeatdPeerBridge(ProcessSeatdCommandRunner(env))
-        val supervisor = PeerSupervisor(store, places, env, ProcessDispatchers().io(), log, seatd = seatd)
+        val runner = ProcessSeatdCommandRunner(env)
+        val seats = SeatdSeatEvents(SeatdPeerBridge(runner), ProcessSeatdSubscribe(env), log)
+        val seatd = SeatdPeerBridge(runner) { seats }
+        val io = ProcessDispatchers().io()
+        val supervisor = PeerSupervisor(store, places, env, io, log, seatd = seatd, seats = seats)
         scope.launch { supervisor.run() }
-        return PeerServices(supervisor, PeerMailbox(store, stateDir, log))
+        return PeerServices(supervisor, PeerMailbox(store, stateDir, log), seats = seats)
     }
 
     /** Where Claude Code's registry records sit; a send's key file and a receipt's are looked for here. */

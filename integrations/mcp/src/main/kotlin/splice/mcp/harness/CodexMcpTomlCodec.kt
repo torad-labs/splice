@@ -40,7 +40,7 @@ private val CODEX_AUTH_ENV_KEYS = setOf("bearer_token_env_var", CODEX_TOML_ENV_H
 private val CODEX_TRANSPORT_SUBTABLES = setOf(CODEX_TOML_HTTP_HEADERS, CODEX_TOML_HEADERS, CODEX_TOML_ENV)
 
 /** Parses and updates `[mcp_servers.<name>]` tables in Codex `config.toml` text. */
-public class CodexMcpTomlCodec {
+internal class CodexMcpTomlCodec {
     private val scan = TomlTokens()
     private val emit = TomlEmit(TomlKeys(TomlKeys.Controls.SHORT))
     private val authPolicy = CodexMcpAuthPolicy()

@@ -44,9 +44,9 @@ internal const val NEAR_MARK = 80
 private const val EARLIER_LAST_MARK = 95
 
 /** One command's notice. [key] names the command and what the notice says of it, and changes when that changes. */
-public data class LoginNotice(public val head: String, public val key: String, public val text: String)
+internal data class LoginNotice(public val head: String, public val key: String, public val text: String)
 
-public class LoginNotices(private val now: WallClock = WallClock { System.currentTimeMillis() }) {
+internal class LoginNotices(private val now: WallClock = WallClock { System.currentTimeMillis() }) {
     private val roster = AccountRosterProjection()
 
     /** The notice each command of [accountsJson], the daemon's own /api/accounts body, calls for now: none for a

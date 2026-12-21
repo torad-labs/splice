@@ -16,7 +16,7 @@ import java.time.format.DateTimeParseException
 private const val FIVE_HOUR_LIMIT = "five_hour"
 
 /** The kinds a person can ask for, in Claude Code's own words for them (`/limit-reset fable`). */
-public object ResetKinds {
+internal object ResetKinds {
     public const val FABLE: String = "fable"
     public const val WEEKLY: String = "weekly"
     public const val FULL: String = "full"

@@ -16,7 +16,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import java.io.BufferedReader
 
-public class McpStdioReplies {
+internal class McpStdioReplies {
     /** [text], a JSON body, written to [out] a message per line; the messages it held. Anything but JSON objects is
      *  dropped: it is no message a client could take. */
     public fun whole(text: String, out: TerminalOutput): List<JsonObject> {

@@ -9,7 +9,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentLinkedQueue
 
-public class McpStdioListening(
+internal class McpStdioListening(
     @PublishedApi internal val scope: CoroutineScope,
 ) {
     @PublishedApi

@@ -96,6 +96,6 @@ public class McpStreamableHttp(
 private val STREAMED: HttpResponse.BodyHandler<InputStream> = HttpResponse.BodyHandlers.ofInputStream()
 
 /** A JSON-RPC message's method, id, and the method that starts an MCP session. */
-public const val STDIO_METHOD: String = "method"
-public const val STDIO_ID: String = "id"
-public const val STDIO_INITIALIZE: String = "initialize"
+internal const val STDIO_METHOD: String = "method"
+internal const val STDIO_ID: String = "id"
+internal const val STDIO_INITIALIZE: String = "initialize"

@@ -502,10 +502,6 @@
       "integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthDescribe.kt",
       "integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiRefreshedTokens.kt"
     ],
-    "COPY REMEMBERED_SESSIONS": [
-      "app/src/main/kotlin/splice/app/ConsoleEventPublisher.kt",
-      "features/sessions/src/main/kotlin/splice/sessions/prompt/TeamSlotInstructions.kt"
-    ],
     "COPY RESET": [
       "core/src/main/kotlin/splice/core/terminal/CliStyle.kt",
       "features/usage/src/main/kotlin/splice/usage/statusline/StatuslineBars.kt",

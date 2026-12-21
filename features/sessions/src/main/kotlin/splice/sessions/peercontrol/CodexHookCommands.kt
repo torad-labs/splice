@@ -4,7 +4,7 @@
 package splice.sessions.peercontrol
 
 /** Recognizes and migrates `splice peer codex attach|detach` hook commands without clobbering user customizations. */
-public class CodexHookCommands {
+internal class CodexHookCommands {
     private val shellVarToken = Regex("""^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]+\})$""")
     private val redirectToken = Regex("""^(?:[0-9]*[<>].*|&>.*)$""")
     private val bareRedirectToken = Regex("""^(?:[0-9]*(?:>>?|<<?|[<>]&)|&>>?)$""")

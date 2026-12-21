@@ -314,3 +314,6 @@ public class SessionRegistry(
         else -> SessionAvailability.LIVE
     }
 }
+
+// The activity and prompt histories both retain one daemon-sized working set of recent sessions.
+internal const val REMEMBERED_SESSIONS = 4096

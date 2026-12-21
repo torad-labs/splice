@@ -5,15 +5,11 @@ import splice.core.session.HeadEvents
 import splice.core.util.WallClock
 import splice.sessions.registry.ForegroundTools
 import splice.sessions.registry.HeadOfSession
+import splice.sessions.registry.REMEMBERED_SESSIONS
 import splice.sessions.registry.SessionsHeard
 
-/** How many sessions [SessionActivityPublisher] remembers the head and latest turn of. A session past
- *  this many more-recent ones is forgotten until its next turn, and until then the registry hears from
- *  it only through its own file. Sized well above the sessions one daemon serves at once. */
-private const val REMEMBERED_SESSIONS = 4096
-
 public fun interface LiveSessions {
-    public fun sessions(): Collection<String>
+    public fun sessions(): Set<String>
 }
 
 public class SessionActivityPublisher(

@@ -18,6 +18,7 @@ import { basename, dirname, join } from "node:path";
 import { shimMarkers } from "../../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../../release/test/seatd-fixture.ts";
 import { currentSeatdPlatform, packagedArtifacts } from "../../test/env-e2e-harness.ts";
+import { matrixJava } from "./cell-runner.ts";
 import { stageReleaseDigests } from "./in-cell-mocks.ts";
 import type { SpliceConventionRow } from "./pict-generator.ts";
 
@@ -346,12 +347,8 @@ export function seedMatrixCellState(
     }
   } else if (row.footprint === "v064_multi_head") {
     installSpliceFilesIntoHome(ctx, { version: ctx.bundle.previousVersion, xdgDataRel: shareRel });
-    const hostShare = join(ctx.hostHome, shareRel, "splice");
     const guestShare = join(ctx.guestHome, shareRel, "splice");
     const hostBin = join(ctx.hostHome, ".local", "bin");
-    // Link Java into $SHARE_DIR/java so `minimal_path_linked_java` exercises linked-runtime resolution.
-    const realJava = Bun.which("java");
-    if (realJava) symlinkSync(realJava, join(hostShare, "java"));
     for (const legacyCmd of ["claudex", "claude-mockchat"]) {
       symlinkSync(join(guestShare, "splice-launch"), join(hostBin, legacyCmd));
     }
@@ -398,23 +395,12 @@ export function seedMatrixCellState(
       }) + "\n",
     );
   } else if (row.surface !== "piped_install_and_door_turn") {
-    // `fresh` footprint on a post-install surface: lay base installed binaries + linked java.
     installSpliceFilesIntoHome(ctx, { xdgDataRel: shareRel });
-    const realJava = Bun.which("java");
-    if (realJava) {
-      const javaLink = join(ctx.hostHome, shareRel, "splice", "java");
-      if (!existsSync(javaLink)) symlinkSync(realJava, javaLink);
-    }
   }
 
-  // Ensure `minimal_path_linked_java` always has `~/.local/share/splice/java` linked on post-install rows.
-  if (row.shellEnv === "minimal_path_linked_java") {
-    const javaLink = join(ctx.hostHome, shareRel, "splice", "java");
-    const realJava = Bun.which("java");
-    if (realJava && !existsSync(javaLink)) {
-      mkdirSync(dirname(javaLink), { recursive: true });
-      symlinkSync(realJava, javaLink);
-    }
+  const installedFresh = row.footprint === "fresh" && row.surface !== "piped_install_and_door_turn";
+  if (installedFresh || row.footprint === "v064_multi_head" || row.shellEnv === "minimal_path_linked_java") {
+    symlinkSync(matrixJava(), join(ctx.hostHome, shareRel, "splice", "java"));
   }
 
   // ── Axis 4: System Policy & seatd Presence ─────────────────────────────────────────────────────

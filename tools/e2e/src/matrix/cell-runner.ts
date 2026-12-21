@@ -31,6 +31,14 @@ import { tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 
+// setup-java can put a symlink to a whole JDK on PATH. A bind of just its bin/ under
+// the masked /opt tree loses ../lib/libjli.so. Seed links and mount the same real JDK.
+export function matrixJava(): string {
+  const java = Bun.which("java");
+  if (!java) throw new Error("The packaged matrix requires Java on PATH");
+  return realpathSync(java);
+}
+
 export interface LinuxNamespaceCapabilities {
   readonly bwrapPath: string | null;
   readonly canUnshareNet: boolean;
@@ -191,7 +199,7 @@ export interface BwrapCellLayout {
 
 /**
  * Prepares a lightweight canonical-path filesystem view for `bwrap`:
- * - `/etc` exposes every host `/etc` entry (resolving relative symlinks cleanly against `/etc`)
+ * - `/etc` exposes host entries except login environments (resolving relative symlinks against `/etc`)
  *   plus dedicated cell-owned `/etc/claude-code` and `/etc/claude-desktop` directories.
  * - `/opt/Claude` is cell-owned (empty by default, or holding `claude-desktop` when testing Desktop).
  * - `/home/tester` is cell-owned.
@@ -229,8 +237,12 @@ function prepareLayout(hostRoot: string): BwrapCellLayout {
   writeFileSync(hideBin, "");
   chmodSync(hideBin, 0o000);
 
+  // --clearenv only cleans the initial process. A user manager reads /etc/environment
+  // and environment.d again, which can point its services at the host's XDG profile.
+  writeFileSync(join(hostEtcView, "environment"), "");
+  mkdirSync(join(hostEtcView, "environment.d"));
   for (const name of readdirSync("/etc")) {
-    if (name === "claude-code" || name === "claude-desktop") continue;
+    if (["claude-code", "claude-desktop", "environment", "environment.d"].includes(name)) continue;
     const hostEntry = join("/etc", name);
     const linkDest = join(hostEtcView, name);
     try {
@@ -325,9 +337,7 @@ export async function runInBwrapCell(options: RunBwrapScriptOptions): Promise<Ce
     }
   }
 
-  const javaWhich = Bun.which("java") ?? "/usr/bin/java";
-  const javaReal = realpathSync(javaWhich);
-  const javaBinDir = dirname(javaReal);
+  const javaBinDir = dirname(matrixJava());
   const javaHomeDir = dirname(javaBinDir);
   const bunExecDir = dirname(process.execPath);
   const bunReal = realpathSync(process.execPath);
@@ -339,7 +349,6 @@ export async function runInBwrapCell(options: RunBwrapScriptOptions): Promise<Ce
   const candidateToolDirs = new Set([
     bunExecDir,
     bunBinDir,
-    dirname(javaWhich),
     javaHomeDir,
   ]);
   const sortedDirs = [...candidateToolDirs]

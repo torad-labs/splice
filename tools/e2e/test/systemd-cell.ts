@@ -188,7 +188,10 @@ upgrade_b() {
 listener() {
   local port
   port=$(printf '%04X' "$1")
-  awk -v p="$port" '$4=="0A" && $2 ~ (":" p "$") {print $10; n++} END {exit n!=1}' /proc/net/tcp /proc/net/tcp6
+  awk -v p="$port" -v port="$1" '
+    $4=="0A" && $2 ~ (":" p "$") {print $10; n++}
+    END {if (n!=1) {printf "expected one listener on :%d, found %d\n", port, n > "/dev/stderr"; exit 1}}
+  ' /proc/net/tcp /proc/net/tcp6
 }
 owns() {
   local descriptors
@@ -211,6 +214,8 @@ serving() {
     }
     if (d.pid <= 0 || d.pid !== h.pid || !h.ok || d.version !== version || d.fingerprint !== fingerprint)
       throw new Error("Unexpected serving generation: " + JSON.stringify(d));
+    if (h.heads !== 2 || h.readyHeads !== 2)
+      throw new Error("Expected both configured heads, got " + Number(h.readyHeads) + "/" + Number(h.heads));
     console.log(d.pid);
   ' "$STATE" "$1" "$2")
   if test "$INHERITED" = yes; then

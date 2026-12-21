@@ -25,6 +25,7 @@ import {
   createBwrapCellLayout,
   detectLinuxCapabilities,
   linuxNamespaceRequired,
+  matrixJava,
   runInBwrapCell,
 } from "../src/matrix/cell-runner.ts";
 import type { InCellMockManifest } from "../src/matrix/in-cell-mocks.ts";
@@ -135,7 +136,17 @@ DAEMON_PID=""
 start_cell_daemon() {
   "${spliceCmd}" daemon >"${ctx.guestOut}/daemon.out" 2>"${ctx.guestOut}/daemon.err" &
   DAEMON_PID=$!
-  "${bun}" "${transitions}" ready "${expected.expectedControlPort}" "$DAEMON_PID"
+  if ! "${bun}" "${transitions}" ready "${expected.expectedControlPort}" "$DAEMON_PID"; then
+    if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
+      local exit_code=0
+      wait "$DAEMON_PID" || exit_code=$?
+      DAEMON_PID=""
+      echo "daemon exited before readiness (status $exit_code)" >&2
+    fi
+    # Tell a missing JDK library from a gateway readiness failure without dumping daemon logs.
+    if grep -Fq 'libjli.so' "${ctx.guestOut}/daemon.err"; then echo "Java launcher could not load libjli.so" >&2; fi
+    return 1
+  fi
 }
 
 stop_cell_daemon() {
@@ -524,7 +535,7 @@ async function executeConventionCell(row: SpliceConventionRow): Promise<void> {
     const scriptPath = join(hostOut, "portable-entry.sh");
     writeFileSync(scriptPath, script, { mode: 0o755 });
 
-    const javaDir = dirname(Bun.which("java") ?? "/usr/bin/java");
+    const javaDir = dirname(matrixJava());
     const bunDir = dirname(process.execPath);
     const cleanEnv: Record<string, string> = {
       ...sanitizedHostEnv(),

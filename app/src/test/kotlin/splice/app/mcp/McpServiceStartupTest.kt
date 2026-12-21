@@ -60,14 +60,14 @@ class McpServiceStartupTest {
         }
         val host = McpHost(sharing, global, log = {})
         try {
-            val empty = startup.refresh(host, home, null)
+            val empty = startup.refresh(host, null)
             assertEquals("""{"ok":true,"registered":false}""", empty.body)
             val first = home.resolve("first")
             val second = home.resolve("second")
             install("worker", JsonObject(FakeMcpServer.entry() + ("cwd" to JsonPrimitive(home.toString()))), first)
             install("docs", endpoint, first)
             install("catalog", endpoint, second)
-            val reply = startup.refresh(host, home, null)
+            val reply = startup.refresh(host, null)
             assertEquals(HttpStatus.OK, reply.status, reply.body)
             assertEquals("""{"ok":true,"registered":true}""", reply.body)
             val servers = Json.parseToJsonElement(host.statusJson()).jsonObject.getValue("servers").jsonObject
@@ -102,7 +102,7 @@ class McpServiceStartupTest {
         }
         val host = McpHost(sharing, global, log = {})
         try {
-            val reply = startup.refresh(host, home, null)
+            val reply = startup.refresh(host, null)
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE, reply.status)
             assertEquals("""{"ok":false,"registered":true,"error":"unavailable"}""", reply.body)
             assertEquals(setOf("b"), installed.keys)

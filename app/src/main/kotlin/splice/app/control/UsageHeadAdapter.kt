@@ -14,7 +14,6 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.storage.config.StatePaths
 import splice.storage.retired.RetiredHeads
-import splice.topology.TopologyStatePaths
 import splice.usage.UsageBilling
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
@@ -47,13 +46,13 @@ internal object UsageHeadAdapter {
      *  person removed, whose rows stay under [paths]. */
     fun lookup(
         books: GatewayBooksSource,
-        retired: RetiredHeads? = null,
-        paths: StatePaths = TopologyStatePaths().current(),
+        retired: RetiredHeads,
+        paths: StatePaths,
         native: ClaudeLoginPlacesSource = ClaudeLoginPlacesSource { null },
     ): UsageHeadLookup = object : UsageHeadLookup {
         override fun byName(name: String): List<UsageHead> = books().filter { it.key == name }.map { adapt(it, native) }
 
-        override fun retired(name: String): List<UsageHead> = retired?.all().orEmpty()
+        override fun retired(name: String): List<UsageHead> = retired.all()
             .filter { it.key == name || it.command == name }
             .map { removed ->
                 UsageHead(

@@ -24,7 +24,6 @@ import splice.control.mcp.hub.McpLaunchEnv
 import splice.control.mcp.hub.McpLaunchPlace
 import splice.control.mcp.hub.McpLaunchPlaces
 import splice.control.mcp.hub.McpLaunchServers
-import splice.core.config.UserHome
 import splice.core.mcp.McpBearer
 import splice.core.mcp.McpServerInput
 import splice.core.mcp.McpSharing
@@ -58,7 +57,8 @@ internal class McpHubWiring(
     procRoot: Path = linuxProcRoot,
 ) {
     private val stateDir = statePaths.stateDir
-    private val home = UserHome.dir(statePaths.envReader)
+    private val home = statePaths.homeDir
+    private val vanilla = statePaths.claudeDir
     private val proc = LinuxProc(procRoot)
     private val owners = LaunchOwners(stateDir)
     private val environment = ProcessEnvironment(procRoot, owners)
@@ -83,7 +83,7 @@ internal class McpHubWiring(
     /** The servers a launch loads: step 1's plan for its home and folder, or the user-scope servers. */
     val servers: McpLaunchServers = McpLaunchServers { launch, place ->
         val pid = launch.toLongOrNull()
-        val home = place?.let { pid?.let { environment.configHome(it, UserHome.claudeDir()) } }
+        val home = place?.let { pid?.let { environment.configHome(it, vanilla) } }
         if (place == null || home == null) {
             global.inputs()
         } else {

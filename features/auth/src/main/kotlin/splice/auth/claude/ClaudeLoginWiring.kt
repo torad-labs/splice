@@ -3,7 +3,6 @@ package splice.auth.claude
 
 import kotlinx.coroutines.CoroutineScope
 import splice.client.wrap.WrapStateRead
-import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.storage.config.StatePaths
@@ -25,9 +24,8 @@ public class ClaudeLoginWiring(
     private val identityRefresh: ClaudeIdentityRefresh? = null,
     private val poolChanges: ClaudePoolChanges? = null,
 ) {
-    public fun create(topology: Topology): ClaudeLoginArm {
-        val home = paths.rootDir.parent ?: paths.rootDir
-        val places = ClaudeLoginLocations(home, paths).read(topology)
+    public fun create(places: List<ClaudeLoginLocation>): ClaudeLoginArm {
+        val home = paths.homeDir
         val dispatcher = ProcessDispatchers().io()
         val native = NativeClaudeAuth(wrap, mapOf("HOME" to home.toString()), dispatcher)
         val profiles = ClaudeCredentialProfiles(paths.stateDir, log)

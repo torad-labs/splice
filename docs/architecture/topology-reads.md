@@ -14,6 +14,11 @@ the original bytes. Reading a declaration never hot-applies it: `TopologyWindows
 retains its own live-key checks, local probes and running digest. Restart preflight
 validates the current candidate and its external dependencies anew.
 
+Moving `[daemon].state_dir` relocates Splice's stores, not client-owned files.
+`StatePaths` retains the selected home separately for native logins, sessions, MCP
+and launch. The login locations come from the booted declaration; the control plane
+never reopens the file to decide which logins its heads use.
+
 ## Without a running daemon
 
 The following commands need to read or create configuration independently:

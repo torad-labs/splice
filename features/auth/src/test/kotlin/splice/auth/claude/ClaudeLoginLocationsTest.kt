@@ -28,7 +28,7 @@ class ClaudeLoginLocationsTest {
             discovery_prefix = "native--"
             """.trimIndent() + extra,
         )
-        return ClaudeLoginLocations(home, StatePaths(baseOverride = home.resolve("state"))).read(topology)
+        return ClaudeLoginLocations(StatePaths(home.resolve("state"), homeDir = home)).read(topology)
     }
 
     @Test
@@ -60,7 +60,7 @@ class ClaudeLoginLocationsTest {
             kind = "client"
             """.trimIndent(),
         )
-        val places = ClaudeLoginLocations(home, StatePaths(baseOverride = home.resolve("state"))).read(topology)
+        val places = ClaudeLoginLocations(StatePaths(home.resolve("state"), homeDir = home)).read(topology)
         assertEquals(listOf(ClaudeLoginPlaceId.NATIVE), places.map { it.id })
         assertEquals(home.resolve(".claude/.credentials.json"), places.single().credentials)
         assertEquals("claude", places.single().target.head.key)
@@ -79,7 +79,7 @@ class ClaudeLoginLocationsTest {
             )
             assertEquals(
                 emptyList<ClaudeLoginLocation>(),
-                ClaudeLoginLocations(home, StatePaths(baseOverride = home.resolve("state"))).read(topology),
+                ClaudeLoginLocations(StatePaths(home.resolve("state"), homeDir = home)).read(topology),
                 auth,
             )
         }

@@ -8,7 +8,6 @@ import splice.app.daemon.BootedTopology
 import splice.app.head.SESSION_FALLBACKS_FILE
 import splice.app.head.SessionFallbackStore
 import splice.app.modes.PersonMcpNames
-import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.topology.ProviderConfig
 import splice.diagnostics.doctor.accounts.LOGIN_ALERTS_FILE
@@ -57,11 +56,11 @@ internal class ControlStores(
     val perfRows = PerfSourceFiles(daemon.statePaths, KeptHistory { daemon.config.getConfig().historyWindow })
     val foregroundTools = ForegroundTools()
     val mods = splice.mods.install.InstalledMods(daemon.statePaths)
-    val personMcpNames = PersonMcpNames(UserHome.dir(daemon.statePaths.envReader), daemon.statePaths)
+    val personMcpNames = PersonMcpNames(daemon.statePaths.homeDir, daemon.statePaths)
     val modProjects = splice.mods.ModProjects(
         daemon.statePaths,
         daemon.log,
-        registration = splice.desktop.ProjectRegistration(UserHome.dir(daemon.statePaths.envReader)),
+        registration = splice.desktop.ProjectRegistration(daemon.statePaths.homeDir),
         reserved = ReservedProjectNames { mods.globalNames() + modeServers() + personMcpNames.names() },
     )
     val modRunner = ModRunner(daemon.statePaths, mods, daemon.log, projects = modProjects)

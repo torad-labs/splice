@@ -52,6 +52,7 @@ import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
 import splice.auth.claude.ClaudeAccountMigration
+import splice.auth.claude.ClaudeLoginLocations
 import splice.client.desktop.DesktopAppConfig
 import splice.client.resume.originals.TranscriptOriginals
 import splice.codemode.WorkerArtifacts
@@ -215,7 +216,11 @@ public class Daemon internal constructor(
             running = topologyWindows,
             alertCommand = topology.daemon.alertCommand.orEmpty(),
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
-            launches = LaunchTopology(topology.remote, topology.harnessCatalog),
+            launches = LaunchTopology(
+                topology.remote,
+                topology.harnessCatalog,
+                ClaudeLoginLocations(statePaths).read(topology),
+            ),
             sharePort = topology.share.port,
             shareEnabled = topology.share.enabled,
         ),

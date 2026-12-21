@@ -64,6 +64,7 @@ import splice.auth.claude.ClaudeAccountsSource
 import splice.auth.claude.ClaudeCredentialProfiles
 import splice.auth.claude.ClaudeIdentityRefresh
 import splice.auth.claude.ClaudeLoginArm
+import splice.auth.claude.ClaudeLoginLocations
 import splice.auth.claude.ClaudeLoginWiring
 import splice.auth.claude.ClaudeProfileCall
 import splice.client.ClaudeHead
@@ -367,7 +368,7 @@ private class Rig(
     served: ServedTargets = ServedTargets { emptyList() },
 ) : AutoCloseable {
     val home: Path = root.resolve("home")
-    val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"))
+    val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"), homeDir = home)
     val nativeDir: Path = home.resolve(".claude")
 
     // The daemon's own scope runs on virtual time, so a sign-in's ten minutes can pass in a moment.
@@ -406,7 +407,7 @@ private class Rig(
             WrapStateRead { ClaudeToRun.Wrapped(claude.toString()) },
             {},
             identityRefresh = refresh,
-        ).create(parsed)
+        ).create(ClaudeLoginLocations(paths).read(parsed))
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
         control = controlServerServing(served, ConfigService(paths), ControlAuth(mgmt, log = {}))

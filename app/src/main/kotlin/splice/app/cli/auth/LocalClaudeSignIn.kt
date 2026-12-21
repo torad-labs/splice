@@ -74,7 +74,7 @@ internal class DefaultLocalClaudeSignIn(
             val profiles = ClaudeCredentialProfiles(paths.stateDir, log)
             val probe = profileCall ?: ClaudeProfileProbe(ClientUserAgent { null }, log)
             val identities = ClaudeIdentityRefresh(this, dispatcher, profiles, probe, log)
-            val held = heldLogins(home, paths, topology, profiles, log)
+            val held = heldLogins(paths, topology, profiles, log)
             val folders = ClaudeAccountFolders(paths.stateDir, profileRefresh = identities, held = held, log = log)
             val auth = NativeClaudeAuth(
                 wrapOverride ?: WrappedHead(home),
@@ -155,13 +155,12 @@ internal class DefaultLocalClaudeSignIn(
     }
 
     private fun heldLogins(
-        home: Path,
         paths: StatePaths,
         topology: Topology,
         profiles: ClaudeCredentialProfiles,
         log: LogSink,
     ): ClaudeHeldLogins {
-        val places = ClaudeLoginLocations(home, paths).read(topology)
+        val places = ClaudeLoginLocations(paths).read(topology)
         return ClaudeHeldLogins { head, account ->
             places.firstOrNull { place ->
                 place.target.head.key == head &&

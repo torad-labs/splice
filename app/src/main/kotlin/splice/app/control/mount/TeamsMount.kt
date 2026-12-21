@@ -12,7 +12,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import splice.app.control.ManagedHead
 import splice.app.control.SessionPorts
-import splice.core.config.UserHome
 import splice.core.util.JsonScalars
 import splice.sessions.end.SessionEnd
 import splice.sessions.end.TeamEnd
@@ -57,7 +56,7 @@ internal class TeamsMount(
         arrival = RegistryArrival(sessions, ProcessWaiter()),
         // the recorded listing, so a member that registered and ended is an ended row, not one that never registered
         registry = wiring.listed,
-        home = UserHome.dir(),
+        home = wiring.home,
     )
 
     /** End all: every started member ended as its own End would, armed by what any would lose (TeamEnd). */

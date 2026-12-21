@@ -7,18 +7,15 @@ import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.McpHost
 import splice.control.mcp.McpReply
-import splice.core.config.UserHome
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
-import splice.storage.config.StateDirOrigin
 import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.file.Path
 
 /** Boot and live refresh use the same installation snapshot and sharing decision for each service. */
 public class McpServiceStartup(
@@ -28,14 +25,13 @@ public class McpServiceStartup(
         NativeCodexMcp(paths, log).installAllWithStatus(home, entries)
     },
 ) {
-    public suspend fun refresh(host: McpHost, home: Path, frontPort: Int?): McpReply {
-        val services = McpServiceRegistry(home, paths.envReader, paths).read()
+    public suspend fun refresh(host: McpHost, frontPort: Int?): McpReply {
+        val services = McpServiceRegistry(paths.homeDir, paths.envReader, paths).read()
         if (services.isEmpty()) return reply(null, registered = false)
         val plan = host.sharing.plan(services.map { it.input() })
         val front = withContext(ProcessDispatchers().io()) { frontPort?.takeIf(::frontAnswers) }
         val failures = plan.hosted.keys.mapNotNull { start(host, it, front) }
-        val user = if (paths.origin == StateDirOrigin.OVERRIDE) home else UserHome.dir(paths.envReader)
-        val clients = McpServiceClients(user).entries(services, plan, front)
+        val clients = McpServiceClients(paths.homeDir).entries(services, plan, front)
         val nativeFailures = clients.mapNotNull { (target, entries) ->
             native(target, entries).error
         }

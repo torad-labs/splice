@@ -121,7 +121,7 @@ private class NativeMessagesProvider {
     }
 }
 
-private class GatewayContext(val tmp: Path, val provider: NativeMessagesProvider, val port: Int) {
+private class GatewayContext(val tmp: Path, val provider: NativeMessagesProvider, val port: Int, state: Path) {
     val home: Path = Files.createDirectories(tmp.resolve("home"))
     val xdg: Path = Files.createDirectories(tmp.resolve("config"))
     val credentials: Path = home.resolve(".claude/.credentials.json")
@@ -130,10 +130,10 @@ private class GatewayContext(val tmp: Path, val provider: NativeMessagesProvider
     private val fixture = mapOf(
         "HOME" to home.toString(),
         "XDG_CONFIG_HOME" to xdg.toString(),
-        "SPLICE_STATE_DIR" to home.resolve(".splice/state").toString(),
+        "SPLICE_STATE_DIR" to state.toString(),
     )
     val fixtureEnv = EnvReader { fixture[it] }
-    val statePaths = StatePaths(baseOverride = home.resolve(".splice/state"), envReader = fixtureEnv)
+    val statePaths = StatePaths(baseOverride = state, envReader = fixtureEnv)
     val toml: String = """
         [daemon]
         control_port = $port
@@ -169,17 +169,27 @@ class ClaudeNativeGatewayDaemonTest {
     @Test
     @Timeout(value = 5, unit = TimeUnit.MINUTES)
     fun `a signed-in Claude Code login serves the gateway and Desktop without a second sign-in`(@TempDir tmp: Path) {
+        verifyLayout(tmp, tmp.resolve("home/.splice/state"))
+    }
+
+    @Test
+    @Timeout(value = 5, unit = TimeUnit.MINUTES)
+    fun `moving state keeps the native login and Desktop profile under HOME`(@TempDir tmp: Path) {
+        verifyLayout(tmp, tmp.resolve("volume/splice/state"))
+    }
+
+    private fun verifyLayout(tmp: Path, state: Path) {
         val provider = NativeMessagesProvider()
         try {
-            verifyGateway(tmp, provider)
+            verifyGateway(tmp, provider, state)
         } finally {
             provider.stop()
             client.close()
         }
     }
 
-    private fun verifyGateway(tmp: Path, provider: NativeMessagesProvider) {
-        val ctx = GatewayContext(tmp, provider, controlPort)
+    private fun verifyGateway(tmp: Path, provider: NativeMessagesProvider, state: Path) {
+        val ctx = GatewayContext(tmp, provider, controlPort, state)
         ctx.writeNativeLogin()
         UserHome.within(ctx.home) {
             DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
@@ -189,7 +199,7 @@ class ClaudeNativeGatewayDaemonTest {
     }
 
     private suspend fun runGateway(ctx: GatewayContext) {
-        val state = StatePaths(baseOverride = ctx.home.resolve(".splice/state"), envReader = ctx.fixtureEnv)
+        val state = ctx.statePaths
         val mgmt = MgmtKey(state).get()
         val terminal = FileHeldKey(state.terminalKeyFile, "splice-terminal-", "claude", "", {}).get()
         val logged = CopyOnWriteArrayList<String>()

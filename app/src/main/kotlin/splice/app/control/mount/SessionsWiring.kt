@@ -18,7 +18,6 @@ import splice.client.transcript.MovedTranscripts
 import splice.client.transcript.TranscriptHistoryIndex
 import splice.client.transcript.TranscriptReader
 import splice.client.transcript.capture.CapturedTranscripts
-import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.core.util.LogSink
@@ -56,6 +55,8 @@ internal class SessionsWiring(
     private val ports: SessionMountPorts,
     log: LogSink,
 ) {
+    val home = config.statePaths.homeDir
+    private val vanilla = config.statePaths.claudeDir
     val sessionHeads = SessionHeadAdapter.adapt(heads)
     val historyIndex = TranscriptHistoryIndex(heap = JvmHeap.budget)
     val historyRoots = SessionHeadAdapter.historyRoots(sessionHeads, config.statePaths.stateDir)
@@ -86,7 +87,7 @@ internal class SessionsWiring(
         },
         // the config folder its client runs in, read from its process as a relaunch reads the command it was started on
         feedback = FeedbackDrafts { record ->
-            record.process.pid?.let { pid -> ports.processes?.current()?.configHome(pid, UserHome.claudeDir()) }
+            record.process.pid?.let { pid -> ports.processes?.current()?.configHome(pid, vanilla) }
         },
     )
 

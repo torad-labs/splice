@@ -85,4 +85,25 @@ class ServedMetricsExportTest {
         ServedMetricsExport(config, source, LogSink { }).close()
         assertTrue(received.isEmpty())
     }
+
+    private fun exportThreads(): Set<Thread> =
+        Thread.getAllStackTraces().keys.filterTo(mutableSetOf()) { it.name == EXPORT_THREAD && it.isAlive }
+
+    @Test
+    fun `a stop that is interrupted still ends, keeps its interrupt and leaves no export thread behind`() {
+        val config = PerfExportConfig(endpoint = endpoint, signals = setOf("metrics"))
+        val before = exportThreads()
+        val export = ServedMetricsExport(config, source, LogSink { })
+        val worker = (exportThreads() - before).single()
+
+        Thread.currentThread().interrupt()
+        export.close()
+
+        assertTrue(Thread.interrupted(), "the stop keeps the interrupt for its caller")
+        worker.join(WORKER_END_WAIT_MS)
+        assertFalse(worker.isAlive, "the export thread ends with the stop")
+    }
 }
+
+private const val WORKER_END_WAIT_MS = 10_000L
+private const val EXPORT_THREAD = "splice-server-metrics-export"

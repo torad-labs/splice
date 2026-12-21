@@ -3,7 +3,7 @@
 // stops the old one: a splice.toml the new build refuses must leave the old daemon running (fail-closed boot,
 // the design rule). It reads and reports; it never writes, never starts a daemon and never offers a fix (`--fix` is
 // ConfigFixOffer.fixAll). upgrade-compat (Nov 23, 2026): what boot serves past is printed as warnings, and exits 0.
-package splice.app.cli
+package splice.app.daemon
 
 import splice.app.modes.ModeBoot
 import splice.app.provider.local.LocalRowBootFindings

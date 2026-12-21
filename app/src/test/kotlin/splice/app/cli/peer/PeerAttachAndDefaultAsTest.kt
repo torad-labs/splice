@@ -12,6 +12,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.hook.HarnessHook
 import splice.app.cli.hook.StreamTerminal
+import splice.app.peer.LivePeerStdioProcesses
+import splice.app.peer.PEER_HARNESS_PROGRAMS_ENV
+import splice.app.peer.PeerRegistrationBody
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -107,7 +110,7 @@ class PeerAttachAndDefaultAsTest {
             assertTrue("plain shell" in badShell.err, badShell.err)
         }
 
-        val extras = PeerRegistrationBody.extraPrograms(
+        val extras = PeerRegistrationBody().extraPrograms(
             EnvReader { if (it == PEER_HARNESS_PROGRAMS_ENV) "bash, opencode, zsh" else null },
         )
         assertEquals(setOf("opencode"), extras)

@@ -26,7 +26,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import splice.app.cli.status.LocalRuntimeReach
 import splice.app.provider.local.LocalProbeRound
 import splice.app.provider.local.LocalRuntimeTiming
 import splice.core.topology.HeadConfig

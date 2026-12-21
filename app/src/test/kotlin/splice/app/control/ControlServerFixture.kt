@@ -111,6 +111,7 @@ internal fun controlServerFor(
             healthFor(heads, signals = signals, clientVersions = runtime.clientVersions),
             signals,
         ),
+        ports = FixturePorts(),
         runtime = runtime,
     ).servingAsProviders(heads)
 }
@@ -131,6 +132,7 @@ internal fun controlServerServing(served: ServedTargets, config: ConfigService, 
             signals,
             served,
         ),
+        ports = FixturePorts(),
         runtime = runtime,
     )
 }
@@ -149,6 +151,7 @@ internal fun controlServerWith(
     auth.guard(),
     auth.log,
     readings = ControlReadings(health, signalsFor(heads)),
+    ports = FixturePorts(),
     runtime = runtime,
 ).servingAsProviders(heads)
 
@@ -157,7 +160,7 @@ internal fun controlServerWith(
  *  synthetic books reads them back on the routes as a daemon reads its providers'. A family a rig declares late, on
  *  `declaredHeads`, is the family its provider is read with, as a provider's own config names one. */
 internal fun ControlServer.servingAsProviders(heads: Map<String, ManagedHead>): ControlServer =
-    also { ports.gatewayBooks = providerBooks(heads) { key -> ports.declaredHeads?.invoke()?.get(key)?.family } }
+    also { fixture.gatewayBooks = providerBooks(heads) { key -> ports.declaredHeads?.invoke()?.get(key)?.family } }
 
 /** [heads] as the gateway's books of the providers they stand for, read at call time. */
 internal fun providerBooks(

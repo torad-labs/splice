@@ -69,6 +69,8 @@ class RuntimeNotAnsweringControlPlaneTest {
         } finally {
             client.close()
             server.stop()
+            plane.cancelProbes()
+            plane.performance.close()
         }
     }
 

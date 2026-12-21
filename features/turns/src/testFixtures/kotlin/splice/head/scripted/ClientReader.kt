@@ -66,7 +66,8 @@ private const val DESCRIBE_CHARS = 300
 /** The answer budget a request asks for when a test names none. */
 private const val DEFAULT_MAX_TOKENS = 1024
 
-/** What the client sends: one user message, streamed unless [stream] is false, in session [session]. [extra] adds
+/** What the client sends: one user message, streamed unless [stream] is false, in session [session] (an empty one
+ *  sends no session header, as an API client that is not Claude Code does). [extra] adds
  *  top-level body fields, such as an output format or a tool choice, and [bearer] replaces the head's own token.
  *  [headers] are sent besides the ones Claude Code always sends, such as the client timeout a launched session names. */
 public data class ClientRequest(
@@ -370,7 +371,7 @@ public class ClientReader(
                 header("Authorization", "Bearer ${request.bearer}")
                 header("anthropic-version", ANTHROPIC_VERSION)
                 header("User-Agent", CLIENT_AGENT)
-                header(SESSION_HEADER, request.session)
+                request.session.takeIf(String::isNotEmpty)?.let { header(SESSION_HEADER, it) }
                 request.headers.forEach { (name, value) -> header(name, value) }
                 header("Content-Type", ContentType.Application.Json.toString())
                 setBody(body(request))

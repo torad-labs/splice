@@ -8,7 +8,7 @@
 //   verify-OSS-I  bun audit --audit-level=critical, x3     -> `bun tools/gate audit`
 //   verify-OSS-J  the JDK 21 resolver probe                -> tools/gate/test/jdk.test.ts
 //                 --dependency-verification=strict         -> gradle/verification-metadata.xml, every build
-//   verify-OSS-K  npm run test:hooks                       -> the ladder's hookTests leg
+//   verify-OSS-K  npm run test:hooks                       -> the ladder's gateTests leg
 //
 // THE CLASS. A public release that ships without something a public release must carry — a health
 // file, a license notice, the fork record, a pinned action, a checksummed wrapper, a README that

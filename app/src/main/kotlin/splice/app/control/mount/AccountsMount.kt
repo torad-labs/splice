@@ -27,8 +27,8 @@ import splice.accounts.signin.ConsoleAccountsSource
 import splice.accounts.signin.LoginRoutes
 import splice.accounts.status.AuthStatusRoutes
 import splice.app.control.AccountHeadAdapter
+import splice.app.control.AccountMountPorts
 import splice.app.control.AccountRoster
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.RosterAccountNames
 import splice.app.control.api.AccountsAvailabilityBuilder
@@ -48,7 +48,7 @@ import java.time.Instant
 internal class AccountsMount(
     heads: Map<String, ManagedHead>,
     resolver: HeadResolver,
-    private val ports: ConsolePorts,
+    private val ports: AccountMountPorts,
     private val guard: ControlGuard,
     log: LogSink,
     /** Where splice keeps the names a person gave logins (labels only): its own state, never a credential file. */
@@ -63,7 +63,6 @@ internal class AccountsMount(
     private val accountResolver = adapter.resolver(resolver)
     private val authStatusRoutes = AuthStatusRoutes(accountHeads, accountResolver)
 
-    // Read at CALL time: ControlPlane assigns [ConsolePorts.accounts] after the server is constructed.
     private val loginRoutes = LoginRoutes(accountResolver, ConsoleAccountsSource { ports.accounts })
     private val switchRoute = SwitchRoute(accountResolver)
     private val askAgainRoute = AskAgainRoute(accountResolver)
@@ -74,7 +73,6 @@ internal class AccountsMount(
         ClaudeLoginPlacesSource { ports.claudeLogins },
     )
 
-    // Read at CALL time, like [loginRoutes]' port: ControlPlane assigns [ConsolePorts.quotaReadFailures] later.
     private val readFailures = QuotaReadFailureSource { head, label -> ports.quotaReadFailures?.failure(head, label) }
     private val accountsRoute = AccountsRoute(accountHeads, OAuthFirstAccounts(), names, readFailures)
     private val nameRoute = names?.let(::AccountNameRoute)
@@ -86,7 +84,6 @@ internal class AccountsMount(
     )
     private val accountOrderRoute = AccountOrderRoute(accountResolver)
 
-    // Read at CALL time, like [loginRoutes]' port: ConsoleWiring assigns [ConsolePorts.keys] after construction.
     private val keyRoutes = KeyRoutes(accountHeads, KeyStoreSource { ports.keys }, log)
     private val availabilityBuilder = AccountsAvailabilityBuilder(ports)
 

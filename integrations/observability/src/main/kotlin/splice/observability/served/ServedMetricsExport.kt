@@ -8,8 +8,10 @@ package splice.observability.served
 
 import splice.core.server.ServedMetricSource
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.observability.DaemonThreadFactory
 import splice.observability.export.OtlpTransport
 import splice.observability.export.PerfExportConfig
 import java.util.concurrent.Executors
@@ -31,12 +33,7 @@ public class ServedMetricsExport(
     private val failing = AtomicBoolean()
 
     private val worker = exporter?.let {
-        Executors.newSingleThreadScheduledExecutor { task ->
-            Executors.defaultThreadFactory().newThread(task).apply {
-                name = "splice-server-metrics-export"
-                isDaemon = true
-            }
-        }
+        Executors.newSingleThreadScheduledExecutor(DaemonThreadFactory("splice-server-metrics-export"))
     }
     private val schedule = worker?.scheduleWithFixedDelay(::push, PUSH_SECONDS, PUSH_SECONDS, TimeUnit.SECONDS)
 
@@ -54,14 +51,21 @@ public class ServedMetricsExport(
         }
     }
 
-    /** Sends the totals once more, then stops: a bounded wait, so a collector that is down cannot hold a stop. */
+    /** Sends the totals once more, then stops: a bounded wait, so a collector that is down cannot hold a stop. A stop
+     *  that is itself interrupted gives up the final push, keeps its interrupt, and still shuts the exporter down. */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         schedule?.cancel(false)
         val worker = worker ?: return
         worker.submit(::push)
         worker.shutdown()
-        if (!worker.awaitTermination(EXPORT_CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)) worker.shutdownNow()
+        val drained = try {
+            worker.awaitTermination(EXPORT_CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            HandledFailures.record("observability.servedMetrics.close", interrupted) // keeps the interrupt
+            false
+        }
+        if (!drained) worker.shutdownNow()
         transport?.shutdown()?.join(EXPORT_CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)
     }
 }

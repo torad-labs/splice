@@ -44,14 +44,18 @@ internal class CodexCodeModeTurnBuilder(
         policy: ToolSurfaceRules? = body.typed.tools as? ToolSurfaceRules,
     ): BuiltTurn {
         val manager = bridge ?: return built
+        // 2026-12-20: the bridge keeps a conversation's cells under its client session, so a turn without one (an
+        // API client calling the door with its own tools) takes its tools directly, as on
+        // a head with code mode off. Requiring one here ended every such turn as a 529 "fault in splice".
+        val session = sessionId?.takeIf(String::isNotBlank) ?: return built
         val resolved = availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy)
         if (!eligible(body, built, resolved) || !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)) {
             return built
         }
-        require(resolved.knownDefinitions.none { it.name == CODE_MODE_TOOL_NAME }) {
-            "client tool name '$CODE_MODE_TOOL_NAME' collides with splice's code-mode bridge"
-        }
-        require(!sessionId.isNullOrBlank()) { "code mode requires a client session id" }
+        // A client whose own tool carries the bridge's tool name takes its tools directly too: the bridge cannot
+        // present both under one name, and refusing the turn here ended it as a 529 "fault in splice" that no
+        // re-send could mend.
+        if (resolved.knownDefinitions.any { it.name == CODE_MODE_TOOL_NAME }) return built
         val cleared = CodeModeClearedCandidates.read(body)
         val loaded = CodeModeLoadedTools(body, resolved)
         val toolPolicy = catalogs.policy(body, built, resolved, requestedMode(built.meta.route.upstreamModel))
@@ -59,7 +63,7 @@ internal class CodexCodeModeTurnBuilder(
         val messages = CodeModeCatalogMessages(toolPolicy.modelMessages)
         val definitions = catalogs.definitions(body, built.requestBody, resolved)
         val turn = CodexCodeModeBridge.Turn(
-            sessionId = sessionId,
+            sessionId = session,
             conversationKey = built.meta.scope.conversationKey ?: AgentConversationKey.of("", body.agentId),
             model = built.meta.route.upstreamModel,
             tools = resolved.currentCatalog.map { it.name }.toSet(),

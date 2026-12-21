@@ -5,6 +5,7 @@
 package splice.app.cli.status
 
 import splice.app.cli.AdminSupport
+import splice.app.probe.LocalRuntimeReach
 import splice.client.wrap.WrappedHead
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome

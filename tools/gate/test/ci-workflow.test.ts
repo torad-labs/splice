@@ -5,11 +5,29 @@ import {layout} from '../src/lib/repo.ts';
 import { verifyReceipts, type Receipt } from '../src/ci/plan.ts';
 const workflow=Bun.YAML.parse(readFileSync(join(layout().repoRoot,'.github/workflows/ci.yml'),'utf8')) as {jobs:Record<string,any>};
 test('the existing required context joins all worker results without advisory workflows',()=>{
- expect(workflow.jobs.gate.needs).toEqual(['plan','workers','macos']);
+ expect(workflow.jobs.gate.needs).toEqual(['plan','workers','platforms','macos']);
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
  expect(workflow.jobs.workers.needs).toBe('plan');
- expect(workflow.jobs.macos.needs).toBeUndefined();
+ expect(workflow.jobs.macos.needs).toBe('platforms');
+ expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
+ expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
+});
+test("only a successful PR selection of no macOS lanes permits a skipped result", () => {
+  const check = workflow.jobs.gate.steps[0].run;
+  function passes(overrides: Record<string, string>) {
+    const env = { GITHUB_EVENT_NAME: "pull_request", PLAN: "success", WORKERS: "success",
+      PLATFORMS: "success", LANES: "[]", MACOS: "skipped", ...overrides };
+    return Bun.spawnSync(["bash", "-ec", check], { env }).exitCode === 0;
+  }
+  expect(passes({})).toBe(true);
+  expect(passes({ PLATFORMS: "failure" })).toBe(false);
+  expect(passes({ WORKERS: "failure" })).toBe(false);
+  expect(passes({ LANES: "" })).toBe(false);
+  expect(passes({ LANES: '["portable"]' })).toBe(false);
+  expect(passes({ LANES: '["packaged"]', MACOS: "failure" })).toBe(false);
+  expect(passes({ GITHUB_EVENT_NAME: "push" })).toBe(false);
+  expect(passes({ GITHUB_EVENT_NAME: "push", LANES: '["all"]', MACOS: "success" })).toBe(true);
 });
 test('verified main artifacts are retained only after receipt reconciliation',()=>{
  const steps=workflow.jobs.gate.steps as {name?:string;run?:string;uses?:string;with?:Record<string,string>}[];
@@ -100,7 +118,7 @@ test("single-job static artifacts overwrite on rerun instead of colliding with 4
   const findUpload = (steps: Transfer[], name: string) =>
     steps.find(s => s.uses?.startsWith("actions/upload-artifact@") && s.with?.name === name);
   for (const [label, steps, name] of [
-    ["ci.yml macos", workflow.jobs.macos.steps as Transfer[], "macos-proof"],
+    ["ci.yml macos", workflow.jobs.macos.steps as Transfer[], "macos-proof-${{ matrix.lane }}"],
     ["ci.yml gate", workflow.jobs.gate.steps as Transfer[], "splice-jar"],
     ["release.yml build", release.jobs.build!.steps, "accepted-release"],
   ] as const) {

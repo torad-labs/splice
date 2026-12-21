@@ -1,7 +1,7 @@
 // NEW: V4-415. Whether each local runtime answers right now, asked by `splice status` of every local provider. The
 // gateway serves a local provider even when its runtime is down (turns fail until it is up), so the config and the key
 // say nothing about whether a turn would work; the runtime's own answer does.
-package splice.app.cli.status
+package splice.app.probe
 
 import splice.app.provider.local.JdkHealthHttp
 import splice.app.provider.local.LocalProbeInputs

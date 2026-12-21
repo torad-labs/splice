@@ -1,7 +1,6 @@
 package splice.app.mods.handover
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -18,6 +17,7 @@ import splice.app.mods.sessions.ModPendingSession
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.http.HttpClients
 import splice.storage.config.MgmtKey
 import splice.upstream.codemode.ProcessWaiter
 import java.util.UUID
@@ -58,7 +58,7 @@ internal class ModHandover(
     private var lastFailure: String? = null
     private val worker = scope.launch {
         val starts = ready.await()
-        HttpClient(Java) { followRedirects = false }.use { client ->
+        HttpClients().javaEngine(followRedirects = false).use { client ->
             val secret = key.get()
             confirmStarts(client, secret, starts)
             send(client, secret)
@@ -109,7 +109,7 @@ internal class ModHandover(
     private suspend fun report(missing: RelayProgress): Boolean {
         if (!ready.isCompleted) return false
         val recorded = withTimeoutOrNull(HANDOVER_REPORT_MS) {
-            HttpClient(Java) { followRedirects = false }.use { client ->
+            HttpClients().javaEngine(followRedirects = false).use { client ->
                 val loss = ModHandoverBatch(emptyList(), missing.count, sender, ordinal, uncertain = missing.pending)
                 post(client, key.get(), loss)
             }

@@ -36,6 +36,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.config.Knob
@@ -93,7 +94,7 @@ class CompactionRestartTest {
             runtime = ControlRuntime(shutdownDaemon = { drains.incrementAndGet() }),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        control.ports.lifecycle.supervised = DaemonSupervised { true }
+        control.fixture.lifecycle.supervised = DaemonSupervised { true }
         runBlocking { control.start() }
     }
 

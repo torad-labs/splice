@@ -47,47 +47,23 @@ internal class HeadServerFactory(
      *  a factory built outside the daemon (tests); Daemon passes ControlPlane's, because a
      *  head built without it would serve turns the console never hears of. */
     private val console: ConsoleEventPublisher? = null,
+    performance: splice.app.observability.PerfTelemetry? = null,
+    private val turnObservers: TurnObservers = NoTurnObservers,
+    private val policyResolver: splice.core.turn.ToolSurfacePolicyResolver? = null,
+    private val modePolicies: splice.app.modes.ModePolicyResolver? = null,
+    private val lifecycleSource: splice.core.turn.TurnLifecycleSource? = null,
+    private val credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null },
+    private val sentCredentials: HeadSentCredentials = HeadSentCredentials { _, _, _ -> },
+    private val capabilities: HeadCapabilities = HeadCapabilities(),
+    private val adopted: AdoptedServing = AdoptedServing(),
+    private val others: HeadOthers = HeadOthers { OtherHeads { null } },
+    private val models: HeadModelLists = HeadModelLists { _, _ -> HeadModels { null } },
 ) {
     /** What splice ships beside Claude Code's prompt for a head that sets none. */
     private val shippedPrompts = ShippedStandingPrompts()
 
-    private val resources = RouteResources(config, log, console, prompts)
-    internal var performance: splice.app.observability.PerfTelemetry?
-        get() = resources.performance
-        set(value) {
-            resources.performance = value
-        }
+    private val resources = RouteResources(config, log, console, prompts, performance)
     private val voices = HeadVoiceFacts()
-
-    /** The daemon installs its offer-only observer before assembling provider runtimes or heads. */
-    internal var turnObservers: TurnObservers = NoTurnObservers
-    internal var policyResolver: splice.core.turn.ToolSurfacePolicyResolver? = null
-    internal var modePolicies: splice.app.modes.ModePolicyResolver? = null
-    internal var lifecycleSource: splice.core.turn.TurnLifecycleSource? = null
-
-    /** Assigned before any head is assembled; the callback reads the login owner at request time. */
-    internal var credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null }
-
-    /** The sockets a manager handed the daemon, assigned by Daemon before it starts (see [AdoptedServing]). Like the
-     *  two below it is assigned rather than a constructor parameter, which is at its width ceiling, and nothing reads
-     *  it until [headServerFor] builds a head. The default binds every head port itself. */
-    internal var adopted: AdoptedServing = AdoptedServing()
-
-    /** Assigned beside [credentialAccountNames]: hears each head's sent credential digests under that head's key and
-     *  the session each request named. */
-    internal var sentCredentials: HeadSentCredentials = HeadSentCredentials { _, _, _ -> }
-
-    /** The harness (docs/specs/harness.md): the capabilities splice.toml declares, assigned by Daemon before any head
-     *  is built, like [adopted]. The default declares none. */
-    internal var capabilities: HeadCapabilities = HeadCapabilities()
-
-    /** door-default (docs/specs/door-default.md, decision 9): what each head hands to other heads, assigned by Daemon
-     *  before any head is built, like [adopted]. The default hands nothing on. */
-    internal var others: HeadOthers = HeadOthers { OtherHeads { null } }
-
-    /** The published catalog's model list each legacy head serves on `GET /v1/models`, assigned by Daemon before any
-     *  head is built, like [others]. The default answers from the head's own live catalog. */
-    internal var models: HeadModelLists = HeadModelLists { _, _ -> HeadModels { null } }
 
     /** Server mode (F5): the one board every head tells how a turn the server listener relayed went, and the listener
      *  waits on. */

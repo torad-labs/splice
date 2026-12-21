@@ -63,7 +63,7 @@ import splice.http.JsonReply
 import splice.http.RefusalVoice
 
 internal class DesktopRoutes(
-    private val ports: ConsolePorts,
+    private val ports: GatewayPorts,
     private val guard: ControlGuard,
     private val link: ClaudeLink,
     /** Where the Desktop policy routes find the daemon's Desktop part: the daemon's own, but a test's fixture. */

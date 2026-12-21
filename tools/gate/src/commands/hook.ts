@@ -18,17 +18,12 @@
 //
 // PRE-COMMIT judges the COMMIT. Its paths come from the index git is writing (`git diff --cached` honours
 // GIT_INDEX_FILE, which git sets for `git commit -- <paths>`). It runs the walls on those staged blobs and no gradle;
-// the compile, detekt and tests a commit's modules need belong to the pre-push tier.
+// the module builds and test suites run on the PR or in the scoped build gate.
 //
-// PRE-PUSH judges the PUSHED COMMIT, and the verdict line says so. It makes a build tree of the commit under the git
-// directory (prepush-tree.ts), so a half-finished edit in the shared checkout never reddens a push, and removes the tree
-// with its build output once it has the verdict. It lints the tip's subject, then scopes the push to its own diff
-// (prepush-scope.ts, selector.ts, tools/gate/config/scope.json): the ladder rows whose inputs the diff touches run, and
-// gradle runs the changed modules and the modules that depend on them, in parallel, through the slot. The log says why
-// each module and each check was selected or skipped. The full suite runs only when a changed path is one scope.json
-// marks `full`. Inside the selected modules, each unit suite is narrowed to the test classes the diff reaches
-// (test-impact.ts). On a single feature push to the canonical repository, dependent-only narrowed unit suites may be
-// left to required PR CI (deferredUnits); the hook still compiles them and reports SENT rather than PASS.
+// PRE-PUSH checks the exact tip in a clean tree. Single canonical feature pushes keep publication
+// checks here and leave validation to required PR CI. SENT is not a build verdict.
+// For other destinations and uncertain history the hook runs the scoped ladder, Gradle checks for
+// changed modules and their dependents, and the tests selected by test-impact.ts.
 // :app:codeModePackagedTest, which checks the packaged code mode in the fat jar, runs only when the
 // push can change what the packaged jar carries for code mode (packaged-worker.ts), and a jar leg runs only when its own inputs match.
 // Pushes of one branch queue in the push lane (push-lane.ts): only the newest queued push is judged, an older one whose commit it

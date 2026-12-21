@@ -7,11 +7,11 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import kotlinx.coroutines.withContext
-import splice.app.control.ConsolePorts
+import splice.app.control.ObservationPorts
 import splice.app.control.mount.ControlGuard
 
 internal class PerfProfileRoutes(
-    private val ports: ConsolePorts,
+    private val ports: ObservationPorts,
     private val guard: ControlGuard,
     private val work: PerfHttpWork,
 ) {

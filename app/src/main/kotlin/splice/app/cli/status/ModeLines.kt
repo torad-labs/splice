@@ -18,6 +18,7 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.http.HttpClients
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -27,7 +28,7 @@ import java.time.Duration
 // why: a status read waits as long as the accounts line does for the daemon, then says it was not readable.
 private const val MODES_READ_TIMEOUT_S = 5L
 
-internal class ModeLines(private val client: HttpClient = HttpClient.newHttpClient()) {
+internal class ModeLines(private val client: HttpClient = HttpClients().jdk()) {
     /** The lines for the daemon on [port]: one per mode, or one saying why the modes were not readable. */
     fun lines(port: Int, env: EnvReader): List<String> = when (val key = MgmtKeyFile().read(env)) {
         is MgmtKeyRead.Present -> asked(port, key.key)

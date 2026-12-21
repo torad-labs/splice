@@ -8,9 +8,9 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
-import splice.app.control.ConsolePorts
 import splice.app.control.HoldTryNowRoute
 import splice.app.control.ManagedHead
+import splice.app.control.TurnMountPorts
 import splice.app.control.TurnsHeadAdapter
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.api.HeadResolver
@@ -24,13 +24,11 @@ import splice.head.wire.CaptureRoutes
 import splice.storage.config.ConfigService
 import splice.topology.TopologyWriterSource
 
-/** Reads [ConsolePorts.compaction] and [ConsolePorts.topology] at CALL time: ControlPlane assigns them
- *  after the server is constructed, so a route that captured the value would capture null forever. */
 internal class TurnsMount(
     heads: Map<String, ManagedHead>,
     resolver: HeadResolver,
     config: ConfigService,
-    private val ports: ConsolePorts,
+    private val ports: TurnMountPorts,
     private val guard: ControlGuard,
 ) {
     private val turnsLookup = TurnsHeadAdapter.lookup(resolver)

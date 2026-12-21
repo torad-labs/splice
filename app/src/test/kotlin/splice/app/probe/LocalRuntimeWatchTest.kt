@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
-import splice.app.cli.status.LocalRuntimeReach
 import splice.app.provider.local.LocalProbeInputs
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig

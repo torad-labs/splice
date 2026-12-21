@@ -10,8 +10,8 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.control.SessionPorts
 import splice.core.config.UserHome
 import splice.core.util.JsonScalars
 import splice.sessions.end.SessionEnd
@@ -29,13 +29,11 @@ import splice.sessions.registry.SessionSource
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 
-/** Registered only when a session registry is wired, as the team routes always were. [ports] is read at CALL
- *  time: ControlPlane assigns the activity and team stores after construction. */
 internal class TeamsMount(
     wiring: SessionsWiring,
     sessions: SessionSource?,
     heads: Map<String, ManagedHead>,
-    ports: ConsolePorts,
+    ports: SessionPorts,
     private val guard: ControlGuard,
 ) {
     private val blockingIo = ProcessDispatchers().io()
@@ -51,8 +49,6 @@ internal class TeamsMount(
         )
     }
 
-    /** Starting and stopping a member: the terminal and the team store are read per call, so a daemon that
-     *  wires them after this mount is constructed still serves them (the [ports] rule). */
     private val starts = TeamStart(
         teams = TeamSource { ports.teams },
         drive = wiring.drive,

@@ -19,7 +19,7 @@ internal object TurnsHeadAdapter {
     }
 
     /** Only trace and capture routes may address a provider's separate trace, never a listener operation. */
-    fun traces(resolver: HeadResolver, ports: ConsolePorts): TurnsHeadLookup {
+    fun traces(resolver: HeadResolver, ports: ObservationPorts): TurnsHeadLookup {
         val ordinary = lookup(resolver)
         return TurnsHeadLookup { name ->
             ports.turns.providerTraces[name]?.let(::listOf) ?: ordinary.byName(name)
@@ -28,7 +28,7 @@ internal object TurnsHeadAdapter {
 
     /** Kept-trace counts and purges target the route's own active store, including a detached provider store
      *  after its same-key legacy listener has been removed. */
-    fun traceStores(resolver: HeadResolver, ports: ConsolePorts): TurnsHeadLookup {
+    fun traceStores(resolver: HeadResolver, ports: ObservationPorts): TurnsHeadLookup {
         val ordinary = lookup(resolver)
         return TurnsHeadLookup { name ->
             val stores = ports.turns.providerTraces

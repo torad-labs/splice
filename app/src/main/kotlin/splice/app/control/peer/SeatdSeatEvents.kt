@@ -30,7 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import splice.app.cli.session.SEATD_JSON_FLAG
+import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.json.SpliceJson
 import splice.core.perf.OutcomeTag
 import splice.core.process.ProcessTree

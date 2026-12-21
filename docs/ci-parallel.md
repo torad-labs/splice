@@ -23,11 +23,17 @@ For contributors, CI should finish the required verification sooner by starting 
 
 Local pre-push and release entry points remain unchanged apart from the corrected CI selector used by `run --since`. Main workers refuse to clean the shared local checkout. The tiny Gradle adapter integration fixture runs through the normal slot, not a direct Gradle binary.
 
+## Pull request feedback
+
+Target less than 15 minutes from opening a PR through the last check, including queue time. A diff confined to modules’ private Kotlin test sources checks those modules and the applicable laws. Production, shared test fixtures and mixed changes still follow the dependency graph. In parallel, the platform selector reads the same tested merge diff. Known non-platform changes such as docs and console assets need neither OS proof; test sources select portable macOS checks, installer changes select packaged macOS and Docker, and unknown or shared runtime inputs select both platforms. A failed selector cannot excuse a missing macOS result.
+
+On PRs the portable macOS tests run alongside packaged journeys. Docker splits fresh install, no-Java and plan-limit from the two upgrades. On main each platform runs all scenarios together to reuse its build. Full instrumented Kover coverage runs on main, not a second time on each PR. For a branch report, dispatch **coverage** on that branch and download `coverage-kover-report` (XML and HTML). There is no PR comment or write permission.
+
 ## Re-running CI
 
 Use **Re-run failed jobs** while the plan and receipts are available. [GitHub keeps the outputs of jobs it does not rerun](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs). Within the same workflow run, workers and `gate` use the attempt published by `plan`, not their own. If only `gate` failed, it can collect again without rebuilding any workers. Re-running `plan` (including **Re-run all jobs**) starts fresh even for the same commit and plan digest.
 
-A retried worker replaces only its own `ci-receipt-<plan attempt>-<worker>`, including on failure. The [download action](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts) selects the latest artifact per name, not the last passing one. It keeps different workers’ files separate. A failed worker or upload blocks the gate even if an older receipt still exists. Single-job static artifacts (`macos-proof`, `splice-jar`, and `release.yml`'s `accepted-release`) set `overwrite: true` so retrying `macos`, `gate`, or a full run replaces an earlier attempt's upload instead of colliding with HTTP 409.
+A retried worker replaces only its own `ci-receipt-<plan attempt>-<worker>`, including on failure. The [download action](https://github.com/actions/download-artifact/blob/9000827ccba6bdab643e8b6fd33ac0654aef8333/src/download-artifact.ts) selects the latest artifact per name, not the last passing one. It keeps different workers’ files separate. A failed worker or upload blocks the gate even if an older receipt still exists. Per-job artifacts (`macos-proof-<lane>`, `splice-jar`, and `release.yml`'s `accepted-release`) set `overwrite: true` so retrying `macos`, `gate`, or a full run replaces an earlier attempt's upload instead of colliding with HTTP 409.
 
 **Re-run all jobs** if the plan or a required receipt is missing or expired. Both are retained for one day; retrying a worker does not renew the plan or other workers’ receipts. A missing plan fails the named download. A pattern download can succeed with no matches, so the collector still requires every planned receipt, including the explicit empty ones.
 
@@ -52,6 +58,6 @@ Current calibration: [CI run 50214274053](https://github.com/torad-labs/splice/a
 
 ## Acceptance
 
-The selected Gradle task closure and ladder are the obligation inventory, not a copied job list. Each executable verification obligation has a designated owner. Missing, duplicate, wrong-candidate or failed required receipts refuse a green gate. Empty scope is represented explicitly. Worker failures preserve results for diagnosis and cannot be disguised as unselected work. Full coverage keeps its current trigger scope and remains outside `gate`.
+The selected Gradle task closure and ladder are the obligation inventory, not a copied job list. Each executable verification obligation has a designated owner. Missing, duplicate, wrong-candidate or failed required receipts refuse a green gate. Empty scope is represented explicitly. Worker failures preserve results for diagnosis and cannot be disguised as unselected work. Full coverage stays outside `gate` and runs on main or by manual dispatch.
 
 New selection, partition and collector behaviors have failing-first tests. Hosted PR/main timing will be compared with the saved baseline (PR476 gate18m03s; main42019952179 Linux27m34s); no speedup is claimed before actual runs. All task and test counts are derived from the source/build inventory.

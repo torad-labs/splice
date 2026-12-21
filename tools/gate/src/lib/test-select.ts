@@ -68,6 +68,8 @@ export function narrowBunTest(root: string, leg: Leg, changed: readonly string[]
     reached.add(next);
     queue.push(...(importedBy.get(next) ?? []));
   }
+  // The write-hook suite starts the CLI in a subprocess, so it has no import edge to the entry point.
+  if (reached.has("tools/gate/index.ts")) reached.add("tools/gate/test/hook.test.ts");
   const tests = [...reached].filter((file) => TEST_FILE.test(file) && underDir(file)).sort();
   if (tests.length === 0) return undefined;
   return { ...leg, command: ["bun", "test", ...tests.map((file) => relative(root, join(root, file)))] };

@@ -16,12 +16,6 @@
       "command": ["bun", "tools/gate", "rules"]
     },
     {
-      "task": "hookTests",
-      "inputs": ["tools/gate/**","sgconfig.yml","quality/rules/**",".claude/settings.json","package.json"],
-      "why": "The Claude Code hook's red-green arms: the write-time wall (tools/gate/test/hook.test.ts).",
-      "command": ["npm", "run", "--silent", "test:hooks"]
-    },
-    {
       "task": "oracleReplay",
       "inputs": ["tools/e2e/**","tools/gate/src/lib/repo.ts","tools/gate/src/lib/status.ts","fixtures/conformance/**"],
       "why": "Eleven frozen request/response scenarios grade the built Kotlin gateway byte-for-byte against the captured Node oracle. Keeping the replay as a package script without a gate leg left the parity claim entirely opt-in. It depends on :app:shadowJar because it judges the fat jar: without the dependency it ran first, found no jar and BUILT one through a nested gradle inside the gate (measured 2026-09-21).",
@@ -87,7 +81,6 @@
     {
       "task": "typescriptTypecheck",
       "inputs": ["**/*.ts","tools/gate/config/typecheck.json","package.json","bun.lock"],
-      "commit": ["**/*.ts","tools/gate/config/typecheck.json"],
       "why": "Nothing in the gate ran tsc: bun executes TypeScript without checking it, so a campaign wall carried 19 errors the gate's own tsconfig reported and no leg read, and 49 of 437 tracked .ts files sat in no program (2026-09-23). Every tracked .ts is now in a program or excused by name, and tools/gate/config/typecheck.json's per-file baseline is the older debt, which may only shrink.",
       "command": ["bun", "tools/gate", "typecheck"]
     },

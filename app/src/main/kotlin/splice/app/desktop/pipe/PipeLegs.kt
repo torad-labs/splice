@@ -5,8 +5,8 @@
 // a pipe and its output Desktop's own.
 package splice.app.desktop.pipe
 
-import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.desktop.acp.DesktopPeerIdentity
+import splice.app.peer.PeerMcpLaunch
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.LogSink

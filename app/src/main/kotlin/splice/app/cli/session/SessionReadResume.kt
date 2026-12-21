@@ -2,6 +2,7 @@
 package splice.app.cli.session
 
 import kotlinx.serialization.json.JsonObject
+import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.terminal.TerminalOutput
 
 internal class SessionReadResume(

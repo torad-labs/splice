@@ -9,6 +9,7 @@ import splice.core.harness.HarnessPeerProtocol
 import splice.core.process.ProcessTree
 import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
+import splice.http.HttpClients
 import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSubmission
@@ -16,7 +17,6 @@ import splice.sessions.peer.store.SendOutcome
 import java.io.IOException
 import java.net.ProxySelector
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -38,7 +38,7 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
     private val locks = Array(LOCAL_DELIVERY_LANES) { Mutex() }
     private val deadline = Duration.ofMillis(LOCAL_DELIVERY_MS)
     private val client by lazy {
-        HttpClient.newBuilder().connectTimeout(deadline).proxy(ProxySelector.of(null)).build()
+        HttpClients().jdk(deadline, proxy = ProxySelector.of(null))
     }
 
     override suspend fun deliver(message: HarnessPeerMessage): SendOutcome {

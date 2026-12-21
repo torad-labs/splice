@@ -24,7 +24,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.cli.peer.PeerRegistrationBody
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
@@ -113,7 +112,7 @@ class PeerMcpSessionE2ETest {
 
     private suspend fun register(mgmt: String, name: String, harness: Harness) {
         val owner = checkNotNull(PeerOwnerProcesses().capture(harness.pid)) { "harness $name has no identity" }
-        val body = PeerRegistrationBody.buildOwned(
+        val body = PeerRegistrationBody().buildOwned(
             name = name,
             values = mapOf("--cwd" to harness.cwd.toString()),
             owner = owner,

@@ -6,6 +6,7 @@ import splice.app.control.ControlServer
 import splice.app.control.FailedHeads
 import splice.app.control.HeadSources
 import splice.app.control.ManagedHead
+import splice.app.control.RouteClaimPorts
 import splice.app.control.RuntimeNotAnswering
 import splice.app.control.TopologyDigest
 import splice.app.control.TurnPathStalled
@@ -16,6 +17,7 @@ import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadReadiness
 import splice.app.control.api.HeadSignals
 import splice.app.control.mount.ControlGuard
+import splice.app.provider.codex.HeadCodeModeControls
 import splice.configuration.topology.TopologyStale
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
@@ -37,7 +39,12 @@ import splice.usage.quota.UsageView
 
 /** Isolates a model-free diagnostic's live bridge while keeping the production control listener and its guard. */
 internal object CodeModeProbeControlServer {
-    fun build(config: ConfigService, management: MgmtKey, head: String): ControlServer {
+    fun build(
+        config: ConfigService,
+        management: MgmtKey,
+        head: String,
+        controls: HeadCodeModeControls,
+    ): ControlServer {
         val heads = mapOf(head to managed(head))
         val signals = HeadSignals(heads, RuntimeNotAnswering { emptyMap() })
         val health = ControlHealthReport(
@@ -54,6 +61,7 @@ internal object CodeModeProbeControlServer {
             guard(config, management),
             {},
             ControlReadings(health, signals),
+            ports = RouteClaimPorts(controls),
         )
     }
 

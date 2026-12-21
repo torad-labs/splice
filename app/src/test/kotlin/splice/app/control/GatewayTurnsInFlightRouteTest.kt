@@ -60,7 +60,7 @@ class GatewayTurnsInFlightRouteTest {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
         val mgmt = MgmtKey(paths)
         val server = controlServerFor(0, emptyMap(), ConfigService(paths), ControlAuth(mgmtKey = mgmt, log = {}))
-        server.ports.lifecycle.gatewayRoutes = GatewayRoutes { listOf(CompactingRoute("grok")) }
+        server.fixture.lifecycle.gatewayRoutes = GatewayRoutes { listOf(CompactingRoute("grok")) }
         server.start()
         val port = server.listeningPort
         try {

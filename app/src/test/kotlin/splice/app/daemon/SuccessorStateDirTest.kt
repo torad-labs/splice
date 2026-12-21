@@ -1,6 +1,7 @@
 // The unsupervised successor daemon reads the same management key from the same state directory.
 package splice.app.daemon
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -26,8 +27,13 @@ class SuccessorStateDirTest {
             ),
             shutdownDaemon = {},
         )
-        val successor = plane.successorStateDir()
-        assertEquals(paths.stateDir, successor, "SPLICE_STATE_DIR points at the state directory, not its root")
-        assertEquals(before, MgmtKey(StatePaths(baseOverride = successor)).get())
+        try {
+            val successor = plane.successorStateDir()
+            assertEquals(paths.stateDir, successor, "SPLICE_STATE_DIR points at the state directory, not its root")
+            assertEquals(before, MgmtKey(StatePaths(baseOverride = successor)).get())
+        } finally {
+            plane.cancelProbes()
+            runBlocking { plane.performance.close() }
+        }
     }
 }

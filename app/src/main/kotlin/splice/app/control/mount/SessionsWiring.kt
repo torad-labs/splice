@@ -3,11 +3,11 @@
 // SessionsMount so each capability's routes sit in their own mount and read the same instances.
 package splice.app.control.mount
 
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
 import splice.app.control.SessionAccountLabels
 import splice.app.control.SessionHeadAdapter
 import splice.app.control.SessionHeadPooled
+import splice.app.control.SessionMountPorts
 import splice.app.control.SessionPerfFacts
 import splice.app.control.SessionWake
 import splice.app.control.SessionWakeObservers
@@ -49,13 +49,12 @@ import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.memory.JvmHeap
 
-/** [routes] is null when no session registry is wired, and every mount built over it then registers nothing.
- *  [ports] is read at CALL time: ControlPlane assigns the activity and team stores after construction. */
+/** [routes] is null when no session registry is wired, and every mount built over it then registers nothing. */
 internal class SessionsWiring(
     sessions: SessionSource?,
     private val heads: Map<String, ManagedHead>,
     config: ConfigService,
-    private val ports: ConsolePorts,
+    private val ports: SessionMountPorts,
     log: LogSink,
 ) {
     val sessionHeads = SessionHeadAdapter.adapt(heads)

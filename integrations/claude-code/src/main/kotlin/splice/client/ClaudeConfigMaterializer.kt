@@ -137,31 +137,22 @@ public class ClaudeConfigMaterializer(
         Files.createDirectories(spec.configDir)
         linkShared(spec.configDir, spec.policy, spec.signIn.headKey)
         speed.skills(spec.configDir, speedTiers, spec.policy.shares(Keys.SKILLS))
-        var hookAdditions = LoginInterception.wire(
-            configDir = spec.configDir,
-            login = headLogin(spec.signIn),
-            globalCommands = if (spec.policy.shares(Keys.COMMANDS)) globalDir().resolve(Keys.COMMANDS) else null,
-            tokenCapture = spec.signIn.tokenCapture,
-            hooks = hooks,
-        )
-        if (spec.signIn.advertiseKeySetup && spec.signIn.tokenCapture != null) {
-            hookAdditions = LoginInterception.concat(
-                hookAdditions,
-                LoginInterception.keySetupAdvertiser(
-                    configDir = spec.configDir,
-                    spec = spec.signIn.tokenCapture,
-                    hooks = hooks,
-                ),
-            )
-        }
-        resumeHook?.let { target ->
-            hookAdditions = LoginInterception.concat(
-                hookAdditions,
-                ResumeHook.install(spec.configDir, target, spec.signIn.headKey, hooks),
-            )
-        }
-        hookAdditions = LoginInterception.concat(
-            hookAdditions,
+        // Installed in this order, and concatenated per event in the same order.
+        val capture = spec.signIn.tokenCapture
+        val hookAdditions = LoginInterception.concat(
+            LoginInterception.wire(
+                configDir = spec.configDir,
+                login = headLogin(spec.signIn),
+                globalCommands = if (spec.policy.shares(Keys.COMMANDS)) globalDir().resolve(Keys.COMMANDS) else null,
+                tokenCapture = capture,
+                hooks = hooks,
+            ),
+            if (spec.signIn.advertiseKeySetup && capture != null) {
+                LoginInterception.keySetupAdvertiser(configDir = spec.configDir, spec = capture, hooks = hooks)
+            } else {
+                emptyMap()
+            },
+            resumeHook?.let { ResumeHook.install(spec.configDir, it, spec.signIn.headKey, hooks) }.orEmpty(),
             speed.hook(spec.configDir, spec.signIn.headKey, speedTiers),
         )
         writeSettings(spec, hookAdditions, existingSettings, helpers, hookOrigins)
@@ -216,7 +207,6 @@ public class ClaudeConfigMaterializer(
     // policy shares is symlinked from the operator's global dir — the two machine-generated trees
     // (sessions, projects) by migrate-then-link, everything operator-authored by a plain link.
     private fun linkShared(configDir: Path, policy: ClaudePolicy, headKey: String) {
-        // settings is merged (not linked) and mcps arrive via .claude.json, so both are skipped here.
         // ONE dispatcher over sharedLinkItems, so that list stays the single source of what a head can
         // share: an item missing from it is not shared, whatever the policy says.
         val projects = ProjectsLink(headKey)
@@ -423,14 +413,11 @@ public class ClaudeConfigMaterializer(
     }
 }
 
-// Companion dissolved to file scope (Kotlin style law, 2026-08-16 — HD-M8), same name, same value.
-// FILE SCOPE ON PURPOSE: one immutable empty object shared by every read path, as the companion's
-// single instance already was — a per-instance field would allocate one per materializer.
+// One immutable empty object shared by every read path; a per-instance field would allocate one per
+// materializer.
 private val EMPTY_JSON = JsonObject(emptyMap())
 
 // The two shared items linkShared never links: settings is merged into a real file and mcps arrive
 // via .claude.json. A set rather than two `!=` legs so the loop stays under its complexity budget
 // now that it dispatches two generated-vs-linked shapes (sessions, everything else).
 private val MERGED_ITEMS = setOf(Keys.SETTINGS_FILE_NAME, Keys.MCPS)
-
-// The shared skills item: a head signed in with ChatGPT holds it as a real dir with /fast and /ultrafast (SpeedSkills).

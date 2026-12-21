@@ -4,7 +4,6 @@
 package splice.app
 
 import splice.app.cli.AdminSupport
-import splice.app.control.ControlServer
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.app.daemon.BootedTopology
@@ -55,26 +54,20 @@ internal class ControlServerParts(
      *  mints a second management key and strands the daemon's prior history after restart. */
     fun successorStateDir(): Path = daemon.statePaths.stateDir
 
-    /** The peer helpers and their journals for [srv], over the same store [guard] admits peer keys from, running in
-     *  [scope]. */
-    fun wirePeers(srv: ControlServer, guard: ControlGuard, scope: LifecycleScope) {
+    fun peers(guard: ControlGuard, scope: LifecycleScope): splice.app.control.peer.PeerServices {
         // A blank knob would hand systemd `--slice=`, which it rejects, so it falls back to the declared default.
         val slice = config.getConfig().mcpSlice.ifBlank { APP_MCP_SLICE }
         // The helpers and the journal read the same settings folder the store the guard admits from reads, so both
         // take this daemon's environment: a daemon selected by HOME or SPLICE_CONFIG keeps its peers to itself.
-        srv.peerServices = PeersWiring(env).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log)
+        return PeersWiring(env).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log)
             .copy(harnesses = topology.launches.harnesses)
     }
 
     /** The cold successor reuses this daemon's jar, home, config, state, and bound control port. */
-    fun wireRestartSuccessor(srv: ControlServer, controlPort: Int) {
-        srv.wireRestartSuccessor(
-            DetachedDaemonSuccessor(
-                AdminSupport.selfJar(),
-                SuccessorInstall(UserHome.dir(), topology.path, successorStateDir(), controlPort),
-                daemon.statePaths.logsDir,
-                log,
-            ),
-        )
-    }
+    fun successor(controlPort: Int) = DetachedDaemonSuccessor(
+        AdminSupport.selfJar(),
+        SuccessorInstall(UserHome.dir(), topology.path, successorStateDir(), controlPort),
+        daemon.statePaths.logsDir,
+        log,
+    )
 }

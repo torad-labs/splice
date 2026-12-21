@@ -104,7 +104,7 @@ class TopologyRoutesTest {
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
         if (wired) {
-            control.ports.topology = TopologyWriter(
+            control.fixture.topology = TopologyWriter(
                 file,
                 file.resolveSibling("backups"),
                 TopologyParse { text ->

@@ -22,6 +22,7 @@ import splice.storage.config.StatePaths
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpUserRegistry
 import splice.topology.TopologyLoader
+import splice.topology.TopologySnapshot
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -83,8 +84,8 @@ internal class McpHarnessSharing(
     }
 
     private fun readDaemonConfig(): DaemonConfig? = try {
-        val path = TopologyLoader.configPath(env)
-        if (Files.isRegularFile(path)) TopologyLoader.parse(Files.readString(path)).daemon else null
+        val snapshot = seams.snapshot ?: TopologySnapshot(TopologyLoader.configPath(env))
+        if (Files.isRegularFile(snapshot.path)) snapshot.read().daemon else null
     } catch (failure: IOException) {
         HandledFailures.record("mcp_harness_sharing.read_topology", failure)
         null

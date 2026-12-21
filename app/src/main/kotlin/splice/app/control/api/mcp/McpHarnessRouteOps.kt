@@ -13,13 +13,13 @@ import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.McpSyncReport
+import splice.app.mcp.McpTransport
 import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpRegistryNames
 import splice.core.util.EnvReader
-import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
@@ -35,6 +35,7 @@ internal class McpHarnessRouteOps(
     private val log: LogSink,
     private val seams: McpHarnessSyncSeams,
 ) {
+    private val transport = McpTransport()
     private val names = McpRegistryNames()
 
     private fun activeServers(userHome: Path, registry: McpUserRegistry) =
@@ -150,7 +151,7 @@ internal class McpHarnessRouteOps(
                     val reg = snapshot.servers[name]
                     addJsonObject {
                         put("name", name)
-                        put("transport", obj?.let(::transportOf) ?: "unknown")
+                        put("transport", obj?.let(transport::transportOf) ?: "unknown")
                         put("source", reg?.source?.wire ?: "claude-code")
                         put("in_registry", reg != null)
                     }
@@ -160,7 +161,7 @@ internal class McpHarnessRouteOps(
                 available.forEach { srv ->
                     addJsonObject {
                         put("name", srv.name)
-                        put("transport", transportOf(srv.entry))
+                        put("transport", transport.transportOf(srv.entry))
                         put("source", srv.source.wire)
                     }
                 }
@@ -183,7 +184,4 @@ internal class McpHarnessRouteOps(
         items.forEach { item -> seen.putIfAbsent(item.name, item) }
         return seen.values.sortedBy { it.name }
     }
-
-    private fun transportOf(entry: JsonObject): String =
-        JsonScalars.str(entry, "type") ?: if (JsonScalars.str(entry, "url") != null) "http" else "stdio"
 }

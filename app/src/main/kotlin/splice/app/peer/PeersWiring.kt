@@ -14,6 +14,7 @@ import splice.app.control.peer.ProcessSeatdCommandRunner
 import splice.app.control.peer.ProcessSeatdSubscribe
 import splice.app.control.peer.SeatdPeerBridge
 import splice.app.control.peer.SeatdSeatEvents
+import splice.app.process.LinuxProc
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -86,7 +87,7 @@ internal class PeersWiring(
         val explicit = env("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }?.let { Path.of(it) }
         if (explicit != null) return explicit
         return Cancellables.runCatchingCancellable {
-            val uid = (Files.getAttribute(Path.of("/proc/self"), "unix:uid") as? Int)?.toLong() ?: return null
+            val uid = LinuxProc().uid() ?: return null
             val candidate = Path.of("/run/user", uid.toString())
             val ok = Files.isDirectory(candidate, LinkOption.NOFOLLOW_LINKS) &&
                 Files.getOwner(candidate, LinkOption.NOFOLLOW_LINKS).name == System.getProperty("user.name").orEmpty()

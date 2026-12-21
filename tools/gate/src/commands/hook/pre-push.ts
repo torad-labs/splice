@@ -6,16 +6,16 @@ import { APP_CHECK, PACKAGED_TEST, packagedTestReason } from "../../lib/packaged
 import { readProfile } from "../../lib/prepush-timing.ts";
 import { hasConsoleJvm } from "../../lib/console-assets.ts";
 import { isoSeconds } from "../../lib/slot.ts";
-import { confineTo, impactClause, impactLines, testArgs } from "../../lib/test-impact.ts";
+import { impactClause, impactLines, testArgs } from "../../lib/test-impact.ts";
 import { narrowBunTest } from "../../lib/test-select.ts";
 import { withBuildDeps } from "../../lib/project-deps.ts";
-import { decisionLine, type Leg, legsWithoutInputs, prePushScope, shadowJarDecision } from "../../lib/prepush-scope.ts";
+import { decisionLine, type Leg, legsWithoutInputs, prePushScope, publicationLegs, shadowJarDecision } from "../../lib/prepush-scope.ts";
 import { type CatalogImpact, catalogImpactOf } from "../../lib/catalog-scope.ts";
 import { catalogRule, repoScope } from "../../lib/scope.ts";
 import { cancelledBySignal, RUN_ALREADY_OPEN_EXIT } from "../run.ts";
 import { type PushedRef, explicitPush, movedRefs, pushedPaths, judgedBase } from "./refs.ts";
 import {
-  KOTLIN, type GradleModule, gradleModules, moduleOf, deferredUnits, testSelection, textBefore, buildTextsIn,
+  KOTLIN, type GradleModule, gradleModules, moduleOf, featurePush, testSelection, textBefore, buildTextsIn,
   readModuleGraph,
 } from "./selection.ts";
 import {
@@ -98,6 +98,32 @@ export async function judgeIn(
     console.error(`pre-push: ✗ ladder rows declare no inputs, so the push cannot be scoped: ${missing.join(", ")}`);
     return 1;
   }
+  const open = (deps.openRun ?? acquireRunSentinel)(head, root);
+  if (open !== null) {
+    console.error(`pre-push: refusing — a verdict is already open over the pre-push build tree (${describeOpenRun(open)})`);
+    return RUN_ALREADY_OPEN_EXIT;
+  }
+
+  // Publication needs the history and policy checks, not a local reconstruction of the CI build graph.
+  if (featurePush(lay.repoRoot, refs[0])) {
+    const checks = publicationLegs(legs, changed);
+    const failed = await runDirectLegs(root, checks);
+    const moved = movedRefs(lay.repoRoot, refs);
+    const errors = failed.map(leg => leg.task);
+    if (moved.length) errors.push("moved");
+    const scope = `publication: prTitle${checks.map(leg => ", " + leg.task).join("")}; validation: required PR CI`;
+    deps.timings?.({
+      at: isoSeconds(new Date()), sha: head, scope, gradleS: null, cancelled: null, configS: null, tasks: [],
+      verdict: errors.length ? `fail:${errors.join(",")}` : "sent:pr-ci",
+    });
+    if (errors.length) {
+      console.error(`PRE-PUSH: FAIL — ${head}: ${errors.join(", ")} ${moved.join("; ")}`);
+      return 1;
+    }
+    console.log(`PRE-PUSH: SENT — ${head}; ${scope}. Open or update a PR before merging. — ${seconds(started)}`);
+    return 0;
+  }
+
   const modules = gradleModules(root);
   const graph = withBuildDeps(modules, readModuleGraph(root), (module) => {
     const script = join(root, module.dir, "build.gradle.kts");
@@ -133,18 +159,9 @@ export async function judgeIn(
   // The unit suites the push runs: the classes the diff reaches in each module the scope checks, or the full suite when a
   // scope.json `full` path changed. A push that starts no gradle has no test run to narrow.
   const checkedModules = scope.gradle.flatMap((task) => (task.endsWith(":check") ? task.slice(0, -":check".length) : []));
-  const selected = scope.gradle.length === 0 || hasConsoleJvm(scope.gradle) ? undefined : testSelection(root, lay.repoRoot, refs, modules, graph, changed, checkedModules);
-  const deferred = deferredUnits(lay.repoRoot, refs[0], modules, changed, selected);
-  const impact = selected && deferred.length ? confineTo(selected, checkedModules.filter((m) => !deferred.includes(m))) : selected;
+  const impact = scope.gradle.length === 0 || hasConsoleJvm(scope.gradle) ? undefined : testSelection(root, lay.repoRoot, refs, modules, graph, changed, checkedModules);
   const tests = impact === undefined ? { tasks: [], options: [] } : testArgs(impact, checkedModules, modules.map((module) => module.path));
-  for (const module of deferred) {
-    tests.tasks.push(`${module}:testClasses`);
-    tests.options.push(`--exclude-task=${module}:test`);
-  }
-  const left = deferred.length
-    ? `deferred to required PR CI for ${head}: ${deferred.map((m) => `${m}:test`).join(", ")}; a push alone does not guarantee a CI run`
-    : "";
-  const summary = `${scope.summary}${impact === undefined ? "" : `; ${impactClause(impact)}`}${left ? `; ${left}` : ""}`;
+  const summary = `${scope.summary}${impact === undefined ? "" : `; ${impactClause(impact)}`}`;
   const scopeClause = `; scope: ${summary}${skipPackaged ? `; ${PACKAGED_TEST} skipped: ${PACKAGED_SKIPPED}` : ""}`;
   const packagedWhy = packaged?.runs === true ? packaged.why : undefined;
   console.error("── scope ──");
@@ -170,7 +187,6 @@ export async function judgeIn(
     console.error(`── ${mode} ──`);
     for (const line of detail) console.error(line);
   }
-  if (left) console.error(`── not run here: ${left} ──`);
   if (packaged !== undefined) console.error(`── ${PACKAGED_TEST} ${packaged.runs ? `runs: ${packaged.why}` : `skipped: ${PACKAGED_SKIPPED}`} ──`);
 
   // ktlint is not run per module on every push (the plugin's lint step is never cached, so each of up to 31 modules in scope re-linted
@@ -187,12 +203,6 @@ export async function judgeIn(
 
   const sha = head.slice(0, 7);
   const judgedWhat = `the pushed sha ${sha}, checked out clean in the pre-push build tree`;
-
-  const open = (deps.openRun ?? acquireRunSentinel)(head, root);
-  if (open !== null) {
-    console.error(`pre-push: refusing — a verdict is already open over the pre-push build tree (${describeOpenRun(open)})`);
-    return RUN_ALREADY_OPEN_EXIT;
-  }
 
   // A push that cannot pass never runs gradle to the end. A red direct leg fails the push whatever gradle says, and a branch that
   // moved fails it however gradle ends, so the run's remaining minutes would compute a verdict nobody reads. A gradle red is not
@@ -339,10 +349,9 @@ export async function judgeIn(
     return 0;
   }
   if (red.length === 0) {
-    record(left ? "sent:tests-deferred" : "pass");
-    const rerun = judged?.reran ? `; ${left ? "local checks " : ""}passed on the rerun after a collision` : "";
-    const verdict = left ? "SENT, DEPENDENT TESTS NOT RUN" : "PASS";
-    console.log(`PRE-PUSH: ${verdict} — judged ${judgedWhat}${rerun}${scopeClause}`);
+    record("pass");
+    const rerun = judged?.reran ? "; passed on the rerun after a collision" : "";
+    console.log(`PRE-PUSH: PASS — judged ${judgedWhat}${rerun}${scopeClause}`);
     console.error(`pre-push: ✓ ${judgedLegs} direct leg(s)${judged ? " and gradle" : ", no gradle"} — ${elapsed}`);
     return 0;
   }

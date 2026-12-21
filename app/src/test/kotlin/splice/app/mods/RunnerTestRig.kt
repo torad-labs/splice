@@ -17,8 +17,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.FixturePorts
 import splice.app.mods.install.InstalledMods
 import splice.app.mods.run.ModRunner
 import splice.core.util.LogSink
@@ -45,7 +45,7 @@ internal class RunnerTestRig(
     private val key = MgmtKey(paths, LogSink {})
     val mods = InstalledMods(paths)
     val runner = ModRunner(paths, mods, daemonLog, clock, waiter = retryWait)
-    private val ports = ConsolePorts().apply { this.mods = this@RunnerTestRig.mods }
+    private val ports = FixturePorts().apply { this.mods = this@RunnerTestRig.mods }
     val mount = ModsMount(ports, ControlAuth(key, LogSink {}).guard())
 
     fun fixture(name: String, register: String): Path {

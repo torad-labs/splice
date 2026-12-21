@@ -10,8 +10,8 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.control.SessionPorts
 import splice.app.head.SessionFallbackStore
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
@@ -33,12 +33,11 @@ private sealed class Target {
     data class Refused(val reply: JsonReply) : Target()
 }
 
-/** GET /api/sessions/fallbacks, and PUT and DELETE /api/sessions/{id}/fallback. [ports] is read at call time:
- *  ControlPlane assigns [ConsolePorts.sessionFallbacks] after the server is built. */
+/** GET /api/sessions/fallbacks, and PUT and DELETE /api/sessions/{id}/fallback. */
 internal class SessionFallbackRoute(
     private val registry: SessionSource,
     private val heads: Map<String, ManagedHead>,
-    private val ports: ConsolePorts,
+    private val ports: SessionPorts,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 

@@ -1,13 +1,32 @@
 import { expect, test } from 'bun:test';
 import { gradleModules } from '../src/commands/hook.ts';
+import { commitLegs } from '../src/lib/prepush-scope.ts';
 import { ciSelection } from '../src/lib/ci-selection.ts';
 import { partitionGraph, verifyReceipts, type Receipt, type TaskNode } from '../src/ci/plan.ts';
 import { layout } from '../src/lib/repo.ts';
 const root=layout().repoRoot;
+test('a TypeScript edit gets the full type census and source checks in CI, not at commit', () => {
+  const changed = ['tools/gate/src/commands/hook/pre-push.ts'];
+  const direct = ciSelection(root, changed).direct;
+  expect(direct.map(leg => leg.task)).toEqual(expect.arrayContaining(['typescriptTypecheck', 'gateRules', 'noPython']));
+  expect(commitLegs(direct, changed).map(leg => leg.task)).not.toContain('typescriptTypecheck');
+});
+
 test('a production dependency change selects App in CI',()=>{
  const scope=ciSelection(root,['features/turns/src/main/kotlin/splice/head/HeadDeps.kt']);
  expect(scope.gradle).toContain(':app:check');
  expect(scope.gradle).toContain(':features-turns:check');
+});
+test('private test changes check their owners and laws, not consumers of unchanged libraries', () => {
+  const testFile = 'core/src/test/kotlin/splice/core/auth/BearerTokenTest.kt';
+  const scope = ciSelection(root, [testFile, 'features/turns/src/test/kotlin/TurnTest.kt']);
+  expect(scope.gradle).toContain(':core:check');
+  expect(scope.gradle).toContain(':features-turns:check');
+  expect(scope.gradle).toContain('lawSuites');
+  expect(scope.gradle).not.toContain(':app:check');
+  for (const shared of ['core/src/testFixtures/kotlin/Fixture.kt', 'core/src/main/kotlin/Library.kt']) {
+    expect(ciSelection(root, [testFile, shared]).gradle).toContain(':app:check');
+  }
 });
 test('fixture changes select their test-only consumers',()=>{
  const scope=ciSelection(root,['features/turns/src/testFixtures/kotlin/Fixture.kt']);

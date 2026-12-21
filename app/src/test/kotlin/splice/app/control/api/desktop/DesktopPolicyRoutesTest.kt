@@ -39,10 +39,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
+import splice.app.control.FixturePorts
 import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.desktop.setup.DesktopPolicyLayers
 import splice.app.desktop.setup.DesktopPolicyOverrides
@@ -101,7 +101,7 @@ class DesktopPolicyRoutesTest {
         val guard = ControlAuth(keys, log = {}).guard()
         val target = LibraryTarget(library, door)
         val link = ClaudeLink(DaemonWrap { null })
-        val routes = DesktopRoutes(ConsolePorts(), guard, link, PolicyTargetSource { target })
+        val routes = DesktopRoutes(FixturePorts(), guard, link, PolicyTargetSource { target })
         server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
             routing { routes.register(this) }
         }.start(wait = false)

@@ -129,13 +129,12 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
             err = output,
             daemon = DaemonUp { true },
             stdin = StreamTerminal { isTerminal },
-        ).also {
-            it.hooks = DesktopCommandHooks(
+            hooks = DesktopCommandHooks(
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
                 agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
-            )
-        }
+            ),
+        )
     }
 
     private fun policyInstaller(

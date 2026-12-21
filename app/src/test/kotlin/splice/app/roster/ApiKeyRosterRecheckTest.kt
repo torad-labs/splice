@@ -23,6 +23,7 @@ import splice.app.auth.EndpointModels
 import splice.app.auth.StoredModelCredentials
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.provider.ModelRosters
 import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
@@ -333,7 +334,7 @@ private class ApiKeyRosterFixture(
      *  console's key store is the one the daemon's own heads read, as ConsolePortsWiring wires it. */
     suspend fun start() {
         rosters.resolve(heads)
-        control.ports.keys = KeyStore(keysPath, log)
+        control.fixture.keys = KeyStore(keysPath, log)
         control.start()
         rosters.start(scope, heads)
         hourly.waiting()

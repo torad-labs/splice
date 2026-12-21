@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.cli.peer.PeerMcpLaunch
+import splice.app.peer.PeerMcpLaunch
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpPlan

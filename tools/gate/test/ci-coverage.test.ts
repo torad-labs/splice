@@ -62,18 +62,17 @@ test("each shard requests only its own instrumented binary reports without the b
   }
 });
 
-test("coverage reports remain downloadable for forks while write access is isolated to same-repository comments", () => {
+test("main and manual runs retain full coverage without a PR workflow or write token", () => {
   const workflow = readFileSync(root + "/.github/workflows/coverage.yml", "utf8");
+  const { on, jobs } = Bun.YAML.parse(workflow) as { on: unknown; jobs: Record<string, unknown> };
+  expect(on).toEqual({ push: { branches: ["main"] }, workflow_dispatch: null });
+  expect(Object.keys(jobs)).toEqual(["coverage", "report"]);
   const workers = workflow.slice(workflow.indexOf("  coverage:"), workflow.indexOf("  report:"));
-  const report = workflow.slice(workflow.indexOf("  report:"), workflow.indexOf("  comment:"));
-  const comment = workflow.slice(workflow.indexOf("  comment:"));
-
-  expect(workers).toContain("matrix:");
+  const report = workflow.slice(workflow.indexOf("  report:"));
   expect(workers).toContain("shard: [0, 1, 2, 3]");
-  expect(workers).toContain("GITHUB_TOKEN: \"\"");
+  expect(workers).toContain('GITHUB_TOKEN: ""');
   expect(workers).toContain("actions/upload-artifact@");
-  expect(report).not.toContain("pull-requests: write");
+  expect(workflow).not.toContain("pull-requests: write");
   expect(report).toContain("actions/download-artifact@");
-  expect(comment).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-  expect(comment).toContain("pull-requests: write");
+  expect(report).toContain("coverage-kover-report");
 });

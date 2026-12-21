@@ -11,7 +11,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.cli.session.SEATD_JSON_FLAG
+import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.perf.OutcomeTag
 import splice.core.util.JsonScalars
 

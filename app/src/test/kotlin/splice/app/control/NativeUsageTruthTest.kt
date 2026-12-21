@@ -269,8 +269,8 @@ class NativeUsageTruthTest {
                 auth = ControlAuth(mgmtKey = key, log = {}),
             )
             // Late binding is intentional: UsageMount must not capture the construction-time null.
-            server.ports.claudeLogins = port
-            server.ports.declaredHeads = DeclaredHeads { mapOf(HEAD to head.declared()) }
+            server.fixture.claudeLogins = port
+            server.fixture.declaredHeads = DeclaredHeads { mapOf(HEAD to head.declared()) }
             HttpClient(CIO).use { client ->
                 try {
                     server.start()

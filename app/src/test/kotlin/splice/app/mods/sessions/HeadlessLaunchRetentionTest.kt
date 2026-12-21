@@ -7,7 +7,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
+import splice.app.control.FixturePorts
 import splice.client.transcript.TranscriptReader
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
@@ -30,7 +30,7 @@ class HeadlessLaunchRetentionTest {
             override fun names(): Set<String> = emptySet()
         }
         val launches = ModLaunches(dir.resolve("mods"), {}, installed, clock = { now })
-        val ports = ConsolePorts().apply { modLaunches = launches }
+        val ports = FixturePorts().apply { modLaunches = launches }
         val registry = SessionRegistry(dir.resolve("registry"), routeOf = { SessionRoute.Unknown })
         val routes = SessionsRoutes(HeadlessSessionSource(registry, HeadlessSessionRows(ports)), TranscriptReader())
 
@@ -56,7 +56,7 @@ class HeadlessLaunchRetentionTest {
             override fun names(): Set<String> = emptySet()
         }
         val launches = ModLaunches(dir.resolve("mods"), {}, installed)
-        val ports = ConsolePorts().apply { modLaunches = launches }
+        val ports = FixturePorts().apply { modLaunches = launches }
         val pid = ProcessHandle.current().pid()
         val id = UUID.randomUUID().toString()
         val registered = LaunchNotice(

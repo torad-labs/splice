@@ -29,6 +29,12 @@ class PackagedCodeModeTest {
                     name == "META-INF/services/com.oracle.truffle.api.provider.InternalResourceProvider"
             }
             assertEquals(emptyList<String>(), graal, "the production jar carries legacy GraalJS runtime entries")
+            val legacy = names.filter {
+                it.startsWith("splice/codemode/engine/") || it.startsWith("splice/codemode/JvmCodeMode") ||
+                    it.startsWith("splice/codemode/CodeModeWorker") ||
+                    it.startsWith("splice/codemode/SharedCodeModeWorker")
+            }
+            assertEquals(emptyList<String>(), legacy, "reference-only worker classes leaked into the release")
             val bom = entryText(zip, "META-INF/bom.cdx.json")
             val licenses = entryText(zip, "META-INF/dependency-licenses.json")
             assertTrue("org.graalvm" !in bom, "the release SBOM still names GraalJS")

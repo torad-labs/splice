@@ -4,17 +4,22 @@ package splice.release
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Classpath
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 import java.security.MessageDigest
 
-/** SHA-256 over every compiled class's relative path and bytes, in path order, written as `WorkerArchiveFingerprint.java`. */
+/** SHA-256 over every compiled class's relative path and bytes, in path order, for one runtime source set. */
 @CacheableTask
 abstract class WorkerArtifactIdentity : DefaultTask() {
     @get:Classpath
     abstract val classes: DirectoryProperty
+
+    @get:Input
+    abstract val className: Property<String>
 
     @get:OutputFile
     abstract val source: RegularFileProperty
@@ -35,7 +40,7 @@ abstract class WorkerArtifactIdentity : DefaultTask() {
         val target = source.get().asFile
         target.parentFile.mkdirs()
         target.writeText(
-            "package splice.codemode;\nfinal class WorkerArchiveFingerprint {\n" +
+            "package splice.codemode;\nfinal class ${className.get()} {\n" +
                 "    static final String VALUE = \"$fingerprint\";\n" +
                 "    static final String[] ENTRIES = {" +
                 entries.joinToString(",") { "\"$it\"" } + "};\n}\n",

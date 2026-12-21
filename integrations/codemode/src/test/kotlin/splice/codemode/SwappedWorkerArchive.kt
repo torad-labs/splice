@@ -59,13 +59,13 @@ internal class SwappedWorkerArchive(root: Path, classpath: String, archiveName: 
     }
 
     /** An install of another build: the daemon's own classes, the worker's changed. The daemon's stamp hashes exactly
-     *  [WorkerArchiveStamp.entries], so those are the only entries a different build needs to differ in; copying every
+     *  [ReferenceArchiveStamp.entries], so those are the only entries a different build needs to differ in; copying every
      *  entry of the packaged jar through a deflater took 5 to 10 s and is no part of what a swap shows. */
     fun replaceWorkerClass() {
         val replacement = jar.resolveSibling("replacement.jar")
         JarFile(jar.toFile()).use { original ->
             JarOutputStream(Files.newOutputStream(replacement)).use { output ->
-                WorkerArchiveStamp.entries().forEach { copyEntry(original, it, output) }
+                ReferenceArchiveStamp.entries().forEach { copyEntry(original, it, output) }
             }
         }
         Files.move(replacement, jar, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

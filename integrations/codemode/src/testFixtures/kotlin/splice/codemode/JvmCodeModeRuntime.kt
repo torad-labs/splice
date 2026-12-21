@@ -11,7 +11,9 @@ import splice.codemode.host.CodeModeCellStarts
 import splice.codemode.host.CodeModeHostLauncher
 import splice.codemode.host.CodeModeHostPool
 import splice.codemode.host.CodeModeHostStart
+import splice.codemode.host.CodeModePoolAdmission
 import splice.codemode.host.CodeModePoolLease
+import splice.codemode.host.CodeModePoolTimes
 import splice.codemode.host.HostLaunch
 import splice.codemode.host.PoolLimits
 import splice.core.util.Cancellables
@@ -33,26 +35,11 @@ import splice.upstream.failure.CodeModeWorkerLostException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
-// why: twice the operator's observed ten-session peak needs five four-engine hosts, plus recovery headroom.
-public const val DEFAULT_MAX_WORKERS: Int = 6
-
 // why: retained compatibility hint; startup has its own deadline and parked source waits remain caller-owned.
 internal const val DEFAULT_ADVANCE_TIMEOUT_MS: Long = 5_000
 
 // why: JVM and native-isolate warm-up get a separate boot budget, never a script execution deadline.
 internal const val DEFAULT_WORKER_START_TIMEOUT_MS: Long = 30_000
-
-// why: each host's protocol JVM has 512 MiB, independent of its sessions' native guest heaps.
-public const val DEFAULT_HEAP_MB: Int = 512
-
-// why: twice the observed ten-session peak fits below a 44 GiB memory throttle point on the process's slice.
-// Six hosts at 1152 MiB plus 21 engines at 832 MiB reserve 24384 MiB; the 22nd needs 25216 MiB.
-public const val DEFAULT_POOL_MEMORY_MB: Long = 24L * 1024
-
-/** Starts a host at the OS boundary; injectable for ownership and boot measurements. */
-public fun interface WorkerSpawn {
-    public operator fun invoke(builder: ProcessBuilder): Process
-}
 
 private const val LEGACY_SESSION: String = "unaddressed-runtime"
 
@@ -76,12 +63,12 @@ internal class JvmCodeModeRuntime(
 
     private val launcher = CodeModeHostLauncher(launch, scope, ioDispatcher)
     private val pool = CodeModeHostPool(
-        limits.admission(launch.heapMb),
+        CodeModePoolAdmission(limits.maxWorkers, launch.heapMb, limits.memoryBudgetMb),
         scope,
         CodeModeHostStart(launcher::open),
         now,
         ticker,
-        limits.times(launch.startTimeoutMs),
+        CodeModePoolTimes(limits.idleTimeoutMs, launch.startTimeoutMs),
         LogSink { hostLifecycleLog(it) },
     )
     private val cells = CodeModeCellStarts(pool, closed)

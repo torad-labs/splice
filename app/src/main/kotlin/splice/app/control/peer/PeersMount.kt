@@ -8,78 +8,36 @@
 // `<peer>@<machine>` goes to that machine's share listener (PeerSendRoute, TailnetPeerSends).
 package splice.app.control.peer
 
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
-import io.ktor.server.application.ApplicationCall
-import io.ktor.server.response.header
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
-import splice.app.peer.PeerMcpLaunch
-import splice.app.peer.StdioMgmtKey
-import splice.core.harness.HarnessCatalog
 import splice.core.util.EnvReader
-import splice.core.util.LogSink
-import splice.http.JsonReply
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchCaller
-import splice.sessions.note.PeerTarget
-import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerLimits
-import splice.sessions.peer.store.PeerOutbox
-import splice.sessions.peer.store.PeerSnapshot
-import splice.sessions.peer.store.PeerStore
-import splice.sessions.peer.store.PeerSubmission
-import splice.sessions.peer.store.SendOutcome
-import splice.sessions.registry.SessionRecord
-import splice.sessions.registry.SessionSource
+import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
+import splice.sessions.peercontrol.PEER_MCP_RELAY_ENDPOINT
+import splice.sessions.peercontrol.PeerCodexRoutes
+import splice.sessions.peercontrol.PeerLimitRoute
+import splice.sessions.peercontrol.PeerManagementRoutes
+import splice.sessions.peercontrol.PeerMcpRelay
+import splice.sessions.peercontrol.PeerMcpTools
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerRegisterRoute
+import splice.sessions.peercontrol.PeerSelfRoutes
+import splice.sessions.peercontrol.PeerSendRate
+import splice.sessions.peercontrol.PeerSendRoute
+import splice.sessions.peercontrol.PeerWebhookRoutes
+import splice.sessions.peercontrol.ShareTailnetSends
+import splice.sessions.peercontrol.TailnetPeerInbox
+import splice.sessions.peercontrol.TailnetPeerSends
+import splice.sessions.peerhost.PeerMcpLaunch
+import splice.sessions.peerhost.StdioMgmtKey
 import splice.share.server.SharePeers
-
-internal const val PEER_NAME_PARAM = "name"
-internal const val NO_PEER = "no peer has that name"
-internal const val PEER_MAIL_UNWIRED = "peer messaging is not available in this build"
-internal const val HELPER_NOT_RUNNING = "this peer's helper is not running"
-
-// why: the status a send that never reached its target answers with, here and from another machine, which a sender
-// reads to record the send as failed rather than refused.
-internal const val UNAVAILABLE_STATUS = "unavailable"
-
-// why: spec 1.1 and 3.4, the text cap after defusing; a route refuses a longer raw text with 413 before it is built.
-// The same for a send from here and one from another machine.
-private const val SEND_TEXT_MAX_BYTES = 32_768
-
-/** Shared view of the peer store and the optional local services. */
-internal data class PeerParts(
-    val store: PeerStore,
-    val registry: SessionSource,
-    val outbox: PeerOutbox?,
-    val services: PeerServiceSource,
-    val log: LogSink,
-    private val catalog: HarnessCatalog? = null,
-    val seatd: SeatdPeerBridge? = null,
-) {
-    fun registeredSeat(snapshot: PeerSnapshot, peer: PeerConfig, seats: List<SeatdSeat>): SeatdSeat? =
-        seatd?.matchSeat(
-            seats,
-            peer.name,
-            snapshot.nativeOwners[peer.name]?.pid,
-            peer.sessionId,
-            snapshot.labels[peer.name]?.seat,
-        )
-
-    val harnesses: HarnessCatalog get() = catalog ?: services.services().harnesses
-    val helpers: PeerHelpers? get() = services.services().helpers
-    val mail: PeerMail? get() = services.services().mail
-}
 
 internal class PeersMount(
     parts: PeerParts,
@@ -137,78 +95,4 @@ internal class PeersMount(
         route.post(PEER_MCP_ENDPOINT) { guard.peer.guarded(call) { peer -> tools.post(call, peer) } }
         route.post(PEER_MCP_RELAY_ENDPOINT) { guard.guarded(call, Door.MANAGEMENT_KEY) { relay.answer(call) } }
     }
-}
-
-/** One route's answer: its status, its JSON body, and the `Retry-After` seconds a 429 carries. */
-internal data class PeerAnswer(val status: HttpStatusCode, val body: JsonObject, val retryAfter: Long? = null) {
-    suspend fun send(call: ApplicationCall) {
-        retryAfter?.let { call.response.header(HttpHeaders.RetryAfter, it.toString()) }
-        JsonReply(status, body.toString()).send(call)
-    }
-}
-
-/** The answers both route families share. */
-internal object PeerReplies {
-    fun refuse(status: HttpStatusCode, reason: String, retryAfter: Long? = null): PeerAnswer =
-        PeerAnswer(status, buildJsonObject { put("error", reason) }, retryAfter)
-
-    fun unavailable(status: HttpStatusCode, reason: String): PeerAnswer =
-        PeerAnswer(
-            status,
-            buildJsonObject {
-                put("status", UNAVAILABLE_STATUS)
-                put("reason", reason)
-                put("error", reason)
-            },
-        )
-
-    fun ok(status: HttpStatusCode, body: JsonObject): PeerAnswer = PeerAnswer(status, body)
-
-    fun string(body: JsonObject?, key: String): String? =
-        (body?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
-
-    /** Why [text] may not be sent, or null when it may: never blank, at most [SEND_TEXT_MAX_BYTES] in UTF-8. */
-    fun textRefusal(text: String): PeerAnswer? = when {
-        text.isBlank() -> refuse(HttpStatusCode.BadRequest, "the text is empty")
-        text.toByteArray(Charsets.UTF_8).size > SEND_TEXT_MAX_BYTES ->
-            refuse(HttpStatusCode.PayloadTooLarge, "a text is at most $SEND_TEXT_MAX_BYTES bytes")
-        else -> null
-    }
-
-    /** A target that is not one running session alone on its socket, answered with the resolver's reason. The one
-     *  session a send may go to is delivered to, never answered here; it is said as a conflict should it come. */
-    fun unresolved(target: PeerTarget): PeerAnswer = when (target) {
-        is PeerTarget.One -> refuse(HttpStatusCode.Conflict, "the target is one session, to be delivered to")
-        is PeerTarget.None -> unavailable(HttpStatusCode.NotFound, target.reason)
-        is PeerTarget.Ambiguous -> refuse(HttpStatusCode.Conflict, target.reason)
-        is PeerTarget.NotRunning -> unavailable(HttpStatusCode.Conflict, target.reason)
-        is PeerTarget.NoSocket -> unavailable(HttpStatusCode.Conflict, target.reason)
-        is PeerTarget.SharedSocket -> unavailable(HttpStatusCode.Conflict, target.reason)
-    }
-
-    /** What a delivery to [target] came to, as a send answers it: 200 delivered, 202 accepted or queued, or why not. */
-    fun delivered(outcome: SendOutcome, target: SessionRecord): PeerAnswer = when (outcome) {
-        is SendOutcome.Submitted -> {
-            val status = if (outcome.submission == PeerSubmission.DELIVERED) {
-                HttpStatusCode.OK
-            } else {
-                HttpStatusCode.Accepted
-            }
-            ok(status, sent(outcome.msgId, target.name, target.sessionId, outcome.submission.wire))
-        }
-        is SendOutcome.Refused -> unavailable(HttpStatusCode.fromValue(outcome.httpStatus), outcome.reason)
-        is SendOutcome.Failed -> unavailable(HttpStatusCode.BadGateway, outcome.reason)
-    }
-
-    /** A send's answer: its id, how far it got, and the session it went to; [repeat] for an id's send answered again. */
-    fun sent(msgId: String, name: String?, sessionId: String?, status: String, repeat: Boolean = false): JsonObject =
-        buildJsonObject {
-            put("msgId", msgId)
-            put("status", status)
-            putJsonObject("to") {
-                put("name", name)
-                put("sessionId", sessionId)
-            }
-            if (repeat) put("repeat", true)
-        }
 }

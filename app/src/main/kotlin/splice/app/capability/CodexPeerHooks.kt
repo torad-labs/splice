@@ -13,10 +13,10 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.storage.io.PathProbe
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
@@ -65,10 +65,7 @@ internal class CodexPeerHooks {
     }
 
     /** Path to Codex's `hooks.json`, honouring `CODEX_HOME` when set, else `~/.codex/hooks.json`. */
-    fun hooksFile(home: Path, env: EnvReader): Path {
-        val codexHome = env("CODEX_HOME")?.takeIf(String::isNotBlank)?.let(PathProbe::spelled) ?: home.resolve(".codex")
-        return codexHome.resolve(CODEX_HOOKS_FILE)
-    }
+    fun hooksFile(home: Path, env: EnvReader): Path = UserHome.codexDir(env, home).resolve(CODEX_HOOKS_FILE)
 
     /** Read-only inspection of [file]. Never throws and never writes. */
     fun inspect(file: Path): CodexHooksReading {

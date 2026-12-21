@@ -12,9 +12,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.hook.HarnessHook
 import splice.app.cli.hook.StreamTerminal
-import splice.app.peer.LivePeerStdioProcesses
-import splice.app.peer.PEER_HARNESS_PROGRAMS_ENV
-import splice.app.peer.PeerRegistrationBody
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -25,6 +22,8 @@ import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peerhost.LivePeerStdioProcesses
+import splice.sessions.peerhost.PeerRegistrationBody
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -111,7 +110,7 @@ class PeerAttachAndDefaultAsTest {
         }
 
         val extras = PeerRegistrationBody().extraPrograms(
-            EnvReader { if (it == PEER_HARNESS_PROGRAMS_ENV) "bash, opencode, zsh" else null },
+            EnvReader { if (it == "SPLICE_PEER_HARNESS_PROGRAMS") "bash, opencode, zsh" else null },
         )
         assertEquals(setOf("opencode"), extras)
 

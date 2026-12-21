@@ -1101,6 +1101,8 @@ context_window = 1000000
 #                           the launch's own (the session's client wall, its window, its proof) after them.
 #                           It has no TOML key.
 #   SPLICE_CONFIG           the config file to load, overriding the default lookup
+#   SPLICE_JAR              the launcher and its standalone daemon use this jar instead of the installed jar
+#   SPLICE_UNIT_WAIT_SECONDS seconds a launcher waits for a service start or restart to answer (default 30)
 #   SPLICE_STATE_DIR        the state directory, overriding both the default root and the
 #                           pre-0.4 one it adopts; CLAUDEX_STATE_DIR is the older spelling
 #                           and still works, with SPLICE_STATE_DIR winning when both are set
@@ -1133,6 +1135,8 @@ context_window = 1000000
 #                           SPLICE_PEER_KEY_FILE are unset; exported by `splice desktop acp` and `splice peer attach --env`
 #   CLAUDE_ENV_FILE         session export file supplied by the harness at SessionStart; peer attach --hook
 #                           appends the registered peer's name and key file path, never the key itself
+#   SPLICE_CURRENT_WORK      1 in a seat-bound peer MCP process opts into read-only Fleet current_work.
+#   SEATD_SEAT_TOKEN         seatd-inherited credential. Only presence is checked; never set or copy it yourself.
 #   SPLICE_PEER_HARNESS_PROGRAMS  comma-separated extra harness executable names recognized as peer owners
 #                           by `splice peer register` and `splice peer attach` alongside `claude`, `codex` and `agy`
 #   CODEX_THREAD_ID / CODEX_SESSION_ID  optional. Codex does not set either in a hook's environment (codex-cli 0.159):

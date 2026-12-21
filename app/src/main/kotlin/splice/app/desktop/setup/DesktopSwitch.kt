@@ -21,40 +21,31 @@ package splice.app.desktop.setup
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.app.cli.share.ShareAddress
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.StartingModel
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DESKTOP_ENV_PLACE
 import splice.client.desktop.DesktopEnvironment
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.StartingModel
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAct
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopSettingsTidy
+import splice.desktop.setup.RemoteDoorAsk
+import splice.desktop.setup.RemoteDoorOn
+import splice.desktop.setup.SharedRemoteDoors
 
 /** Whether the local `seatd` companion is installed for Claude Desktop Code-tab support. */
 internal fun interface SeatdPresence {
     operator fun invoke(): Boolean
 }
 
-/** What one of the switch's acts ended in. */
-internal sealed class DesktopAct {
-    /** Done: [said] is what changed, in words, and [default] which model a session starts on and why it is that one. */
-    data class Done(val said: String, val default: String? = null) : DesktopAct()
-
-    /** Refused with nothing changed: [status], [reason] (which [why] says with that), and optional structured
-     *  [code] and [remediation] for API callers. */
-    data class Refused(
-        val status: Int,
-        val reason: String,
-        val code: String? = null,
-        val remediation: String? = null,
-    ) : DesktopAct() {
-        val why: String get() = "$reason; nothing was changed"
-    }
-}
+internal data class DesktopRuntime(val app: DesktopAppMode, val seatdInstalled: SeatdPresence)
 
 internal class DesktopSwitch(
     private val providers: DesktopProviders,
@@ -63,23 +54,22 @@ internal class DesktopSwitch(
     /** The door's address, which splice's configuration gives Desktop. */
     val door: String,
     /** splice's configuration in Desktop's library, and the mode Desktop is in. */
-    val app: DesktopAppMode,
+    private val runtime: DesktopRuntime,
     /** What an older splice's `on` wrote into `~/.claude/settings.json`, taken out. */
     private val settingsTidy: DesktopSettingsTidy,
     private val log: LogSink,
-    /** How another machine's door is asked before `on --door` changes anything (desktop-remote-door). */
-    private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors(),
-    private val seatdInstalled: SeatdPresence = SeatdPresence { true },
 ) {
+    val app: DesktopAppMode get() = runtime.app
+
+    private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors()
     private val lock = Mutex()
     private val starting = StartingModel({ records.get().defaultModel }, picker = false)
 
     suspend fun on(
         model: String?,
-        allowWithoutSeatd: Boolean = false,
         replaceDefault: Boolean = false,
     ): DesktopAct = lock.withLock {
-        seatdMissing(allowWithoutSeatd)?.let { return@withLock it }
+        seatdMissing()?.let { return@withLock it }
         val lineup = providers.lineup()
         val named = model?.let { picked(lineup, it) ?: it }
         refusal(lineup, named, replaceDefault)?.let { return@withLock it }
@@ -107,10 +97,9 @@ internal class DesktopSwitch(
     suspend fun onRemote(
         remote: String,
         model: String?,
-        allowWithoutSeatd: Boolean = false,
         replaceDefault: Boolean = false,
     ): DesktopAct = lock.withLock {
-        seatdMissing(allowWithoutSeatd)?.let { return@withLock it }
+        seatdMissing()?.let { return@withLock it }
         if (replaceDefault) return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, REMOTE_BESIDE_ONLY)
         // Read as `splice remote add` reads an address, whoever sent it: the command reads it so already.
         val address = ShareAddress().door(remote)
@@ -120,9 +109,8 @@ internal class DesktopSwitch(
         done.copy(said = "${done.said}${settingsTidy.tidied()}")
     }
 
-    /** Why `on` is refused when `seatd` is missing and [allowWithoutSeatd] does not let it go on without it. */
-    private fun seatdMissing(allowWithoutSeatd: Boolean): DesktopAct.Refused? =
-        if (allowWithoutSeatd || seatdInstalled()) {
+    private fun seatdMissing(): DesktopAct.Refused? =
+        if (runtime.seatdInstalled()) {
             null
         } else {
             DesktopAct.Refused(
@@ -281,7 +269,6 @@ private const val OFF_SIDE_BY_SIDE =
 
 internal const val SEATD_MISSING_CODE = "seatd_missing"
 private const val SEATD_MISSING_REASON =
-    "seatd is not installed; Claude Desktop needs seatd for Code-tab Gemini and live model switching"
+    "Splice requires seatd to enable Claude Desktop"
 private const val SEATD_MISSING_REMEDIATION =
-    "Install seatd with `splice desktop on`, `splice setup --update`, or `POST /api/seatd/install`, " +
-        "or pass {\"allow_without_seatd\": true} to enable Desktop without seatd"
+    "Install seatd with `splice desktop on`, `splice setup --update`, or `POST /api/seatd/install`."

@@ -43,7 +43,7 @@ internal class SetupUpdate(
             InstallCommand(quiet, quiet).runsShim(CLAUDE_COMMAND, env)
         }.onFailure { HandledFailures.record("setup.update.check_claude_wrapped", it) }.getOrDefault(false)
 
-    /** False only when there is no install to update; every offer declined is still a good run. */
+    /** Optional offers may be declined after the required runtime is ready. */
     suspend fun run(): Boolean {
         frame.intro("splice setup --update")
         val path = TopologyLoader.configPath(env)
@@ -52,12 +52,21 @@ internal class SetupUpdate(
             frame.outro("Run `splice setup` first.")
             return false
         }
+        val runtime = seatd.update()
+        if (runtime == SetupSeatd.UpdateOutcome.FAILED || !seatd.installed()) {
+            frame.outroWarn("Splice requires seatd. Run `splice setup --update` in a terminal to install it.")
+            return false
+        }
+        return finishUpdate(path, runtime)
+    }
+
+    private suspend fun finishUpdate(path: Path, runtime: SetupSeatd.UpdateOutcome): Boolean {
         val shimFailed = !shim()
         val facts = detect().capabilities
         val allGaps = facts?.let { CapabilityGaps(it, claudeWrapped).all() }.orEmpty()
         val gaps = if (shimFailed) allGaps else allGaps.filterNot { it.kind == GapKind.GEMINI_SHIM }
         val open = if (prompts.hasConsole()) {
-            asked(path, facts, gaps, shimFailed) + if (shimFailed) 1 else 0
+            asked(path, facts, gaps, shimFailed, runtime) + if (shimFailed) 1 else 0
         } else {
             val shimListed = gaps.any { it.kind == GapKind.GEMINI_SHIM }
             unattended(gaps, shimFailed) + if (shimFailed && !shimListed) 1 else 0
@@ -73,11 +82,11 @@ internal class SetupUpdate(
         facts: Capabilities?,
         gaps: List<Gap>,
         shimFailed: Boolean,
+        seatdResult: SetupSeatd.UpdateOutcome,
     ): Int {
         val kinds = gaps.map { it.kind }.toSet()
         val desktop = facts?.desktop
         val hooksReading = facts?.harness?.takeIf { it.codex != null }?.codexHooks
-        val seatdResult = seatd.update()
         val launcherOutcome = launchers(desktop)
         val desktopOutcome = desktopUpdate.desktop(desktop)
         val refreshed = if (desktopOutcome.offer == SetupOffer.DONE) detect().capabilities else null

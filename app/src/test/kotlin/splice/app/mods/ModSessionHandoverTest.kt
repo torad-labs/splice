@@ -27,13 +27,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.e2e.AnthropicFrames
 import splice.app.e2e.RecordingAnthropic
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.testing.TestPorts
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.storage.config.MgmtKey
 import splice.storage.config.TurnKey
@@ -201,7 +201,7 @@ class ModSessionHandoverTest {
     }
 
     private fun isolated(test: suspend () -> Unit) {
-        DesktopManagedPolicy.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
+        DesktopFixtures.within(root.resolve("etc/managed-settings.json")) { runBlocking { test() } }
     }
 }
 

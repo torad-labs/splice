@@ -4,9 +4,9 @@
 // entry for the per-head CLAUDE_CONFIG_DIR literal ("~/.claude-$key") is re-pointed at this file.
 package splice.app.head
 
-import splice.app.auth.SignInPlanner
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
+import splice.auth.SignInPlanner
 import splice.client.ClaudePolicy
 import splice.client.login.LoginOutcomeFile
 import splice.core.config.SpliceConfig

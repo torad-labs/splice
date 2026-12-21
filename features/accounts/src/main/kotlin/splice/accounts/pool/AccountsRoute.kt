@@ -253,7 +253,7 @@ public class AccountsRoute(
         extras.write(into, row, providers)
         val first = first(row)
         // a login with a ref can always be named: the name lives in splice's own state, never in its credential file
-        val target = management.edit(row.label, row.primary, first)
+        val target = management.edit(row, first)
         val edit = if (row.authExclusion.ref != null) target.copy(canRename = true) else target
         management.write(into, name(row, first, naming), row.authExclusion.ref != null, edit)
         into.put("email", naming.email(row.authExclusion.email))
@@ -273,12 +273,22 @@ public class AccountsRoute(
 
     /** A login is named by a chosen label, its proved email, or its plan fallback. A key row keeps its own label. */
     private fun name(row: JoinedAccount, first: FirstAccountEdit?, naming: AccountNaming): AccountName {
-        val given = row.authExclusion.displayName ?: first?.name
+        val given = row.authExclusion.displayName ?: first?.name ?: addedName(row)
         val ref = row.authExclusion.ref
         if (row.credential.kind == API_KEY_WIRE) {
             return AccountName(given ?: row.label ?: "Primary", ref, isDefault = false)
         }
         return naming.name(AccountNameFacts(given, row.label, ref, row.quota.plan, row.authExclusion.email))
+    }
+
+    private fun addedName(row: JoinedAccount): String? {
+        val label = row.label ?: return null
+        val path = row.credential.path ?: return null
+        return if (row.primary || row.authExclusion.ref != null) {
+            null
+        } else {
+            firsts?.addedName(row.credential.kind, path, label)
+        }
     }
 
     /** A first OAuth account's name and whether it may be removed; null for every other row. */

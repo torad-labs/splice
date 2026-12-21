@@ -36,20 +36,16 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
-import splice.app.peer.PeerMailbox
 import splice.core.config.Knob
 import splice.core.failure.HeadVoice
 import splice.core.mcp.McpHarness
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
-import splice.core.util.WallClock
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
 import splice.sessions.note.PeerNoteSocket
 import splice.sessions.note.PeerTargets
-import splice.sessions.peer.helper.HelperSetup
-import splice.sessions.peer.helper.HelperStart
-import splice.sessions.peer.helper.PeerHelper
+import splice.sessions.peer.helper.PeerHelperFixture
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.helper.SocketBind
 import splice.sessions.peer.journal.PeerInbox
@@ -59,6 +55,12 @@ import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.PeerHelpers
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.RunningHelper
+import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -273,19 +275,7 @@ class PeerSocketReceiptAndInboxTest {
         sockets: PeerSockets,
         name: String,
         anchor: Long,
-    ): BoundHelper {
-        val setup = HelperSetup(
-            name,
-            dir.resolve("settings"),
-            dir.resolve("state"),
-            listOf(registryDir),
-            sockets,
-            "test",
-            anchor,
-        )
-        val started = PeerHelper(setup, WallClock(System::currentTimeMillis)).start()
-        return assertInstanceOf(HelperStart.Started::class.java, started).helper
-    }
+    ): BoundHelper = PeerHelperFixture.start(name, dir, registryDir, sockets, anchor)
 
     private fun record(
         sessionId: String,

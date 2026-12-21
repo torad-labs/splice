@@ -19,12 +19,12 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
-import splice.app.auth.EndpointModels
-import splice.app.auth.StoredModelCredentials
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
 import splice.app.provider.ModelRosters
+import splice.auth.EndpointModels
+import splice.auth.StoredModelCredentials
 import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig

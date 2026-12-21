@@ -5,7 +5,6 @@
 package splice.app.cli.status
 
 import splice.app.cli.AdminSupport
-import splice.app.probe.LocalRuntimeReach
 import splice.client.wrap.WrappedHead
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
@@ -26,6 +25,7 @@ import splice.daemonclient.gateway.GatewayState
 import splice.daemonclient.gateway.LoopbackGateway
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
+import splice.diagnostics.probe.LocalRuntimeReach
 import splice.launch.install.InstallCommand
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths

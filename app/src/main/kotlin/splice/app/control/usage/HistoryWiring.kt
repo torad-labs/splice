@@ -26,8 +26,6 @@ import splice.app.control.kept.StoreKeptRoutes
 import splice.app.control.kept.TranscriptCopiesKept
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.KeptHistoryStores
-import splice.app.sources.EconomicsStoreSource
-import splice.app.sources.PerfStatsSource
 import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.core.config.Knob
 import splice.core.util.Cancellables
@@ -41,6 +39,8 @@ import splice.head.usage.EconomicsStore
 import splice.http.JsonReply
 import splice.sessions.activity.SparedEdges
 import splice.storage.config.ConfigService
+import splice.usage.sources.EconomicsStoreSource
+import splice.usage.sources.PerfStatsSource
 
 /** Settings > Your data's history row: what is held, what a shorter window would delete, and the
  *  save that deletes exactly that. */

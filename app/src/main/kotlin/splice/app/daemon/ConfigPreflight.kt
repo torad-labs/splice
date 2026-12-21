@@ -5,13 +5,14 @@
 // ConfigFixOffer.fixAll). upgrade-compat (Nov 23, 2026): what boot serves past is printed as warnings, and exits 0.
 package splice.app.daemon
 
-import splice.app.modes.ModeBoot
-import splice.app.provider.local.LocalRowBootFindings
+import splice.app.control.engine.ControlRouteClaims
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
+import splice.diagnostics.probe.LocalRowBootFindings
+import splice.modeshost.ModeBoot
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader
@@ -58,7 +59,7 @@ internal class ConfigPreflight(
             return Inspected(unreadableReason(failure))
         }
         val dir = path.toAbsolutePath().parent ?: path
-        val beside = ModeBoot().beside(env)
+        val beside = ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env)
         return when (val read = ConfigFindings.read(text, dir, dir, LocalRowBootFindings(env), beside)) {
             is ConfigRead.Refused -> Inspected(SafeFailureText.render(TopologyRefusal(read.findings)))
             is ConfigRead.Ready -> Inspected(null, read.warnings)

@@ -2,10 +2,10 @@
 package splice.app.control.mount
 
 import splice.app.control.LaunchMountPorts
-import splice.app.desktop.DOOR_PATH
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.core.client.FOREGROUND_OWNER_ENV
 import splice.core.client.ForegroundToolActivity
+import splice.desktop.DOOR_PATH
 import splice.launch.recipe.LaunchProof
 import splice.launch.resume.SessionStarts
 import splice.sessions.registry.SessionSource
@@ -24,7 +24,7 @@ internal class LaunchSessions(
         val owner = recipe.env[FOREGROUND_OWNER_ENV] ?: return@LaunchProof null
         val stored = ports.modLaunches?.stored(owner) ?: return@LaunchProof null
         val launch = stored.launch
-        val tagged = ports.modRunner?.events?.tags?.claim(launch)
+        val tagged = ports.modRunner?.events?.claim(launch)
         ports.modeLaunchClaims?.claim(launch, tagged, stored.isAlive()) ?: tagged
     }
 

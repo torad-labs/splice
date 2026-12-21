@@ -17,7 +17,6 @@ import splice.accounts.pool.HeadAccountQuota
 import splice.accounts.pool.HeadAccountSwitchView
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeadAccountWindow
-import splice.app.probe.LocalRuntimeReach
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
@@ -29,6 +28,7 @@ import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
+import splice.diagnostics.probe.LocalRuntimeReach
 import splice.upstream.transport.LocalHttp
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream

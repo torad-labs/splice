@@ -3,14 +3,13 @@
 // count and how the newest request ended, for /api/sessions rows.
 package splice.app.control
 
-import splice.app.mods.sessions.HeadlessSessionRows
-import splice.app.mods.sessions.SessionLabels
-import splice.app.sources.PerfStatsSource
 import splice.client.resume.ModelMoves
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
+import splice.mods.sessions.HeadlessSessionRows
+import splice.mods.sessions.SessionLabels
 import splice.sessions.http.SessionAccountOf
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingOf
@@ -22,6 +21,7 @@ import splice.sessions.http.SessionTurnsOf
 import splice.sessions.http.SessionWindowOf
 import splice.sessions.registry.HeadlessSessionSource
 import splice.sessions.registry.SessionSource
+import splice.usage.sources.PerfStatsSource
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -32,7 +32,7 @@ internal class SessionPerfFacts(
 ) {
     /** Add served launches to the HTTP listing, without adding them to the registry or durable history. */
     fun listingSource(registry: SessionSource): SessionSource =
-        HeadlessSessionSource(registry, HeadlessSessionRows(ports))
+        HeadlessSessionSource(registry, HeadlessSessionRows { ports.modLaunches })
 
     /** The row's facts share these head sources; each callback still reads its live port at call time. */
     fun rowFacts(accountOf: SessionAccountOf, moves: ModelMoves): SessionRowFacts = SessionRowFacts(
@@ -43,7 +43,7 @@ internal class SessionPerfFacts(
         windowOf = SessionWindowOf { record ->
             record.head?.let(heads::get)?.statusline?.clientWindows?.windowFor(record.sessionId)
         },
-        labelsOf = SessionLabels(ports),
+        labelsOf = SessionLabels { ports.modLaunches },
     )
 
     /** Every head's per-session accumulator, summed, because a session that moved heads has rows on

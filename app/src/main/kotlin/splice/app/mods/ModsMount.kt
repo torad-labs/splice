@@ -17,13 +17,15 @@ import splice.app.control.ModPorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
-import splice.app.mods.install.InstalledMods
-import splice.app.mods.install.ModRefusal
-import splice.app.mods.ui.ModApp
-import splice.app.mods.ui.ModRowNotices
-import splice.app.mods.ui.ModUiRequests
 import splice.core.util.SafeFailureText
 import splice.http.JsonReply
+import splice.mods.ModRequests
+import splice.mods.ModRows
+import splice.mods.install.InstalledMods
+import splice.mods.install.ModRefusal
+import splice.mods.ui.ModApp
+import splice.mods.ui.ModRowNotices
+import splice.mods.ui.ModUiRequests
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 
@@ -65,7 +67,7 @@ internal class ModsMount(
 
     private suspend fun disarm(call: ApplicationCall) {
         val events = ports.modRunner?.events ?: throw ModRefusal("no mod runner")
-        events.tags.disable(launcher(call), call.parameters["name"].orEmpty())
+        events.disable(launcher(call), call.parameters["name"].orEmpty())
         answer(call, buildJsonObject { put("armed", false) })
     }
 

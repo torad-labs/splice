@@ -79,6 +79,17 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "version" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
     "--version" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
     "-V" to CommandRegistration("", CommandFactory.Alone(Command.Version)),
+    "target" to CommandRegistration(
+        "--json",
+        CommandFactory { a ->
+            when (a.drop(1)) {
+                listOf("--json") -> TargetCommand()
+                listOf("--lines") -> TargetCommand(lines = true)
+                else -> null
+            }
+        },
+    ),
+    "ensure-launch" to CommandRegistration("", CommandFactory.Alone(EnsureLaunchCommand())),
     "record-launch" to CommandRegistration(
         "<pid> <head> <base-url> <session|login> <hook|other> [<tmux-pane> <tmux-socket>]",
         CommandFactory { a ->
@@ -105,6 +116,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "capabilities" to CommandRegistration("", CommandFactory.Alone(Command.Capabilities)),
     "shim-version" to CommandRegistration("", CommandFactory.Alone(Command.ShimVersion)),
     "init" to CommandRegistration("", CommandFactory.Alone(Command.Init)),
+    "require-seatd" to CommandRegistration("", CommandFactory.Alone(Command.RequireSeatd)),
     "offer-seatd-pipe" to CommandRegistration(
         "[--show]",
         CommandFactory { a ->

@@ -1,15 +1,18 @@
 package splice.app.cli.peer
 
 import splice.app.cli.AdminSupport
-import splice.app.peer.LivePeerStdioProcesses
-import splice.app.peer.PeerMcpBridge
-import splice.app.peer.PeerMcpPost
-import splice.app.peer.PeerStdioPlace
-import splice.app.peer.PeerStdioProcesses
-import splice.app.peer.StdioMgmtKey
 import splice.core.util.EnvReader
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
+import splice.sessions.peercontrol.ProcessSeatdCommandRunner
+import splice.sessions.peercontrol.SeatdCommandRunner
+import splice.sessions.peerhost.FleetCurrentWork
+import splice.sessions.peerhost.LivePeerStdioProcesses
+import splice.sessions.peerhost.PeerMcpBridge
+import splice.sessions.peerhost.PeerMcpPost
+import splice.sessions.peerhost.PeerStdioPlace
+import splice.sessions.peerhost.PeerStdioProcesses
+import splice.sessions.peerhost.StdioMgmtKey
 import splice.storage.config.KeyStorePath
 import java.nio.file.Path
 
@@ -17,6 +20,7 @@ internal class PeerMcpStdio(
     env: EnvReader,
     processes: PeerStdioProcesses = LivePeerStdioProcesses(),
     post: PeerMcpPost = PeerMcpPost(ControlPlaneClient::post),
+    seatd: SeatdCommandRunner = ProcessSeatdCommandRunner(env),
 ) {
     private val bridge = PeerMcpBridge(
         processes,
@@ -28,6 +32,7 @@ internal class PeerMcpStdio(
             cwd = Path.of(""),
             codexThread = env(CODEX_THREAD_ENV),
         ),
+        work = FleetCurrentWork(env, seatd),
     )
 
     suspend fun run(args: List<String>): Int? {

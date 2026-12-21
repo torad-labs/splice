@@ -3,7 +3,7 @@
 // the secondary key are adopted live and persisted to the canonical owner before removing the old secondary files.
 package splice.app.head.books
 
-import splice.app.head.ProviderHoldFiles
+import splice.auth.ProviderHoldFiles
 import splice.core.util.WallClock
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.credentials.AccountPool

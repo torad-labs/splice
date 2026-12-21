@@ -14,10 +14,10 @@ import splice.accounts.availability.ProviderModelAvailability
 import splice.accounts.availability.RuntimeHealth
 import splice.accounts.availability.ServedModels
 import splice.app.control.GatewayPorts
-import splice.app.desktop.GatewayModels
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DoorCatalog
 import splice.core.model.ModelTierSuffix
+import splice.desktop.GatewayModels
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DoorCatalog
 import splice.models.catalog.ModelServeMode
 import splice.upstream.codemode.ProcessDispatchers
 import java.time.Instant

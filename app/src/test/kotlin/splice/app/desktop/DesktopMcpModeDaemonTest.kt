@@ -31,10 +31,6 @@ import splice.app.Daemon
 import splice.app.DaemonStartup
 import splice.app.cli.mcp.McpStdioCommand
 import splice.app.cli.mcp.McpStdioPipes
-import splice.app.desktop.setup.DesktopManagedPolicy
-import splice.app.mcp.McpFrontCheck
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.modes.ModeBoot
 import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
@@ -42,7 +38,11 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.modeshost.ModeBoot
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -312,6 +312,7 @@ class DesktopMcpModeDaemonTest {
     ) {
         val provider = ModeDesktopProvider()
         val home = Files.createDirectories(tmp.resolve("home"))
+        splice.app.RuntimeFixture.install(home)
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         val fixture = mapOf(
             "HOME" to home.toString(),
@@ -324,7 +325,7 @@ class DesktopMcpModeDaemonTest {
         Files.createDirectories(DesktopAppConfig(env).library)
         try {
             UserHome.within(home) {
-                DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+                DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     runBlocking {
                         val statePaths = StatePaths(baseOverride = state, envReader = env)
                         val mgmt = MgmtKey(statePaths).get()
@@ -426,7 +427,7 @@ class DesktopMcpModeDaemonTest {
     }
 
     private suspend fun post(mgmt: String, path: String) {
-        val body = if (path == "/api/desktop/on") """{"allow_without_seatd":true}""" else "{}"
+        val body = "{}"
         val response = client.post("http://127.0.0.1:$controlPort$path") {
             header("Authorization", "Bearer $mgmt")
             setBody(body)

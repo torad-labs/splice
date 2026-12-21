@@ -15,11 +15,11 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.capability.AFTER_CHANGE
 import splice.app.capability.WrapperSettings
-import splice.app.desktop.setup.DesktopLaunchToml
-import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopLaunchToml
+import splice.desktop.setup.DesktopPrograms
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 

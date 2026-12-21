@@ -5,10 +5,12 @@
 // an install, and an install restarts the daemon.
 package splice.control.mcp.hub
 
+import splice.core.install.ExecutablePath
+import splice.core.install.HostSystem
+import splice.core.process.UserManagerBus
 import splice.core.util.SafeFailureText
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
@@ -22,22 +24,23 @@ private val HUB_BINARIES = listOf("splice-mcp-front", "splice-mcp-holder")
 private val SYSTEMD_UP = setOf("running", "degraded")
 
 /** [binDir] is the folder splice.jar runs from. */
-public class McpHubGate(private val binDir: Path) {
+public class McpHubGate @JvmOverloads constructor(
+    private val binDir: Path,
+    private val host: HostSystem = HostSystem(),
+) {
     /** Why the hub cannot run on this machine, or null when it can. */
     public fun refusal(): String? = platform() ?: binaries() ?: systemd()
 
     private fun platform(): String? {
-        val os = System.getProperty("os.name").orEmpty()
-        val arch = System.getProperty("os.arch").orEmpty()
-        val supported = os == "Linux" && arch in setOf("amd64", "x86_64")
-        return if (supported) null else "it runs on Linux x86-64 only, and this is $os $arch"
+        if (host.supportsMcpHub) return null
+        return "it runs on Linux x86-64 only, and this is ${host.osName} ${host.arch}"
     }
 
-    private fun binaries(): String? = HUB_BINARIES.map { binDir.resolve(it) }.firstOrNull { !Files.isExecutable(it) }
+    private fun binaries(): String? = HUB_BINARIES.map(binDir::resolve).firstOrNull { !ExecutablePath().isProgram(it) }
         ?.let { "$it is missing or not executable" }
 
     private fun systemd(): String? = try {
-        val process = ProcessBuilder("systemctl", "--user", "is-system-running")
+        val process = UserManagerBus().supply(ProcessBuilder("systemctl", "--user", "is-system-running"))
             .redirectErrorStream(true)
             .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
             .start()

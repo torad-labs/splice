@@ -1,5 +1,6 @@
 package splice.sessions.peer.store
 
+import splice.core.process.LinuxProcStat
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.sessions.peer.codex.NativeProcess
@@ -113,15 +114,13 @@ public class PeerOwnerProcesses(
     internal fun isZombie(pid: Long): Boolean {
         val statFile = proc.resolve(pid.toString()).resolve("stat")
         if (!Files.isRegularFile(statFile)) return false
-        val raw = try {
-            Files.readString(statFile)
+        val stat = try {
+            LinuxProcStat(Files.readAllBytes(statFile))
         } catch (failure: IOException) {
             HandledFailures.record("peer_owner_processes.read_stat", failure, LogSink {})
             return true
         }
-        val close = raw.lastIndexOf(')')
-        val state = if (close >= 0) raw.substring(close + 1).trimStart().firstOrNull() else null
-        return state in ZOMBIE_STATES
+        return stat.state in ZOMBIE_STATES
     }
 
     /** True when [pid] executes an orphaned pipe/helper utility (`cat`, `sleep`, `tail`, `tee`). */

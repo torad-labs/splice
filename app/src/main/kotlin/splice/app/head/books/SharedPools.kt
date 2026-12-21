@@ -2,10 +2,10 @@
 // and credential owners (e.g. `[heads.claude]` + gateway `anthropic`, or `[heads.claudex]` + gateway `codex`).
 package splice.app.head.books
 
-import splice.app.auth.PRIMARY_LABEL
 import splice.app.head.HeadQuotaPolling
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
+import splice.auth.PRIMARY_LABEL
+import splice.auth.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.topology.AuthKindRegistry

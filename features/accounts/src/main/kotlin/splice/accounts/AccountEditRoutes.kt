@@ -30,11 +30,12 @@ public class AccountEditRoutes(
     private suspend fun target(call: ApplicationCall, head: AccountHead, label: String): Target? {
         val owner = native()
         val places = owner?.places().orEmpty().filter { it.head == head.key }
-        val kind = call.request.queryParameters["target_kind"]
-        val id = call.request.queryParameters["target_id"]
+        val kinds = call.request.queryParameters.getAll("target_kind")
+        val ids = call.request.queryParameters.getAll("target_id")
+        val kind = kinds?.singleOrNull()
         return when {
-            kind == null && id == null -> legacyTarget(call, label, places.any { it.id.wire == label })
-            id != label || kind !in listOf("native", "pool") -> {
+            kinds == null && ids == null -> legacyTarget(call, label, places.any { it.id.wire == label })
+            ids?.singleOrNull() != label || kind !in listOf("native", "pool") -> {
                 AccountReplies.respondError(
                     call,
                     "target_kind and target_id must name this login",
@@ -43,7 +44,7 @@ public class AccountEditRoutes(
                 null
             }
             kind == "pool" -> Target.Pool(label)
-            else -> nativeTarget(call, owner, places.singleOrNull { it.id.wire == id }?.id)
+            else -> nativeTarget(call, owner, places.singleOrNull { it.id.wire == label }?.id)
         }
     }
 
@@ -83,28 +84,40 @@ public class AccountEditRoutes(
         respondMutation(call, result)
     }
 
-    /** PATCH /api/auth/{head}/accounts/{label} (FEATURES.md §6): relabels a pooled account. Body:
-     *  `{"label": "<new label>"}`, required — the NEW label; the path segment names the old one. */
+    /** PATCH changes a display name ("name") or explicitly moves a stored selector ("label"), never both. */
     public suspend fun relabelAccount(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()
         val head = resolver.resolveOrRespond(call, key) ?: return
         val label = call.parameters[AccountReplies.LABEL_FIELD].orEmpty()
-        val newLabel = AccountReplies.stringField(jsonBody.parse(call), AccountReplies.LABEL_FIELD)
-        if (newLabel.isNullOrBlank()) {
-            AccountReplies.respondError(call, "body must name a new 'label'", HttpStatusCode.BadRequest)
-            return
-        }
         val target = target(call, head, label) ?: return
-        rename(call, head, target, newLabel)
+        rename(call, head, target)
     }
 
-    private suspend fun rename(call: ApplicationCall, head: AccountHead, target: Target, newLabel: String) {
+    private suspend fun rename(call: ApplicationCall, head: AccountHead, target: Target) {
+        val body = jsonBody.parse(call)
+        val name = AccountReplies.stringField(body, "name")
+        val newLabel = AccountReplies.stringField(body, AccountReplies.LABEL_FIELD)
+        if ("name" in body.orEmpty() && AccountReplies.LABEL_FIELD in body.orEmpty()) {
+            return AccountReplies.respondError(call, "choose a name or a label", HttpStatusCode.BadRequest)
+        }
+        val value = name ?: newLabel
+        if (value.isNullOrBlank()) {
+            return AccountReplies.respondError(
+                call,
+                "body must contain a nonblank 'name' or 'label'",
+                HttpStatusCode.BadRequest,
+            )
+        }
         val result = when (target) {
             is Target.Pool -> {
                 val port = accounts() ?: return AccountReplies.respondUnwired(call, AccountReplies.ACCOUNTS_PORT)
-                port.relabelAccount(head.key, target.id, newLabel, head.restart)
+                if (name != null) {
+                    port.nameAccount(head.key, target.id, name, head.restart)
+                } else {
+                    port.relabelAccount(head.key, target.id, value, head.restart)
+                }
             }
-            is Target.Native -> target.owner.relabel(target.place, newLabel)
+            is Target.Native -> target.owner.relabel(target.place, value)
         }
         respondMutation(call, result)
     }

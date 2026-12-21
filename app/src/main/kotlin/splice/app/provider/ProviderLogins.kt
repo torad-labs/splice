@@ -4,22 +4,15 @@
 // says them too.
 package splice.app.provider
 
-import splice.app.auth.API_KEY
-import splice.app.auth.claude.AddedClaudeLogins
+import splice.auth.API_KEY
+import splice.auth.claude.AddedClaudeLogins
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
+import splice.desktop.ProviderLogin
 import splice.head.HeldLogins
-
-/** Whether a turn can run on a provider now. */
-internal sealed class ProviderLogin {
-    data object Ready : ProviderLogin()
-
-    /** [reason] says what is missing and how to give it, in the words the person reads. */
-    data class Missing(val reason: String) : ProviderLogin()
-}
 
 internal class ProviderLogins(private val added: HeldLogins = AddedClaudeLogins()) {
     /** [auth]'s login, for a turn through the gateway. A provider that forwards the caller's own Claude login

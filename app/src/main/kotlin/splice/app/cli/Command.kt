@@ -141,6 +141,9 @@ public sealed class Command {
     public data object Init : Command() {
         override suspend fun run(): Int = success { InstallWiring.init(EnvReader(System::getenv)) }
     }
+    public data object RequireSeatd : Command() {
+        override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().requireRuntime()
+    }
     public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
         override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().run(showOnly)
     }
@@ -150,10 +153,11 @@ public sealed class Command {
     public data object Install : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
+            if (RequireSeatd.run() != 0) return 1
             val result = InstallWiring.command().install(null, env)
             if (result == InstallResult.Linked) {
                 InstallWiring.layUnits(env)
-                splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(env)
+                splice.launch.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(env)
             }
             return when (result) {
                 InstallResult.Linked -> 0
@@ -168,7 +172,7 @@ public sealed class Command {
             val removed = InstallWiring.command().uninstall(null, env)
             if (removed) InstallWiring.retireUnits(env)
             if (removed) InstallWiring.retireLogin(env)
-            if (removed) splice.app.plugin.PluginInstallWiring(TerminalOutput(::println)).retire(env)
+            if (removed) splice.launch.plugin.PluginInstallWiring(TerminalOutput(::println)).retire(env)
             if (removed) InstallWiring.retireDesktop(env)
             return outcomeExitCode(removed)
         }

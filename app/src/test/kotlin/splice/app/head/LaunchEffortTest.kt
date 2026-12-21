@@ -11,10 +11,10 @@ package splice.app.head
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.SignInPlanner
 import splice.client.ClaudeConfigMaterializer
 import splice.core.topology.TopologyKnobLayer
 import splice.core.turn.WatchdogBudget

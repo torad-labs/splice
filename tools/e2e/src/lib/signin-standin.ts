@@ -3,7 +3,6 @@
 // and actually sent by Splice on inference requests so Step 3 proves the gateway used the newly
 // minted credential and no other.
 import { createHash, randomBytes } from "node:crypto";
-import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import type { SignInFlow } from "./signin-registry.ts";
 
 export interface ProviderProfile {
@@ -75,12 +74,19 @@ export const PROFILES: Record<string, ProviderProfile> = {
 
 export type StandInMode = "approve" | "refuse" | "expire" | "unnamed";
 
+export interface FixtureLogin {
+  accessToken: string;
+  refreshToken: string;
+  accountId: string;
+  apiKey: string;
+}
+
 export interface StandInServer {
   port: number;
   baseUrl: string;
   setMode(mode: StandInMode, refusal?: string): void;
   setExpectedReply(text: string): void;
-  mintNext(labelSeed: string): { accessToken: string; refreshToken: string; accountId: string; apiKey: string };
+  mintNext(labelSeed: string): FixtureLogin;
   approveDevice(userCode: string): void;
   lastDeviceCode(): { userCode: string; deviceCode: string } | null;
   seenCredentials(): string[];
@@ -111,6 +117,9 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
   let expectedReply = `standin-reply-${profile.kind}`;
   let seq = 0;
   let deviceSeq = 0;
+  const byAccess = new Map<string, FixtureLogin>();
+  const byRefresh = new Map<string, FixtureLogin>();
+  const byDevice = new Map<string, FixtureLogin>();
   let current = mintCredentials("first");
   const deviceByUserCode = new Map<string, string>();
   const approvedDeviceCodes = new Set<string>();
@@ -128,7 +137,10 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         : `tok-${tag}`;
     const refreshToken = `ref-${tag}`;
     const apiKey = `muse-key-${tag}`;
-    return { accessToken, refreshToken, accountId, apiKey };
+    const login = { accessToken, refreshToken, accountId, apiKey };
+    byAccess.set(accessToken, login);
+    byRefresh.set(refreshToken, login);
+    return login;
   }
 
   function extractCredential(req: Request): string {
@@ -191,6 +203,7 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         const deviceCode = `dev-${randomBytes(6).toString("hex")}`;
         latestDevice = { userCode, deviceCode };
         deviceByUserCode.set(userCode, deviceCode);
+        byDevice.set(deviceCode, current);
         return Response.json({
           device_code: deviceCode,
           user_code: userCode,
@@ -205,13 +218,16 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
       if (path.includes("/oauth/token") || path.includes("/oauth2/token") || path.includes("/device/token")) {
         const body = await req.text();
         const params = new URLSearchParams(body);
-        if (profile.flow === "device") {
-          const code = params.get("device_code") ?? "";
+        const code = params.get("device_code") ?? "";
+        const refresh = params.get("refresh_token");
+        const login = refresh ? byRefresh.get(refresh) : profile.flow === "device" ? byDevice.get(code) : current;
+        if (!login) return Response.json({ error: "invalid_grant" }, { status: 400 });
+        if (!refresh && profile.flow === "device") {
           if (mode === "refuse" || mode === "expire") {
             if (!deviceActed) {
               return Response.json({ error: "authorization_pending" }, { status: 400 });
             }
-          } else if (!latestDevice || code !== latestDevice.deviceCode || !approvedDeviceCodes.has(code)) {
+          } else if (!approvedDeviceCodes.has(code)) {
             return Response.json({ error: "authorization_pending" }, { status: 400 });
           }
         }
@@ -223,11 +239,11 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         }
         const idToken =
           profile.kind === "chatgpt-oauth"
-            ? makeFakeJwt(current.accountId, `${current.accountId}@synthetic.example`)
+            ? makeFakeJwt(login.accountId, `${login.accountId}@synthetic.example`)
             : undefined;
         return Response.json({
-          access_token: current.accessToken,
-          refresh_token: current.refreshToken,
+          access_token: login.accessToken,
+          refresh_token: login.refreshToken,
           ...(idToken ? { id_token: idToken } : {}),
           token_type: "Bearer",
           expires_in: 3600,
@@ -235,21 +251,42 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
         });
       }
 
+      // Reads and re-mints belong to the authorization on this request, even after another
+      // account signed in. Returning the most recent identity would silently merge the pair.
+      const login = byAccess.get(extractCredential(req));
+      const resets = new Date(Date.now() + 3600_000);
+      if (path.endsWith("/backend-api/wham/usage")) {
+        return Response.json({ plan_type: "plus", rate_limit: {
+          primary_window: { used_percent: 5, limit_window_seconds: 18000, reset_at: Math.floor(+resets / 1000) },
+        } });
+      }
+      if (path.endsWith("/v1/usages")) {
+        return Response.json({ usage: { limit: 100, remaining: 95, resetTime: resets.toISOString() } });
+      }
+
       // Muse key mint endpoint
       if (path.includes("/muse-code/key")) {
+        if (!login) return new Response(null, { status: 401 });
         return Response.json({
           is_subs_active: true,
           require_payment: false,
-          api_key: current.apiKey,
+          api_key: login.apiKey,
+          subs_usage: { window: { window_duration_mins: 300, used_percent: 5, resets_at: resets.toISOString() } },
         });
+      }
+
+      // A valid synthetic login has usable quota independent of the external subscription service.
+      if (path.endsWith("/api/oauth/usage")) {
+        return Response.json({ five_hour: { utilization: 5, resets_at: resets.toISOString() } });
       }
 
       // Claude OAuth profile verification endpoint
       if (path.endsWith("/api/oauth/profile")) {
+        if (!login) return new Response(null, { status: 401 });
         return Response.json({
           account: {
-            uuid: current.accountId,
-            email: `${current.accountId}@synthetic.example`,
+            uuid: login.accountId,
+            email: `${login.accountId}@synthetic.example`,
           },
         });
       }
@@ -257,15 +294,14 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
       // Inference endpoints (Responses or Anthropic Messages)
       if (path.endsWith("/responses") || path.endsWith("/v1/messages") || path.endsWith("/messages")) {
         const cred = extractCredential(req);
-        if (cred) seenCreds.push(cred);
+        seenCreds.push(cred);
         let stream = true;
         try {
           const parsed = (await req.json()) as { stream?: boolean };
           stream = parsed.stream !== false;
         } catch (err) {
           if (!(err instanceof SyntaxError)) throw err;
-          recordHandledError("e2e.signin-standin.request-json", err);
-          stream = true;
+          return new Response("invalid inference request", { status: 400 });
         }
         return profile.dialect === "openai-responses" ? responsesReply() : anthropicReply(stream);
       }
@@ -322,6 +358,7 @@ export function startStandIn(profile: ProviderProfile): StandInServer {
           };
         case "client":
           return {
+            CLAUDE_OAUTH_USAGE_URL: `${baseUrl}/api/oauth/usage`,
             CLAUDE_OAUTH_PROFILE_URL: `${baseUrl}/api/oauth/profile`,
           };
         default:

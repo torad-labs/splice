@@ -8,14 +8,14 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.LeftOut
-import splice.app.desktop.catalog.ProviderPicker
-import splice.app.desktop.catalog.ServedModel
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.gateway.BooksKeys
 import splice.core.usage.QuotaFullWindow
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.LeftOut
+import splice.desktop.catalog.ProviderPicker
+import splice.desktop.catalog.ServedModel
 import splice.head.ProviderHealth
 
 internal data class ProviderSummary(
@@ -58,6 +58,7 @@ internal class GatewayProviderSnapshots {
             put("label", providerLabel(provider.key, family))
             put("family", family)
             put("auth_kind", provider.authKind)
+            put("account_login", daemon.topology.providers[provider.key]?.auth?.accountLogin?.action)
             put("account_status", if (full != null) STATUS_QUOTA_FULL else STATUS_READY)
             put("account_detail", accountDetail)
             put("desktop_only", desktopOnly)
@@ -109,12 +110,13 @@ internal class GatewayProviderSnapshots {
     ): ProviderSummary {
         val rule = lineup.modelPolicy.forProvider(leftOut.provider)
         val family = familyOf(daemon, leftOut.provider)
-        val authKind = daemon.topology.providers[leftOut.provider]?.auth?.kind
+        val auth = daemon.topology.providers[leftOut.provider]?.auth
         val json = buildJsonObject {
             put("key", leftOut.provider)
             put("label", providerLabel(leftOut.provider, family))
             put("family", family)
-            put("auth_kind", authKind)
+            put("auth_kind", auth?.kind)
+            put("account_login", auth?.accountLogin?.action)
             put("account_status", STATUS_NEEDS_SIGNIN)
             put("account_detail", leftOut.reason)
             put("desktop_only", false)

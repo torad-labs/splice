@@ -5,6 +5,7 @@ package splice.app.cli.mcp
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.mcp.McpServiceRegistry
 import splice.core.util.EnvReader
+import splice.mcp.testing.McpServiceFixture
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -50,6 +52,31 @@ class McpServiceEndpointInstallTest {
         assertNull(asked("--endpoint", ENDPOINT, "--url", APP))
         assertNull(asked("--endpoint", "file:///etc/hosts"))
         assertNull(asked("--endpoint", "127.0.0.1:7740/mcp"))
+    }
+
+    @Test
+    fun `blank Codex homes never register the working directory and only an existing default gets MCP`() {
+        val blank = EnvReader { " " }
+        val clients = McpServiceFixture(home)
+        McpServiceRegistration(blank).persist(services, checkNotNull(asked("--endpoint", ENDPOINT)))
+        assertNull(services.registration("notes")["codex_home"])
+        assertNull(clients.nativeHome(null))
+        val default = Files.createDirectories(home.resolve(".codex"))
+        assertEquals(default, clients.nativeHome(null))
+        assertNull(asked("--endpoint", ENDPOINT, "--codex-home", " "))
+    }
+
+    @Test
+    fun `explicit then registered then general Codex home wins on reinstall`() {
+        val general = tmp.resolve("general")
+        val explicit = tmp.resolve("explicit")
+        val env = EnvReader { key -> general.toString().takeIf { key == "CODEX_HOME" } }
+        val request = checkNotNull(asked("--endpoint", ENDPOINT))
+        McpServiceRegistration(env).persist(services, request)
+        assertEquals(general.toString(), services.registration("notes")["codex_home"]?.jsonPrimitive?.content)
+        install("--endpoint", ENDPOINT, "--codex-home", explicit.toString())
+        McpServiceRegistration(env).persist(services, request)
+        assertEquals(explicit.toString(), services.registration("notes")["codex_home"]?.jsonPrimitive?.content)
     }
 
     @Test

@@ -8,6 +8,7 @@ package splice.provider.antigravity
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.process.LinuxProcStat
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
@@ -44,10 +45,11 @@ internal class ClaudeSessionRecord(
     private val facts: SessionFacts,
     private val clock: WallClock,
     private val log: LogSink,
+    procRoot: Path = Path.of("/proc"),
 ) {
     val file: Path = config.resolve(RECORDS_FOLDER).resolve("${facts.pid}.json")
     private val startedAt = clock()
-    private val procStart: String? = facts.peer.procStart ?: procStart()
+    private val procStart: String? = facts.peer.procStart ?: procStart(procRoot)
     private val closed = AtomicBoolean(false)
 
     /** Writes the record, saying whether a turn is [busy]; ignored once [remove] has closed the record. Re-checks
@@ -98,11 +100,11 @@ internal class ClaudeSessionRecord(
 
     /** This process's start in clock ticks since boot (/proc/<pid>/stat field 22), as Claude Code writes it on Linux;
      *  null where there is no /proc. */
-    private fun procStart(): String? {
-        val stat = Path.of(PROC, facts.pid.toString(), "stat")
+    private fun procStart(procRoot: Path): String? {
+        val stat = procRoot.resolve(facts.pid.toString()).resolve("stat")
         if (!Files.exists(stat)) return null
         return try {
-            Files.readString(stat).substringAfterLast(')').trim().split(' ').getOrNull(START_TIME_AFTER_COMM)
+            LinuxProcStat(Files.readAllBytes(stat)).startTicks?.toString()
         } catch (failure: IOException) {
             HandledFailures.record("antigravity.session_record.proc_start", failure)
             null
@@ -112,8 +114,3 @@ internal class ClaudeSessionRecord(
 
 /** Where Claude keeps its running sessions' records, under its config folder. */
 private const val RECORDS_FOLDER = "sessions"
-
-private const val PROC = "/proc"
-
-/** Field 22 of /proc/<pid>/stat, counted from the first field after `(comm)`, which is field 3. */
-private const val START_TIME_AFTER_COMM = 19

@@ -1,0 +1,246 @@
+# Splice integration contracts
+
+Paths are repository-relative. The following contracts are scoped to the interfaces they describe. Keep behavior and byte-exact compatibility, not historical implementation details.
+
+## External contracts (must not change)
+
+- State FILENAMES are byte-identical: `<state>/codex-usage.json`,
+  `<state>/codex-ratelimit.json`, `<root>/claudex-compact-stats.jsonl`. The state ROOT is not a
+  frozen contract any more — V4-177 moved it to `~/.splice/state` and adopts a pre-0.4
+  `~/.claude-codex/state` in place when that is the only one on the box. Resolve it through
+  `StatePaths`, never by spelling either root (ast-grep wall: kt-state-paths-single-source).
+- Head CONFIG dirs keep their names, and are a different contract from the state root even where
+  they collide: `~/.claude-<headKey>` — `~/.claude-codex`, `~/.claude-splice`.
+- Ports: claudex 3099, control 3096. `/health` keeps `version`.
+- Discovery prefix `claude-codex--`; the pinned model is excluded from
+  `/v1/models` (it rides `ANTHROPIC_CUSTOM_MODEL_OPTION`).
+- Effort precedence (v27): explicit body effort field, then the Claude
+  `/effort` picker (`thinking.budget_tokens`), then config/env fallback, then
+  `high`. Compact turns inherit the session's own model AND effort (a mismatch on
+  either invalidates the prompt cache and re-reads the whole transcript cold), and
+  are built EXACTLY like a turn — same tools, same code-mode declaration and
+  guidance.
+- Mirror wire format: `\n[reasoning summary]\n<text>\n` (`mirrorWireText`).
+- Legacy reasoning replay envelope (`ReasoningReplay` in
+  `core/src/main/kotlin/splice/core/reasoning/Replay.kt`): accept
+  `redacted_thinking` blocks tagged `splice-reasoning` v1; encode/decode stay
+  paired (a tag/version bump strands in-flight transcripts). New Responses
+  turns retain encrypted reasoning in ordered server-owned history and emit
+  only readable reasoning, so replay does not create empty client Thinking rows.
+- `prompt_cache_key`: `splice-<sha256(first user message)[:32]>`, stable per
+  conversation. Changing the derivation cold-starts every live session's cache.
+
+## Management API
+
+Kotlin owns the control server, SSE and mirror. The migration oracle’s byte-exact fixtures pin the wire.
+
+There is NO `/mgmt` API any more. The Node proxies served `GET /mgmt/status`, `/mgmt/config` (and
+`PATCH`), `/mgmt/usage`, `/mgmt/compact`, `/mgmt/auth` (and `POST /mgmt/auth/refresh`), `/mgmt/logs` and
+`/mgmt/models` on every head; the Kotlin daemon registers none of them, so nothing answers them, and a tool or
+doctor check built on one fails. What they showed is the control plane's `/api/*` (next section), which reads the
+one JVM's state in process: `/api/status` and `/api/heads`, `/api/config`, `/api/usage`, `/api/compact`,
+`/api/auth` and `POST /api/auth/{head}/refresh`, `/api/logs` and `/api/logs/{head}?tail=N`, `/api/models`.
+
+A head is a loopback listener per `[heads.<key>]` and serves five routes (`features/turns/.../head/HeadEngine.kt`,
+`routes`; the doors are `Door` in `ClientAuth.kt`):
+
+| route | who may call | purpose |
+|---|---|---|
+| GET /health | anyone (open probe) | version and the head's state |
+| GET /v1/models | a caller who may run inference here | the head's model list |
+| GET /wire | the management key alone | the operator's view of what the head sent upstream; 404 naming the knob while capture is off |
+| POST /v1/messages | a caller, plus a credential to forward on a head that only forwards | a turn |
+| POST /v1/messages/count_tokens | a caller | a local token estimate |
+
+Config layering, lowest to highest (`core/.../config/ConfigService.kt`, `buildSnapshot`): defaults ←
+`[defaults]` and `[daemon]` TOML ← state/config.json ← env (each knob's own names) ← runtime PATCH ←
+`[heads.<key>.overrides]` TOML, which `getConfig(headKey)` folds in for that head. The per-head layer is the
+MOST specific and beats every shared layer, a runtime PATCH included: a console PATCH answers `applied` and moves
+the global `effective` view while a head whose overrides set the same key keeps its own value. A knob only the
+daemon-wide value reaches ignores a per-head value, and a global PATCH rejects a head-only knob. A PATCH beats
+every shared layer until restart, persists best-effort to state/config.json (the answer says `persisted`, or
+`not_persisted` with why), and that copy sits below env at the next boot. `PATCH /api/config?head=<key>` writes
+that head's overrides into splice.toml instead.
+
+Which keys need a restart is NOT a hand list here — a hand list is wrong the day a knob is added,
+and this one had been wrong for a long time (V4-109: it named four, while nearly every knob is
+snapshotted at `Daemon.start` and only the hot few apply live). Ask the machine instead:
+`restartRequiredKnobKeys` in `core/.../config/KnobKind.kt`, derived from the `Knob` enum's
+own flag. On the wire each knob in `GET /api/config`'s `knobs` carries `disposition` (`restart` or
+`live`), and a PATCH answers `restart_required` with the applied keys that wait for a restart.
+Everything else hot-applies on the next request.
+
+All heads share ONE `ConfigService` (one JVM — unlike the Node lineage's
+process-per-head), so a knob read via `getConfig()` governs EVERY head. Anything
+that belongs to a single upstream account — `maxInflight`, `maxQueued`, the
+timeouts — must be read via `getConfig(headKey)` and set under
+`[heads.<key>.overrides]`. NB `ConfigService(headOverrides = …)` is NOT that: it
+is the flat GLOBAL layer sourced from the topology file. The per-head map is
+`perHeadOverrides`.
+
+Standing system prompts are NOT knobs; they are three topology LAYERS, applied in this order:
+head (`[heads.<key>]` system_prompt / system_prompt_file / system_prompt_mode), project
+(`[projects."<root>"]`, same keys, a relative file resolves against the root) and project-head
+(`[projects."<root>".heads.<key>]`). The project is the deepest configured root containing the
+session's cwd (`SessionProject`). Appends stack as trailing blocks; a replace drops the client's
+field and every earlier layer. No projects table = V4-36's bytes. Resolver:
+`core/.../prompt/SystemPromptLayers.kt`; applied in `TurnPrompts.applySystemPrompt`.
+
+## How splice is used: `claude` on the door (door-default, Nov 17, 2026)
+
+splice is used through its **door** (docs/specs/door-default.md): the terminal's plain `claude`, launched through
+splice, talks to `/door` on the control port with a terminal key of its own (`TerminalCaller`), and Claude Desktop's
+Code tab talks to the same door with Desktop's key (`DesktopCaller`); `/desktop`, the path before 0.6.4, still answers.
+Each caller starts on a model of its own: the terminal's `claude` on the lane's (`ClaudeLane.starting`), Claude Desktop
+on the one `splice desktop on --model` names, which its picker lists first (`DesktopSwitch`). The model a turn names
+picks the head
+(`DoorRouting`); `/model` lists the gateway's models (`GET /door/v1/models`). A launch on the door starts Claude
+Code in its gateway mode (`ANTHROPIC_BASE_URL` at the Splice gateway, the terminal key as `ANTHROPIC_AUTH_TOKEN`,
+`CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1`, no `CLAUDE_CODE_USE_*` switch), sets `ANTHROPIC_MODEL` and
+`DISABLE_LOGIN_COMMAND`/`DISABLE_LOGOUT_COMMAND`, sets the client's timers, windows and `NO_PROXY` as a head's launch
+does (`LaunchClientTimers`, `LaunchModelEnvironment`, `LaunchAmbient`), lays a `--settings` overlay carrying the hook
+that answers `/login`, no model list, and in its `env` every non-secret value of the launch with each provider switch
+`0` and every other credential, tier and model option empty (so a settings file cannot outrank them; the key never
+goes in it), and sets no `CLAUDE_CONFIG_DIR`. The one file it lays in `~/.claude` is its bare `/login`,
+`commands/login.md` (`DoorLogin`), which opens the accounts page
+through `splice console`: laid where it is missing, never over a `/login` the person wrote, and taken out by
+`splice claude head` and `splice uninstall`.
+
+- **Custom heads are deprecated and will be removed in a coming release** (head-catalog, Nov 19, 2026). A custom head
+  is a head's own command (`claudex`, `claude-grok`, `claude` on its head, every command `splice add` links) and its
+  own Claude folder; `claude` through the Splice gateway, with `/model <selector>`, replaces them, and every model name
+  of today keeps working. In this release they still launch: every head's command starts Claude Code through the Splice
+  gateway in gateway mode, as `claude` does, but a head that forwards the person's own Claude login. Each head launch's
+  warning carries one line built by `HeadsDeprecated` (`features/launch/.../recipe/ClaudeDoor.kt`): the coming
+  removal and what to type; `claude` on the gateway carries none. `splice claude retire <command|key>... | --all`
+  moves a head's command link and splice's settings in its folder into a dated backup, `splice claude restore` puts
+  them back byte for byte, and `splice claude check [--json]` says whether one way and one list hold. Retiring is the
+  person's act: an upgrade retires nothing.
+- **One list.** Every session's `/model` is the Splice gateway's `/v1/models` answer (`GatewayModels`, from
+  `DesktopLineup.picker`), which Claude Code discovers in gateway mode. No launch carries a model list of splice's:
+  no `modelPicker`, `availableModels`, `enforceAvailableModels`, `modelOverrides`, `additionalModelOptionsCache` or
+  tier variables, in the `--settings` overlay, the environment, or any Claude folder splice writes. A door launch's
+  overlay names the tier variables empty, which clears a list a settings file lays and lays none.
+- **The lane** is in `claude-lane.json` in the state folder (`ClaudeLaneRecords`): the one chosen with `splice claude
+  door` or `head`, or with none chosen, the head while `splice.toml` has a head whose command is `claude` (or a
+  `[remote.claude]`), and the door otherwise. `splice setup` links `claude` on the door and adds no head keyed
+  `claude`.
+- **Isolation holds.** The terminal key and Desktop's key are separate files; `splice desktop off` and
+  `rotate-key` never touch the terminal's, and `splice claude head` replaces it.
+
+## Control plane
+
+The control plane is centralized. `spliced` (`ControlServer.kt`, loopback
+`:3096`, `controlPort`) hosts a bearer-guarded `/api/*` that AGGREGATES every head
+(same mgmt-key). The console returned on Oct 10, 2026 and is served only by this
+central control plane through `ConsoleMount`; heads have no `/dashboard`.
+Console assets use the same authenticated `/api/*` surface. Every head runs inside the
+daemon's one JVM, so the control plane reads head state, config and file-based truth
+(auth, usage, compact) in process, and a DOWN head is still visible. The table lists the
+routes the old aggregate served; the full set is whatever the mounts under
+`app/src/main/kotlin/splice/app/control/mount/` register.
+
+| route | purpose |
+|---|---|
+| GET /api/heads · POST /api/heads/:head/{start,stop,restart} | live status + full lifecycle |
+| GET \| PATCH /api/config | effective + layers; PATCH goes to the one `ConfigService` (`?head=<key>` writes that head's overrides) |
+| GET /api/usage | per-head 5h usage + soft-warn (ok/warn/critical) |
+| GET /api/auth · POST /api/auth/:head/{refresh,login} | per-head auth; codex browser login |
+| GET /api/compact · GET /api/logs/:head | compact stats, per-head log tail |
+
+- **Head lifecycle is shared** (`HeadLifecycle`, `features/turns/src/main/kotlin/splice/head/lifecycle/`):
+  every head runs inside the daemon's one JVM, so start, drain, stop and restart exist once per head,
+  serialized under one mutex, behind the `Head` contract in `core/.../head/Head.kt`. The console's
+  `POST /api/heads/:head/{start,stop,restart}` (`FleetMount` → `HeadOperations`, `features/heads`) and
+  the daemon's own drain-and-stop reach that same object, never a forked copy. The CLI launcher holds no
+  head code: `app/src/main/dist/bin/splice-launch` cold-starts the daemon if it is down and POSTs
+  `/launch`, and `LaunchService` (`features/launch/.../recipe/`) returns the exec recipe. No head is
+  spawned as a child process, so there is no inherited environment to strip: a head reads config
+  through the one `ConfigService`, where env sits below a runtime PATCH (see "Config layering").
+- **Config PATCH needs no fan-out**: heads share the one `ConfigService`, so the PATCH
+  lands in its runtime layer once and persists to state/config.json. A head whose
+  `[heads.<key>.overrides]` sets the key keeps its own value (see "Config layering").
+- **Soft-warn never blocks** (`core/.../usage/UsageWarn.kt`, `usageWarnPct` / `usageWarnTokens5h`):
+  drives the statusline `⚠`.
+- Heads serve no `/mgmt` and no `/dashboard`; a launch cold-starts the daemon when it is
+  down (`splice-launch`).
+
+## Enforcement tiers (#924: make drift not compile)
+
+Each failure class this codebase hit is now stopped by the STRONGEST tier that can express it —
+CLAUDE.md/review are the last resort, not the first. Measure the generator (agents keep writing
+this), not the clean snapshot.
+
+| failure class | tier that now stops it |
+|---|---|
+| illegal module dependency | T1 config-time `check{}` (`splice.module-law.gradle.kts`) — build error |
+| `stream_options` / request-body gzip (vendor 400s) | T2 ast-grep walls, now **default-deny** across all modules (`kt-no-stream-options-request`, `kt-no-request-body-gzip`) + T2 transport-shape test (`UpstreamClientTransportTest` pins body == `UTF-8(json)`, no `Content-Encoding` — the CLASS, not just the `GZIPOutputStream` name) |
+| non-atomic 0600 credential write (kimi world-readable window) | T1 single primitive `core/util/SecureFile.writeAtomic0600` — the only writer |
+| duplicated percent-encoder / form body | T1 single `core/util/FormEncoding` |
+| JSON null read as the literal `"null"` (null auth token → live-looking bearer `"null"`) | T1 `core/util/JsonScalars.str`/`str(key)` (JsonNull-filtering) + T2 wall `kt-json-scalars-single-source` (provider-scoped: a new provider re-deriving `?.jsonPrimitive?.content` fails the build) |
+| duplicated JSONL append + tail reader (perf/compact drift; `:perf` reached into `:compact`) | T1 `core/util/JsonlSink.appendLine`/`readTail` + wall `kt-jsonl-sink-single-source` |
+| `runCatching` swallowing cancellation → leaked turn (600% CPU) | T2 wall `kt-no-runcatching-in-coroutine` on the turn/stream path |
+| god class suppressed instead of split | T2 detekt `ForbiddenSuppress` + wall `kt-no-quality-suppress` |
+| config weakened to hide findings | T2 `bun tools/gate rules` config guard (no baseline, maxIssues:0, walls stay `severity:error`) |
+| the tiers never running | T0 `gateway-gradle` CI job + `bun tools/gate run` — everything above actually executes |
+
+The gate reads **real** exit codes (`bun tools/gate run` → `GATE: PASS/FAIL`); a filtered `gradle|grep`
+exit masked BUILD FAILED twice — never trust one.
+
+## Compaction doctrine
+
+Detection is a POSITIVE marker only: the verbatim v2.1.207 summarizer prompt
+("tasked with summarizing conversations"), tools-agnostic — real compaction
+requests carry tools, and the builder keeps them: a compaction's upstream bytes
+must match the preceding turn's prefix (cache law). Never add size/content
+heuristics (the v13/v24 misfire class). The shadow classifier logs
+`{has_marker, tool_count, sys_len}` on every request; the marker canary test
+pins the sentence. On drift: update `compactMarkers` + fixture together.
+
+A context overflow ends with a non-retryable 400 before streaming, or an error event when a stream
+has already begun. On a later prompt, `prompt is too long` tells Claude Code to compact. On an
+oversized compaction, the same words followed by `N tokens > M` tell it to drop oldest rounds and
+retry the summary, not resend the same request. Use unscaled input tokens and a retry target that
+leaves room for the summary. A first exchange has nothing to drop and keeps its own wording.
+Splice does not shorten the transcript or retry the refusal itself.
+
+## Claude Desktop gateway models and reasoning
+
+Desktop's picker must follow the available providers' model catalog, including their names,
+descriptions and reasoning options. `CatalogBuild` builds that catalog from provider listings;
+`KnownModelMetadata` fills missing facts by provider host and model ID. The door and Desktop paths
+share `DoorModelWire`, so preserve the provider's other properties and keep model IDs consistent
+between discovery and Desktop's configuration. `GET /door/v1/models` and `/desktop/v1/models`
+serve the same catalog; Desktop receives the descriptions through discovery.
+
+For a model with named reasoning levels whose provider did not supply `thinking`, the gateway
+builds it in this shape using the provider's actual levels and default when known. Preserve an
+existing provider-supplied `thinking` value:
+
+```json
+{
+  "thinking": {
+    "type": "effort",
+    "effort_options": [
+      { "id": "low", "name": "Low" },
+      { "id": "medium", "name": "Medium", "recommended": true },
+      { "id": "high", "name": "High" }
+    ]
+  }
+}
+```
+
+Desktop 6.28899.2 does not use discovery's `thinking` to build its reasoning
+selector. It first takes its picker from the applied 3P configuration's `inferenceModels`, then
+joins discovery rows by ID for descriptions and names without a `labelOverride`. Keep
+`modelDiscoveryEnabled` on and generate `inferenceModels` from the same catalog:
+`DesktopModelSettings` uses `behavesAs` with the
+newest served Claude Opus and `maxEffort` to enable the control for other providers. Without a
+served Opus, that projection does not provide their control. `DaemonDesktop` republishes the list
+at startup and when credentials or provider rosters change; Desktop reads the configuration at
+launch, so quit the whole app and reopen it when verifying a change.
+
+Desktop's `maxEffort` caps its own low/medium/high/xhigh/max sequence; it cannot express gaps,
+`minimal`, or `ultra`. The gateway still publishes the provider's exact options, but a visible
+selector alone does not prove that Desktop shows precisely those options. See
+`docs/specs/desktop-full.md` and `DoorPickerRowsTest` for the integration and its checks.

@@ -2,8 +2,8 @@
 // on hook payload reading and exit-code policy).
 package splice.app.cli.hook
 
-import splice.app.process.LinuxProc
 import splice.core.util.HandledFailures
+import splice.storage.process.LinuxProc
 import java.io.IOException
 import java.nio.file.Files
 

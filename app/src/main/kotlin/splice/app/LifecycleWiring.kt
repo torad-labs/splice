@@ -7,15 +7,16 @@ package splice.app
 import splice.app.capability.CapabilityAftercare
 import splice.app.cli.AdminSupport
 import splice.app.cli.ConfigFixOffer
-import splice.app.modes.ModeBoot
-import splice.app.provider.local.LocalRowBootFindings
+import splice.app.control.engine.ControlRouteClaims
 import splice.core.GATEWAY_VERSION
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.diagnostics.probe.LocalRowBootFindings
 import splice.launch.install.InstallLayout
 import splice.lifecycle.prices.PriceRefresh
 import splice.lifecycle.prices.PriceRefreshSettings
@@ -23,6 +24,7 @@ import splice.lifecycle.restart.ConfigRepair
 import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.start.LaunchTargets
 import splice.lifecycle.units.UpgradeUnits
 import splice.lifecycle.upgrade.AutoUpdatePolicy
 import splice.lifecycle.upgrade.AutoUpdateSettings
@@ -32,6 +34,7 @@ import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
 import splice.lifecycle.upgrade.aftercare.AftercareStep
+import splice.modeshost.ModeBoot
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
 import splice.topology.BootSettings
@@ -62,7 +65,7 @@ internal object LifecycleWiring {
     ): Boolean {
         val env = EnvReader(System::getenv)
         val (launchJar, beside) = when (target) {
-            RestartTarget.CURRENT_BUILD -> jar to ModeBoot().beside(env)
+            RestartTarget.CURRENT_BUILD -> jar to ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env)
             RestartTarget.UPGRADE -> installedJar() to BootSettings(RetiredSettings(env))
         }
         val command = RestartCommand(
@@ -86,9 +89,17 @@ internal object LifecycleWiring {
     fun ensureDaemon(port: Int): Boolean =
         DaemonColdStart(output, errors, EnvReader(System::getenv), jar).ensureDaemon(port)
 
-    /** `splice start` through the supervisor unit ([DaemonColdStart.startThroughUnit]); null runs the daemon here. */
-    fun startThroughUnit(): Int? =
-        DaemonColdStart(output, errors, EnvReader(System::getenv), jar).startThroughUnit(AdminSupport.controlPort())
+    /** `splice start` through the supervisor unit ([DaemonColdStart.startThroughUnit]); null runs the daemon here.
+     *  The port is the one [LaunchTargets] reads from the selected splice.toml, the answer the launcher and the
+     *  lifecycle owner act on, and reading it installs nothing. A file it cannot read is not a reason to guess the
+     *  default port and start a unit there: the daemon here reads the same file before it boots, refuses it with
+     *  every finding listed, and starts nothing. */
+    fun startThroughUnit(env: EnvReader = EnvReader(System::getenv)): Int? {
+        val target = Cancellables.runCatchingCancellable { LaunchTargets(env).read() }
+            .onFailure { HandledFailures.record("lifecycle_wiring.start_target", it) }
+            .getOrNull() ?: return null
+        return DaemonColdStart(output, errors, env, jar).startThroughUnit(target.controlPort, target.stateDir)
+    }
 
     /** `splice upgrade` for the console, in a scope that inherits the daemon's own environment. */
     fun consoleUpgrades(): UpgradeRuns {

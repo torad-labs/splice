@@ -5,6 +5,7 @@
 package splice.app.daemon
 
 import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import java.lang.management.ManagementFactory
 import javax.management.JMException
 import javax.management.JMRuntimeException
@@ -21,13 +22,13 @@ private const val MAX_HEAP_FREE_PERCENT = "40"
 private const val PERIODIC_GC_MS = "60000"
 
 // The HotSpot diagnostic bean, reached by its platform name.
-private const val HOTSPOT_DIAGNOSTIC = "com.sun.management:type=HotSpotDiagnostic"
+internal const val HOTSPOT_DIAGNOSTIC = "com.sun.management:type=HotSpotDiagnostic"
 
 // The JVM's origin for a flag nobody set.
 private const val DEFAULT_ORIGIN = "DEFAULT"
 
 // The bean's operations take strings: their JMX signature names the type.
-private const val STRING_TYPE = "java.lang.String"
+internal const val STRING_TYPE = "java.lang.String"
 
 /** Sets the launcher's manageable heap flags at boot, each only where the person starting the JVM left it at its
  *  default: a value they chose is theirs. A flag the JVM refuses is logged and skipped, never a boot failure. */
@@ -53,9 +54,9 @@ internal class HeapFlags(private val log: LogSink) {
             server.invoke(diagnostic, "setVMOption", arrayOf(name, value), arrayOf(STRING_TYPE, STRING_TYPE))
             log("heap: $name=$value (was $was)\n")
         } catch (error: JMException) {
-            log("heap: $name not set: ${error.message}\n")
+            log("heap: $name not set: ${SafeFailureText.render(error)}\n")
         } catch (error: JMRuntimeException) {
-            log("heap: $name not set: ${error.message}\n")
+            log("heap: $name not set: ${SafeFailureText.render(error)}\n")
         }
     }
 }

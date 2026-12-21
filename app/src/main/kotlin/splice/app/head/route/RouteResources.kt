@@ -1,12 +1,11 @@
 package splice.app.head.route
 
 import splice.app.ConsoleEventPublisher
-import splice.app.auth.claude.AddedClaudeLogins
 import splice.app.head.HeadPromptInputs
 import splice.app.head.HeadStores
 import splice.app.head.UpstreamFactory
 import splice.app.provider.ProviderBuild
-import splice.app.sources.CompactStatsSource
+import splice.auth.claude.AddedClaudeLogins
 import splice.core.util.LogSink
 import splice.head.HeadDeps
 import splice.head.TurnsHead
@@ -18,6 +17,7 @@ import splice.storage.config.ConfigService
 import splice.upstream.retry.GateObservation
 import splice.upstream.retry.InflightGate
 import splice.upstream.retry.ObservedInflightGate
+import splice.usage.sources.CompactStatsSource
 
 /** What a route over a provider's books differs in from another: [configKey] is the config layer it reads, a head's own
  *  `[heads.<key>.overrides]` for a head and the provider's own layer for the gateway; and
@@ -31,7 +31,7 @@ internal class RouteResources(
     private val log: LogSink,
     private val console: ConsoleEventPublisher?,
     private val prompts: HeadPromptInputs,
-    private val performance: splice.app.observability.PerfTelemetry? = null,
+    private val performance: splice.usage.observability.PerfTelemetry? = null,
 ) {
     private val upstreamFactory = UpstreamFactory(performance)
 

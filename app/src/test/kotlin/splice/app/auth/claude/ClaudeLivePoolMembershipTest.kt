@@ -29,7 +29,6 @@ import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.SignInPlanner
 import splice.app.control.ManagedHead
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
@@ -37,12 +36,21 @@ import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
 import splice.app.head.books.QuotaPollSeams
 import splice.app.head.books.StartQuotaPoller
-import splice.app.probe.PlaygroundProviders
-import splice.app.probe.UpstreamPlaygroundProbe
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.SignInPlanner
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountLanding
+import splice.auth.claude.ClaudeAccountSignIn
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsPort
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudePoolChanges
+import splice.auth.claude.NativeAuthStart
+import splice.auth.claude.NativeClaudeAuth
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.auth.CredentialKey
@@ -57,6 +65,8 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.diagnostics.playground.PlaygroundHead
+import splice.diagnostics.probe.PlaygroundProviders
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -185,7 +195,7 @@ class ClaudeLivePoolMembershipTest {
             land(scope, head)
             assertEquals(3, jobs.size, "the landed member must get its own poller")
             assertTrue(jobs.all { it.isActive })
-            assertEquals(ClaudeAccountRemoval.Removed, folders.remove(HEAD, "office"))
+            assertEquals(AccountMutation.Ok, remove(scope, "office"))
             assertTrue(jobs.last().isCancelled, "removal must stop the removed member's poller")
             assertTrue(jobs.dropLast(1).all { it.isActive }, "surviving members must keep their poller owners")
         } finally {
@@ -246,7 +256,7 @@ class ClaudeLivePoolMembershipTest {
             changes.withdraw(HEAD, "work")
             assertFalse(pool.view(null).accounts.any { it.label == "work" })
             assertFalse(pin.pin("work"), "refresh must not reopen the still-existing folder during removal")
-            assertEquals(ClaudeAccountRemoval.Removed, folders.remove(HEAD, "office"))
+            assertEquals(AccountMutation.Ok, remove(scope, "office"))
             assertFalse(pool.view(null).accounts.any { it.label == "work" }, "another removal cannot complete this one")
             changes.publish(HEAD)
             assertFalse(
@@ -254,7 +264,7 @@ class ClaudeLivePoolMembershipTest {
                 "another publication is not removal completion",
             )
             assertFalse(pin.pin("work"))
-            assertEquals(ClaudeAccountRemoval.Removed, folders.remove(HEAD, "work"))
+            assertEquals(AccountMutation.Ok, remove(scope, "work"))
             assertFalse(pool.view(null).accounts.any { it.label == "work" })
         } finally {
             head.head.stop()
@@ -293,7 +303,7 @@ class ClaudeLivePoolMembershipTest {
                     UpstreamPlaygroundProbe(registry, client).run(PlaygroundHead(HEAD, head.auth), "held reply", null)
                 }
                 withTimeout(TIMEOUT_MS) { entered.await() }
-                assertEquals(ClaudeAccountRemoval.Removed, folders.remove(HEAD, "office"))
+                assertEquals(AccountMutation.Ok, remove(scope, "office"))
                 val replacement = folders.pending(HEAD, "office")
                 write(replacement.directory, "replacement-office")
                 assertTrue(folders.land(replacement) is ClaudeAccountLanding.Added)
@@ -335,7 +345,7 @@ class ClaudeLivePoolMembershipTest {
             val pool = source as HeadAccountPinSource
             assertTrue(pool.pin("office"))
             assertEquals("Bearer synthetic-office", sent(registry, head))
-            assertEquals(ClaudeAccountRemoval.Removed, folders.remove(HEAD, "office"))
+            assertEquals(AccountMutation.Ok, remove(scope, "office"))
             assertFalse(source.active)
             assertEquals(null, registry.target(HEAD)?.login)
             assertFalse(pool.pin("office"))
@@ -374,7 +384,7 @@ class ClaudeLivePoolMembershipTest {
                         )
                     }
                     assertEquals("Bearer synthetic-office", withTimeout(TIMEOUT_MS) { entered.await() })
-                    assertEquals(ClaudeAccountRemoval.Removed, folders.remove(HEAD, "office"))
+                    assertEquals(AccountMutation.Ok, remove(scope, "office"))
                     assertFalse(pool.pin("office"))
                     assertTrue(pool.pin("work"))
                     assertEquals("Bearer synthetic-work", sent(registry, head))
@@ -401,31 +411,7 @@ class ClaudeLivePoolMembershipTest {
             val pool = requireNotNull(head.authSurface.accountPool) as HeadAccountPinSource
             assertTrue(pool.pin("office"))
             assertEquals("Bearer synthetic-office", sent(registry, head))
-            val arm = ClaudeAccountsArm(
-                object : ConsoleAccounts {
-                    override suspend fun startLogin(
-                        headKey: String,
-                        label: String?,
-                        restart: HeadRestart,
-                    ): LoginStart = LoginStart.UnsupportedAuthKind("client")
-                    override fun pollLogin(id: String): LoginStatus? = null
-                    override suspend fun cancelLogin(id: String): LoginStatus? = null
-                    override fun openLogins(): List<LoginStatus> = emptyList()
-                    override suspend fun removeAccount(
-                        headKey: String,
-                        label: String,
-                        restart: HeadRestart,
-                    ): AccountMutation = AccountMutation.UnsupportedAuthKind("client")
-                    override suspend fun relabelAccount(
-                        headKey: String,
-                        label: String,
-                        newLabel: String,
-                        restart: HeadRestart,
-                    ): AccountMutation = AccountMutation.UnsupportedAuthKind("client")
-                },
-                ClaudeAccountsSource { ClaudeAccountsPort(signIn(scope, NativeLoginTestProcess()), folders) },
-            )
-            assertEquals(AccountMutation.Ok, arm.removeAccount(HEAD, "office", HeadRestart { }))
+            assertEquals(AccountMutation.Ok, remove(scope, "office"))
             assertFalse(pool.pin("office"), "a removed credential cannot remain an addressable pool member")
             assertTrue(pool.pin("work"))
             assertEquals("Bearer synthetic-work", sent(registry, head))
@@ -434,4 +420,29 @@ class ClaudeLivePoolMembershipTest {
             scope.coroutineContext[Job]?.cancelAndJoin()
         }
     }
+
+    private suspend fun remove(scope: CoroutineScope, label: String): AccountMutation = ClaudeAccountsArm(
+        object : ConsoleAccounts {
+            override suspend fun startLogin(
+                headKey: String,
+                label: String?,
+                restart: HeadRestart,
+            ): LoginStart = LoginStart.UnsupportedAuthKind("client")
+            override fun pollLogin(id: String): LoginStatus? = null
+            override suspend fun cancelLogin(id: String): LoginStatus? = null
+            override fun openLogins(): List<LoginStatus> = emptyList()
+            override suspend fun removeAccount(
+                headKey: String,
+                label: String,
+                restart: HeadRestart,
+            ): AccountMutation = AccountMutation.UnsupportedAuthKind("client")
+            override suspend fun relabelAccount(
+                headKey: String,
+                label: String,
+                newLabel: String,
+                restart: HeadRestart,
+            ): AccountMutation = AccountMutation.UnsupportedAuthKind("client")
+        },
+        ClaudeAccountsSource { ClaudeAccountsPort(signIn(scope, NativeLoginTestProcess()), folders) },
+    ).removeAccount(HEAD, label, HeadRestart { })
 }

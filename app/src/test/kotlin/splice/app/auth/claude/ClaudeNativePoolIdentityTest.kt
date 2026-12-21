@@ -17,11 +17,11 @@ import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadNextTarget
 import splice.app.control.NativeUsageSource
-import splice.app.probe.UpstreamPlaygroundProbe
 import splice.app.provider.ClaudeNativeAccountWiring
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.diagnostics.playground.PlaygroundHead
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import java.nio.file.Files
 import java.nio.file.Path
 

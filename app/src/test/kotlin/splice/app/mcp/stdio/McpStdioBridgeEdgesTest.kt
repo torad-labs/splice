@@ -15,11 +15,15 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.terminal.TerminalOutput
+import splice.mcp.harness.stdio.McpLegacySse
+import splice.mcp.harness.stdio.McpStdioSent
+import splice.mcp.harness.stdio.McpStdioTarget
+import splice.mcp.harness.stdio.McpStdioTransport
+import splice.mcp.harness.stdio.McpStreamableHttp
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -41,13 +45,6 @@ class McpStdioBridgeEdgesTest {
     @AfterEach
     fun stop() {
         server.stop(0)
-    }
-
-    @Test
-    fun `an SSE event the stream cut off is not dispatched, and an empty event name is a message`() {
-        val events = McpSseEvents(BufferedReader(StringReader("event:\ndata: {\"a\":1}\n\ndata: {\"cut\":true}")))
-        assertEquals(McpSseEvent("message", "{\"a\":1}"), events.next())
-        assertNull(events.next(), "an event with no closing blank line never reaches the client")
     }
 
     @Test

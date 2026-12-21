@@ -2,13 +2,13 @@
 package splice.app.provider.muse
 
 import kotlinx.coroutines.CoroutineScope
-import splice.app.provider.ProviderAccounts
 import splice.app.provider.ProviderBuild
 import splice.app.provider.QuirksOverlay
 import splice.app.provider.ReasoningWiring
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccounts
-import splice.app.provider.WiredAccountsRead
+import splice.auth.ProviderAccounts
+import splice.auth.Wired
+import splice.auth.WiredAccounts
+import splice.auth.WiredAccountsRead
 import splice.core.GATEWAY_VERSION
 import splice.core.util.LogSink
 import splice.dialect.responses.CacheKeyStrategy

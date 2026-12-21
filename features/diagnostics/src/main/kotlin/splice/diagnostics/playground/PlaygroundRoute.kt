@@ -52,11 +52,14 @@ public sealed class PlaygroundOutcome
 
 /** What one playground run produced, as JSON elements the route serializes VERBATIM — this file
  *  never interprets a field of either side, it only carries what [PlaygroundSource] returns. */
-public data class PlaygroundResult(val request: JsonElement, val response: JsonElement) : PlaygroundOutcome()
+internal data class PlaygroundResult(
+    val request: JsonElement,
+    val response: JsonElement,
+) : PlaygroundOutcome()
 
 /** Why a playground run failed before a provider answered, by name. Compare chooses its word by [wire], where it
  *  used to match the words of the failure's sentence. */
-public enum class PlaygroundFailureKind(public val wire: String) {
+internal enum class PlaygroundFailureKind(public val wire: String) {
     /** The head has no running provider to send through. */
     NO_PROVIDER("no_provider"),
 
@@ -75,11 +78,14 @@ public enum class PlaygroundFailureKind(public val wire: String) {
 
 /** One playground run failed before or during the upstream call (no credential, a refused dialect,
  *  a network failure). [kind] names the failures a page words on its own; null for the rest. */
-public data class PlaygroundFailure(val message: String, val kind: PlaygroundFailureKind? = null) : PlaygroundOutcome()
+internal data class PlaygroundFailure(
+    val message: String,
+    val kind: PlaygroundFailureKind? = null,
+) : PlaygroundOutcome()
 
 /** The head's budget refused this send, as it refuses a turn: [message] is its sentence and [amounts] the spend and
  *  the limit it names. Nothing was sent; the refusal has left its row on Requests. */
-public data class PlaygroundBlocked(
+internal data class PlaygroundBlocked(
     val head: String,
     val message: String,
     val amounts: BudgetAmounts? = null,

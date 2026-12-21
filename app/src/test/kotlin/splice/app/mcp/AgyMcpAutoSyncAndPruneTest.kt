@@ -19,6 +19,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
+import splice.mcp.harness.AgyMcpConfigWriter
+import splice.mcp.harness.AgyMcpStaleEntries
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpEntryNormalizer
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.testing.AgyManagedFixture
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Ticker
@@ -50,7 +58,7 @@ class AgyMcpAutoSyncAndPruneTest {
             "ast-grep" to httpEntry("http://127.0.0.1:3096/mcp/ast-grep", "X-Splice-Head" to "agy"),
         )
         assertTrue(writer.sync(configFile, first))
-        assertEquals(setOf("ast-grep", "dev-notes"), AgyMcpManagedState(paths).read())
+        assertEquals(setOf("ast-grep", "dev-notes"), AgyManagedFixture(paths).read())
         assertEquals("keep", readRoot(configFile).getValue("otherKey").jsonPrimitive.content)
         assertEquals(setOf("ast-grep", "dev-notes", "user-only"), readServers(configFile).keys)
         if ("posix" in configFile.fileSystem.supportedFileAttributeViews()) {
@@ -59,11 +67,11 @@ class AgyMcpAutoSyncAndPruneTest {
 
         assertTrue(writer.sync(configFile, first.filterKeys { it == "dev-notes" }))
         assertEquals(setOf("dev-notes", "user-only"), readServers(configFile).keys)
-        assertEquals(setOf("dev-notes"), AgyMcpManagedState(paths).read())
+        assertEquals(setOf("dev-notes"), AgyManagedFixture(paths).read())
 
         assertTrue(writer.sync(configFile, emptyMap()))
         assertEquals(setOf("user-only"), readServers(configFile).keys)
-        assertTrue(AgyMcpManagedState(paths).read().isEmpty())
+        assertTrue(AgyManagedFixture(paths).read().isEmpty())
         assertFalse(writer.sync(configFile, emptyMap()), "subsequent empty sync is a no-op")
 
         val backups = state.resolve("mcp-sync-backups")
@@ -95,14 +103,14 @@ class AgyMcpAutoSyncAndPruneTest {
             assertEquals("http://127.0.0.1:3096/mcp/compact/exa", serverUrlOf(afterPreserved, "exa"))
             assertEquals("http://127.0.0.1:3096/mcp/compact/ast-grep", serverUrlOf(afterPreserved, "ast-grep"))
             assertEquals("https://user-own.example/mcp", serverUrlOf(afterPreserved, "custom"))
-            assertTrue(setOf("ast-grep", "exa", "local-app").all { it in AgyMcpManagedState(paths).read() })
-            assertFalse("custom" in AgyMcpManagedState(paths).read())
+            assertTrue(setOf("ast-grep", "exa", "local-app").all { it in AgyManagedFixture(paths).read() })
+            assertFalse("custom" in AgyManagedFixture(paths).read())
 
             val adopted = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY), adoptUnmanaged = true)
             assertTrue(adopted.outcomes.single().unmanagedCollisions.isEmpty())
             val afterAdopted = readServers(agyFile)
             assertEquals("http://127.0.0.1:3096/mcp/compact/custom", serverUrlOf(afterAdopted, "custom"))
-            assertTrue(setOf("ast-grep", "custom", "exa", "local-app").all { it in AgyMcpManagedState(paths).read() })
+            assertTrue(setOf("ast-grep", "custom", "exa", "local-app").all { it in AgyManagedFixture(paths).read() })
         }
 
     private fun seedCollisionFixture(home: Path): Path {
@@ -257,7 +265,7 @@ class AgyMcpAutoSyncAndPruneTest {
         Files.setLastModifiedTime(claudeJson, FileTime.from(Instant.now().plusSeconds(5)))
         assertFalse(autoSync.checkForChanges())
         assertEquals(initialAgy, Files.readString(agyFile))
-        assertFalse(Files.exists(AgyMcpManagedState(paths).file))
+        assertFalse(Files.exists(AgyManagedFixture(paths).file))
     }
 
     @Test
@@ -303,7 +311,7 @@ class AgyMcpAutoSyncAndPruneTest {
                 fixture.writeClaude(4, "", 40)
                 driveTick(ticks)
                 assertEquals(setOf("splice-peers", "user-only"), readServers(fixture.agyFile).keys)
-                val managed = readRoot(AgyMcpManagedState(fixture.paths).file)
+                val managed = readRoot(AgyManagedFixture(fixture.paths).file)
                     .getValue("managed").jsonArray.map { it.jsonPrimitive.content }
                 assertEquals(listOf("splice-peers"), managed)
 

@@ -8,8 +8,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.EndpointModels
-import splice.app.auth.SignInPlanner
 import splice.app.control.ManagedHead
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.TopologyWindows
@@ -22,6 +20,8 @@ import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
+import splice.auth.EndpointModels
+import splice.auth.SignInPlanner
 import splice.core.auth.RefreshAttempt
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig

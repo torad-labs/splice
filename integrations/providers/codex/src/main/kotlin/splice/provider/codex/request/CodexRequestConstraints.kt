@@ -17,7 +17,7 @@ internal object CodexRequestConstraints {
         val choice = body.toolChoice ?: return null
         val schemaTool = body.tools.any { it.name == SCHEMA_TOOL && it.inputSchema != null }
         if (choice.type == "auto") return null
-        return if (schemaTool && schemaChoice(body)) {
+        return if (schemaTool && forcesSchema(body)) {
             null
         } else {
             // The backend's support for the choice is unverified on this path: splice cannot guarantee it, and
@@ -26,7 +26,7 @@ internal object CodexRequestConstraints {
         }
     }
 
-    private fun schemaChoice(body: AnthropicRequest): Boolean = when (body.toolChoice?.type) {
+    fun forcesSchema(body: AnthropicRequest): Boolean = when (body.toolChoice?.type) {
         "tool" -> body.toolChoice?.name == SCHEMA_TOOL
         "any", "required" -> body.tools.size == 1 && body.tools.first().name == SCHEMA_TOOL
         else -> false

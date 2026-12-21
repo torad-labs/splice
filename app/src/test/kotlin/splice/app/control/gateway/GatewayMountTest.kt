@@ -1,8 +1,8 @@
 // End-to-end HTTP tests for `GET /api/gateway`, `PATCH /api/gateway/models`, and `PATCH /api/gateway/defaults`,
-// alongside live `GET /door/v1/models` and `DoorRouting` verification:
+// alongside live `GET /door/v1/models` and `DoorRoutingFixture` verification:
 // - Default serves the newest model in each family plus explicitly configured models.
 // - Switching a provider to `latest` or `custom` updates `GET /door/v1/models` live with zero restart.
-// - In-flight routing (`DoorRouting`) still resolves hidden models so active sessions never break.
+// - In-flight routing (`DoorRoutingFixture`) still resolves hidden models so active sessions never break.
 // - Gateway defaults update terminal/Desktop starting models and live ConfigService knobs cleanly.
 package splice.app.control.gateway
 
@@ -41,7 +41,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.EndpointModels
 import splice.app.capability.WrapperSettings
 import splice.app.control.ClaudeLink
 import splice.app.control.ControlAuth
@@ -49,15 +48,11 @@ import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
 import splice.app.control.FixturePorts
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.DoorAsk
-import splice.app.desktop.DoorRouting
-import splice.app.desktop.catalog.DoorCatalogMetadata
-import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
+import splice.auth.EndpointModels
 import splice.client.ManagedFile
 import splice.client.ManagedReading
 import splice.client.desktop.DesktopAppConfig
@@ -70,6 +65,11 @@ import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.DoorAsk
+import splice.desktop.ProviderLogin
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.testing.DesktopFixtures
+import splice.desktop.testing.DoorRoutingFixture
 import splice.head.GatewayTurn
 import splice.models.catalog.CatalogBuild
 import splice.models.catalog.CatalogSource
@@ -203,7 +203,7 @@ internal class GatewayMountTest {
             // In-flight routing still routes hidden claude-opus-4-6 seamlessly
             val lineup = checkNotNull(daemon.opened?.lineup())
             val askBody = buildJsonObject { put("model", "claude--claude-opus-4-6") }
-            val route = DoorRouting().of(
+            val route = DoorRoutingFixture().of(
                 lineup,
                 DoorAsk(askBody, "claude--claude-opus-4-6", "sess-1"),
                 default = null,
@@ -278,7 +278,7 @@ internal class GatewayMountTest {
         )
         val catalog = ModelCatalog("claude-antigravity--", entries, defaultContextWindow = 1_048_576)
         val source = CatalogSource(ANTIGRAVITY_KEY, catalog)
-        val built = CatalogBuild(DoorCatalogMetadata).of(listOf(source)).models.associateBy { it.id }
+        val built = CatalogBuild(DesktopFixtures.catalog).of(listOf(source)).models.associateBy { it.id }
         assertEquals("Wire description from agy", built.getValue("gemini-4-carbon").description)
         assertEquals(
             "Antigravity model with 1M context window and adjustable reasoning effort.",

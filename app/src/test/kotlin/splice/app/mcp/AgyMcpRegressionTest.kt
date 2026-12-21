@@ -19,6 +19,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
+import splice.mcp.harness.AgyMcpStaleEntries
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpStrictSyncSnapshot
+import splice.mcp.harness.McpUrlAuthNormalizer
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter

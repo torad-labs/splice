@@ -17,8 +17,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import splice.app.models.UpstreamModelProbe
 import splice.app.models.UpstreamModelSnapshot
-import splice.app.probe.MS_PER_SECOND
-import splice.app.provider.local.JdkHealthHttp
 import splice.app.server.PoolMemberObservations.Watched
 import splice.core.pool.UpstreamDiff
 import splice.core.pool.UpstreamPool
@@ -26,10 +24,12 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.diagnostics.probe.HealthHttp
+import splice.diagnostics.probe.JdkHealthHttp
+import splice.diagnostics.probe.MS_PER_SECOND
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
-import splice.upstream.transport.LocalHttp
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -45,11 +45,6 @@ private const val MODEL_PROBE_LANES = 8
  *  sent. */
 internal fun interface ServerHeaders {
     fun now(): Map<String, String>
-}
-
-/** Binds the current request headers to a reusable probe client. */
-internal fun interface HealthHttp {
-    fun with(headers: Map<String, String>): LocalHttp
 }
 
 /** The client one pool's checks ask its servers through: trusting [trust], what a turn of its provider trusts, with

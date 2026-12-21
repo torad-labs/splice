@@ -2,13 +2,14 @@
 // prints the whole list and exits non-zero, and nothing is changed.
 package splice.app.cli
 
+import splice.app.control.engine.ControlRouteClaims
 import splice.app.daemon.ConfigPreflight
-import splice.app.modes.ModeBoot
-import splice.app.provider.local.LocalRowBootFindings
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
+import splice.diagnostics.probe.LocalRowBootFindings
+import splice.modeshost.ModeBoot
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
 import splice.topology.ConfigFindings
@@ -31,7 +32,7 @@ internal class ConfigFixOffer(
     private val output: TerminalOutput = TerminalOutput(System.err::println),
 ) {
     private val runtimes = LocalRowBootFindings(env)
-    private val beside by lazy { ModeBoot().beside(env) }
+    private val beside by lazy { ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env) }
 
     /** [broken] as the refusal listing every finding of splice.toml, when the file has findings; null otherwise. */
     fun refusalOf(broken: Throwable): TopologyRefusal? {

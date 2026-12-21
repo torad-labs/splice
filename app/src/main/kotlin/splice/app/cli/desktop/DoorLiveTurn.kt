@@ -11,13 +11,13 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.cli.AdminSupport
-import splice.app.desktop.lane.CLAUDE_ERROR_PREFIX
-import splice.app.desktop.lane.TerminalKey
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
+import splice.desktop.lane.CLAUDE_ERROR_PREFIX
+import splice.desktop.lane.TerminalKey
 import splice.onboarding.AddLiveResult
 import splice.onboarding.AddLiveTurn
 import splice.storage.config.StatePaths

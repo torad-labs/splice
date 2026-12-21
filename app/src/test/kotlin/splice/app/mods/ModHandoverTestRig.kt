@@ -17,12 +17,13 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.app.mods.handover.MOD_HANDOVER_PATH
-import splice.app.mods.handover.ModHandoverStarts
 import splice.core.testing.TestPorts
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.launch.LaunchModSettings
+import splice.mods.handover.MOD_HANDOVER_PATH
+import splice.mods.handover.ModHandoverStarts
+import splice.mods.testing.installBunPath
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.io.AsyncFileIo
@@ -243,7 +244,7 @@ internal class ModHandoverTestRig(
     }
 
     suspend fun withOldGroup(check: suspend (ProcessHandle) -> Unit) {
-        val bun = checkNotNull(old.runner.mods.bun.atInstall()).toString()
+        val bun = checkNotNull(old.runner.mods.installBunPath()).toString()
         val script = """
             const old = Bun.spawn(["/bin/sleep", "60"], { detached: true, stdout: "ignore", stderr: "ignore" });
             console.log(old.pid);

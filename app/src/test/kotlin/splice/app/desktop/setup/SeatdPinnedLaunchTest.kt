@@ -7,10 +7,14 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.testing.DesktopFixtures
 import splice.launch.install.GeminiShim
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
@@ -421,7 +425,7 @@ object SeatdBootFixture {
         val env = EnvReader { vars[it] }
         val records = DesktopRecords(state.resolve("desktop.json")) {}
         val app = DesktopAppMode(records, DesktopAppLibrary(DesktopAppConfig(env)), DesktopPrograms(state, env))
-        DesktopManagedPolicy.within(home.resolve("managed-settings.json")) {
+        DesktopFixtures.within(home.resolve("managed-settings.json")) {
             val door = "http://127.0.0.1:4567/door"
             if (records.get().appId == null) app.putIn(door) else app.refreshed(door)
         }

@@ -42,7 +42,7 @@ public class PeerStateFiles(stateDir: Path, name: String) {
  *  sockets it may bind, and the build it reports in helper.json. [anchor] is the pid the peer stands under when one
  *  host process serves many peers (Oct 28, 2026): the registry, helper.json and the socket name that process, and
  *  the peer ends when it does. Null is this process. */
-public data class HelperSetup(
+internal data class HelperSetup(
     val name: String,
     val settingsDir: Path,
     val stateDir: Path,
@@ -53,22 +53,22 @@ public data class HelperSetup(
 )
 
 /** How a helper start ended. */
-public sealed class HelperStart {
-    public data class Started(val helper: RunningHelper) : HelperStart()
+internal sealed class HelperStart {
+    data class Started(val helper: RunningHelper) : HelperStart()
 
     /** No peer.json for the name: the peer is not registered, and nothing starts. */
-    public data object Unregistered : HelperStart()
+    data object Unregistered : HelperStart()
 
     /** Another helper holds this peer's lock: it is already running. */
-    public data object AlreadyRunning : HelperStart()
+    data object AlreadyRunning : HelperStart()
 
-    public data class Failed(val reason: String) : HelperStart()
+    data class Failed(val reason: String) : HelperStart()
 }
 
 /** What peer.json and the webhook secret looked like at the last look, to tell a change from a removal. */
 public enum class PeerFileState { SAME, CHANGED, GONE }
 
-public class PeerHelper(
+internal class PeerHelper(
     private val setup: HelperSetup,
     private val clock: WallClock,
     private val helpers: HelperFiles = HelperFiles(),

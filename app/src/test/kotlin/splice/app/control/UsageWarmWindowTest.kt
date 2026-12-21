@@ -29,7 +29,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.mount.UsageReadWarmup
-import splice.app.sources.PerfRowsFileSource
 import splice.core.perf.PerfArchiveName
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -51,6 +50,7 @@ import splice.usage.economics.HeadEconomicsSource
 import splice.usage.perf.PerfRoutes
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.ZoneId
@@ -214,7 +214,7 @@ class UsageWarmWindowTest {
                 HeadUsageSource { UsageView(0, 0, null) },
                 warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
                 sinks = UsageHeadSinks(
-                    perfRows = PerfRowsFileSource(
+                    perfRows = PerfRowsFixture.open(
                         dir.resolve("${shape.key}-perf.jsonl"),
                         dir.resolve("${shape.key}-archive"),
                     ),

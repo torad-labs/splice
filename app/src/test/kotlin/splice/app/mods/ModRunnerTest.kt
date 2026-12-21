@@ -12,14 +12,16 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.install.ModInstall
-import splice.app.mods.run.ModCallRows
-import splice.app.mods.run.ModEvent
-import splice.app.mods.sessions.ModLaunches
 import splice.core.util.LogSink
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.launch.ModsOff
+import splice.mods.install.ModInstall
+import splice.mods.run.ModCallRows
+import splice.mods.run.ModEvent
+import splice.mods.sessions.ModLaunches
+import splice.mods.testing.enqueue
+import splice.mods.testing.installBunPath
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
@@ -78,7 +80,7 @@ class ModRunnerTest {
         val copied = rig.fixture("changed", "export function register() {}")
         val broken = rig.fixture("broken", """export function register() { throw Error("broken on purpose"); }""")
         val linked = rig.fixture("linked", "export function register() {}")
-        rig.mods.install(ModInstall(copied, false, rig.mods.bun.atInstall()?.toString()))
+        rig.mods.install(ModInstall(copied, false, rig.mods.installBunPath()?.toString()))
         Files.writeString(rig.paths.modsDir.resolve("installed/changed/hooks/register.ts"), "// edited")
         rig.runner.start()
         try {
@@ -156,15 +158,15 @@ class ModRunnerTest {
             rig.install(client, source)
             val hub = rig.runner.events
             val quiet = JsonObject(emptyMap())
-            hub.offer(ModEvent("turn.start", "s", quiet), ModsOff(all = true))
-            hub.offer(ModEvent("turn.start", "s", quiet))
+            hub.enqueue(ModEvent("turn.start", "s", quiet), ModsOff(all = true))
+            hub.enqueue(ModEvent("turn.start", "s", quiet))
             rig.eventually { rig.log("busy").takeIf { "holding" in it } }
-            repeat(1537) { hub.offer(ModEvent("stream.event", "s", quiet)) }
+            repeat(1537) { hub.enqueue(ModEvent("stream.event", "s", quiet)) }
             repeat(512) { index ->
                 val payload = buildJsonObject { put("turn", if (index == 0) "first" else "later") }
-                hub.offer(ModEvent("turn.complete", "s", payload))
+                hub.enqueue(ModEvent("turn.complete", "s", payload))
             }
-            hub.offer(ModEvent("turn.complete", "s", quiet))
+            hub.enqueue(ModEvent("turn.complete", "s", quiet))
             val row = rig.rows(client).single()
             assertEquals("2", row.field("dropped"))
             assertEquals("1", row.getValue("droppedByEvent").jsonObject.field("stream.event"))

@@ -12,13 +12,16 @@
 // account's row tells the truth about which login needs signing in again.
 package splice.app.provider
 
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeLoginPlacesSource
-import splice.app.auth.claude.ClaudeAccountFolders
-import splice.app.auth.claude.ClaudeFolderAuth
-import splice.app.auth.claude.ClaudeOAuthRefresh
-import splice.app.auth.claude.ClaudeRouteAccounts
-import splice.app.auth.claude.ClaudeTokenRefresh
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountCredential
+import splice.auth.WiredAccountQuota
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeFolderAuth
+import splice.auth.claude.ClaudeOAuthRefresh
+import splice.auth.claude.ClaudeRouteAccounts
+import splice.auth.claude.ClaudeTokenRefresh
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.LogSink
@@ -32,7 +35,7 @@ internal class ClaudeAccountWiring(
     private val log: LogSink,
     private val folders: ClaudeAccountFolders = ClaudeAccountFolders(statePaths.stateDir, log = log),
     private val refresh: ClaudeTokenRefresh = ClaudeTokenRefresh(ClaudeOAuthRefresh(log)::rotate),
-    private val identities: splice.app.auth.claude.ClaudeIdentityRefresh? = null,
+    private val identities: splice.auth.claude.ClaudeIdentityRefresh? = null,
     nativePlaces: ClaudeLoginPlacesSource = ClaudeLoginPlacesSource { null },
     declared: DeclaredHeads = DeclaredHeads { emptyMap() },
 ) {
@@ -71,7 +74,7 @@ internal class ClaudeAccountWiring(
                         account.directory,
                         refresh = refresh,
                         log = log,
-                        profiles = splice.app.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
+                        profiles = splice.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
                         identities = identities,
                     )
                 },

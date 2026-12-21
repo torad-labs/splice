@@ -26,10 +26,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.desktop.setup.DesktopPolicyTarget
-import splice.app.desktop.setup.PolicyOverridesRead
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.DesktopPolicyTarget
+import splice.desktop.setup.PolicyOverridesRead
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 

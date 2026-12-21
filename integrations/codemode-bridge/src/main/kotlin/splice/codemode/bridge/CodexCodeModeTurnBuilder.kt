@@ -9,6 +9,7 @@ import splice.codemode.bridge.callbacks.CodeModeClientResults
 import splice.codemode.bridge.catalog.CodeModeCatalogMessages
 import splice.codemode.bridge.request.CodeModePreparedSurface
 import splice.core.client.AgentConversationKey
+import splice.core.model.ModelTierSuffix
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.ToolSurfaceRules
 import splice.core.util.JsonScalars
@@ -101,6 +102,7 @@ internal class CodexCodeModeTurnBuilder(
     ): Boolean {
         val choice = body.typed.toolChoice
         val choiceAllowsBridge = choice == null || (choice.name == null && choice.type in setOf("auto", "any"))
+        // A sole schema tool forced by "any" is delivered as schema text, not a call to the runner.
         return availability.knownDefinitions.isNotEmpty() &&
             choiceAllowsBridge &&
             runsCodeMode(built.meta.route.upstreamModel) &&
@@ -159,13 +161,11 @@ internal class CodexCodeModeTurnBuilder(
  * code mode (codex-auto-review). An optional `[Nk|Nm]` context suffix on the model id is ignored.
  */
 internal object CodexCodeModeModels {
-    private val contextSuffix = Regex("\\[\\d+[km]]$", RegexOption.IGNORE_CASE)
-
     fun normalize(models: Collection<String>): Set<String> =
         models.map { it.trim().lowercase() }.filter(String::isNotEmpty).toSet()
 
     fun eligible(upstreamModel: String, models: Set<String>): Boolean =
-        upstreamModel.trim().lowercase().replace(contextSuffix, "") in models
+        ModelTierSuffix.strip(upstreamModel.trim().lowercase()) in models
 }
 
 private const val FIELD_INPUT = "input"

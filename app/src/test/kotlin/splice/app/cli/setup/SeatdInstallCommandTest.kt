@@ -44,7 +44,7 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
     @Test
     fun `shell No records the decline and leaves an older binary alone after upgrading`() {
         assertEquals(0, offer(answer = true))
-        assertEquals(0, offer(answer = false, version = "0.2.0"))
+        assertEquals(1, offer(answer = false, version = "0.2.0"))
         assertTrue("declined" in Files.readString(state.resolve("seatd.json")))
         assertTrue(upgrade())
         assertFalse(Files.exists(share.resolve("seatd/0.2.0/seatd-pipe")))
@@ -52,8 +52,8 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
 
     @Test
     fun `a nonterminal shell shows the same information without making a decision`() {
-        assertEquals(0, offer(answer = true, showOnly = true))
-        assertEquals(0, offer(answer = null))
+        assertEquals(1, offer(answer = true, showOnly = true))
+        assertEquals(1, offer(answer = null))
         assertTrue(seatdPipeRepository in said, said.toString())
         assertTrue("splice setup --update" in said, said.toString())
         assertFalse("Install seatd?" in said, said.toString())
@@ -126,6 +126,22 @@ class SeatdInstallCommandTest(@param:TempDir private val home: Path) {
         assertFalse(Files.exists(share.resolve("seatd")), "splice laid a second seatd")
         assertFalse(Files.exists(state.resolve("seatd.json")))
         assertFalse("seatd" in said, said.toString())
+    }
+
+    @Test
+    fun `required install verifies the pin and a second run does not fetch it again`() {
+        assertEquals(0, SeatdInstallCommand(env, installer = fixture.installer()).requireRuntime())
+        assertTrue(fixture.installer().current())
+        assertEquals(0, SeatdInstallCommand(env, installer = fixture.mismatched()).requireRuntime())
+    }
+
+    @Test
+    fun `required install refuses a bad archive and respects a prior refusal`() {
+        assertEquals(1, SeatdInstallCommand(env, installer = fixture.mismatched()).requireRuntime())
+        assertFalse(fixture.installer().ready())
+        assertEquals(1, offer(answer = false))
+        assertEquals(1, SeatdInstallCommand(env, installer = fixture.installer()).requireRuntime())
+        assertFalse(fixture.installer().ready())
     }
 
     private fun offer(

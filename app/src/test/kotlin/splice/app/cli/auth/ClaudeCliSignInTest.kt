@@ -13,10 +13,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
-import splice.app.auth.claude.ClaudeAccountFolders
-import splice.app.auth.claude.ClaudeProfileCall
-import splice.app.auth.claude.NativeAuthStart
 import splice.app.auth.claude.NativeLoginTestProcess
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeProfileCall
+import splice.auth.claude.NativeAuthStart
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.terminal.TerminalOutput

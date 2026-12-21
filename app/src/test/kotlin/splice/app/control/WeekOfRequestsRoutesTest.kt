@@ -25,10 +25,9 @@ import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.claude.ClaudeLoginPlaceView
 import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.LoginStatus
-import splice.app.auth.claude.ClaudeCarryingPlaces
-import splice.app.auth.claude.ClaudeCredentialProfiles
-import splice.app.auth.claude.ClaudeLoginRead
-import splice.app.sources.PerfRowsFileSource
+import splice.auth.claude.ClaudeCarryingPlaces
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeLoginRead
 import splice.core.auth.CredentialKey
 import splice.core.util.WallClock
 import splice.storage.config.StatePaths
@@ -41,6 +40,7 @@ import splice.usage.perf.PerfPayloads
 import splice.usage.perf.PerfRoutes
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.measureTimeMillis
@@ -156,7 +156,7 @@ class WeekOfRequestsRoutesTest {
             label = key,
             usage = HeadUsageSource { UsageView(0, 0, null) },
             warn = UsageHeadWarn(warnPct = 80, warnTokens5h = 0),
-            sinks = UsageHeadSinks(perfRows = PerfRowsFileSource(file)),
+            sinks = UsageHeadSinks(perfRows = PerfRowsFixture.open(file)),
         )
     }
 

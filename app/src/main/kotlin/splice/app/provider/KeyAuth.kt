@@ -4,6 +4,7 @@
 // api-key's rides.
 package splice.app.provider
 
+import splice.auth.CredentialCommands
 import splice.core.auth.CommandCredentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.topology.TopologyLoader

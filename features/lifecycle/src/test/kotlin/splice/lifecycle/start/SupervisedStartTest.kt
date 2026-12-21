@@ -1,7 +1,6 @@
 // NEW: V4-190 — the CLI cold start is unit-first. RED on the pre-fix DaemonLaunch: with the unit on the
 // box and no selector set, ensureDaemon raw-spawned (the "starting the daemon" line) and never asked
-// systemctl. The selector list is pinned to the launch shim's unitDefaults() so the shim and the
-// CLI cannot disagree about which shells own their daemon.
+// systemctl. The shim now shares this decision through ensure-launch.
 package splice.lifecycle.start
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -10,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.process.UserManagerBus
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
@@ -180,7 +180,7 @@ class SupervisedStartTest {
         fun supplied(vararg pairs: Pair<String, String>, uid: Int? = 4242): String? {
             val builder = ProcessBuilder("true").also { it.environment().clear() }
             builder.environment().putAll(pairs)
-            return UserManagerBus.supply(builder, root, uid).environment()["XDG_RUNTIME_DIR"]
+            return UserManagerBus().supply(builder, root, uid).environment()["XDG_RUNTIME_DIR"]
         }
         assertEquals(root.resolve("4242").toString(), supplied(), "no bus in the shell: the manager's runtime dir")
         assertEquals("/run/user/7", supplied("XDG_RUNTIME_DIR" to "/run/user/7"), "a shell's own runtime dir stands")
@@ -206,20 +206,18 @@ class SupervisedStartTest {
     }
 }
 
-/** The selectors the CLI reads and the launch shim reads are one list: a selector added to one and not the other is the drift
- *  this law exists to catch. It reads the shim's text, so it is a law (`lawTest`), and a class of its own, never split. */
+/** The wrapper can discover and launch, but only the lifecycle owner can replace a daemon. */
 @Tag("law")
 class ShimSelectorListLawTest {
-
     @Test
-    fun `the selector list is the shim's unitDefaults list, byte for byte`() {
+    fun `the launcher delegates service mutations rather than classifying selectors a second time`() {
         val shim = repo().resolve(SHIM).readText()
-        // unit_defaults's for-list: each `${NAME-}` is an environment selector, then CONTROL_PORT_FROM_ENV.
-        val list = shim.substringAfter("\nunit_defaults() {").substringBefore("; do")
-        val shimSelectors = Regex("""\$\{?([A-Z_]+)""").findAll(list)
-            .map { it.groupValues[1].removeSuffix("_FROM_ENV") }
-            .toList()
-        assertEquals(shimSelectors, harnessSelectors, "$SHIM unit_defaults and the CLI's list drifted")
+        val code = shim.lineSequence().filterNot { it.trimStart().startsWith("#") }.joinToString("\n")
+        assertTrue("ensure-launch" in code)
+        assertFalse("/api/daemon/shutdown" in code)
+        val mutation = Regex("""(?:systemctl|user_systemctl)\s+(?:--user\s+)?(?:start|restart|stop|kill)\b""")
+        assertFalse(mutation.containsMatchIn(code))
+        assertFalse("unit_defaults" in code)
     }
 
     private fun repo(): Path {

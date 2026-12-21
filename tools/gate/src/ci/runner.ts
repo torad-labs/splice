@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import { artifactHashes, readJourneyResults, type JourneyContext } from "../../../e2e/src/matrix/journey-results.ts";
+import { jarFingerprint } from "../../../e2e/test/recut-rehearsal.ts";
+import { stagedJourneyJar } from "../../../release/src/commands/accept.ts";
+import { SHIM_RELATIVE } from "../../../release/src/lib/shim.ts";
+import { hostJar, verifyArtifacts, verifyCases, type StagedAssets } from "./journeys.ts";
 import { existsSync, mkdirSync, readFileSync, copyFileSync, appendFileSync, rmSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathsSince, readLadder, runDirectLegs } from "../commands/hook.ts";
@@ -28,10 +34,21 @@ const sha = () => {
   return result.stdout.toString().trim();
 };
 const gradle = (args: string[], env: Record<string,string> = {}) => runUnderSlot({ layout: layout(), label: "ci-partition", args: ["--no-build-cache", "--no-configuration-cache", "--console=plain", "--continue", ...args], env: { ...env, SPLICE_CI_ROOT: root() } });
+function stagedAssets(): StagedAssets | undefined {
+  const raw = process.env.SPLICE_CI_STAGED;
+  if (!raw) {
+    if (process.env.GITHUB_REF === "refs/heads/prod") throw new Error("Missing accepted release checksums");
+    return undefined;
+  }
+  const assets = JSON.parse(raw) as StagedAssets;
+  if (!assets["sha256sums.txt"]) throw new Error("No accepted release manifest");
+  return assets;
+}
 const planRead = (): CandidatePlan => {
   const plan = json(location()) as CandidatePlan;
   const { digest, ...body } = plan;
   if (hash(JSON.stringify(body)) !== digest || plan.candidate !== sha()) throw new Error("Stale or corrupt candidate plan");
+  if (JSON.stringify(plan.staged) !== JSON.stringify(stagedAssets())) throw new Error("Stale release bundle");
   return plan;
 };
 
@@ -51,10 +68,12 @@ export async function prepare(base?: string): Promise<number> {
   // Included-build tasks are a separate Gradle graph, not root subproject nodes.
   const external = main ? ["build-logic:test", "build-logic:detekt", "build-logic:ktlintCheck"] : tasks.filter((task) => task.startsWith("build-logic:"));
   const consoleJvm = hasConsoleJvm(tasks);
-  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined);
+  const plan = partitionGraph(graph, scope?.direct.map((leg) => leg.task) ?? [], JVM_SHARDS, consoleJvm ? new Set([":app:test"]) : undefined, main);
   plan.workers.find((worker) => worker.id === "source")!.tasks.push(...external);
   if (changed === undefined || changed.some(rehearsalInput)) plan.workers.push({ id: "rehearsal", tasks: [], direct: [] });
-  const body = { ...plan, candidate: sha(), main, graph, consoleJvm };
+  const staged = stagedAssets();
+  const attempt = randomUUID();
+  const body = { ...plan, candidate: sha(), main, graph, consoleJvm, staged, attempt };
   const bound = { ...body, digest: hash(JSON.stringify(body)) };
   save(location(), bound);
   const active = plan.workers.filter((worker) => worker.tasks.length || worker.direct.length || worker.id === "rehearsal");
@@ -65,9 +84,37 @@ export async function prepare(base?: string): Promise<number> {
   }
   rmSync(empty, { recursive: true, force: true });
   for (const worker of plan.workers.filter((entry) => !active.includes(entry))) save(join(root(), ".ci", "empty", worker.id, "receipt.json"), { ...worker, worker: worker.id, candidate: body.candidate, plan: bound.digest, ok: true, files: [] });
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include: active.map((worker) => ({ worker: worker.id })) })}\n`);
+  const include = active.filter(w => w.id !== "macos").map(({ id, cases }) => ({
+    worker: id,
+    previous: cases?.some(c => c.id === "H6a") ?? false,
+    browser: cases?.some(c => c.isolation === "browser") ?? false,
+  }));
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `matrix=${JSON.stringify({ include })}\n`);
   console.log(JSON.stringify({ workers: active.map((worker) => worker.id), selectedTasks: graph.length, obligations: plan.obligations.length }));
+  if (staged) {
+    const supported = new Set<string>(Object.values(hostJar));
+    const unsupported = Object.keys(staged).filter(name => /^splice-.*\.jar$/.test(name) && !supported.has(name));
+    console.log(JSON.stringify({ journeyPackages: hostJar, universal: "sign-in only", unsupported,
+      reason: "No native journey worker for these platform packages" }));
+  }
   return 0;
+}
+
+function journeyContext(plan: CandidatePlan, worker: string, hub: boolean): JourneyContext {
+  const platform = worker === "macos" ? "darwin" : "linux";
+  if (process.platform !== platform || process.arch !== (platform === "linux" ? "x64" : "arm64")) {
+    throw new Error(`Unsupported host for ${worker} journeys: ${process.platform}/${process.arch}`);
+  }
+  const stage = join(root(), ".ci/staged");
+  const binaries = plan.staged ? stage : join(root(), "tools/release/mcp-hub");
+  return {
+    worker, candidate: plan.candidate, plan: plan.digest,
+    file: join(root(), ".ci", `cases-${randomUUID()}.jsonl`),
+    jar: plan.staged ? stagedJourneyJar(stage, plan.staged, platform) : join(root(), PRODUCTS[0]!),
+    launcher: plan.staged ? join(stage, "splice-launch") : join(root(), SHIM_RELATIVE),
+    installer: join(plan.staged ? stage : root(), "install.sh"),
+    ...(hub ? { front: join(binaries, "splice-mcp-front"), holder: join(binaries, "splice-mcp-holder") } : {}),
+  };
 }
 
 export async function execute(id: string): Promise<number> {
@@ -78,15 +125,36 @@ export async function execute(id: string): Promise<number> {
   const output = join(root(), ".ci", "out", id), records: FileRecord[] = [];
   mkdirSync(output, { recursive: true });
   let ok = false;
+  let context: JourneyContext | undefined;
   try {
     let rc = 0;
-    if (id === "rehearsal") {
+    const env: Record<string,string> = {};
+    if (worker.cases?.length) {
+      context = journeyContext(plan, id, worker.cases.some(c => c.id === "hub"));
+      context.cases = worker.cases;
+      const previous = process.env.SPLICE_E2E_PREVIOUS_STABLE_DIR;
+      if (previous && worker.cases.some(c => c.id === "H6a")) context.previousManifest = join(previous, "sha256sums.txt");
+      // Only the jar was checked above. The launcher, installer and hub binaries come out of the same downloaded folder,
+      // and a Mac's native installer is the one a person runs: none of them may be the source tree's or another build's.
+      if (plan.staged) verifyArtifacts(worker, artifactHashes(context), plan.staged);
+      env.SPLICE_CI_JOURNEYS = JSON.stringify(context);
+    }
+    if (id === "macos") {
+      // The disposable job already built the jar. Use the selected ladder commands, excluding
+      // the Linux user-manager fixture rather than treating its skips as macOS successes.
+      for (const name of worker.direct) {
+        const row = readLadder(root()).find(leg => leg.task === name);
+        if (!row) throw new Error(`Unknown macOS journey leg ${name}`);
+        const args = row.command.filter(arg => !arg.endsWith("/systemd-supervisor-e2e.test.ts"));
+        const child = Bun.spawn(args, { cwd: root(), env: { ...Bun.env, ...env }, stdout: "inherit", stderr: "inherit" });
+        if (await child.exited !== 0) rc = 1;
+      }
+    } else if (id === "rehearsal") {
       const child = Bun.spawn(["bun", "tools/release", "verify"], { cwd: root(), stdout: "inherit", stderr: "inherit" });
       rc = await child.exited;
     } else {
       const excluded = plan.obligations.filter((task) => !worker.tasks.includes(task));
       const shardTasks = worker.tasks.filter((task) => plan.sharded.includes(task));
-      const env: Record<string,string> = {};
       if (shardTasks.length) {
         const shardFile = join(root(), ".ci", "shard.json");
         const weightsFile = join(root(), "tools/gate/config/ci-test-durations.json");
@@ -117,7 +185,7 @@ export async function execute(id: string): Promise<number> {
     ok = rc === 0;
     return rc;
   } finally {
-    const reportFiles = plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
+    const reportFiles = id === "macos" ? [] : plan.graph.filter((task) => task.kind === "test").flatMap((task) => {
       // Actual report directories are exported by Gradle, not inferred from module names.
       const extra = task as TaskNode & { reports?: string };
       return extra.reports ? files(safePath(root(), extra.reports)).filter((file) => file.endsWith(".xml")) : [];
@@ -134,7 +202,15 @@ export async function execute(id: string): Promise<number> {
         mkdirSync(dirname(dest), { recursive:true }); copyFileSync(file,dest); products.push({path,hash:hash(readFileSync(file))});
       }
     }
-    save(join(output, "receipt.json"), { worker: id, candidate: plan.candidate, plan: plan.digest, ok, tasks: worker.tasks, direct: worker.direct, files: records, products });
+    const results = context ? readJourneyResults(context.file) : [];
+    const artifacts = context && existsSync(context.jar) ? artifactHashes(context) : undefined;
+    const receipt: WorkerReceipt = {
+      worker: id, candidate: plan.candidate, plan: plan.digest, ok, tasks: worker.tasks, direct: worker.direct,
+      files: records, products, artifacts, results,
+      buildFingerprint: context && ok ? await jarFingerprint(context.jar) : undefined,
+    };
+    save(join(output, "receipt.json"), receipt);
+    if (ok) verifyCases(worker, receipt, plan.staged);
     if (plan.main && (id === "packaged" || id === "native") && products.length !== 2) throw new Error(`Missing main products from ${id}`);
   }
 }
@@ -144,6 +220,15 @@ export async function collect(directory: string): Promise<number> {
   const paths = [...files(resolve(directory)), ...files(join(root(), ".ci", "empty"))].filter((file) => file.endsWith("/receipt.json"));
   const receipts = paths.map((file) => json(file) as WorkerReceipt);
   verifyReceipts(plan, receipts, sha(), plan.digest);
+  for (const receipt of receipts) {
+    if (receipt.results?.length) console.log(JSON.stringify({ worker: receipt.worker, buildFingerprint: receipt.buildFingerprint, results: receipt.results }));
+    if (receipt.worker === "packaged" && plan.main && !plan.staged) {
+      const product = (path: string) => receipt.products?.find(p => p.path === path)?.hash;
+      if (product(PRODUCTS[0]!) !== receipt.artifacts?.jar || product(SHIM_RELATIVE) !== receipt.artifacts?.launcher) {
+        throw new Error("Packaged cases did not run on the retained products");
+      }
+    }
+  }
   const copied = new Map<string,string>(), productPaths = new Set<string>();
   for (let i=0;i<paths.length;i++) {
     const receipt = receipts[i]!, from = dirname(paths[i]!);

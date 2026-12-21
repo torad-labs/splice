@@ -45,9 +45,9 @@ import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
 import splice.app.control.FixturePorts
-import splice.app.desktop.harness.DesktopHarnessFile
-import splice.app.desktop.harness.DesktopHarnesses
-import splice.app.desktop.harness.HarnessTarget
+import splice.desktop.harness.DesktopHarnessFile
+import splice.desktop.harness.DesktopHarnesses
+import splice.desktop.harness.HarnessTarget
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.nio.file.Files

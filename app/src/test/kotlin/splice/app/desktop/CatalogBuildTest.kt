@@ -10,8 +10,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DoorCatalogMetadata
 import splice.core.model.DiscoveredModel
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
@@ -20,12 +18,14 @@ import splice.core.model.ModelListing
 import splice.core.model.ModelRuntimeMetadata
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.util.LogSink
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.testing.DesktopFixtures
 import splice.models.catalog.CatalogBuild
 import splice.models.catalog.CatalogSource
 import java.nio.file.Path
 
 internal class CatalogBuildTest {
-    private val build = CatalogBuild(DoorCatalogMetadata)
+    private val build = CatalogBuild(DesktopFixtures.catalog)
 
     @Test
     fun `a model its provider lists carries that list's name, description and reasoning levels`() {

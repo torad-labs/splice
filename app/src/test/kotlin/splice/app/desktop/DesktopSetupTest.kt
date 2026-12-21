@@ -21,20 +21,20 @@ import splice.app.cli.desktop.DirectWritableProbe
 import splice.app.cli.desktop.ManagedInstallResult
 import splice.app.cli.desktop.ManagedSettingsInstaller
 import splice.app.cli.hook.StreamTerminal
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
-import splice.app.desktop.setup.DesktopAppLibrary
-import splice.app.desktop.setup.DesktopAppMode
-import splice.app.desktop.setup.DesktopManagedPolicy
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.DesktopPolicyDefaults
-import splice.app.desktop.setup.DesktopPrograms
 import splice.app.desktop.setup.DesktopRetire
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.client.desktop.DesktopAppConfig
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPolicyDefaults
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.testing.DesktopFixtures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -395,7 +395,7 @@ class DesktopSetupTest {
 
     /** [block] with the managed configuration looked for in this test's fixture home, never the machine's. */
     private fun managedHere(block: () -> Unit) =
-        DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json"), block)
+        DesktopFixtures.within(tmp.resolve("etc/managed-settings.json"), block)
 
     private fun compact(file: Path): String = Files.readString(file).replace(Regex("\\s"), "")
 

@@ -9,19 +9,19 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.McpGlobalRead
-import splice.app.cli.AdminSupport
 import splice.app.mcp.DiscoveredMcpServer
-import splice.app.mcp.McpHarnessCliArgs
 import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.mcp.McpTransport
 import splice.client.mcp.McpServiceRegistry
+import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessCliArgs
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpTransport
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.topology.TopologyStatePaths
@@ -129,7 +129,7 @@ internal class McpHarnessCli(
     }
 
     private suspend fun executeSync(
-        parsed: splice.app.mcp.McpSyncArgs,
+        parsed: splice.mcp.harness.McpSyncArgs,
         home: Path,
         paths: StatePaths,
     ): Int {
@@ -243,7 +243,7 @@ internal class McpHarnessCli(
         return seen.values.sortedBy { it.name }
     }
 
-    private fun resolveHome(): Path = homeOverride ?: AdminSupport.home()
+    private fun resolveHome(): Path = homeOverride ?: UserHome.dir(env)
 
     private fun resolvePaths(home: Path): StatePaths = TopologyStatePaths(env, home).current()
 }

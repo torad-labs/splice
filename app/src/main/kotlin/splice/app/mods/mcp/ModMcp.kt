@@ -1,15 +1,16 @@
 package splice.app.mods.mcp
 
-import splice.app.desktop.DesktopRosterRefresh
-import splice.app.modes.ModeMcp
-import splice.app.modes.ModesNow
 import splice.app.modes.PersonMcpNames
-import splice.app.mods.run.ModRunner
-import splice.app.mods.run.ModSurface
 import splice.client.mcp.OwnMcpServers
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpServer
+import splice.desktop.DesktopRosterRefresh
 import splice.modes.api.ModeCaller
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModesNow
+import splice.mods.mcp.ModMcpSessions
+import splice.mods.run.ModRunner
+import splice.mods.run.ModSurface
 
 // why: matches ProjectTools FIRST_LOAD_MS so a cold Desktop /mcp/ call waits for the woken mod to settle.
 private const val PROJECT_WAKE_MS = 10_000L
@@ -41,16 +42,26 @@ internal class ModMcp(
     /** Every mod served now, global or a served project's own (clean name or repo-slugged): the servers a launch or
      *  Desktop lists.
      *  For Desktop, remembered trusted projects keep their names across daemon restarts and idle expiry until their
-     *  trust or `.splice/mods` is removed, or an active scan sees the mod itself removed. */
-    fun modNames(caller: String): List<String> {
-        val offered = runner.surfaces().mapNotNull { surface -> offered(surface, caller)?.let { surface to it.name } }
-        val live = offered.map { it.second }.toSet()
-        val combined = if (caller == ModeCaller.DESKTOP.wire) {
-            live + rememberedDesktopNames(offered)
-        } else {
-            live
+     *  trust or `.splice/mods` is removed, or an active scan sees the mod itself removed.
+     *  For non-Desktop callers (model launches), project-scoped mods are included only when [cwd] belongs to that
+     *  mod's repository, so unrelated repos never receive another repository's project connectors. */
+    fun modNames(caller: String, cwd: String? = null): List<String> {
+        val desktop = caller == ModeCaller.DESKTOP.wire
+        val targetRepo = if (desktop) null else cwd?.let { runner.projectFolders?.projects?.repoForCwd(it) }
+        val offered = runner.surfaces().mapNotNull { surface ->
+            if (!desktop && !visibleForRepo(surface, targetRepo)) return@mapNotNull null
+            offered(surface, caller)?.let { surface to it.name }
         }
+        val live = offered.map { it.second }.toSet()
+        val combined = if (desktop) live + rememberedDesktopNames(offered) else live
         return if (combined.isEmpty()) emptyList() else (combined - theirs.names()).sorted()
+    }
+
+    private fun visibleForRepo(surface: ModSurface, targetRepo: java.nio.file.Path?): Boolean {
+        val project = surface.project ?: return true
+        if (targetRepo == null) return false
+        val surfaceRepo = runner.projectFolders?.projects?.repoIdentity(project.root) ?: project.root
+        return surfaceRepo == targetRepo
     }
 
     override suspend fun prepare(name: String, head: String?, caller: String?) {

@@ -26,6 +26,8 @@ import splice.accounts.AccountHeadResolver
 import splice.accounts.signin.HeadRestart
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
+import splice.core.failure.AccountBlock
+import splice.core.failure.OwnerStep
 
 private const val REFUSED = "'linked' is a symbolic link, and splice does not load a linked credential; " +
     "remove the link and sign in again, or sign in under a different label"
@@ -64,6 +66,10 @@ class SwitchRefusedAccountTest {
             account("primary"),
             account("linked", credentialPresent = false),
             account("gone", credentialPresent = false),
+            account("blocked").copy(
+                available = false,
+                credential = HeadAccountCredential(ownerBlock = AccountBlock(OwnerStep.ACCEPT_TERMS, "the portal")),
+            ),
             account("cooling", excludedUntil = 4_000_000_000_000L),
         ),
     )
@@ -122,6 +128,18 @@ class SwitchRefusedAccountTest {
         assertEquals(HttpStatusCode.Conflict, response.status, body)
         assertEquals("'gone' has no credential file; sign in to it first", field(body, "error"), body)
         assertEquals(emptyList<String>(), pool.pins)
+    }
+
+    @Test
+    fun `a provider block cannot replace a working pin with an unusable login`() = testApplication {
+        route()
+        assertEquals(HttpStatusCode.OK, switchTo("primary").status)
+
+        val response = switchTo("blocked")
+
+        assertEquals(HttpStatusCode.Conflict, response.status)
+        assertTrue("accepts the provider's updated terms" in field(response.bodyAsText(), "error").orEmpty())
+        assertEquals(listOf("primary"), pool.pins)
     }
 
     @Test

@@ -3,27 +3,34 @@ package splice.app.mcp
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.CapabilityAftercare
 import splice.app.cli.desktop.DefaultDesktopHooks
-import splice.app.desktop.record.DesktopRecords
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopRecords
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
+import splice.mcp.harness.AgyMcpConfigWriter
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
 import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -217,4 +224,30 @@ class AgyMcpAdoptAndLifecycleTest {
         frontLive = McpFrontCheck { _, _ -> false },
         bearerOverride = { "TEST-BEARER" },
     )
+
+    @Test
+    fun `agy writer fails closed on malformed json and preserves cwd on stdio servers`() {
+        val state = tmp.resolve("state")
+        val writer = AgyMcpConfigWriter(StatePaths(baseOverride = state, homeDir = tmp))
+        val bad = tmp.resolve("bad.json")
+        Files.writeString(bad, "{malformed-user-file")
+        assertThrows(IOException::class.java) {
+            writer.sync(bad, mapOf("srv" to buildJsonObject { put("command", "node") }))
+        }
+        assertEquals("{malformed-user-file", Files.readString(bad))
+
+        val good = tmp.resolve("good.json")
+        writer.sync(
+            good,
+            mapOf(
+                "local" to buildJsonObject {
+                    put("command", "node")
+                    put("cwd", "/opt/local")
+                },
+            ),
+        )
+        val parsed = Json.parseToJsonElement(Files.readString(good)).jsonObject
+            .getValue("mcpServers").jsonObject.getValue("local").jsonObject
+        assertEquals("/opt/local", parsed.getValue("cwd").jsonPrimitive.content)
+    }
 }

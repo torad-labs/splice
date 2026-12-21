@@ -190,7 +190,7 @@ class SeatWatchersE2ETest {
             register(store, "cc-seatless", running.pid(), seat = "gone-seat")
             register(store, "cc-kept", running.pid(), seat = "kept-seat")
             ended.destroyForcibly().waitFor()
-            val services = splice.app.control.peer.PeerServices()
+            val services = splice.sessions.peercontrol.PeerServices()
             peerRoutes(tmp, wiring, store, services) { get, post ->
                 val pruned = json.parseToJsonElement(post("/api/peers/prune", "{}")).jsonObject
                 val retired = pruned.getValue("retired").jsonArray.map { it.jsonPrimitive.content }.toSet()
@@ -300,7 +300,7 @@ class SeatWatchersE2ETest {
         tmp: Path,
         wiring: PeersWiring,
         store: PeerStore,
-        services: splice.app.control.peer.PeerServices,
+        services: splice.sessions.peercontrol.PeerServices,
         test: suspend (get: suspend (String) -> String, post: suspend (String, String) -> String) -> Unit,
     ) = testApplication {
         val key = MgmtKey(StatePaths(baseOverride = tmp.resolve("control")))

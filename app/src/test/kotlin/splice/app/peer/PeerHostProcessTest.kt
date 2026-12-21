@@ -21,6 +21,8 @@ import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peerhost.PEER_HOST_COMMAND
+import splice.sessions.testing.PeerHostFixture
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -48,7 +50,7 @@ private class HostFixture(dir: Path) : AutoCloseable {
             check(SecureFile.ownerOnlyDirectory(PeerStateFiles(state, name).dir) == null)
             val registered = store.register(PeerRequest(name, settings.parent.toString(), listOf("*")), emptySet())
             check(registered is PeerRegistration.Registered) { "$name: $registered" }
-            PeerHostFiles(state).request(name, PeerBuild().current())
+            PeerHostFixture.request(state, name)
         }
     }
 
@@ -56,9 +58,9 @@ private class HostFixture(dir: Path) : AutoCloseable {
         val process = ProcessBuilder(
             ProcessHandle.current().info().command().orElse("java"),
             "-cp", System.getProperty("codeMode.testClasspath", System.getProperty("java.class.path")),
-            HELPER_MAIN_CLASS, PEER_HOST_COMMAND,
-            PEER_SETTINGS_FLAG, settings.toString(), PEER_STATE_FLAG, state.toString(),
-            "--registry", registry.toString(), "--runtime", runtime.toString(), PEER_BUILD_FLAG, PeerBuild().current(),
+            "splice.app.MainKt", PEER_HOST_COMMAND,
+            "--settings", settings.toString(), "--state", state.toString(),
+            "--registry", registry.toString(), "--runtime", runtime.toString(), "--build", PeerHostFixture.currentBuild,
         ).redirectErrorStream(true).redirectOutput(output.toFile()).start()
         host = process
         return process

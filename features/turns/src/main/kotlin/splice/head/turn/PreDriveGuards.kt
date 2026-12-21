@@ -51,9 +51,7 @@ internal class PreDriveGuards(
                 FailureCause.Splice.Stopped(StoppedBy.CONSOLE),
                 asked.copy(detail = "re-send of a stopped turn refused (no upstream turn)"),
             )
-        else -> provider.requestRefusal(parsed)?.let { refused ->
-            Preparation.Rejected(refused.cause, refused.detail?.let { asked.copy(detail = it) } ?: asked)
-        }
+        else -> null
     }
 
     /** V4-130: the console's session facts for this parsed request. */

@@ -1,10 +1,10 @@
 // NEW: native windows come from Accounts' identity-joined port, never the head-wide tracker.
 package splice.app.control
 
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaView
 import splice.core.usage.QuotaWindow

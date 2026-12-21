@@ -14,12 +14,12 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.SignInPlanner
 import splice.client.ClaudeConfigMaterializer
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.model.ModelCatalog

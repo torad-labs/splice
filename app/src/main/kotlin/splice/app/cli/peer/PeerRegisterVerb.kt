@@ -2,10 +2,10 @@
 // receive messages via splice peer): `splice peer register <name> [--cwd DIR] [--send-to A,B] [--owner PID]`.
 package splice.app.cli.peer
 
-import splice.app.peer.PeerRegistrationBody
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.sessions.peerhost.PeerRegistrationBody
 
 /** `splice peer register`, which presents the management key. Null on a bad argv, for the usage line. */
 internal class PeerRegisterVerb(

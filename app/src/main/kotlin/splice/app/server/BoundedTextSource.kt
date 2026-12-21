@@ -4,10 +4,10 @@ package splice.app.server
 
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.app.provider.local.JdkLocalHttp
-import splice.app.provider.local.LocalHttpBodyTooLarge
 import splice.core.process.ProcessTree
 import splice.core.util.MonoClock
+import splice.diagnostics.probe.JdkLocalHttp
+import splice.diagnostics.probe.LocalHttpBodyTooLarge
 import splice.http.HttpClients
 import java.io.ByteArrayOutputStream
 import java.io.IOException

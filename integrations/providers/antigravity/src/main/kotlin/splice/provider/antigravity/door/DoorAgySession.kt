@@ -107,7 +107,9 @@ internal class DoorAgySession(
     }
 
     private fun canResumePrompt(prompt: ActivePrompt, ask: DoorAgyAsk): Boolean =
-        if (ask.trailingToolResults.isEmpty()) false else bridge.matchesAny(prompt.mailbox, ask.trailingToolResults)
+        ask.trailingToolResults.isNotEmpty() &&
+            (ask.latestUserContent as? kotlinx.serialization.json.JsonArray)?.size == ask.trailingToolResults.size &&
+            bridge.matchesAll(prompt.mailbox, ask.trailingToolResults)
 
     private fun failureResult(fallback: String): DoorAgyTurnResult =
         DoorAgyTurnResult.Failed(if (state.snapshot().closed) SESSION_CLOSED_MSG else fallback)

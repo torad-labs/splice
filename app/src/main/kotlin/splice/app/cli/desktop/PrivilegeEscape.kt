@@ -13,9 +13,9 @@
 // never escapes twice. With no user bus to reach, it never tries, and the session runs here as before.
 package splice.app.cli.desktop
 
-import splice.app.desktop.setup.procStatus
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.desktop.setup.procStatus
 import splice.storage.io.PathProbe
 import java.io.IOException
 import java.nio.file.Files

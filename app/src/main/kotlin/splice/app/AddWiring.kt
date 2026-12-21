@@ -3,20 +3,20 @@
 // stdin it reads. Nov 30, 2026 (0.7.0): an add links no command, so the wrapper linker left.
 package splice.app
 
-import splice.app.auth.AddSignInSessions
-import splice.app.auth.LoginAttempt
-import splice.app.auth.LoginSessions
-import splice.app.auth.SignInResult
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DaemonUp
 import splice.app.cli.desktop.DoorLiveTurn
-import splice.app.provider.local.JdkLocalHttp
+import splice.auth.AddSignInSessions
+import splice.auth.LoginAttempt
+import splice.auth.LoginSessions
+import splice.auth.SignInResult
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
+import splice.diagnostics.probe.JdkLocalHttp
 import splice.onboarding.AddConsole
 import splice.onboarding.AddDoctor
 import splice.onboarding.AddLogin

@@ -36,6 +36,11 @@ import splice.head.port.HarnessTurn
 import splice.head.port.Held
 import splice.modes.api.ModeCatalogReader
 import splice.modes.api.ModeRequest
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeHooks
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModeRows
+import splice.modeshost.ModeTools
 import java.nio.file.Files
 import java.nio.file.Path
 

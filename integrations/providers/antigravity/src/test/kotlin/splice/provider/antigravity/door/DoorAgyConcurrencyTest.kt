@@ -54,7 +54,7 @@ class DoorAgyConcurrencyTest {
 
                 val call2 = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "AMD") }
                 val received2 = withTimeout(WAIT_MS) { mailbox1.calls.receive() }
-                assertTrue(bridge.matchesAny(mailbox1, listOf(BridgedToolResult(received2.id, "", false))))
+                assertTrue(bridge.matchesAll(mailbox1, listOf(BridgedToolResult(received2.id, "", false))))
 
                 assertEquals(1, bridge.supplyResults(mailbox1, listOf(BridgedToolResult(received1.id, "$142", false))))
                 assertFalse(bridge.isCallPending(mailbox1, received1.id))
@@ -64,7 +64,7 @@ class DoorAgyConcurrencyTest {
                 val mailbox2 = requireNotNull(bridge.openPrompt())
                 val replacedBody = withTimeout(WAIT_MS) { call2.await() }
                 assertTrue(replacedBody.contains("replaced by new prompt"), replacedBody)
-                assertFalse(bridge.matchesAny(mailbox2, listOf(BridgedToolResult(received2.id, "", false))))
+                assertFalse(bridge.matchesAll(mailbox2, listOf(BridgedToolResult(received2.id, "", false))))
 
                 bridge.endPrompt(mailbox1, "stale end")
                 val call3 = async(Dispatchers.IO) { postToolCall(client, bridge, "lookup_price", "INTC") }

@@ -64,8 +64,13 @@ class UpgradeProcessTest {
         val bin = Files.createDirectories(tmp.resolve("fake-bin"))
         script(
             bin.resolve("systemctl"),
-            "case \"\$3\" in show) echo \"java -jar ${home.resolve("share/splice.jar")} daemon\";; " +
-                "is-active) ${if (unit) "echo active" else "echo inactive; exit 3"};; esac",
+            // An absent unit fails cat as well as is-active; a successful cat describes an installed unit.
+            if (unit) {
+                "case \"\$3\" in show) echo \"java -jar ${home.resolve("share/splice.jar")} daemon\";; " +
+                    "is-active) echo active;; esac"
+            } else {
+                "exit 4"
+            },
         )
         script(
             bin.resolve("java"),

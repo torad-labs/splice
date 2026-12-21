@@ -22,15 +22,21 @@ import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
-import splice.app.desktop.record.DesktopRecords
-import splice.app.desktop.setup.launcher.LauncherTemplates
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.client.desktop.DesktopAppConfig
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopRecords
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.storage.config.InstallPaths
@@ -60,7 +66,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `S1 regular 3p profile beside isolated Claude Splice reports SIDE_BY_SIDE and leaves primary untouched`() =
-        DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+        DesktopFixtures.within(tmp.resolve("no-managed.json")) {
             val primaryLib = xdgConfig.resolve("Claude-3p/configLibrary")
             Files.createDirectories(primaryLib)
             val originalMeta = """{"appliedId":"realinfer","entries":[{"id":"realinfer","name":"RealInfer"}]}"""
@@ -141,7 +147,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `S4 takeOutIsolated cleans helpers and isolated Splice entry while preserving unrelated profiles`() =
-        DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+        DesktopFixtures.within(tmp.resolve("no-managed.json")) {
             val records = DesktopRecords(state.resolve("desktop.json")) {}
             val library = DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux"))
             val programs = DesktopPrograms(state, env)
@@ -238,7 +244,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
 
     @Test
     fun `S10 refreshBeside heals isolated Claude Splice config when control_port changes`() =
-        DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+        DesktopFixtures.within(tmp.resolve("no-managed.json")) {
             val records = DesktopRecords(state.resolve("desktop.json")) {}
             val library = DesktopAppLibrary(DesktopAppConfig(env, osName = "Linux"))
             val app = DesktopAppMode(records, library, DesktopPrograms(state, env))
@@ -277,7 +283,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         assertTrue(changed)
         assertTrue(Files.isRegularFile(pluginDir.resolve("skills/my-skill/SKILL.md")))
 
-        val entry = LauncherTemplates.linuxDesktopEntry(Path.of("/home/alice smith/.local/bin/splice"))
+        val entry = DesktopFixtures.linuxDesktopEntry(Path.of("/home/alice smith/.local/bin/splice"))
         assertTrue("""Exec="/home/alice smith/.local/bin/splice" launch claude-desktop %U""" in entry, entry)
     }
 

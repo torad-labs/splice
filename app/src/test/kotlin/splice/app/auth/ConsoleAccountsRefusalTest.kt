@@ -11,6 +11,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.AccountMutation
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginStart
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig

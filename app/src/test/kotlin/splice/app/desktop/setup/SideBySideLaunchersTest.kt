@@ -7,15 +7,24 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.desktop.DaemonUp
-import splice.app.desktop.DesktopCaller
-import splice.app.desktop.record.DesktopAppRecord
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.DesktopCaller
+import splice.desktop.record.DesktopAppRecord
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.AppLauncherInstall
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopLibraryFiles
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.setup.SideBySideLaunchers
+import splice.desktop.testing.DesktopFixtures
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
@@ -179,6 +188,7 @@ class SideBySideLaunchersTest {
     @Test
     fun `launch still starts Desktop with empty stderr when publish returns non-200`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
+        splice.app.RuntimeFixture.install(home)
         val binDir = Files.createDirectories(tmp.resolve("bin"))
         val claudeBin = binDir.resolve("claude-desktop").also { Files.writeString(it, "#!/bin/sh\n") }
         assertTrue(claudeBin.toFile().setExecutable(true))
@@ -214,7 +224,7 @@ class SideBySideLaunchersTest {
                     osName = "Linux",
                     starter = DesktopProcessStarter { cmd, _ -> 0.also { launched += cmd } },
                 )
-                DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+                DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                     assertEquals(0, desktop.launch(emptyList()))
                 }
                 assertEquals(1, publishHits.get())
@@ -256,7 +266,7 @@ class SideBySideLaunchersTest {
                 osName = "Linux",
                 starter = DesktopProcessStarter { _, _ -> 0 },
             )
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 assertEquals(0, desktop.launch(emptyList()))
             }
             assertTrue(onWhenDaemonStarted.get(), "desktop.json must have on=true before daemon starts")
@@ -323,7 +333,7 @@ class SideBySideLaunchersTest {
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
                 update { it.copy(on = true) }
             }
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 val app = DesktopAppMode(
                     records,
                     DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X")),
@@ -373,7 +383,7 @@ class SideBySideLaunchersTest {
                     it.copy(on = true, appId = "splice-side-by-side", appLibrary = DesktopAppRecord(null, null, false))
                 }
             }
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 val app = DesktopAppMode(
                     records,
                     DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X")),
@@ -411,7 +421,7 @@ class SideBySideLaunchersTest {
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
                 update { it.copy(on = false) }
             }
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 val app = DesktopAppMode(
                     records,
                     DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X")),
@@ -436,7 +446,7 @@ class SideBySideLaunchersTest {
         UserHome.within(home) {
             val err = mutableListOf<String>()
             var started = false
-            DesktopManagedPolicy.within(managedPlist) {
+            DesktopFixtures.within(managedPlist) {
                 val desktop = SideBySideDesktop(
                     env = env,
                     out = TerminalOutput {},

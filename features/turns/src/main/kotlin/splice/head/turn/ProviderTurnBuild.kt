@@ -20,8 +20,11 @@ import splice.head.port.HarnessRequest
 import splice.head.surface.SurfaceBody
 import splice.head.turn.review.AutoModeReview
 import splice.head.turn.review.SideRequest
+import splice.upstream.AdmittedTurnBuilder
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
+import splice.upstream.RequestAdmission
+import splice.upstream.RequestPlanner
 
 internal class ProviderTurnBuild(
     private val provider: Provider,
@@ -31,32 +34,55 @@ internal class ProviderTurnBuild(
     private val prompts = TurnPrompts(provider, deps)
     private val review = AutoModeReview()
     private val side = SideRequest()
+    private val direct = AdmittedTurnBuilder(provider::buildTurn)
 
-    /** [client] is the client's user agent, which says whether the request is Claude Code's. */
-    fun build(
-        parsed: AnthropicTurnBody,
-        compact: Boolean,
-        sessionId: String?,
-        perf: TurnPerf,
-        client: String?,
-    ): BuiltTurn {
-        val effective = deps.seams.session.compactionTail.resolve(
-            compact,
-            provider.catalog.stripSuffixes(parsed.typed.model),
-            sessionId,
-        )
-        // Claude Code's auto-mode review and its side requests go upstream with what Claude Code wrote and nothing of
-        // the head's.
-        val aside = review.recognized(parsed.typed, perf) || side.recognized(parsed.typed, client, perf)
-        val base = provider.buildTurn(parsed, compact, sessionId)
-        return endingOnFailure(base) {
-            val withTail = tailed(base, effective, compact)
-            // AFTER the tail, so the compaction request hash and its applied check keep reading the
-            // provider body BEFORE any tail — a retry must still match its recording byte for byte.
-            if (aside) {
-                withTail
-            } else {
-                prompts.applySlotPrompt(prompts.applySystemPrompt(withTail, sessionId, perf), sessionId, perf)
+    /** A provider without a request plan keeps its own build, including a decorator's override. */
+    fun admit(parsed: AnthropicTurnBody): RequestAdmission = if (provider is RequestPlanner) {
+        provider.admitRequest(parsed)
+    } else {
+        RequestAdmission(provider.requestRefusal(parsed), direct)
+    }
+
+    /** The original request and any harness edit share this turn's session, compaction and client context.
+     *  Only the original uses the admission plan; an edit is built directly from its own Messages body. */
+    inner class Turn(
+        private val original: AnthropicTurnBody,
+        private val compact: Boolean,
+        private val sessionId: String?,
+        private val perf: TurnPerf,
+        private val client: String?,
+    ) {
+        val asked: JsonObject get() = original.raw
+
+        fun initial(construct: AdmittedTurnBuilder): BuiltTurn = build(original, construct)
+
+        /** Keep the original routing and release any extra lease the edited request acquired. */
+        fun built(body: JsonObject, first: BuiltTurn): BuiltTurn {
+            val rebound = SurfaceBody.parse(body, original.typed.tools as? ToolSurfaceRules, original.agentId)
+            val again = build(rebound, direct)
+            again.onEnd?.ended()
+            val routed = first.routingFields.mapNotNull { field -> first.requestBody[field]?.let { field to it } }
+            return first.sending(JsonObject(again.requestBody + routed))
+        }
+
+        private fun build(parsed: AnthropicTurnBody, construct: AdmittedTurnBuilder): BuiltTurn {
+            val effective = deps.seams.session.compactionTail.resolve(
+                compact,
+                provider.catalog.stripSuffixes(parsed.typed.model),
+                sessionId,
+            )
+            // Claude Code's auto-mode reviews and side requests go upstream without the head's prompts.
+            val aside = review.recognized(parsed.typed, perf) || side.recognized(parsed.typed, client, perf)
+            val base = construct(parsed, compact, sessionId)
+            return endingOnFailure(base) {
+                val withTail = tailed(base, effective, compact)
+                // AFTER the tail, so the compaction request hash and its applied check keep reading the
+                // provider body BEFORE any tail — a retry must still match its recording byte for byte.
+                if (aside) {
+                    withTail
+                } else {
+                    prompts.applySlotPrompt(prompts.applySystemPrompt(withTail, sessionId, perf), sessionId, perf)
+                }
             }
         }
     }
@@ -100,28 +126,4 @@ internal class ProviderTurnBuild(
 
 /** What the harness reads of one request, and how a request it edits is built for the turn's provider: null where the
  *  provider sends Messages. */
-internal data class HarnessAsked(val request: HarnessRequest, val rebuild: TurnRebuild? = null)
-
-/** The request the provider builds for a Messages request of the turn [parsed] began, built as [build] built the
- *  turn's own: with [compact], for [sessionId], counted on [perf], for the client [client] names. */
-internal class TurnRebuild(
-    private val build: ProviderTurnBuild,
-    private val parsed: AnthropicTurnBody,
-    private val compact: Boolean,
-    private val sessionId: String?,
-    private val perf: TurnPerf,
-    private val client: String?,
-) {
-    /** The client's request, in the Messages shape it arrived in. */
-    val asked: JsonObject get() = parsed.raw
-
-    /** The provider's request for [body], with what routes [first] (its routing fields) kept as [first] has it. A
-     *  build that leased something gives it back at once: the turn already holds what [first] leased. */
-    fun built(body: JsonObject, first: BuiltTurn): BuiltTurn {
-        val rebound = SurfaceBody.parse(body, parsed.typed.tools as? ToolSurfaceRules, parsed.agentId)
-        val again = build.build(rebound, compact, sessionId, perf, client)
-        again.onEnd?.ended()
-        val routed = first.routingFields.mapNotNull { field -> first.requestBody[field]?.let { field to it } }
-        return first.sending(JsonObject(again.requestBody + routed))
-    }
-}
+internal data class HarnessAsked(val request: HarnessRequest, val rebuild: ProviderTurnBuild.Turn? = null)

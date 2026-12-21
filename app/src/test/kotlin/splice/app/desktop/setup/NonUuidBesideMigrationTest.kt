@@ -7,12 +7,20 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopLibraryFiles
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.LegacyBesideRepair
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.testing.DesktopFixtures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -111,7 +119,7 @@ class NonUuidBesideMigrationTest {
             )[it]
         }
         UserHome.within(home) {
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
                 val library = DesktopAppLibrary(DesktopAppConfig(env = env, osName = "Mac OS X"))
                 val app = DesktopAppMode(records, library, DesktopPrograms(stateDir, env))

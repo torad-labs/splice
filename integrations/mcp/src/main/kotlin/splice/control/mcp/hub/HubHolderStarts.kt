@@ -11,6 +11,7 @@ import splice.control.mcp.hub.records.HubHolderLaunch
 import splice.control.mcp.hub.records.HubHolderRecord
 import splice.control.mcp.hub.records.HubHolderScopeClaim
 import splice.control.mcp.hub.records.KEY_HEX
+import splice.core.process.UserManagerBus
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -224,7 +225,7 @@ internal class HubHolderStarts(
         if (!spec.inheritEnv) env.clear()
         env.putAll(manager)
         env.putAll(spec.env)
-        return builder
+        return UserManagerBus().supply(builder)
     }
 
     private fun record(start: HubStart, claim: HubHolderScopeClaim, at: Long): HubHolderRecord? =

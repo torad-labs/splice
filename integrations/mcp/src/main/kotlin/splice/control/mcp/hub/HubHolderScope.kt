@@ -1,6 +1,7 @@
 package splice.control.mcp.hub
 
 import splice.control.mcp.hub.records.KEY_HEX
+import splice.core.process.UserManagerBus
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
@@ -64,14 +65,15 @@ internal class HubHolderScope {
     }
 
     private fun status(scopeName: String): ScopeState? = try {
-        val process = ProcessBuilder(
+        val builder = ProcessBuilder(
             SYSTEMCTL,
             USER_MANAGER,
             "show",
             "--property=ActiveState",
             "--property=TasksCurrent",
             scopeName,
-        ).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        ).redirectError(ProcessBuilder.Redirect.DISCARD)
+        val process = UserManagerBus().supply(builder).start()
         if (!process.waitFor(SYSTEMCTL_QUERY_WAIT_MS, TimeUnit.MILLISECONDS)) {
             process.destroyForcibly()
             null
@@ -95,7 +97,7 @@ internal class HubHolderScope {
     }
 
     private fun command(args: List<String>): Int = try {
-        val process = ProcessBuilder(listOf(SYSTEMCTL, USER_MANAGER) + args)
+        val process = UserManagerBus().supply(ProcessBuilder(listOf(SYSTEMCTL, USER_MANAGER) + args))
             .redirectOutput(ProcessBuilder.Redirect.DISCARD)
             .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()

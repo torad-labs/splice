@@ -20,7 +20,6 @@ import splice.accounts.pool.HeadAccountAskSource
 import splice.accounts.pool.HeadAccountPinSource
 import splice.accounts.pool.HeadAccountPoolSource
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.SignInPlanner
 import splice.app.head.books.QuotaPollSeams
 import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ClaudeAccountWiring
@@ -28,6 +27,7 @@ import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.SignInPlanner
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.model.ModelCatalog

@@ -407,8 +407,8 @@ object BenchmarkDelayedIoFixture {
     )
     private val PRODUCTION_CLASSES = listOf(
         "splice.app.MainKt", "splice.storage.io.AsyncFileIo", "splice.app.ApplicationArtifactStamp",
-        "splice.app.observability.PerfTelemetry", "splice.head.perf.RequestEvidenceFiles",
-        "splice.app.sources.observability.PerfAggregateStore", "kotlin.Unit", "kotlinx.coroutines.BuildersKt",
+        "splice.usage.observability.PerfTelemetry", "splice.head.perf.RequestEvidenceFiles",
+        "splice.usage.sources.observability.PerfAggregateStore", "kotlin.Unit", "kotlinx.coroutines.BuildersKt",
         "kotlinx.serialization.json.Json", "splice.topology.TopologyLoader",
     )
     private const val FIXTURE_CLASS = "splice/app/instrumentation/BenchmarkDelayedIoFixture"

@@ -7,9 +7,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.accounts.signin.LoginFailure
-import splice.app.auth.SignInResult
 import splice.app.cli.AdminSupport
-import splice.app.provider.COMMAND_SHELL
+import splice.auth.COMMAND_SHELL
+import splice.auth.SignInResult
 import splice.core.auth.COMMAND_NOT_SIGNED_IN
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables

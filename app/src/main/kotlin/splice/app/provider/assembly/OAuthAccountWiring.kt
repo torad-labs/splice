@@ -3,9 +3,9 @@ package splice.app.provider.assembly
 import splice.app.provider.LoginOwners
 import splice.app.provider.NewLogin
 import splice.app.provider.ProviderBuild
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountCredential
-import splice.app.provider.WiredAccountQuota
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountCredential
+import splice.auth.WiredAccountQuota
 import splice.core.topology.AuthKind
 import splice.core.util.HeadScopedLogs
 import splice.core.util.LogSink

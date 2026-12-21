@@ -13,6 +13,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import splice.core.terminal.TerminalOutput
 import splice.core.util.SafeFailureText
+import splice.desktop.pipe.ClaudeLine
+import splice.desktop.pipe.DesktopAsk
+import splice.desktop.pipe.DesktopAskReader
+import splice.desktop.pipe.PipeLeg
 import splice.provider.antigravity.ANTIGRAVITY_MODEL_PREFIX
 import java.io.IOException
 

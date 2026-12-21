@@ -3,6 +3,8 @@
 // unregistered api-key/custom kinds to ApiKeyResponsesArm.
 package splice.app.provider
 
+import splice.auth.Wired
+
 internal class ResponsesArm(
     private val grokResponsesArm: GrokResponsesArm,
     private val apiKeyResponsesArm: ApiKeyResponsesArm,

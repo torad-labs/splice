@@ -1,20 +1,10 @@
-// NEW: V4-190 (2026-09-21) — the CLI's cold start is UNIT-FIRST, the same law the launch shim
-// (app/src/main/dist/bin/splice-launch) carries since V4-189. `splice dashboard` and `splice restart` (and every verb that restarts
-// through it: setup, add, the upgrade fallback) reach DaemonLaunch.ensureDaemon, and until this
-// file that meant a raw `nohup java … daemon` whenever /health was down — which
-// includes every second the supervisor unit spends restarting. Measured: 03:50:42 the unit's daemon
-// stopped itself after a stalled turn path, a CLI verb from a Warp shell spawned pid 4138278 in that
-// same second, and splice.service then lost the port to it five restarts running.
-//
-// The route is decided here so DaemonLaunch stays the composer: the unit when it exists on the box
-// and no HARNESS SELECTOR points this shell at a daemon of its own; the raw spawn otherwise. The
-// selector list is the shim's `unitDefaults()` byte for byte (SupervisedStartTest pins the two).
+// One unit-first route for the CLI and the launcher's ensure-launch request.
 package splice.lifecycle.start
 
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
 import splice.lifecycle.process.SystemctlClient
-import java.nio.file.Files
+import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
 /** An explicit config, binary or endpoint always selects a separate install. A launcher can also export
@@ -33,12 +23,24 @@ internal val harnessSelectors: List<String> = listOf(
 
 private val STATE_SELECTORS = setOf("SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR")
 
+private const val AMBIENT_CONFIG_SELECTOR = "XDG_CONFIG_HOME"
+
 /** Where a cold start goes. */
 internal sealed class ColdStartRoute {
-    /** Start [unit] and wait for it; never spawn a daemon beside it. */
-    data class Unit(val unit: String, val owner: UnitOwner? = null) : ColdStartRoute() {
+    /** Start [unit] and wait for it. A wrapper replacement applies only to [stalePid] on this route. */
+    data class Unit(val unit: String, val owner: UnitOwner? = null, val stalePid: Long? = null) : ColdStartRoute() {
         fun ownership(port: Int): UnitOwnership = owner?.of(port) ?: UnitOwnership.Ours
+
+        fun separateHome(port: Int?): Boolean = port != null && owner?.separateHome(port) == true
+
+        fun refusalFor(port: Int, doing: String): String? {
+            val foreign = ownership(port) as? UnitOwnership.Foreign ?: return null
+            return "splice: not $doing $unit: ${foreign.reason}. Nothing was stopped, started or restarted. " +
+                "For a separate daemon, set SPLICE_CONFIG and an isolated SPLICE_CONTROL_PORT."
+        }
     }
+
+    data class Refused(val reason: String) : ColdStartRoute()
 
     /** Spawn here, for the [reason] named: no unit on the box, or a selector points this shell away. */
     data class Raw(val reason: String) : ColdStartRoute()
@@ -49,39 +51,6 @@ internal sealed class ColdStartRoute {
  *  operator must not see as if it were the cold start's own failure. */
 internal fun interface Systemctl {
     operator fun invoke(args: List<String>): Int
-}
-
-/** `systemctl --user` finds the user manager through XDG_RUNTIME_DIR or DBUS_SESSION_BUS_ADDRESS. A shell
- *  outside a login session (su, sudo -u, cron, a terminal that drops both) has neither, and every user verb
- *  then fails "Failed to connect to bus": the route read that as no unit on the box, and `splice start` ran
- *  the daemon in the shell beside splice.service. The manager's runtime directory is /run/user/<uid>
- *  (pam_systemd), so a child gets it whenever the shell lacks both and the directory exists. */
-internal object UserManagerBus {
-    private const val RUNTIME_DIR = "XDG_RUNTIME_DIR"
-    private const val BUS_ADDRESS = "DBUS_SESSION_BUS_ADDRESS"
-
-    fun supply(
-        builder: ProcessBuilder,
-        runtimeRoot: Path = Path.of("/run/user"),
-        uid: Int? = processUid(),
-    ): ProcessBuilder {
-        val env = builder.environment()
-        if (uid == null || reachesBus(env)) return builder
-        val dir = runtimeRoot.resolve(uid.toString())
-        if (Files.isDirectory(dir)) env[RUNTIME_DIR] = dir.toString()
-        return builder
-    }
-
-    private fun reachesBus(env: Map<String, String>): Boolean =
-        !env[RUNTIME_DIR].isNullOrEmpty() || !env[BUS_ADDRESS].isNullOrEmpty()
-
-    /** The owner of this process's /proc entry, its uid on Linux; null where there is no /proc (and no systemd).
-     *  A failed read propagates to the caller, which runs every systemctl child inside its own failure handling. */
-    private fun processUid(): Int? {
-        val self = Path.of("/proc/self")
-        if (!Files.exists(self)) return null
-        return Files.getAttribute(self, "unix:uid") as? Int
-    }
 }
 
 /** The real one: bounded, output discarded; a missing systemctl or a timeout is a non-zero answer. */
@@ -117,23 +86,57 @@ public class SupervisedStart internal constructor(
 ) {
     /** [unit] is the operator's SPLICE_SUPERVISOR_UNIT (default splice.service), resolved at the
      *  call so a diagnostic that never cold-starts never loads the topology for it. */
-    internal fun route(unit: String = unitName()): ColdStartRoute {
-        val candidate = candidate(unit)
-        val selectors = harnessSelectors.filterNot { envReader(it).isNullOrEmpty() }
-        val selector = selectors.firstOrNull { it !in STATE_SELECTORS || envReader(it).isNullOrBlank() }
-            ?: selectors.firstOrNull()?.takeUnless { candidate.owner?.namesState() == true }
-        if (selector != null) {
-            return ColdStartRoute.Raw("$selector is set, so this shell's daemon is its own, not $unit's")
+    internal fun route(
+        unit: String = unitName(),
+        port: Int? = null,
+        stateDir: Path? = null,
+        wrapper: Boolean = false,
+    ): ColdStartRoute {
+        val candidate = candidate(unit, stateDir)
+        val selector = separateSelector(candidate.owner)
+        if (selector != null) return isolated(candidate, selector, port)
+        if (systemctl(listOf("cat", unit)) != 0) return ColdStartRoute.Raw("no $unit on this machine")
+        // A named head in another HOME on its own port is private even without an explicit selector.
+        return if (wrapper && candidate.separateHome(port)) {
+            ColdStartRoute.Raw("$unit belongs to a different HOME on another port")
+        } else {
+            candidate
         }
-        // `cat` answers "the unit exists" without starting anything; a missing systemctl is exit 127.
-        if (systemctl(listOf("cat", unit)) != 0) {
-            return ColdStartRoute.Raw("no $unit on this machine")
-        }
-        return candidate
     }
 
-    private fun candidate(unit: String): ColdStartRoute.Unit =
-        ColdStartRoute.Unit(unit, unitDaemon?.let { UnitOwner(unit, it, envReader) })
+    /** The first selector that names a daemon of its own. A state selector that repeats the unit's state root, and
+     *  the ambient XDG_CONFIG_HOME when it resolves to the file the unit's daemon reads, name nothing new; every
+     *  other selector, SPLICE_CONFIG included, is a deliberate choice of a separate install. */
+    private fun separateSelector(owner: UnitOwner?): String? =
+        harnessSelectors.filterNot { envReader(it).isNullOrEmpty() }.firstOrNull { !repeatsUnit(it, owner) }
+
+    private fun repeatsUnit(selector: String, owner: UnitOwner?): Boolean = when (selector) {
+        in STATE_SELECTORS -> !envReader(selector).isNullOrBlank() && owner?.namesState() == true
+        AMBIENT_CONFIG_SELECTOR -> owner?.namesConfig(LaunchTargets(envReader).configFile) == true
+        else -> false
+    }
+
+    /** A selector does not grant permission to replace a service on the selected port. This includes
+     *  older launchers that advertise neither a launcher marker nor a PID. */
+    private fun isolated(candidate: ColdStartRoute.Unit, selector: String, port: Int?): ColdStartRoute {
+        val unit = candidate.unit
+        val mayServe = port != null && candidate.owner?.mayServe(port) == true
+        return if (mayServe && systemctl(listOf("cat", unit)) == 0) {
+            ColdStartRoute.Refused(
+                "splice: $selector selects a separate daemon, but $unit may own :$port. " +
+                    "Set SPLICE_CONTROL_PORT to an isolated port. Nothing was stopped, started or restarted.",
+            )
+        } else {
+            ColdStartRoute.Raw("$selector is set, so this shell's daemon is its own, not $unit's")
+        }
+    }
+
+    private fun candidate(unit: String, stateDir: Path? = null): ColdStartRoute.Unit {
+        val owner = unitDaemon?.let {
+            UnitOwner(unit, it, envReader, stateDir ?: TopologyStatePaths(envReader).current().stateDir)
+        }
+        return ColdStartRoute.Unit(unit, owner)
+    }
 
     /** V4-395: whether [unit] runs the daemon this shell is about to act on, on [port]. [route] refuses a
      *  shell that names another daemon by an env selector; a home that sets none reaches the everyday unit

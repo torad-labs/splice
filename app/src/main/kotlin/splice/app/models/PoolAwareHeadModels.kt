@@ -1,6 +1,6 @@
 package splice.app.models
 
-import splice.app.auth.HeadModelsSource
+import splice.auth.HeadModelsSource
 import splice.core.model.DiscoveredRoster
 
 /** Live pools own membership for their keys; other keys keep using their credentialed endpoint. */

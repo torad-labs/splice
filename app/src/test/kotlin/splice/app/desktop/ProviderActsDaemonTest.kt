@@ -38,12 +38,16 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.auth.ConsoleAccountsImpl
-import splice.app.auth.ConsoleAccountsTopology
-import splice.app.auth.LoginSessions
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.LoginFlow
+import splice.auth.LoginSessions
+import splice.auth.SignInResult
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
+import splice.core.topology.AuthKind
 import splice.head.awaitListening
+import splice.oauth.OAuthAccountFiles
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -155,6 +159,22 @@ class ProviderActsDaemonTest {
                 assertEquals(404, post("/api/heads/solo/$action", "").first, "$action is a head's, not a provider's")
             }
             assertEquals(200, door(SOLO).first, "the provider still serves")
+        }
+    }
+
+    @Test
+    fun `Add preserves the first login while explicit sign-in still replaces it`() = runBlocking {
+        running(accounts = scriptedSignIn(primaryFile, toml())) {
+            val before = Files.readString(primaryFile)
+            val start = post("/api/auth/gamma/login", """{"intent":"add"}""")
+            assertEquals(200, start.first)
+            awaitLogin("gamma", json.parseToJsonElement(start.second).jsonObject.str("id"))
+            assertTrue(before == Files.readString(primaryFile), "Add must preserve the primary")
+            assertEquals(4, OAuthAccountFiles().discover(AuthKind.ChatgptOAuth, primaryFile) { }.size)
+            val again = post("/api/auth/gamma/login", "{}")
+            assertEquals(200, again.first)
+            assertEquals("signed_in", awaitLogin("gamma", json.parseToJsonElement(again.second).jsonObject.str("id")))
+            assertTrue(Files.readString(primaryFile) != before)
         }
     }
 
@@ -431,12 +451,30 @@ class ProviderActsDaemonTest {
             context_window = 200000
         """.trimIndent()
     }
+}
 
-    /** A ChatGPT sign-in; a [label]led one is filed in the pool, marked as the login it is (OAuthAccountFiles). */
-    private fun chatgpt(token: String, account: String, label: String? = null): String {
-        val filed = label?.let { """"splice_auth_kind":"chatgpt-oauth","splice_account_label":"$it",""" }.orEmpty()
-        return """{$filed"tokens":{"access_token":"$token","refresh_token":"r","account_id":"$account"}}"""
+/** Only the exchange is synthetic. The real slot allocator decides where each credential lands. */
+private fun scriptedSignIn(primaryFile: Path, config: String): ConsoleAccounts {
+    val topology = TopologyLoader.parse(config)
+    val flow = LoginFlow { attempt, _ ->
+        val files = OAuthAccountFiles()
+        val kind = AuthKind.ChatgptOAuth
+        val label = files.loginAccount(kind, primaryFile, attempt.label).resolvedLabel()
+        val login = chatgpt(PRIMARY_TOKEN_AGAIN, if (label == null) "acct-primary" else "acct-new")
+        if (label == null) {
+            Files.writeString(primaryFile, login)
+        } else {
+            files.writeLabeled(kind, primaryFile, label, Json.parseToJsonElement(login).jsonObject)
+        }
+        SignInResult.SignedIn(label)
     }
+    return ConsoleAccountsImpl(LoginSessions(flow = flow), topologies = ConsoleAccountsTopology { topology })
+}
+
+/** A ChatGPT sign-in; a [label]led one is filed in the pool, marked as the login it is (OAuthAccountFiles). */
+private fun chatgpt(token: String, account: String, label: String? = null): String {
+    val filed = label?.let { """"splice_auth_kind":"chatgpt-oauth","splice_account_label":"$it",""" }.orEmpty()
+    return """{$filed"tokens":{"access_token":"$token","refresh_token":"r","account_id":"$account"}}"""
 }
 
 private const val SOLO = "claude-solo--solo-1"

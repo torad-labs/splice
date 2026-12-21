@@ -13,7 +13,7 @@ import splice.usage.perf.objectives.PerfAlertDelivery
 import splice.usage.perf.objectives.PerfObjectiveStore
 
 /** One bounded worker reuses AlertDelivery; desktop consumption belongs to the console with preference and permission. */
-public class PerfWebhookDelivery(
+internal class PerfWebhookDelivery(
     private val transport: AlertDelivery,
     scope: CoroutineScope,
     private val objectives: PerfObjectiveStore? = null,

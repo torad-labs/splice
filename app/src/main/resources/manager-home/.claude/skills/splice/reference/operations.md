@@ -48,7 +48,7 @@ is `daemon.log` in the `logs` folder beside the state dir, so `~/.splice/logs/da
 `splice status` prints the config path it read.
 
 The state dir holds more secrets than the management key: `mgmt-key`, `console-open.html` (its address
-carries the management key), `turn-auth-header`, `claude-logins/`, `claude-accounts/`, `mcp-hub/access-key`,
+carries a single-use sign-in code), `turn-auth-header`, `claude-logins/`, `claude-accounts/`, `mcp-hub/access-key`,
 `mcp-hub/header-backups/`, `config-backups/` (old splice.toml bytes, header values included) and
 `alerts.json` (a webhook URL can carry its own secret). Read nothing in the state dir directly. Use the splice
 verbs; they read what they need and print no key.

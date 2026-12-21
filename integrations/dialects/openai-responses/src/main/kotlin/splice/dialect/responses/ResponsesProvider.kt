@@ -8,6 +8,7 @@ import splice.core.turn.TurnMeta
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
+import splice.dialect.responses.request.ResponsesOutputSchema
 import splice.dialect.responses.request.ResponsesParts
 import splice.dialect.responses.stream.FoldConfig
 import splice.dialect.responses.usertext.ResponsesPlacements
@@ -16,11 +17,12 @@ import splice.dialect.responses.websocket.ResponsesWsSupport
 import splice.dialect.responses.websocket.WsExtraHeaders
 import splice.upstream.BuiltTurn
 import splice.upstream.FoldPolicy
-import splice.upstream.Provider
 import splice.upstream.ProviderIdentity
 import splice.upstream.ProviderTuning
 import splice.upstream.ReanchorPolicy
+import splice.upstream.RequestAdmission
 import splice.upstream.RequestPlacements
+import splice.upstream.RequestPlanner
 import splice.upstream.RequestRefusal
 import splice.upstream.StreamTranslator
 import splice.upstream.ToolNameShortener
@@ -48,7 +50,7 @@ public abstract class ResponsesProvider(
      *  here by every head: the base hands it to its parts while it is constructed, before a subclass's own property
      *  would be assigned, so an override read here was null and every such head failed to start. */
     final override val replies: Replies = Replies(ResponsesReplies),
-) : Provider,
+) : RequestPlanner,
     ProviderIdentity by tuning,
     // Where splice's own text goes in its requests: the compaction tail, the standing prompt, a capability's text.
     RequestPlacements by ResponsesPlacements() {
@@ -79,9 +81,23 @@ public abstract class ResponsesProvider(
 
     private val droppedFields = splice.dialect.responses.admission.ResponsesDroppedFields(log)
 
-    override fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? {
+    final override fun admitRequest(body: AnthropicTurnBody): RequestAdmission {
+        val source = body.typed
+        val availability = ResponsesDynamicToolChanges.availability(source)
+        return RequestAdmission(requestRefusal(body, availability)) { view, compact, sessionId ->
+            // Reference snapshots belong to the exact source blocks. An agent id or output cap can change
+            // without replacing either list; a rewritten history or catalog must be read on its own.
+            val same = view.typed.tools === source.tools && view.typed.messages === source.messages
+            buildResponsesTurn(view, compact, sessionId, availability.takeIf { same })
+        }
+    }
+
+    protected open fun requestRefusal(
+        body: AnthropicTurnBody,
+        availability: ResponsesDynamicToolChanges.Availability,
+    ): RequestRefusal? {
         droppedFields.say(key, body.raw)
-        return splice.dialect.responses.request.ResponsesOutputSchema.refusal(body.typed, body.raw, quirks)
+        return ResponsesOutputSchema.refusal(body.typed, body.raw, quirks, availability)
     }
 
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn =
@@ -89,7 +105,7 @@ public abstract class ResponsesProvider(
 
     /** Builds the base Responses turn, reusing a request-local [availability] snapshot when the caller already
      *  computed it for the same source tools and messages. */
-    protected fun buildResponsesTurn(
+    protected open fun buildResponsesTurn(
         body: AnthropicTurnBody,
         compact: Boolean,
         sessionId: String?,

@@ -30,6 +30,7 @@ import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
 import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peerhost.PeerRegistrationBody
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader

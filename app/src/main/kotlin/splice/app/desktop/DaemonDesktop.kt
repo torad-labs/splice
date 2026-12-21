@@ -15,31 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DesktopCodeWindows
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.DoorPoolModels
-import splice.app.desktop.catalog.GatewayModelPolicySource
-import splice.app.desktop.catalog.GatewayModelPolicyStore
-import splice.app.desktop.catalog.LineupDrift
-import splice.app.desktop.catalog.PublishedCatalog
-import splice.app.desktop.catalog.SelectorAliases
-import splice.app.desktop.harness.DesktopHarnessFile
-import splice.app.desktop.harness.DesktopHarnesses
-import splice.app.desktop.harness.HarnessTarget
-import splice.app.desktop.lane.ClaudeHeadLane
-import splice.app.desktop.lane.TerminalDoor
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
-import splice.app.desktop.setup.DesktopAppLibrary
-import splice.app.desktop.setup.DesktopAppMode
-import splice.app.desktop.setup.DesktopPolicyLayers
-import splice.app.desktop.setup.DesktopPolicyTarget
-import splice.app.desktop.setup.DesktopPrograms
-import splice.app.desktop.setup.DesktopSettingsFile
-import splice.app.desktop.setup.DesktopSettingsTidy
+import splice.app.desktop.setup.DesktopRuntime
 import splice.app.desktop.setup.DesktopSwitch
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.CredentialBeat
@@ -55,6 +31,42 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.DESKTOP_ERROR_PREFIX
+import splice.desktop.DOOR_PATH
+import splice.desktop.DesktopCaller
+import splice.desktop.DesktopDoor
+import splice.desktop.DesktopRosterRefresh
+import splice.desktop.FailureSaidOnce
+import splice.desktop.NetworkCaller
+import splice.desktop.NetworkDoor
+import splice.desktop.PickerRows
+import splice.desktop.RemoteDoorRelay
+import splice.desktop.TeamDoor
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopCodeWindows
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.DoorPoolModels
+import splice.desktop.catalog.GatewayModelPolicySource
+import splice.desktop.catalog.GatewayModelPolicyStore
+import splice.desktop.catalog.LineupDrift
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.harness.DesktopHarnessFile
+import splice.desktop.harness.DesktopHarnesses
+import splice.desktop.harness.HarnessTarget
+import splice.desktop.lane.ClaudeHeadLane
+import splice.desktop.lane.TerminalDoor
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPolicyLayers
+import splice.desktop.setup.DesktopPolicyTarget
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.DesktopSettingsFile
+import splice.desktop.setup.DesktopSettingsTidy
 import splice.head.HeadModels
 import splice.http.RefusalVoice
 import splice.http.relay.RelaySpeaker
@@ -70,11 +82,6 @@ import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
-
-/** Re-queries Desktop-only providers (such as Antigravity) during an on-demand catalog refresh. */
-internal fun interface DesktopRosterRefresh {
-    suspend fun refresh()
-}
 
 internal class DaemonDesktop(
     internal val topology: Topology,
@@ -198,9 +205,8 @@ internal class DaemonDesktop(
         val tiers = AnthropicTiers()
         val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
-        val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log) {
-            SeatdInstaller(statePaths.envReader).ready()
-        }
+        val runtime = DesktopRuntime(app) { SeatdInstaller(statePaths.envReader).ready() }
+        val switch = DesktopSwitch(lineups, records, key, door, runtime, tidy, log)
         switch.tidy()
         // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written
         // before this one or after it, never between its catalog and Desktop's list.
@@ -381,9 +387,6 @@ internal class DaemonDesktop(
     }
 }
 
-/** Where the door is answered on the control port. */
-internal const val DOOR_PATH = "/door"
-
 // What the log says when the catalog could not be built again, before why.
 private const val CATALOG_NOT_PUBLISHED =
     "the model catalog was not published again; the door serves the one before, and no read asks for another " +
@@ -392,6 +395,3 @@ private const val CATALOG_NOT_PUBLISHED =
 // What the log says when the credential beat could not check the logins the door serves, before why.
 private const val LOGINS_NOT_CHECKED =
     "the logins the door serves were not checked against its catalog; the next beat checks again"
-
-/** Where the door was answered before it had two callers; it still is, for a Desktop set up then. */
-internal const val DESKTOP_PATH = "/desktop"

@@ -28,6 +28,7 @@ import splice.core.topology.ServerProbe
 import splice.core.topology.ServerUpstreamSource
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.diagnostics.probe.HealthHttp
 import splice.dialect.chat.ChatReadinessProbe
 import splice.upstream.Ticker
 import splice.upstream.transport.LocalHttp

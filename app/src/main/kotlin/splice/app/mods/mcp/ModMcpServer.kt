@@ -7,14 +7,15 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.mods.install.ModRefusal
-import splice.app.mods.run.ModSurface
-import splice.app.mods.ui.ModApp
-import splice.app.mods.ui.ModUiReplies
 import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.control.mcp.inprocess.InProcessMcpServer.ReadFailure
 import splice.core.util.JsonScalars
 import splice.modes.api.ModeCaller
+import splice.mods.install.ModRefusal
+import splice.mods.mcp.ModMcpSessions
+import splice.mods.run.ModSurface
+import splice.mods.ui.ModApp
+import splice.mods.ui.ModUiReplies
 
 // Standard resources/read carries no viewport. Use the contract's example width and light theme.
 private const val MOD_MCP_VIEW_WIDTH = 720

@@ -12,7 +12,6 @@ import splice.app.cli.desktop.ManagedSettingsInstaller
 import splice.app.cli.desktop.ManagedUninstallResult
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DESKTOP_ENV_PLACE
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopEnvironment
@@ -21,6 +20,10 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPrograms
 import splice.topology.TopologyStatePaths
 
 internal class DesktopRetire(

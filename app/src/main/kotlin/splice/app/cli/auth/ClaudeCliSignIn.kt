@@ -10,9 +10,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.auth.claude.NativeAuthLink
-import splice.app.auth.claude.NativeClaudeAuthRun
 import splice.app.cli.AdminSupport
+import splice.auth.claude.NativeAuthLink
+import splice.auth.claude.NativeClaudeAuthRun
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.Cancellables

@@ -9,7 +9,6 @@ package splice.app.control
 
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.app.control.api.HeadResolver
-import splice.app.sources.PerfRowsFileSource
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -24,6 +23,7 @@ import splice.usage.UsageHeadWarn
 import splice.usage.UsageHeads
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import splice.usage.sources.PerfSourceFiles
 
 internal object UsageHeadAdapter {
     /** Every provider the gateway serves, one row per books key, read at call time: the door opens after the control
@@ -61,7 +61,7 @@ internal object UsageHeadAdapter {
                     usage = HeadUsageSource { UsageView(outputTokens5h = 0, entries = 0, ratelimit = null) },
                     warn = UsageHeadWarn(warnPct = 0, warnTokens5h = 0),
                     sinks = UsageHeadSinks(
-                        perfRows = PerfRowsFileSource(paths.perfStatsFile(removed.key), paths.perfArchiveDir),
+                        perfRows = PerfSourceFiles(paths).rowsFor(removed.key),
                     ),
                 )
             }

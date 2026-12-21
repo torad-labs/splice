@@ -9,16 +9,17 @@ package splice.app.server
 
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
-import splice.app.probe.MS_PER_SECOND
-import splice.app.provider.tls.ProviderTrust
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
 import splice.core.util.LogSink
+import splice.diagnostics.probe.HealthHttp
+import splice.diagnostics.probe.MS_PER_SECOND
 import splice.upstream.ReadinessProbe
 import splice.upstream.ReadinessReading
+import splice.upstream.tls.ProviderTrust
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import splice.upstream.transport.UpstreamHeaders

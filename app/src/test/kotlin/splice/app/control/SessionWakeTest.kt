@@ -4,11 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.claude.ClaudePoolChanges
-import splice.app.auth.claude.LoginJoined
 import splice.app.control.wake.SessionWakePolicy
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountQuota
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountQuota
+import splice.auth.claude.ClaudePoolChanges
+import splice.auth.claude.LoginJoined
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider

@@ -20,6 +20,18 @@ import java.nio.file.Path
 internal class UpgradeAftercareTest : UpgradeRig() {
 
     @Test
+    fun `a missing required runtime refuses activation before the live jar or aftercare changes`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        runtimeCheck = UpgradeExit(1, "checksum mismatch")
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--auto", "--to", "v9.9.9")) }
+        assertFalse(ok, out)
+        assertTrue("seatd" in out && "checksum mismatch" in out, out)
+        assertEquals("old-jar", read(home, "splice.jar"))
+        assertTrue(calls.none { AFTERCARE_FLAG in it })
+    }
+
+    @Test
     fun `a release that passed runs its own aftercare, on the new jar`(@TempDir home: Path) {
         flatInstall(home)
         pristine(home)

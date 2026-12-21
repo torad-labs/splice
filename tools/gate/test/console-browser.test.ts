@@ -41,7 +41,7 @@ describe("every workflow job that runs browser-backed console or release checks 
     const execute = worker.steps.findIndex((step) => step.run?.includes("ci worker"));
     expect(setup).toBeGreaterThanOrEqual(0);
     expect(execute).toBeGreaterThan(setup);
-    expect(worker.steps[setup]!.with?.browser).toBe("${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' }}");
+    expect(worker.steps[setup]!.with?.browser).toBe("${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}");
     const action = Bun.YAML.parse(readFileSync(join(repoRoot, ".github/actions/ci-setup/action.yml"), "utf8")) as {
       runs: { steps: Step[] };
     };

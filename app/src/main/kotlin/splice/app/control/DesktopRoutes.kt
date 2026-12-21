@@ -50,14 +50,14 @@ import splice.app.control.api.desktop.DesktopPolicyRoutes
 import splice.app.control.api.desktop.HarnessTargetSource
 import splice.app.control.api.desktop.PolicyTargetSource
 import splice.app.control.mount.ControlGuard
-import splice.app.desktop.DESKTOP_ERROR_PREFIX
-import splice.app.desktop.DESKTOP_PATH
-import splice.app.desktop.DOOR_PATH
 import splice.app.desktop.DesktopService
-import splice.app.desktop.REMOTE_DOOR_PATH
-import splice.app.desktop.setup.DesktopAct
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
+import splice.desktop.DESKTOP_ERROR_PREFIX
+import splice.desktop.DESKTOP_PATH
+import splice.desktop.DOOR_PATH
+import splice.desktop.REMOTE_DOOR_PATH
+import splice.desktop.setup.DesktopAct
 import splice.http.JsonBody
 import splice.http.JsonReply
 import splice.http.RefusalVoice
@@ -139,14 +139,13 @@ internal class DesktopRoutes(
     private suspend fun on(call: ApplicationCall) {
         val body = jsonBody.parse(call)
         val model = JsonScalars.str(body, "model")?.ifEmpty { null }
-        val allowWithoutSeatd = JsonScalars.str(body, "allow_without_seatd") == "true"
         val replaceDefault = JsonScalars.str(body, "replace_default") == "true"
         val door = JsonScalars.str(body, "door")?.ifEmpty { null }
         act(call) {
             if (door == null) {
-                it.switch.on(model, allowWithoutSeatd, replaceDefault)
+                it.switch.on(model, replaceDefault)
             } else {
-                it.switch.onRemote(door, model, allowWithoutSeatd, replaceDefault)
+                it.switch.onRemote(door, model, replaceDefault)
             }
         }
     }

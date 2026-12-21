@@ -13,7 +13,7 @@
 # the Claude Code side: isolated client state plus the concrete transcript reader. It speaks core
 # and implements the sessions-owned transcript port; no feature implementation points back here.
 :integrations-claude-code -> :core :integrations-storage
-:integrations-mcp -> :core :integrations-http :integrations-storage
+:integrations-mcp -> :core :integrations-claude-code :integrations-http :integrations-storage :integrations-topology :integrations-upstream
 # the MCP hub's native binaries (holder and front, Kotlin/Native): a separate process each, sharing no code with the
 # daemon. They speak the daemon's control routes over HTTP, so they depend on no project.
 :integrations-mcp-hub ->
@@ -63,21 +63,21 @@
 :features-harness -> :core :features-turns :features-launch :integrations-http :integrations-upstream :integrations-storage
 # the session registry and its routes, and `splice sessions`, which names each session's head from
 # splice.toml.
-:features-sessions -> :core :integrations-http :integrations-topology :integrations-storage
-:features-models -> :core :integrations-storage
+:features-sessions -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-launch :features-share
+:features-models -> :core :integrations-storage :integrations-upstream
 # sign-in, refresh, the account pool and their console routes; the pool is a read model every
 # operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
 :features-accounts -> :core :integrations-http :integrations-storage
 # usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
 # loop ticks on the upstream runtime's Ticker.
-:features-usage -> :core :integrations-http :features-accounts :integrations-topology :integrations-upstream :integrations-storage :integrations-observability
+:features-usage -> :core :integrations-http :features-accounts :features-turns :integrations-daemon-client :integrations-topology :integrations-upstream :integrations-storage :integrations-observability
 # the daemon's own lifecycle: the draining restart, the upgrade surface, and `splice upgrade`, which
 # asks the local daemon through its client and repoints the files launch's install layout names.
 :features-lifecycle -> :core :integrations-daemon-client :integrations-topology :features-launch :integrations-storage
 # the doctor report, the one-prompt playground, and the operator's reads of a running head
 # (`splice wire`, `splice logs`) through the daemon client. `splice doctor` reads every surface it
 # diagnoses: the account pools, the local runtimes, the Claude head's wrap, the installed shim.
-:features-diagnostics -> :core :integrations-http :integrations-daemon-client :integrations-topology :integrations-upstream :integrations-claude-code :features-accounts :features-launch :integrations-storage
+:features-diagnostics -> :core :integrations-http :integrations-daemon-client :integrations-topology :integrations-upstream :integrations-claude-code :integrations-dialects-openai-chat :features-accounts :features-auth :features-launch :features-turns :features-usage :integrations-storage
 # launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
 # and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
 :features-launch -> :core :integrations-claude-code :integrations-http :integrations-topology :integrations-storage
@@ -95,6 +95,14 @@
 # per-person keys, with the keys and each person's limits. It serves the directory, a command's launch and the turns
 # through core contracts and an HTTP relay supplied by app, timed on the upstream runtime's Waiter.
 :features-server -> :core :integrations-http :integrations-upstream :integrations-storage
+# user and trusted-project TypeScript mods: install, supervision, event streams, handover and UI surfaces.
+:features-mods -> :core :integrations-claude-code :integrations-http :integrations-oauth :integrations-storage :integrations-upstream :features-launch :features-sessions :features-turns
+# Claude Desktop 3P gateway door, model picker catalog, ACP bridge, policy, and side-by-side launcher.
+:features-desktop -> :core :modes-api :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-mcp :integrations-providers-antigravity :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-diagnostics :features-launch :features-lifecycle :features-models :features-mods :features-server :features-sessions :features-share :features-turns :features-usage
+# external JAR mode host loader, catalog, and mode MCP/route bridge (loads :modes-api, never concrete :modes-*).
+:features-modes -> :core :modes-api :integrations-claude-code :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-desktop :features-harness :features-launch :features-mods :features-server
+# provider authentication flows, Claude account folders, login owners, and console sign-in coordination.
+:features-auth -> :core :integrations-claude-code :integrations-http :integrations-oauth :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-launch :features-models :features-onboarding :features-turns :features-usage
 # the modes (modes/README.md): the contract and catalog every mode builds on, which speaks core only, and every mode.
 # A mode is one folder, governed by one rule: it reaches core and the contract, never another mode or a feature, and
 # a new mode is governed the moment its folder exists, with no line added for it.

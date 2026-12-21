@@ -8,12 +8,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPrograms
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
 import java.nio.file.Files

@@ -25,8 +25,8 @@ import splice.oauth.BrowserOpener
 import splice.oauth.SystemBrowserOpener
 import splice.storage.config.CONSOLE_LAUNCH_PAGE
 import splice.storage.config.DASHBOARD_PAGE
-import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -54,7 +54,7 @@ internal class ConsoleCommand(
             out.line("splice: the daemon isn't running and couldn't be started.")
             return false
         }
-        return openOn(port, AdminSupport.readMgmtKey(), StatePaths().stateDir, openBrowser)
+        return openOn(port, AdminSupport.readMgmtKey(), TopologyStatePaths().current().stateDir, openBrowser)
     }
 
     internal fun openOn(port: Int, key: MgmtKeyRead, stateDir: Path, openBrowser: Boolean): Boolean {

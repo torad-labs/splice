@@ -14,10 +14,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopPrograms
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

@@ -10,7 +10,6 @@
 // Writes route through SecureFile.writeAtomic0600 — the single credential-write primitive (#924).
 package splice.storage.config
 
-import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
@@ -24,7 +23,6 @@ import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.TimeUnit
@@ -384,15 +382,7 @@ private const val LOCK_POLL_MS = 25L
  *  pairing every call site already spelled out, with the companion's namespace made explicit. */
 public object KeyStorePath {
 
-    /** keys.toml beside splice.toml: SPLICE_CONFIG's sibling when set, else XDG
-     *  (~/.config/splice). Mirrors TopologyLoader.configPath so test rigs stay hermetic. */
-    public fun defaultPath(envReader: EnvReader = EnvReader(System::getenv)): Path {
-        val override = envReader("SPLICE_CONFIG")
-        if (override != null) {
-            return Paths.get(UserHome.expand(override, envReader)).resolveSibling("keys.toml")
-        }
-        val xdg = envReader("XDG_CONFIG_HOME")
-        val base = if (xdg != null) Paths.get(xdg) else UserHome.dir(envReader).resolve(".config")
-        return base.resolve("splice").resolve("keys.toml")
-    }
+    /** The key store always lives beside the selected topology, even when that file has a custom name. */
+    public fun defaultPath(envReader: EnvReader = EnvReader(System::getenv)): Path =
+        ConfigPaths().topology(envReader).resolveSibling("keys.toml")
 }

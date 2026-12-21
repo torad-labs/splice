@@ -10,11 +10,11 @@ import splice.accounts.pool.LoginResets
 import splice.accounts.pool.RESET_SPENT
 import splice.accounts.pool.RESET_UNCONFIRMED
 import splice.accounts.pool.RESET_UNKNOWN_KIND
-import splice.app.auth.claude.ClaudeLimitResets
-import splice.app.auth.claude.ResetKinds
 import splice.app.provider.ClaudeLoginHeaders
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountsRead
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountsRead
+import splice.auth.claude.ClaudeLimitResets
+import splice.auth.claude.ResetKinds
 import splice.core.auth.Credentials
 import splice.core.util.LogSafe
 import splice.core.util.LogSink

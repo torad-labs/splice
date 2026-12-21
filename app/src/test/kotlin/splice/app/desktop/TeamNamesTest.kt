@@ -5,6 +5,7 @@ package splice.app.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.desktop.TeamNames
 import splice.topology.TopologyLoader
 
 class TeamNamesTest {

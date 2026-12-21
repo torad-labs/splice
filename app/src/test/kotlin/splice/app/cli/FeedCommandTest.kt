@@ -25,11 +25,11 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.app.modes.DaemonModes
-import splice.app.modes.ModeMcp
 import splice.core.mode.ModeSetting
 import splice.core.terminal.TerminalOutput
 import splice.modes.api.ModeCatalogReader
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

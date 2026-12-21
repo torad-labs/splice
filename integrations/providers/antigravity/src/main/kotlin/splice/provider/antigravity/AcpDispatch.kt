@@ -54,7 +54,7 @@ internal class AcpDispatch {
         val result = message["result"] as? JsonObject
         val failure = error?.let {
             if (JsonScalars.int(it, "code") == AUTH_REQUIRED) AGY_SIGN_IN else "agy: ${JsonScalars.str(it, "message")}"
-        }
+        } ?: if (result == null) "agy returned neither result nor error" else null
         return AcpResult(
             stopReason = JsonScalars.str(result, "stopReason"),
             failure = failure,

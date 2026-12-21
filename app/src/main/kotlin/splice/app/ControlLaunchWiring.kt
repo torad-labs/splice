@@ -4,14 +4,14 @@
 // ControlPlane holds from its first line, at the same moment as before, so every reader that asks later finds them.
 package splice.app
 
-import splice.app.auth.claude.ClaudeAccountsPort
-import splice.app.auth.claude.ClaudeIdentityRefresh
-import splice.app.auth.claude.ClaudeLoginOwner
-import splice.app.auth.claude.ClaudeLoginWiring
-import splice.app.auth.claude.ClaudePoolChanges
 import splice.app.daemon.BootedTopology
 import splice.app.daemon.DaemonMaterializer
 import splice.app.launch.HookProcessExec
+import splice.auth.claude.ClaudeAccountsPort
+import splice.auth.claude.ClaudeIdentityRefresh
+import splice.auth.claude.ClaudeLoginOwner
+import splice.auth.claude.ClaudeLoginWiring
+import splice.auth.claude.ClaudePoolChanges
 import splice.client.ClaudeConfigMaterializer
 import splice.client.mcp.HostedMcpOverlay
 import splice.client.mcp.McpHubFront

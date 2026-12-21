@@ -13,13 +13,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.observability.PerfTelemetry
 import splice.core.util.HandledFailures
 import splice.core.util.JsonWire
 import splice.core.util.MonoClock
 import splice.observability.runtime.PerfWorkPhase
 import splice.storage.io.PerfWorkBudget
 import splice.upstream.codemode.ProcessDispatchers
+import splice.usage.observability.PerfTelemetry
 import java.io.IOException
 
 /** Two active reads and two suspended waiters across performance endpoints, all within one deadline. */

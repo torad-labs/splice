@@ -7,7 +7,6 @@ package splice.app
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import splice.app.sources.RunningBuild
 import splice.client.resume.MovingTrust
 import splice.codemode.WorkerArtifacts
 import splice.core.util.Cancellables
@@ -28,6 +27,7 @@ import splice.storage.io.SecureFile
 import splice.topology.TopologyBackupName
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
+import splice.usage.sources.RunningBuild
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -144,7 +144,8 @@ internal class DaemonBoundary(private val listing: DirectoryListing = FilesListi
      *  its class), so the start takes one that is made, waits for one that is still being made, and makes one that
      *  failed here itself, where it fails with its own reason as it always did. A start with no daemon to wait
      *  for gets the lock at once and loses nothing: the pieces run beside it. */
-    internal fun beginAheadOfLock(scope: CoroutineScope = LifecycleScope(ProcessDispatchers().io())) {
+    internal fun beginAheadOfLock(stateDir: Path, scope: CoroutineScope = LifecycleScope(ProcessDispatchers().io())) {
+        WorkerArtifacts.selectProcessState(stateDir)
         ahead(scope) { WorkerArtifacts.pinAtBoot() }
         ahead(scope) { val _ = ManagementFactory.getPlatformMBeanServer() }
         ahead(scope) { val _ = HttpTimeout.key }

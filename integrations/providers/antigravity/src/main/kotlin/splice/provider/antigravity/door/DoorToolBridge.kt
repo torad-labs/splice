@@ -60,6 +60,7 @@ internal class PromptMailbox {
 
     // Guarded by PromptRegistry.stateLock.
     var open: Boolean = true
+    val answered = mutableSetOf<String>()
 
     val calls: ReceiveChannel<BridgedToolCall> get() = channel
 
@@ -109,8 +110,8 @@ internal class DoorToolBridge : AutoCloseable {
     /** Ends [mailbox] atomically, closing its channel and failing any pending calls owned by it. */
     fun endPrompt(mailbox: PromptMailbox, reason: String) = registry.endPrompt(mailbox, reason)
 
-    fun matchesAny(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean =
-        registry.matchesAny(mailbox, results)
+    fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean =
+        registry.matchesAll(mailbox, results)
 
     fun isCallPending(mailbox: PromptMailbox, callId: String): Boolean =
         registry.isCallPending(mailbox, callId)
@@ -252,8 +253,10 @@ private class PromptRegistry {
         true
     }
 
-    fun matchesAny(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {
-        results.any { pending[it.toolUseId]?.owner === mailbox }
+    fun matchesAll(mailbox: PromptMailbox, results: List<BridgedToolResult>): Boolean = synchronized(stateLock) {
+        // A parallel follow-up can repeat earlier answers, but a foreign result needs a fresh prompt.
+        results.any { pending[it.toolUseId]?.owner === mailbox } &&
+            results.all { it.toolUseId in mailbox.answered || pending[it.toolUseId]?.owner === mailbox }
     }
 
     fun isCallPending(mailbox: PromptMailbox, callId: String): Boolean = synchronized(stateLock) {
@@ -267,6 +270,7 @@ private class PromptRegistry {
                     val entry = pending[result.toolUseId]
                     if (entry != null && entry.owner === mailbox) {
                         pending.remove(result.toolUseId)
+                        mailbox.answered.add(result.toolUseId)
                         add(entry.future to result)
                     }
                 }

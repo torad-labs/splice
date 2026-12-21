@@ -3,6 +3,7 @@
 // file the provider config shares with the vendor's CLI keeps its refusal.
 package splice.oauth
 
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -37,6 +38,49 @@ class OAuthPrimaryAccountTest {
     }
 
     @Test
+    fun `a display name is text for every registered OAuth kind, never a credential selector`(@TempDir home: Path) {
+        val file = own(home)
+        for (scheme in splice.core.topology.AuthKindRegistry.knownKinds().filterIsInstance<AuthKind.OAuth>()) {
+            first.rename(scheme, file, "  Work Team 東京  ")
+            assertEquals("Work Team 東京", OAuthPrimaryAccount().name(scheme, file))
+            for (bad in listOf("a".repeat(49), "a\nb", "../other", "   ")) {
+                assertThrows<OAuthAccountRefused> { first.rename(scheme, file, bad) }
+            }
+            assertEquals("Work Team 東京", first.name(scheme, file))
+            assertEquals("""{"access_token":"secret"}""", Files.readString(file))
+        }
+    }
+
+    @Test
+    fun `an added login keeps its selector, credential and quota after a display edit`(
+        @TempDir home: Path,
+    ): Unit = runBlocking {
+        val file = own(home)
+        val files = OAuthAccountFiles()
+        val dir = Files.createDirectories(files.poolDir(kind, file))
+        val added = Files.writeString(dir.resolve("backup.json"), "{}")
+        val quota = Files.writeString(dir.resolve("backup-quota.json"), "quota")
+        first.rename(kind, file, "backup", "backup")
+        assertThrows<OAuthAccountRefused> { first.rename(kind, file, " primary ", "backup") }
+        assertEquals("backup", first.name(kind, added, "backup"))
+        first.rename(kind, file, "Other Team", "backup")
+        assertEquals("Other Team", OAuthPrimaryAccount().name(kind, added, "backup"))
+        assertNull(first.name(kind, file))
+        assertEquals("{}", Files.readString(added))
+        assertEquals("quota", Files.readString(quota))
+        assertThrows<OAuthAccountRefused> { first.rename(kind, file, "No move", "../x") }
+        assertTrue(files.remove(kind, file, "backup"))
+        assertNull(first.name(kind, added, "backup"))
+    }
+
+    @Test
+    fun `a missing primary cannot be named for a later login`(@TempDir home: Path) {
+        val file = home.resolve("missing.json")
+        assertThrows<OAuthAccountRefused> { first.rename(kind, file, "Other Team") }
+        assertNull(first.name(kind, file))
+    }
+
+    @Test
     fun `a rename to an added account's name or an unsafe name is refused`(@TempDir home: Path) {
         UserHome.within(home) {
             val file = own(home)
@@ -50,7 +94,7 @@ class OAuthPrimaryAccountTest {
     }
 
     @Test
-    fun `removing splice's own first account deletes its file and its name`(@TempDir home: Path) {
+    fun `removing splice's own first account deletes its file and its name`(@TempDir home: Path): Unit = runBlocking {
         UserHome.within(home) {
             val file = own(home)
             first.rename(kind, file, "work")
@@ -62,7 +106,9 @@ class OAuthPrimaryAccountTest {
     }
 
     @Test
-    fun `a first file the config shares with the vendor's CLI is refused and kept`(@TempDir home: Path) {
+    fun `a first file the config shares with the vendor's CLI is refused and kept`(
+        @TempDir home: Path,
+    ): Unit = runBlocking {
         UserHome.within(home) {
             val shared = home.resolve(".codex/auth.json")
             Files.createDirectories(shared.parent)

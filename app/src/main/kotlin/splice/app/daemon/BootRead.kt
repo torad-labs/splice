@@ -3,15 +3,16 @@
 // set) and the modes this jar carries (modes/README.md), whose catalog is read once here and kept for the daemon's life.
 package splice.app.daemon
 
-import splice.app.modes.ModeBoot
-import splice.app.provider.local.LocalRowBootFindings
+import splice.app.control.engine.ControlRouteClaims
 import splice.core.util.EnvReader
+import splice.diagnostics.probe.LocalRowBootFindings
+import splice.modeshost.ModeBoot
 import splice.topology.BootSettings
 import splice.topology.LocalRowFindings
 
 internal class BootRead(private val env: EnvReader) {
     /** The one catalog of the modes this jar carries. */
-    val modes: ModeBoot = ModeBoot()
+    val modes: ModeBoot = ModeBoot(claimsFactory = ::ControlRouteClaims)
 
     /** What each local runtime that is up refuses of splice.toml's rows. */
     fun runtimes(): LocalRowFindings = LocalRowBootFindings(env)

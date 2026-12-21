@@ -6,7 +6,7 @@ terms.
 
 ## seatd
 
-Splice redistributes the optional seatd runtime bundle under the MIT License.
+Splice redistributes the required seatd runtime bundle under the MIT License.
 [Source repository](tools/release/seatd.json) (see the release pin's `repository` field).
 The bundle's own `LICENSE` and `THIRD_PARTY_NOTICES.md` ship beside the installed program.
 

@@ -18,10 +18,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import splice.app.ModelsWiring
-import splice.app.auth.EndpointModels
-import splice.app.auth.claude.AddedLoginHeaders
-import splice.app.auth.claude.ClaudeAccountMigration
 import splice.app.provider.ModelRosters
+import splice.auth.EndpointModels
+import splice.auth.claude.AddedLoginHeaders
+import splice.auth.claude.ClaudeAccountMigration
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect

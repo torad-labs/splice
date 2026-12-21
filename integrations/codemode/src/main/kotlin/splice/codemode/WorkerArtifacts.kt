@@ -10,6 +10,7 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 import java.util.jar.JarFile
 import java.util.zip.ZipException
 
@@ -20,7 +21,10 @@ public object WorkerArtifacts {
     // why: a pin lives as long as this process, so it is kept in the process's own state folder. A daemon a test boots
     // inside a home it lends the process pinned there, the test deleted the home when it ended, and every later worker
     // in that JVM started from a jar that was gone (Oct 26, 2026).
-    private val pins by lazy { WorkerArtifactPins(StatePaths(homeDir = UserHome.processDir()).stateDir) }
+    private val daemonState = AtomicReference<Path>()
+    private val pins by lazy {
+        WorkerArtifactPins(daemonState.get() ?: StatePaths(homeDir = UserHome.processDir()).stateDir)
+    }
     private val running by lazy {
         val resource = ClassLoader.getSystemResource(WORKER_CLASS_RESOURCE)
         if (resource?.protocol == "jar") {
@@ -31,6 +35,11 @@ public object WorkerArtifacts {
         } else {
             System.getProperty("java.class.path")
         }
+    }
+
+    /** Only a process boot owns its state for the JVM lifetime. Embedded daemons can borrow temporary homes. */
+    public fun selectProcessState(stateDir: Path) {
+        val _ = daemonState.compareAndSet(null, stateDir)
     }
 
     /** Capture before daemon heads start, rather than when their first script constructs a runtime. */

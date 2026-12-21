@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
 import java.nio.file.Files
 import java.nio.file.Path

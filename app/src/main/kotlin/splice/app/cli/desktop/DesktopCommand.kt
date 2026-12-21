@@ -16,15 +16,15 @@ import splice.app.cli.share.ShareAddress
 import splice.app.desktop.acp.DesktopAcpCommand
 import splice.app.desktop.setup.NOT_A_DOOR
 import splice.app.desktop.setup.REMOTE_BESIDE_ONLY
-import splice.app.desktop.setup.RemoteDoorAsk
-import splice.app.desktop.setup.SharedRemoteDoors
-import splice.app.seatd.SeatdAdvice
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.core.server.RemoteAnswer
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
+import splice.desktop.setup.RemoteDoorAsk
+import splice.desktop.setup.SharedRemoteDoors
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.topology.TopologyStatePaths
@@ -91,11 +91,8 @@ internal class DesktopCommand(
         if (!verbs.canOpen(open)) return verbs.run(open)
         // desktop-remote-door: another machine's door is read and asked before anything here changes.
         val remote = if (at < 0) null else remoteDoor(args.getOrNull(at + 1), replaceDefault) ?: return 1
-        return when (val gate = resolveCompanion()) {
-            is CompanionGate.Stop -> gate.exitCode
-            is CompanionGate.Proceed ->
-                confirmAndEnable(open, "--yes" in args, gate.allowWithoutSeatd, replaceDefault, remote)
-        }
+        ensureCompanion()?.let { return it }
+        return confirmAndEnable(open, "--yes" in args, replaceDefault, remote)
     }
 
     /** [text] read as another machine's door, as `splice remote add` reads an address, once that machine answers its
@@ -113,50 +110,25 @@ internal class DesktopCommand(
         return door.takeIf { why == null }
     }
 
-    /** Setup already asked for companion consent. Never ask a second time. */
-    suspend fun enableBasic(): Int = postDesktopOn(emptyList(), allowWithoutSeatd = true, replaceDefault = false)
-
-    private fun resolveCompanion(): CompanionGate {
-        if (seatd.ready()) return CompanionGate.Proceed(allowWithoutSeatd = false)
-        if (!acceptCompanion()) return recoverCompanion(failedMessage = null)
-        return runCompanionInstall()
-    }
-
-    private fun runCompanionInstall(): CompanionGate {
-        val result = seatd.install(SeatdAdvice.DESKTOP)
-        if (result is SeatdInstaller.Result.Failed) {
-            return recoverCompanion(failedMessage = result.message)
-        }
-        SeatdAdvice.lines(result).forEach(out::line)
-        return CompanionGate.Proceed(allowWithoutSeatd = false)
-    }
-
-    private fun recoverCompanion(failedMessage: String?): CompanionGate {
-        if (!stdin.isTerminal()) return CompanionGate.Stop(client.refused(failedMessage ?: NO_TERMINAL_FOR_SEATD))
-        return when (hooks.chooseCompanionRecovery(failedMessage)) {
-            0 -> {
-                SeatdConsent(env).save(SeatdChoice.OPTED_IN)?.let(err::line)
-                runCompanionInstall()
+    /** Refuse before posting or changing policy. Only a confirmed install may reach the retry loop. */
+    private fun ensureCompanion(): Int? {
+        if (seatd.ready()) return null
+        if (!stdin.isTerminal()) return client.refused(NO_TERMINAL_FOR_SEATD)
+        if (!acceptCompanion()) return client.refused("seatd is required. To try again run `${SeatdAdvice.DESKTOP}`.")
+        while (true) {
+            val result = seatd.install(SeatdAdvice.DESKTOP)
+            if (result !is SeatdInstaller.Result.Failed) {
+                SeatdAdvice.lines(result).forEach(out::line)
+                return null
             }
-            1 -> CompanionGate.Proceed(allowWithoutSeatd = true)
-            else -> stopCompanion(failedMessage)
+            if (hooks.chooseCompanionRecovery(result.message) != 0) return client.refused(result.message)
         }
-    }
-
-    private fun stopCompanion(failedMessage: String?): CompanionGate {
-        if (failedMessage != null) return CompanionGate.Stop(client.refused(failedMessage))
-        out.line(
-            "splice desktop: left Desktop unchanged. To install seatd and enable Desktop later, " +
-                "run `${SeatdAdvice.DESKTOP}` in a terminal.",
-        )
-        return CompanionGate.Stop(1)
     }
 
     /** The Desktop mode confirmation cannot authorize installing another program. */
     private fun acceptCompanion(): Boolean {
         out.line(SeatdAdvice.about)
         out.line(SeatdAdvice.WITHOUT)
-        if (!stdin.isTerminal()) return false
         val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [y/N] ")
         val choice = if (accepted) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
         SeatdConsent(env).save(choice)?.let(err::line)
@@ -166,7 +138,6 @@ internal class DesktopCommand(
     private suspend fun confirmAndEnable(
         open: List<String>,
         skipPrompt: Boolean,
-        allowWithoutSeatd: Boolean,
         replaceDefault: Boolean,
         remote: String? = null,
     ): Int {
@@ -179,16 +150,15 @@ internal class DesktopCommand(
                 return 1
             }
         }
-        return postDesktopOn(open.drop(1), allowWithoutSeatd, replaceDefault, remote)
+        return postDesktopOn(open.drop(1), replaceDefault, remote)
     }
 
     private suspend fun postDesktopOn(
         rest: List<String>,
-        allowWithoutSeatd: Boolean,
         replaceDefault: Boolean,
         remote: String? = null,
     ): Int {
-        val body = buildOnBody(rest, allowWithoutSeatd, replaceDefault, remote)
+        val body = buildOnBody(rest, replaceDefault, remote)
         lastError = null
         val reply = client.posted("on", body) ?: return hooks.recoverRefusal(lastError.orEmpty(), out)
         val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
@@ -201,23 +171,15 @@ internal class DesktopCommand(
 
     private fun buildOnBody(
         rest: List<String>,
-        allowWithoutSeatd: Boolean,
         replaceDefault: Boolean,
         remote: String?,
     ): String {
         val model = rest.takeIf { it.size == 2 && it.first() == "--model" }?.last()
         return buildJsonObject {
             if (model != null) put("model", model)
-            if (allowWithoutSeatd) put("allow_without_seatd", true)
             if (replaceDefault) put("replace_default", true)
             if (remote != null) put("door", remote)
         }.toString()
-    }
-
-    private sealed class CompanionGate {
-        data class Proceed(val allowWithoutSeatd: Boolean) : CompanionGate()
-
-        data class Stop(val exitCode: Int) : CompanionGate()
     }
 }
 

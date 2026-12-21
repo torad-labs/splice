@@ -4,14 +4,9 @@
 package splice.lifecycle.start
 
 import splice.core.config.UserHome
-import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.daemonclient.DaemonSettings
-import splice.topology.TopologyLoader
-import splice.topology.TopologyStatePaths
-import java.nio.file.Files
 import java.nio.file.Path
 
 /** The unit manager's environment block as text, or null when it cannot be had. */
@@ -57,9 +52,8 @@ internal object ManagerEnvironment {
  *  resolves its control port from that home's splice.toml, so both are read the way the daemon will read
  *  them. The block is the same for every unit, so [invoke] does not ask which one; a unit's own
  *  `Environment=` lines are beyond it. The unit's home is read, never written: an absent splice.toml is "no
- *  TOML layer", where [DaemonSettings.controlPort]'s one-argument form would create it. */
+ *  TOML layer"; a failed read is not permission to use the default listener. */
 internal class SystemdUnitDaemon(
-    private val settings: DaemonSettings,
     private val environment: ManagerEnvironmentBlock = SystemctlEnvironmentBlock(),
 ) : UnitDaemonReader {
     override fun invoke(unit: String): UnitDaemon? {
@@ -71,19 +65,11 @@ internal class SystemdUnitDaemon(
         val env = EnvReader { manager[it] }
         // No HOME in the block would let UserHome fall back to THIS JVM's, and the answer would be ours.
         val home = UserHome.environmentHome(env) ?: return null
-        val topology = topologyAt(TopologyLoader.configPath(env)).getOrElse { failure ->
+        val targets = LaunchTargets(env)
+        val target = Cancellables.runCatchingCancellable { targets.read() }.getOrElse { failure ->
             HandledFailures.record("systemd_unit_daemon.read_topology", failure)
             return null
         }
-        val state = TopologyStatePaths(env).of(topology).stateDir
-        return UnitDaemon(Path.of(home), settings.controlPort(topology, env), state)
+        return UnitDaemon(Path.of(home), target.controlPort, target.stateDir, targets.configFile)
     }
-
-    /** The topology at [config]: success(null) when the file is absent, a failure when it is unreadable. */
-    private fun topologyAt(config: Path): Result<Topology?> =
-        if (Files.isRegularFile(config)) {
-            Cancellables.runCatchingCancellable { TopologyLoader.parse(Files.readString(config)) }
-        } else {
-            Result.success(null)
-        }
 }

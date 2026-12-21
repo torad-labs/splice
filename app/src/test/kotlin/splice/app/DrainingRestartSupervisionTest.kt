@@ -3,8 +3,8 @@ package splice.app
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.app.console.DrainingRestartAdapter
-import splice.app.console.INVOCATION_ID
 import splice.core.util.EnvReader
+import splice.core.util.INVOCATION_ID
 
 class DrainingRestartSupervisionTest {
 

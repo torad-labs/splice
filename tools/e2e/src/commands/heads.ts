@@ -56,10 +56,9 @@
  */
 
 import { homedir } from "node:os";
-import { join } from "node:path";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { liveStateDir as sharedLiveStateDir, readMgmtKey } from "../../../lib/state.ts";
-import { HARNESS_EXIT, FatalError, note, Report, authed, reachable, sleep, type Context } from "./heads/context.ts";
+import { HARNESS_EXIT, FatalError, note, Report, authed, reachable, type Context } from "./heads/context.ts";
 import { receiptDir, parseHeads, tier1 } from "./heads/wire.ts";
 import { perfGate } from "./heads/perf.ts";
 import { plantOverlongMcp, mcpSurfaceGate } from "./heads/mcp.ts";
@@ -101,27 +100,40 @@ function required(name: string, what: string): string {
   return v;
 }
 
+/** The installed CLI resolves both fields together. This probe owns no live daemon. */
+function liveTarget(): { stateDir: string; controlPort: number } {
+  const command = Bun.which("splice");
+  if (!command) throw new FatalError("splice is not installed on PATH; cannot read the live target");
+  const result = Bun.spawnSync([command, "target", "--json"], {
+    env: { ...process.env, SPLICE_HEAD: "splice" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.exitCode !== 0) throw new FatalError("splice target --json failed; check the installed CLI and config");
+  let target: unknown;
+  try {
+    target = JSON.parse(result.stdout.toString());
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new FatalError("splice target --json did not return JSON");
+  }
+  if (!target || typeof target !== "object" || !("stateDir" in target) || !("controlPort" in target) ||
+      typeof target.stateDir !== "string" || !target.stateDir.startsWith("/") ||
+      typeof target.controlPort !== "number" || !Number.isInteger(target.controlPort) ||
+      target.controlPort < 1 || target.controlPort > 65535) {
+    throw new FatalError("splice target --json did not return an absolute stateDir and a controlPort");
+  }
+  return { stateDir: target.stateDir, controlPort: target.controlPort };
+}
+
 async function runHeads(tier: string, onlyHead: string, list: boolean): Promise<number> {
   const root = layout().repoRoot;
-  const stateDir = liveStateDir();
-  const controlPort = process.env.SPLICE_CONTROL_PORT || "3096";
+  const { stateDir, controlPort } = liveTarget();
   const control = `http://127.0.0.1:${controlPort}`;
   const report = new Report();
 
   // ── preflight ──────────────────────────────────────────────────────────────
   if (!(await reachable(`${control}/health`, 3000))) {
-    note("daemon down — cold-starting (same recipe as the CLI)");
-    const opts = (process.env.SPLICE_JVM_OPTS || "-Xmx1024m").split(/\s+/).filter(Boolean);
-    Bun.spawn(["java", ...opts, "-jar", join(homedir(), ".local/share/splice/splice.jar"), "daemon"], {
-      stdio: ["ignore", "ignore", "ignore"],
-    }).unref();
-    for (let i = 0; i < 60; i++) {
-      if (await reachable(`${control}/health`, 2000)) break;
-      await sleep(250);
-    }
-  }
-  if (!(await reachable(`${control}/health`, 3000))) {
-    throw new FatalError(`control plane not answering on :${controlPort}`);
+    throw new FatalError(`control plane not answering on :${controlPort}; start splice before probing live heads`);
   }
   let mgmt: string;
   try {

@@ -27,10 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.cli.desktop.DaemonUp
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.desktop.setup.DesktopProcessStarter
-import splice.app.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.client.desktop.DesktopAppConfig
 import splice.core.auth.RefreshAttempt
@@ -38,6 +35,9 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopKey
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -100,7 +100,6 @@ class DesktopSetupDaemonTest {
         Files.writeString(library.resolve("_meta.json"), meta)
         Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
-            refusedWithoutSeatd(mgmt)
             on(mgmt, library, theirs, statePaths)
             desktopAsks(statePaths, mgmt)
             off(mgmt, library, meta, theirs, statePaths)
@@ -121,7 +120,7 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
-            val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+            val answer = post(mgmt, "/api/desktop/on", """{}""")
             assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
             assertFalse(Files.exists(DesktopAppConfig(fixtureEnv).library), "primary Claude-3p must stay untouched")
             // Electron ignores XDG_CONFIG_HOME on macOS. Check both libraries at their real fixture paths.
@@ -157,7 +156,7 @@ class DesktopSetupDaemonTest {
         Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
         withDaemon(tmp, home, fixtureEnv) { _, mgmt ->
             assertEquals("other", get(mgmt, "/api/desktop").str("mode"))
-            val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true}""")
+            val answer = post(mgmt, "/api/desktop/on", """{}""")
             assertTrue(answer.str("said").contains("Claude (Splice) gateway mode is on"), answer.toString())
             val on = get(mgmt, "/api/desktop")
             assertEquals("side_by_side", on.str("mode"))
@@ -307,6 +306,10 @@ class DesktopSetupDaemonTest {
                     daemon.start()
                     try {
                         awaitListening(controlPort, headPort)
+                        refusedWithoutSeatd(mgmt, "{}")
+                        refusedWithoutSeatd(mgmt, """{"allow_without_seatd":true}""")
+                        refusedWithoutSeatd(mgmt, """{"allow_without_seatd":true,"door":"remote"}""")
+                        splice.app.RuntimeFixture.install(home)
                         block(statePaths, mgmt)
                     } finally {
                         daemon.stop()
@@ -319,10 +322,10 @@ class DesktopSetupDaemonTest {
         }
     }
 
-    private suspend fun refusedWithoutSeatd(mgmt: String) {
+    private suspend fun refusedWithoutSeatd(mgmt: String, request: String) {
         val response = client.post("http://127.0.0.1:$controlPort/api/desktop/on") {
             header("Authorization", "Bearer $mgmt")
-            setBody("{}")
+            setBody(request)
         }
         val body = response.bodyAsText()
         assertEquals(409, response.status.value, body)
@@ -334,7 +337,7 @@ class DesktopSetupDaemonTest {
     }
 
     private suspend fun on(mgmt: String, library: Path, theirs: String, statePaths: StatePaths) {
-        val answer = post(mgmt, "/api/desktop/on", """{"allow_without_seatd":true,"replace_default":true}""")
+        val answer = post(mgmt, "/api/desktop/on", """{"replace_default":true}""")
         assertTrue(answer.str("said").contains("It replaces Work Bedrock while splice is on"), answer.toString())
         val meta = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject
         val ours = meta.str("appliedId")
@@ -481,7 +484,7 @@ class DesktopSetupDaemonTest {
     /** [block] over the fixture home [home], with Claude Desktop's managed configuration looked for under [tmp], never
      *  the machine's. */
     private fun fixtureHome(home: Path, tmp: Path, block: () -> Unit) =
-        UserHome.within(home) { DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json"), block) }
+        UserHome.within(home) { DesktopFixtures.within(tmp.resolve("etc/managed-settings.json"), block) }
 
     private fun toml(base: String, key: Path): String = """
         [daemon]

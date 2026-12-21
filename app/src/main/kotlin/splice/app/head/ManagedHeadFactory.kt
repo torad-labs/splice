@@ -28,11 +28,8 @@ import splice.app.head.books.SharedPools
 import splice.app.head.route.RouteScope
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
-import splice.app.sources.CompactStatsSource
-import splice.app.sources.EconomicsStoreSource
-import splice.app.sources.PerfStatsSource
-import splice.app.sources.UsageStoreSource
+import splice.auth.ProviderHoldFiles
+import splice.auth.Wired
 import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.Knob
@@ -49,6 +46,10 @@ import splice.oauth.AuthHttpClientFactory
 import splice.storage.config.StatePaths
 import splice.usage.quota.QuotaPoller
 import splice.usage.quota.QuotaProbes
+import splice.usage.sources.CompactStatsSource
+import splice.usage.sources.EconomicsStoreSource
+import splice.usage.sources.PerfStatsSource
+import splice.usage.sources.UsageStoreSource
 
 internal class ManagedHeadFactory(
     private val statePaths: StatePaths,
@@ -58,8 +59,8 @@ internal class ManagedHeadFactory(
     private val log: LogSink,
     private val quotaSeams: QuotaPollSeams,
     /** The head's turn history: the rows every store folds from, and the window they are kept
-     *  under, which [splice.app.sources.PerfSourceFiles] reads live. */
-    private val perfSources: splice.app.sources.PerfSourceFiles = splice.app.sources.PerfSourceFiles(statePaths),
+     *  under, which [splice.usage.sources.PerfSourceFiles] reads live. */
+    private val perfSources: splice.usage.sources.PerfSourceFiles = splice.usage.sources.PerfSourceFiles(statePaths),
     sessionFallbacks: SessionFallbacks = SessionFallbacks { null },
     traceStores: HeadTraceStores = HeadTraceStores(statePaths),
     probes: QuotaProbes? = null,

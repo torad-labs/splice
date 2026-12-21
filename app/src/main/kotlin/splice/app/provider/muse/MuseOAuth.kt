@@ -4,8 +4,8 @@ package splice.app.provider.muse
 
 import kotlinx.coroutines.CoroutineScope
 import splice.app.provider.ProviderBuild
-import splice.app.provider.WiredAccount
 import splice.app.provider.assembly.OAuthAccountWiring
+import splice.auth.WiredAccount
 import splice.core.topology.AuthKind
 import splice.core.util.LogSink
 import splice.provider.muse.MuseAuthProvider

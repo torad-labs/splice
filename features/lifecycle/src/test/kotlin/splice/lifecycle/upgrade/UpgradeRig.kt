@@ -75,8 +75,10 @@ internal abstract class UpgradeRig {
 
     /** Whether a person is at the terminal the upgrade runs on, who can answer the release's fix session. */
     protected var atTerminal = false
+    protected var runtimeCheck = UpgradeExit(0, "")
 
     protected fun java(cmd: List<String>) = when {
+        cmd.last() == "require-seatd" -> runtimeCheck
         cmd.last() == "check-config" -> configCheck
         cmd.takeLast(2) == listOf("check-config", "--fix") -> {
             fixLeaves?.let { configCheck = it }

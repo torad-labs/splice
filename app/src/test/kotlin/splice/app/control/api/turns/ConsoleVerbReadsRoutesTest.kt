@@ -39,7 +39,6 @@ import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.app.sources.PerfRowsFileSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
@@ -61,6 +60,7 @@ import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -241,7 +241,7 @@ class ConsoleVerbReadsRoutesTest {
                 override fun tail(lines: Int): String = ""
                 override fun path(): String = ""
             },
-            perfRows = PerfRowsFileSource(perfFile),
+            perfRows = PerfRowsFixture.open(perfFile),
         ),
         usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
     )

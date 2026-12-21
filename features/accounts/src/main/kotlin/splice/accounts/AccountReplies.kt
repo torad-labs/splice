@@ -6,7 +6,6 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -31,9 +30,7 @@ internal object AccountReplies {
         HttpStatusCode.ServiceUnavailable,
     )
 
-    // A member, never a top-level fun (the wall bans those) or a JsonObject extension
-    // (kt-no-extension-functions): JsonNull is a JsonPrimitive whose content is the literal
-    // "null" (the same trap LoginIo.errorCode already steps around).
+    // An explicit empty string clears a ref name. Null, numbers and booleans are not strings.
     fun stringField(obj: JsonObject?, key: String): String? =
-        (obj?.get(key) as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
+        (obj?.get(key) as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content
 }

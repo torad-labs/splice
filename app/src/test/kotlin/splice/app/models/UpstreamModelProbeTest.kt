@@ -4,8 +4,6 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import splice.app.provider.local.JdkHealthHttp
-import splice.app.provider.tls.ProviderTrust
 import splice.app.server.PoolReadiness
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
@@ -14,8 +12,10 @@ import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.core.topology.UpstreamConfig
+import splice.diagnostics.probe.JdkHealthHttp
 import splice.dialect.chat.ChatReadinessProbe
 import splice.models.list.ModelList
+import splice.upstream.tls.ProviderTrust
 import java.net.InetSocketAddress
 
 internal class UpstreamModelProbeTest {

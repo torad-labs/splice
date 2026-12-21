@@ -7,7 +7,62 @@ function check(ok: unknown, why: string): asserts ok {
   if (!ok) throw new Error(why);
 }
 
-function serve(dir: string, log: string): void {
+type Input = { role?: string; content?: string | { type: string; text?: string }[] };
+
+// The marker is minted only here, in the loopback upstream. The client never gets it in a prompt,
+// environment or session ID. An old reply must actually precede the identical new user message.
+export function historyReply() {
+  const primary = "H6A_PRIMARY_" + crypto.randomUUID();
+  const other = "H6A_OTHER_" + crypto.randomUUID();
+  const seed = "Create the rehearsal record.";
+  const neighbor = "Create the unrelated record.";
+  return (body: { input?: Input[]; [field: string]: unknown }): string | undefined => {
+    if (!Array.isArray(body.input)) return;
+    const messages = body.input.flatMap(({ role, content }) => {
+      if (role !== "user" && role !== "assistant") return [];
+      const texts = typeof content === "string" ? [content] : (content ?? [])
+        .filter(part => part.type === (role === "user" ? "input_text" : "output_text"))
+        .map(part => part.text ?? "");
+      return texts.map(text => ({ role, text: text.trim() }));
+    });
+    const current = messages.findLastIndex(m => m.role === "user");
+    const prompt = messages[current]?.text;
+    if (prompt === seed) return primary;
+    if (prompt === neighbor) return other;
+    if (prompt !== "Read the rehearsal record.") return;
+    const wire = JSON.stringify(body);
+    if (wire.includes(other) || wire.includes(neighbor)) return "H6A_INVALID";
+    if (!wire.includes(primary) && !wire.includes(seed) && !messages.some(m => m.role === "assistant")) {
+      return "H6A_EMPTY";
+    }
+    const start = messages.findIndex(m => m.role === "user" && m.text === seed);
+    const prior = messages.findIndex(m => m.role === "assistant" && m.text === primary);
+    return start >= 0 && start < prior && prior < current &&
+        wire.indexOf(primary) === wire.lastIndexOf(primary) ? "H6A_RECALLED" : "H6A_INVALID";
+  };
+}
+
+function serve(dir: string, log: string, codexPort: string, authFile: string): void {
+  const reply = historyReply();
+  const login = () => JSON.parse(readFileSync(authFile, "utf8")).tokens;
+  const account = login().account_id;
+  // Keep discovery, usage and the exact vendored Responses stream. Only the fixture turns' text
+  // changes, and only when the same synthetic login actually reached this endpoint.
+  async function codex(req: Request, url: URL): Promise<Response> {
+    const headers = new Headers(req.headers);
+    headers.delete("host");
+    const body = req.method === "POST" ? await req.text() : undefined;
+    const answer = body && url.pathname.endsWith("/responses") ? reply(JSON.parse(body)) : undefined;
+    const upstream = await fetch("http://127.0.0.1:" + codexPort + url.pathname + url.search,
+      { method: req.method, headers, body });
+    if (!answer || !upstream.ok) return upstream;
+    const access = login().access_token;
+    const matched = access && headers.get("authorization") === "Bearer " + access &&
+      account && headers.get("chatgpt-account-id") === account;
+    const sse = (await upstream.text()).replace('"ok after auth"', JSON.stringify(matched ? answer : "H6A_INVALID"));
+    return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+  }
+
   const names = new Set([
     "sha256sums.txt", "splice.jar", "splice-linux-amd64.jar", "splice-launch", "splice-mcp-holder", "splice-mcp-front",
   ]);
@@ -15,7 +70,9 @@ function serve(dir: string, log: string): void {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      const parts = new URL(req.url).pathname.split("/");
+      const url = new URL(req.url);
+      if (["/responses", "/models", "/backend-api/wham/usage"].includes(url.pathname)) return codex(req, url);
+      const parts = url.pathname.split("/");
       const name = parts[2] ?? "";
       if (req.method !== "GET" || parts.length !== 3 || parts[1] !== "candidate" || !names.has(name)) {
         return new Response("not found", { status: 404 });
@@ -146,11 +203,13 @@ function legacyAuth(file: string): void {
 const verbs: Record<string, (...args: string[]) => void | Promise<void>> = {
   serve, turn, realinfer, fixed, knob, "legacy-auth": legacyAuth,
 };
-const [verb = "", ...args] = process.argv.slice(2);
-try {
-  check(Object.hasOwn(verbs, verb), "unknown upgrade_064.ts command");
-  await verbs[verb]!(...args);
-} catch (err) {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exitCode = 1;
+if (import.meta.main) {
+  const [verb = "", ...args] = process.argv.slice(2);
+  try {
+    check(Object.hasOwn(verbs, verb), "unknown upgrade_064.ts command");
+    await verbs[verb]!(...args);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
 }

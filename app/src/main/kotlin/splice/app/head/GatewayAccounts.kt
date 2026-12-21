@@ -8,9 +8,9 @@ import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountQuota
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeadAccountWindow
-import splice.app.auth.PRIMARY_LABEL
-import splice.app.auth.claude.AddedClaudeLogins
 import splice.app.head.books.AssembledRoute
+import splice.auth.PRIMARY_LABEL
+import splice.auth.claude.AddedClaudeLogins
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.upstream.retry.RateLimitCooldown

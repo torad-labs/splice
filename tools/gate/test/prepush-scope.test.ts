@@ -200,6 +200,16 @@ describe("a pushed diff scopes the gate to what it touches", () => {
 });
 
 describe("jar legs run when their inputs match", () => {
+  test("the topology owner selects discovery and key placement, prose selects neither", () => {
+    const { legs } = JSON.parse(readFileSync(join(repoRoot, "tools/gate/config/ladder.json"), "utf8")) as { legs: Leg[] };
+    const topology = scope(["integrations/topology/src/main/kotlin/splice/topology/TopologyLoader.kt"], legs);
+    const prose = scope(["docs/specs/platform-journeys.md"], legs);
+    for (const task of [":e2eFullMatrix", ":envE2eMatrix"]) {
+      expect(topology.gradle).toContain(task);
+      expect(prose.gradle).not.toContain(task);
+    }
+  });
+
   test("a product change does not run a jar leg, and a change to the leg's inputs does", () => {
     const ladder = JSON.parse(readFileSync(`${repoRoot}/tools/gate/config/ladder.json`, "utf8")) as { legs: Leg[] };
     const jarLegs = ladder.legs.filter((leg) => leg.dependsOn?.includes(JAR_TASK) === true).map((leg) => leg.task);

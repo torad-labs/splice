@@ -5,9 +5,8 @@
 // 3 when the topology itself refuses boot; 1 for any boot or readiness failure.
 package splice.app.cli
 
+import splice.app.control.engine.ControlRouteClaims
 import splice.app.daemon.CONFIG_REFUSED_EXIT
-import splice.app.modes.ModeBoot
-import splice.app.provider.local.LocalRowBootFindings
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CanaryTopology
 import splice.core.topology.Topology
@@ -16,6 +15,8 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
+import splice.diagnostics.probe.LocalRowBootFindings
+import splice.modeshost.ModeBoot
 import splice.storage.io.SecureFile
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
@@ -105,7 +106,7 @@ internal class BootCanary(
             return UserConfig(null, unreadable(failure))
         }
         val dir = path.toAbsolutePath().parent ?: path
-        val beside = ModeBoot().beside(env)
+        val beside = ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env)
         return when (val read = ConfigFindings.read(text, dir, dir, LocalRowBootFindings(env), beside)) {
             is ConfigRead.Refused -> UserConfig(null, SafeFailureText.render(TopologyRefusal(read.findings)))
             is ConfigRead.Ready -> UserConfig(read.topology)

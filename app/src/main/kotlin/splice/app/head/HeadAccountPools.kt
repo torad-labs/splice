@@ -23,8 +23,8 @@ import splice.accounts.pool.HeadAccountWindow
 import splice.accounts.pool.HeadNextTarget
 import splice.accounts.pool.LoginResetSpend
 import splice.accounts.pool.LoginResets
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
+import splice.auth.Wired
+import splice.auth.WiredAccount
 import splice.core.auth.AuthDescription
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.REFUSAL_FIELD
@@ -64,7 +64,7 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
             return AccountPool(
                 listOf(
                     PoolAccount(
-                        label = splice.app.auth.claude.OWN_SIGN_IN_LABEL,
+                        label = splice.accounts.OWN_SIGN_IN_LABEL,
                         primary = true,
                         auth = wired.auth,
                         quota = TrackedAccountQuota(primaryQuota),

@@ -7,19 +7,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.core.topology.toml.TomlKeys
 
-internal class TomlEmit(private val keys: TomlKeys) {
+/** TOML spelling shared by document patches and individual generated sections. */
+public class TomlEmit(private val keys: TomlKeys) {
+    public fun key(name: String): String = keys.render(name)
 
-    fun inline(value: JsonElement): String = when (value) {
+    internal fun inline(value: JsonElement): String = when (value) {
         is JsonObject -> if (value.isEmpty()) "{}" else value.entries.joinToString(", ", "{ ", " }") { pair(it) }
         is JsonArray -> array(value)
         is JsonPrimitive -> if (value.isString) "\"${keys.escape(value.content)}\"" else value.content
     }
 
-    fun line(key: List<String>, value: JsonElement): String = "${keys.path(key)} = ${inline(value)}\n"
+    public fun line(key: List<String>, value: JsonElement): String = "${keys.path(key)} = ${inline(value)}\n"
 
     /** A new table and its sub-tables, as sections separated by a blank line. A table holding only
      *  sub-tables gets no header of its own (`[projects]` above `[projects."/repo"]` says nothing). */
-    fun table(path: List<String>, table: JsonObject): String {
+    internal fun table(path: List<String>, table: JsonObject): String {
         val (tables, values) = table.entries.partition { it.value is JsonObject }
         val own = values.isNotEmpty() || tables.isEmpty()
         val head = "[${keys.path(path)}]\n" + values.joinToString("") { line(listOf(it.key), it.value) }
@@ -28,9 +30,10 @@ internal class TomlEmit(private val keys: TomlKeys) {
     }
 
     /** An array of tables as `[[path]]` sections, one per element. */
-    fun arrayTables(path: List<String>, elements: List<JsonObject>): String = elements.joinToString("\n") { element ->
-        "[[${keys.path(path)}]]\n" + element.entries.joinToString("") { line(listOf(it.key), it.value) }
-    }
+    internal fun arrayTables(path: List<String>, elements: List<JsonObject>): String =
+        elements.joinToString("\n") { element ->
+            "[[${keys.path(path)}]]\n" + element.entries.joinToString("") { line(listOf(it.key), it.value) }
+        }
 
     private fun pair(entry: Map.Entry<String, JsonElement>): String =
         "${keys.render(entry.key)} = ${inline(entry.value)}"

@@ -2,6 +2,10 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
+import splice.auth.ProviderAccounts
+import splice.auth.Wired
+import splice.auth.WiredAccounts
+import splice.auth.WiredAccountsRead
 import splice.core.util.LogSink
 import splice.dialect.anthropic.IdentityHeaders
 import splice.oauth.kimi.KimiRefresh

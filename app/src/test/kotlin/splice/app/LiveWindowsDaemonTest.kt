@@ -40,10 +40,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.record.DesktopKey
 import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
 import splice.core.testing.TestPorts
+import splice.desktop.record.DesktopKey
 import splice.head.awaitListening
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

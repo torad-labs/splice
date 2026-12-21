@@ -6,10 +6,12 @@
 package splice.app.desktop.pipe
 
 import splice.app.desktop.acp.DesktopPeerIdentity
-import splice.app.peer.PeerMcpLaunch
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.pipe.ClaudeLine
+import splice.desktop.pipe.PipeLeg
+import splice.sessions.peerhost.PeerMcpLaunch
 import java.nio.file.Path
 
 /** Sets up the environment a session's program starts with: the side-by-side variables taken out, and for Claude Code

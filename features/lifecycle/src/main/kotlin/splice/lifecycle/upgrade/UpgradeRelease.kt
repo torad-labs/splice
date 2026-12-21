@@ -124,9 +124,7 @@ public class UpgradeRelease internal constructor(
      *  take splice.jar as every upgrade did. */
     private fun stageAssets(fetching: Fetching): Upgraded<Unit> {
         val hub = listOf(HUB_HOLDER, HUB_FRONT)
-        val os = System.getProperty("os.name").orEmpty()
-        val arch = System.getProperty("os.arch").orEmpty()
-        val onPlatform = os == "Linux" && arch in setOf("amd64", "x86_64")
+        val onPlatform = platform.host.supportsMcpHub
         val listed = hub.all(fetching::lists)
         if (onPlatform && !listed) {
             val label = "mcp hub".padEnd(UPGRADE_PAD)

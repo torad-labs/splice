@@ -35,6 +35,7 @@ internal data class StopTarget(
     val process: HealthProcess?,
     val handle: ProcessHandle?,
     val sharedListener: Boolean,
+    val cooperativeOnly: Boolean = false,
 ) {
     val pid: Long? = process?.pid ?: handle?.pid()
 }

@@ -3,10 +3,10 @@
 package splice.app.head.books
 
 import splice.app.head.HeadQuotaPolling
-import splice.app.head.ProviderHoldFiles
-import splice.app.provider.ProviderAccounts
 import splice.app.provider.ProviderBuild
-import splice.app.provider.WiredAccount
+import splice.auth.ProviderAccounts
+import splice.auth.ProviderHoldFiles
+import splice.auth.WiredAccount
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables

@@ -27,6 +27,9 @@ import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeResource
 import splice.modes.api.ModeTool
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModeRows
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -58,7 +61,7 @@ class ModeMcpTest {
             name,
             "A harbor.",
             name,
-            "splice.app.modes.HarborMode",
+            "splice.modeshost.HarborMode",
             listOf("show_tide", "sink_ship", "leak"),
             kind,
             offer,

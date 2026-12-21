@@ -141,11 +141,13 @@ export async function beta(argv: string[], repoRoot: string): Promise<number> {
       copyFileSync(join(hub, `splice-mcp-${b}`), join(dir, `splice-mcp-${b}.kexe`));
     }
 
-    const env = { ...Bun.env, SPLICE_RELEASE_TAG: tag, SPLICE_EXPECTED_VERSION: version };
+    const archives = join(tree, "build", "release-seatd");
+    run(["bun", "tools/release", "seatd", "fetch", archives], tree);
+    const env = { ...Bun.env, SPLICE_RELEASE_TAG: tag, SPLICE_EXPECTED_VERSION: version, SPLICE_SEATD_ASSETS: archives };
     run(["bun", "tools/gate", "slot", `beta-${version}`, "--", ":app:shadowJar", ":app:stageRelease", ALL_PLATFORMS,
       "-x", ":integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64",
       "-x", ":integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64"], tree, env, false);
-    run(["bun", "tools/release", "accept"], tree, env, false);
+    run(["bun", "tools/release", "accept", "--with-seatd"], tree, env, false);
     for (const b of HUB) {
       const got = sha256(join(tree, "dist", `splice-mcp-${b}`));
       if (pinned.get(`splice-mcp-${b}`) !== got) throw new Refusal(`release beta: dist/splice-mcp-${b} is ${got}, not its pin in ${PINS}`);

@@ -1,9 +1,9 @@
 package splice.app.capability
 
-import splice.app.seatd.SeatdAdvice
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.core.util.EnvReader
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 

@@ -28,12 +28,12 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.setup.DesktopManagedPolicy
-import splice.app.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
+import splice.desktop.record.DesktopKey
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -111,7 +111,7 @@ class RemoteDoorDaemonTest {
         val other = OtherMachineDoor()
         try {
             withDaemon(tmp, other.address) { statePaths, mgmt, besideLib ->
-                val answer = post(mgmt, """{"allow_without_seatd":true,"door":"${other.address}"}""")
+                val answer = post(mgmt, """{"door":"${other.address}"}""")
                 assertEquals(200, answer.status.value, answer.bodyAsText())
                 val said = json.parseToJsonElement(answer.bodyAsText()).jsonObject
                 assertTrue(said.str("said").contains("devbox's door at ${other.address}/door"), said.toString())
@@ -152,9 +152,9 @@ class RemoteDoorDaemonTest {
         try {
             withDaemon(tmp, other.address) { _, mgmt, besideLib ->
                 val bodies = listOf(
-                    """{"allow_without_seatd":true,"door":"$silent"}""" to 502,
-                    """{"allow_without_seatd":true,"door":"${other.address}/claude"}""" to 400,
-                    """{"allow_without_seatd":true,"replace_default":true,"door":"${other.address}"}""" to 400,
+                    """{"door":"$silent"}""" to 502,
+                    """{"door":"${other.address}/claude"}""" to 400,
+                    """{"replace_default":true,"door":"${other.address}"}""" to 400,
                 )
                 for ((body, status) in bodies) {
                     val answer = post(mgmt, body)
@@ -195,7 +195,7 @@ class RemoteDoorDaemonTest {
 
     /** `on` without --door: Claude (Splice) is back on this machine's own door, and no other machine is recorded. */
     private suspend fun backOnOwnDoor(mgmt: String, besideLib: Path, desktopKey: String) {
-        val answer = post(mgmt, """{"allow_without_seatd":true}""")
+        val answer = post(mgmt, """{}""")
         assertEquals(200, answer.status.value, answer.bodyAsText())
         assertEquals("http://127.0.0.1:$controlPort/door", besideConfig(besideLib).str("inferenceGatewayBaseUrl"))
         val state = get(mgmt)
@@ -213,6 +213,7 @@ class RemoteDoorDaemonTest {
 
     private fun withDaemon(tmp: Path, providerBase: String, block: suspend (StatePaths, String, Path) -> Unit) {
         val home = Files.createDirectories(tmp.resolve("home"))
+        splice.app.RuntimeFixture.install(home)
         val xdg = Files.createDirectories(tmp.resolve("config"))
         val fixture = mapOf(
             "HOME" to home.toString(),
@@ -226,7 +227,7 @@ class RemoteDoorDaemonTest {
         val provider = tmp.resolve("anthropic.json").also { Files.writeString(it, """{"api_key":"sk-fixture"}""") }
         try {
             UserHome.within(home) {
-                DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+                DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     runBlocking {
                         val statePaths = StatePaths(baseOverride = tmp.resolve("state"), envReader = { fixture[it] })
                         val mgmt = MgmtKey(statePaths).get()

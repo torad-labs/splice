@@ -2,16 +2,16 @@
 // CapabilityAftercare so each capability step stays small and cohesive.
 package splice.app.capability
 
-import splice.app.desktop.setup.AppLauncherInstall
-import splice.app.desktop.setup.AppLauncherRefresh
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.SideBySideLaunchers
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.AppLauncherInstall
+import splice.desktop.setup.AppLauncherRefresh
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.SideBySideLaunchers
 import splice.launch.install.InstallCommand
 import splice.launch.install.SideBySideCliResult
 import splice.lifecycle.seatd.SeatdCompanion

@@ -1,7 +1,7 @@
 // NEW: a reserved forwarding-place label is not proof of a historical account identity.
 package splice.app.control
 
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.usage.perf.PerfProjectionRead
 import splice.usage.perf.PerfRow
 import splice.usage.perf.PerfRowsProjection

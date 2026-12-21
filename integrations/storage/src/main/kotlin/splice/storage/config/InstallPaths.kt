@@ -12,6 +12,18 @@ import splice.storage.install.seatdPipePinDocument
 import java.nio.file.Path
 import java.nio.file.Paths
 
+/** The selected Splice configuration file. Its siblings belong to the same installation. */
+public class ConfigPaths {
+    /** An empty selector is unset, not the working directory. Keep explicitly relative paths relative. */
+    public fun topology(env: EnvReader): Path {
+        val override = env("SPLICE_CONFIG")?.takeIf(String::isNotEmpty)
+        if (override != null) return Paths.get(UserHome.expand(override, env))
+        val xdg = env("XDG_CONFIG_HOME")?.takeIf(String::isNotEmpty)
+        val base = if (xdg != null) Paths.get(xdg) else UserHome.dir(env).resolve(".config")
+        return base.resolve("splice").resolve("splice.toml")
+    }
+}
+
 public class InstallPaths(
     binOverride: Path? = null,
     shareOverride: Path? = null,

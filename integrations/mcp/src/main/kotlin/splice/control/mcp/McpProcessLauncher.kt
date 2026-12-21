@@ -5,6 +5,7 @@ package splice.control.mcp
 import splice.core.config.UserHome
 import splice.core.mcp.McpServerProvenance
 import splice.core.mcp.McpServerSpec
+import splice.core.process.UserManagerBus
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
@@ -43,6 +44,7 @@ internal class StdioProcessLauncher(
             ?.let(Path::of) ?: workingDir
         val builder = ProcessBuilder(placement?.command ?: command).directory(folder.toFile())
         builder.environment().putAll(spec.env)
+        if (placement?.unit != null) UserManagerBus().supply(builder)
         val child = builder.start()
         generations[child] = stops.capture(child, placement?.unit)
         // AFTER start and never before: the adj is written to the CHILD's pid, which is the one thing

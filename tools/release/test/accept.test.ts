@@ -6,11 +6,14 @@
 // `java` is faked on PATH the way tools/gate's slot tests fake gradlew: the jar's self-reported
 // version is an input to these legs, not the thing under test.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { layout } from "../../gate/src/lib/repo.ts";
+import { seatdFixture } from "./seatd-fixture.ts";
+import { stagedJourneyJar } from "../src/commands/accept.ts";
+import { hash } from "../../gate/src/ci/files.ts";
 
 const { repoRoot } = layout();
 const CLI = join(repoRoot, "tools", "release", "index.ts");
@@ -51,6 +54,21 @@ function bundle(changes: Record<string, string> = {}, extra: Record<string, stri
   for (const [name, body] of Object.entries(extra)) writeFileSync(join(dir, name), body);
   return dir;
 }
+
+test("staged journeys use the actual platform package, never the universal jar or a different build", () => {
+  const dir = bundle({}, { "splice-linux-amd64.jar": "platform", "splice-darwin-aarch64.jar": "mac" });
+  const linux = join(dir, "splice-linux-amd64.jar");
+  const assets = {
+    "splice.jar": hash(readFileSync(join(dir, "splice.jar"))),
+    "splice-linux-amd64.jar": hash("platform"),
+    "splice-darwin-aarch64.jar": hash("mac"),
+  };
+  expect(stagedJourneyJar(dir, assets, "linux")).toBe(linux);
+  expect(stagedJourneyJar(dir, assets, "darwin")).toBe(join(dir, "splice-darwin-aarch64.jar"));
+  expect(() => stagedJourneyJar(dir, { "splice.jar": assets["splice.jar"] }, "linux")).toThrow();
+  writeFileSync(linux, "other");
+  expect(() => stagedJourneyJar(dir, assets, "linux")).toThrow();
+});
 
 /** `java -jar <jar> version` answering for a bundle that has no real jar in it. */
 function fakeJava(version = JAR_VERSION): string {
@@ -118,17 +136,34 @@ function packagedBundle(dist: string, packagedLicense?: string): void {
     createHash("sha256").update(readFileSync(join(dist, asset))).digest("hex") + "  " + asset + "\n").join(""));
 }
 
-function jarFixture() {
+function jarFixture(withRuntime = true) {
   const root = mkdtempSync(join(tmpdir(), "release-jar-"));
   workspaces.push(root);
   const dist = bundle({ "bom.cdx.json": JSON.stringify({
     bomFormat: "CycloneDX", specVersion: "1.6", serialNumber: "urn:uuid:synthetic", components: [{}],
   }) });
   packagedBundle(dist);
+  const { pin, upstream } = seatdFixture(repoRoot, root);
+  mkdirSync(join(root, "tools/release"), { recursive: true });
+  writeFileSync(join(root, "tools/release/seatd.json"), JSON.stringify(pin));
+  if (withRuntime) {
+    const sums = join(dist, "sha256sums.txt");
+    for (const { asset, sha256 } of Object.values(pin.platforms)) {
+      copyFileSync(join(upstream, asset), join(dist, asset));
+      writeFileSync(sums, sha256 + "  " + asset + "\n", { flag: "a" });
+    }
+  }
   return { root, dist };
 }
 
 describe("release accept", () => {
+  test("accept requires the runtime even without a command-line flag", () => {
+    const fixture = jarFixture(false);
+    const run = accept(fixture.dist, { root: fixture.root });
+    expect(run.code).toBe(1);
+    expect(run.output).toContain("required release asset missing");
+  });
+
   test("a jar whose sidecars match its own entries reaches installation", () => {
     const fixture = jarFixture();
     const run = accept(fixture.dist, { root: fixture.root });
@@ -137,7 +172,7 @@ describe("release accept", () => {
   });
 
   test("a dependency license winning the jar resource fails even with matching checksums", () => {
-    const fixture = jarFixture();
+    const fixture = jarFixture(false);
     packagedBundle(fixture.dist, "synthetic dependency Apache license\n");
     const run = accept(fixture.dist, { root: fixture.root });
     expect(run.code).toBe(1);

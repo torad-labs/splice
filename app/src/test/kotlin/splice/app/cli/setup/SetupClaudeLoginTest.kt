@@ -12,13 +12,13 @@ import splice.app.capability.Capabilities
 import splice.app.capability.DesktopFacts
 import splice.app.capability.HarnessFacts
 import splice.app.capability.HubFacts
-import splice.app.desktop.setup.DesktopMode
-import splice.app.seatd.SeatdAdvice
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.onboarding.DaemonRestart
@@ -138,7 +138,7 @@ class SetupClaudeLoginTest {
         },
         restart = DaemonRestart { true },
         launchers = SetupLaunchers(env, osName = "Linux"),
-        seatd = noSeatd(),
+        seatd = existingSeatd(home),
         desktop = DesktopEffects(
             on = DesktopOn {
                 run.desktopEnabled = true
@@ -193,7 +193,7 @@ class SetupClaudeLoginTest {
             true
         },
         restart = DaemonRestart { true },
-        seatd = noSeatd(),
+        seatd = existingSeatd(home),
     )
 
     private fun writeNativeLogin(home: Path) {
@@ -244,8 +244,8 @@ class SetupClaudeLoginTest {
         )
     }
 
-    private fun noSeatd(): SeatdCompanion = object : SeatdCompanion {
-        override fun installed(): SeatdInstaller.Location? = null
+    private fun existingSeatd(home: Path): SeatdCompanion = object : SeatdCompanion {
+        override fun installed() = SeatdInstaller.Location(home.resolve("seatd"), "0.2.0")
 
         override fun current(): Boolean = false
 

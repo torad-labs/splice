@@ -13,6 +13,7 @@ import { interactiveClient } from "./interactive-client";
 import { assertNativeBatch, assertNativeRestartBatch, assertNativeOutOfOrderBatch } from "./interactive-batch";
 import { assertNativeSequential } from "./interactive-sequential";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
+import { waitForDaemonHealth } from "../e2e/src/lib/private-daemon.ts";
 
 // why: Claude Code 2.1.310 where its installer keeps it, in the home of whoever runs the qualification.
 export const CLIENT = resolve(homedir(), ".local/share/claude/versions/2.1.310");
@@ -53,6 +54,33 @@ async function stop(p?: ChildProcess): Promise<void> {
   for (let i = 0; i < 40 && p.exitCode === null && p.signalCode === null; i++) await Bun.sleep(100);
   // Also kills any remaining code-mode workers in this probe-owned process group.
   signal("SIGKILL");
+}
+/** The isolated daemon, in its own process group, handed back only once its control port answers as that very child. The
+ * management key is read and sent to the head after that and never before: both ports were released by freePort and a
+ * stranger may hold either. A child that does not get there is stopped here, so no caller owns one it did not receive. */
+export async function startOwnedDaemon(argv: string[], cwd: string, env: Record<string, string>,
+  ports: { control: number; head: number }, keyFile: string): Promise<ChildProcess> {
+  const daemon = child(argv, cwd, env);
+  daemon.stdout?.on("data", () => {});
+  try {
+    const deadline = Date.now() + 60000;
+    await waitForDaemonHealth(daemon, ports.control, 60000);
+    while (Date.now() < deadline) {
+      if (daemon.exitCode !== null || daemon.signalCode !== null) throw new Error("isolated daemon exited before readiness");
+      if (existsSync(keyFile)) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${ports.head}/v1/models`, { headers: {
+            authorization: `Bearer ${readFileSync(keyFile, "utf8").trim()}` }, signal: AbortSignal.timeout(500), redirect: "error" });
+          if (r.ok) return daemon;
+        } catch (err) { recordHandledError("parity.interactive-gateway.boot-probe", err); }
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error("isolated head not ready in 60 seconds");
+  } catch (err) {
+    await stop(daemon);
+    throw err;
+  }
 }
 async function sha(path: string): Promise<string> {
   const h = createHash("sha256");
@@ -310,22 +338,10 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
   // A transparent local Anthropic relay observes exact candidate output, independently of CLI rendering.
   const env = safeEnv(home);
   const boot = async () => {
-    daemon = child(["java", "-Dsplice.noSystemBrowser=1", `-Duser.home=${home}`, "-jar", jar, "daemon"], task,
-      { ...env, SPLICE_CONFIG: config, SPLICE_STATE_DIR: join(home, "state") });
-    daemon.stdout?.on("data", () => {});
-    const deadline = Date.now() + 60000;
-    while (Date.now() < deadline) {
-      if (daemon.exitCode !== null) throw new Error("isolated daemon exited before readiness");
-      if (existsSync(join(home, "state/mgmt-key"))) {
-        try {
-          const r = await fetch(`http://127.0.0.1:${headPort}/v1/models`, { headers: {
-            authorization: `Bearer ${readFileSync(join(home, "state/mgmt-key"), "utf8").trim()}` }, signal: AbortSignal.timeout(500) });
-          if (r.ok) { mark("daemon_ready", { pid: daemon.pid }); return; }
-        } catch (err) { recordHandledError("parity.interactive-gateway.boot-probe", err); }
-      }
-      await Bun.sleep(100);
-    }
-    throw new Error("isolated head not ready in 60 seconds");
+    daemon = await startOwnedDaemon(["java", "-Dsplice.noSystemBrowser=1", `-Duser.home=${home}`, "-jar", jar, "daemon"], task,
+      { ...env, SPLICE_CONFIG: config, SPLICE_STATE_DIR: join(home, "state") },
+      { control: controlPort, head: headPort }, join(home, "state/mgmt-key"));
+    mark("daemon_ready", { pid: daemon.pid });
   };
   const relay = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 120, async fetch(req) {
     const path = new URL(req.url).pathname;

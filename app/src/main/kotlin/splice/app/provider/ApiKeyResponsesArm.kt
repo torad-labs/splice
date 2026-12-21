@@ -1,6 +1,7 @@
 package splice.app.provider
 
 import splice.app.provider.assembly.ResponsesTuning
+import splice.auth.Wired
 import splice.core.topology.ApiKeyProviderRegistry
 import splice.core.topology.ApiKeyResponsesProfile
 import splice.provider.grok.GrokProvider

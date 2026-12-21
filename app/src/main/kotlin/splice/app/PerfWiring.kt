@@ -3,15 +3,15 @@
 // which is why the CLI and the API print one set of numbers.
 package splice.app
 
-import splice.app.sources.PerfRowsFileSource
 import splice.core.terminal.TerminalOutput
 import splice.topology.TopologyStatePaths
 import splice.usage.perf.HeadPerfRows
 import splice.usage.perf.PerfCommand
+import splice.usage.sources.PerfSourceFiles
 
 internal object PerfWiring {
     fun run(args: List<String>, env: splice.core.util.EnvReader): Boolean {
-        var source: splice.app.observability.PerfOfflineSources? = null
+        var source: splice.usage.observability.PerfOfflineSources? = null
         return try {
             command().perf(
                 args,
@@ -22,7 +22,7 @@ internal object PerfWiring {
                             java.nio.file.Files.readString(splice.topology.TopologyLoader.configPath(reader)),
                         ),
                     ).all()
-                    val offline = splice.app.observability.PerfOfflineSources(
+                    val offline = splice.usage.observability.PerfOfflineSources(
                         TopologyStatePaths(reader).current(),
                         keys,
                     )
@@ -30,7 +30,7 @@ internal object PerfWiring {
                     splice.usage.perf.query.PerfQueryService(offline)
                 },
                 splice.usage.perf.query.PerfProfilesCommand(
-                    splice.app.observability.PerfRemoteProfiles(env, TerminalOutput(System.err::println)),
+                    splice.usage.observability.PerfRemoteProfiles(env, TerminalOutput(System.err::println)),
                 ),
             )
         } finally {
@@ -43,7 +43,7 @@ internal object PerfWiring {
         errors = TerminalOutput(System.err::println),
         rows = HeadPerfRows { head, env ->
             val paths = TopologyStatePaths(env).current()
-            PerfRowsFileSource(paths.perfStatsFile(head), paths.perfArchiveDir)
+            PerfSourceFiles(paths).rowsFor(head)
         },
     )
 }

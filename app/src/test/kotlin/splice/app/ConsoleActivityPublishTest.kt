@@ -17,15 +17,16 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
 import splice.app.control.SilentHeadProbes
 import splice.app.head.LaunchSpecFactory
 import splice.app.provider.HeadBuildInputs
+import splice.auth.SignInPlanner
 import splice.core.session.ActivityAction
 import splice.core.session.transcript.SentTexts
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.sessions.activity.ActivityRow
 import splice.sessions.activity.ActivityStores
@@ -239,7 +240,10 @@ class ConsoleActivityPublishTest {
      *  hears a session through the turns its heads start. */
     @Test
     fun `the control plane's sessions read a turn its heads served as hearing from that session`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("heard/.splice/state"))
+        val paths = StatePaths(
+            baseOverride = tmp.resolve("heard/.splice/state"),
+            envReader = EnvReader { name -> tmp.resolve("heard").toString().takeIf { name == "HOME" } },
+        )
         val old = System.currentTimeMillis() - 12 * 3_600_000L
         ClaudeSessionFiles(paths).register("s-busy", "builder", ProcessHandle.current().pid(), updatedAt = old)
         val plane = ControlPlane(

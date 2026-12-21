@@ -19,6 +19,10 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpStrictSyncSnapshot
+import splice.mcp.harness.McpSyncReport
+import splice.mcp.harness.McpSyncSnapshot
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Ticker

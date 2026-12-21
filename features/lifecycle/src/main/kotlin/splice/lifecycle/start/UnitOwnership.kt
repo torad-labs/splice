@@ -9,16 +9,18 @@ import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.storage.config.ConfigPaths
 import splice.storage.config.StatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The home, control endpoint and state root resolved by the service, not the calling shell. */
+/** The home, control endpoint, state root and configuration file resolved by the service, not the calling shell. */
 internal data class UnitDaemon(
     val home: Path,
     val controlPort: Int,
     val stateDir: Path = StatePaths(envReader = EnvReader { null }, homeDir = home).stateDir,
+    val configFile: Path = ConfigPaths().topology(EnvReader { name -> home.toString().takeIf { name == "HOME" } }),
 )
 
 /** The [UnitDaemon] behind [unit], or null when its environment cannot be read. A test names a unit's daemon
@@ -41,6 +43,7 @@ internal class UnitOwner(
     unit: String,
     unitDaemon: UnitDaemonReader,
     private val envReader: EnvReader,
+    private val selected: Path,
 ) {
     private val daemon by lazy { unitDaemon(unit) }
 
@@ -48,13 +51,31 @@ internal class UnitOwner(
      *  Only a real, matching directory is evidence of that; the home and port still have to match in [of]. */
     fun namesState(): Boolean {
         val theirs = daemon ?: return false
-        val selected = StatePaths(envReader = envReader).stateDir
         return try {
             selected.toRealPath() == theirs.stateDir.toRealPath()
         } catch (failure: IOException) {
             HandledFailures.record("unit_ownership.resolve_state", failure)
             false // A missing or unreadable directory cannot establish that a selector is redundant.
         }
+    }
+
+    /** An ambient config-root variable (XDG_CONFIG_HOME) that resolves to the very file the unit's daemon reads, from
+     *  the same home and the same state root, selects nothing: the shell would read what the service reads. Any
+     *  other file, home or state is a separate install, and an unreadable manager proves nothing. The port follows
+     *  from the file, the state and the home, and [of] still compares it before anything is changed. */
+    fun namesConfig(config: Path): Boolean {
+        val theirs = daemon ?: return false
+        return sameDirectory(config, theirs.configFile) &&
+            sameDirectory(selected, theirs.stateDir) &&
+            sameDirectory(UserHome.dir(envReader), theirs.home)
+    }
+
+    /** Unknown ownership cannot prove that an explicitly selected port is independent. */
+    fun mayServe(port: Int): Boolean = daemon?.let { it.controlPort == port } ?: true
+
+    fun separateHome(port: Int): Boolean {
+        val theirs = daemon ?: return false
+        return theirs.controlPort != port && !sameDirectory(UserHome.dir(envReader), theirs.home)
     }
 
     /** A unit whose environment cannot be read is not shown to be ours. */
@@ -66,6 +87,8 @@ internal class UnitOwner(
         val differences = listOfNotNull(
             "it runs the daemon of ${theirs.home}, and this shell's home is $ours"
                 .takeUnless { sameDirectory(ours, theirs.home) },
+            "it uses state ${theirs.stateDir}, and this shell's is $selected"
+                .takeUnless { sameDirectory(selected, theirs.stateDir) },
             "it serves the control port :${theirs.controlPort}, and this home's is :$port"
                 .takeIf { theirs.controlPort != port },
         )

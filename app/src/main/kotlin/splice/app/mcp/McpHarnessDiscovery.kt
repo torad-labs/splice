@@ -5,23 +5,24 @@ package splice.app.mcp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.cli.AdminSupport
+import splice.client.desktop.DesktopProfiles
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.config.Knob
 import splice.core.config.UserHome
+import splice.core.install.ExecutablePath
 import splice.core.listen.McpHubPort
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.storage.io.PathProbe
+import splice.mcp.harness.CodexMcpTomlCodec
+import splice.mcp.harness.McpEntryNormalizer
 import splice.storage.mcp.McpRegistryRecord
-import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
-private const val CLAUDE_DESKTOP_CONFIG_FILE = "claude_desktop_config.json"
 private const val DISCOVERY_CLAUDE_JSON = ".claude.json"
 private const val DISCOVERY_SERVERS_KEY = "mcpServers"
 private const val AGY_GEMINI_DIR = ".gemini"
@@ -57,29 +58,11 @@ internal class McpHarnessDiscovery(
 
     fun claudeCodeFile(): Path = home.resolve(DISCOVERY_CLAUDE_JSON)
 
-    fun claudeDesktopFile(): Path {
-        val os = osName.lowercase()
-        return when {
-            "mac" in os || "darwin" in os ->
-                home.resolve("Library").resolve("Application Support").resolve("Claude")
-                    .resolve(CLAUDE_DESKTOP_CONFIG_FILE)
-            "win" in os -> {
-                val appData = env("APPDATA")?.takeIf { it.isNotBlank() }?.let(PathProbe::spelled)
-                    ?: home.resolve("AppData").resolve("Roaming")
-                appData.resolve("Claude").resolve(CLAUDE_DESKTOP_CONFIG_FILE)
-            }
-            else -> {
-                val xdg = env("XDG_CONFIG_HOME")?.takeIf { it.isNotBlank() }?.let(PathProbe::spelled)
-                    ?: home.resolve(".config")
-                xdg.resolve("Claude").resolve(CLAUDE_DESKTOP_CONFIG_FILE)
-            }
-        }
-    }
+    fun claudeDesktopFile(): Path = DesktopProfiles(env, osName, home).discoveryFile()
 
     fun agyConfigFile(): Path = home.resolve(AGY_GEMINI_DIR).resolve("config").resolve("mcp_config.json")
 
-    fun codexHomeDir(): Path =
-        env("CODEX_HOME")?.takeIf { it.isNotBlank() }?.let(PathProbe::spelled) ?: home.resolve(".codex")
+    fun codexHomeDir(): Path = UserHome.codexDir(env, home)
 
     fun codexConfigFile(): Path = codexHomeDir().resolve("config.toml")
 
@@ -99,9 +82,7 @@ internal class McpHarnessDiscovery(
     private fun agyInstalled(): Boolean {
         val gemini = home.resolve(AGY_GEMINI_DIR)
         if (AGY_FOLDERS.any { Files.isDirectory(gemini.resolve(it)) }) return true
-        val onPath = env("PATH").orEmpty().split(File.pathSeparator).filter(String::isNotBlank)
-            .mapNotNull { PathProbe.spelled(it)?.resolve(AGY_BINARY) }
-        return onPath.any { Files.isRegularFile(it) && Files.isExecutable(it) }
+        return ExecutablePath().find(AGY_BINARY, env) != null
     }
 
     /** Discovers all user MCP servers from [sources] in priority order. */

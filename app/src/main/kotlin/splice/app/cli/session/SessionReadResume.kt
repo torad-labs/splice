@@ -2,8 +2,8 @@
 package splice.app.cli.session
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.terminal.TerminalOutput
+import splice.sessions.peerhost.SEATD_JSON_FLAG
 
 internal class SessionReadResume(
     private val seatd: SeatdCli,

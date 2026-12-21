@@ -7,10 +7,10 @@ import splice.app.capability.WrapperSettings
 import splice.app.cli.desktop.ManagedInstallResult
 import splice.app.cli.desktop.ManagedSettingsInstaller
 import splice.app.cli.desktop.ManagedUninstallResult
-import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopPrograms
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 

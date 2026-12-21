@@ -21,7 +21,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.perf.PerfHttpWork
-import splice.app.instrumentation.WorkBudgetMark
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
@@ -36,6 +35,8 @@ import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import splice.usage.sources.observability.PerfAggregateStore
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit

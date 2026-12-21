@@ -1,18 +1,19 @@
 // NEW: quota polling follows live membership, borrowing the daemon's existing poller creation and lifetime.
 package splice.app.head
 
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.pool.HeadAccountResetSource
-import splice.app.auth.claude.ClaudeLimitResets
-import splice.app.auth.claude.ClaudeNativeQuota
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.head.books.SharedPools
 import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountsRead
+import splice.auth.ProviderHoldFiles
+import splice.auth.Wired
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountsRead
+import splice.auth.claude.ClaudeLimitResets
+import splice.auth.claude.ClaudeNativeQuota
 import splice.core.auth.AuthProvider
 import splice.core.auth.ClientAuthProvider
 import splice.core.usage.QuotaReadFailures

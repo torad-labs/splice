@@ -9,7 +9,7 @@ import splice.core.perf.PerfRowWire
  *  the most-at-once peak ([PerfPeak]). A source that retains a window compactly keeps these and nothing else, and
  *  hands the rows the answer shows whole through [PerfRowsProjection.complete], so a figure read from a window row
  *  must read a key named here. `ts` rides with them because the row header requires it. */
-public object PerfProjectedKeys {
+internal object PerfProjectedKeys {
     public val numeric: List<String> = listOf(
         PerfRowWire.TS,
         PerfKeys.TOTAL,

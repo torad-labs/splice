@@ -39,8 +39,8 @@ internal class DaemonServer(
     private val configDir: Path,
     /** The pools of the providers that list upstreams (F4), as the heads' providers hold them. */
     private val pools: UpstreamPools,
-    private val policyResolver: splice.app.modes.ModePolicyResolver? = null,
-    private val lifecycleSource: splice.app.modes.ModeLifecycleSource? = null,
+    private val policyResolver: splice.modeshost.ModePolicyResolver? = null,
+    private val lifecycleSource: splice.modeshost.ModeLifecycleSource? = null,
 ) : ServerModeSource {
     private val lifecycleLock = Mutex()
     private val binding = DaemonServerBinding(config, turnKey, log, stateDir, configDir, pools)

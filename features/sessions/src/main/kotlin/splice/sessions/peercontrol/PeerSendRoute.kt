@@ -1,0 +1,300 @@
+// NEW: Oct 27, 2026, moved out of PeerSelfRoutes.kt with the send's new parts (docs/specs/peer-messaging.md 3.3,
+// docs/peers.md "Send as the peer"): POST /api/peers/self/send. It resolves the target, checks scope and rate, and sends
+// as the principal's peer through its running helper. A caller's id makes the send idempotent and a pin ties it to the
+// process its target was resolved to (PeerSendRequest); the rate is the peer's own limit (PeerLimits).
+//
+// Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): a target `<peer>@<machine>` naming another
+// machine of the tailnet is posted to that machine's share listener, after this peer's own scope (which must name the
+// whole address, or `*`) and rate, with `from` this peer's registered name and never the request's. The other
+// machine's answer is this one's. A target with no `@`, or `@` this machine, is the local send it always was.
+package splice.sessions.peercontrol
+
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.core.util.JsonScalars
+import splice.core.wire.HttpStatus
+import splice.http.JsonBody
+import splice.sessions.note.PeerTarget
+import splice.sessions.peer.store.PeerConfig
+import splice.sessions.peer.store.PeerLimits
+import splice.sessions.peer.store.PeerPrincipal
+import splice.sessions.peer.store.PeerSender
+import splice.sessions.peer.store.PeerSnapshot
+import splice.sessions.peer.store.PeerSubmission
+import splice.sessions.peer.store.SendOutcome
+import splice.sessions.registry.SessionAvailability
+import splice.sessions.registry.SessionClient
+import splice.sessions.registry.SessionProcess
+import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
+import splice.sessions.registry.SessionStatus
+import splice.share.client.PeerDestination
+import splice.share.client.TailnetPeerReply
+
+// why: a send under a caller's id holds one of this many locks, picked by its peer and id, so the locks take the
+// same memory however many ids pass; two ids that pick the same lock only wait out each other's send.
+private const val ID_LOCKS = 256
+
+/** One send's text and its optional parts, and how its id met this peer's earlier sends. */
+private data class Sending(val text: String, val request: PeerSendRequest, val turn: IdTurn)
+
+public class PeerSendRoute(
+    private val parts: PeerParts,
+    private val rate: PeerSendRate,
+    private val limits: PeerLimits,
+    private val tailnet: TailnetPeerSends,
+) {
+    private val store = parts.store
+
+    /** How a target is resolved and a message delivered here; the tailnet inbox delivers through the same. */
+    public val drivers: HarnessPeerDrivers = HarnessPeerDrivers(parts)
+    private val jsonBody = JsonBody()
+    private val idLocks = Array(ID_LOCKS) { Mutex() }
+
+    public suspend fun send(call: ApplicationCall, principal: PeerPrincipal) {
+        sendAnswer(principal, jsonBody.parse(call)).send(call)
+    }
+
+    internal suspend fun sendAnswer(principal: PeerPrincipal, body: JsonObject?): PeerAnswer {
+        val config = store.get(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        val to = PeerReplies.string(body, "to")?.trim()?.takeIf { it.isNotEmpty() }
+        val text = PeerReplies.string(body, "text")
+        if (to == null || text == null) {
+            return PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"to\": …, \"text\": …}")
+        }
+        PeerReplies.textRefusal(text)?.let { return it }
+        return when (val destination = tailnet.destination(to)) {
+            is PeerDestination.Malformed -> PeerReplies.refuse(HttpStatusCode.BadRequest, destination.reason)
+            is PeerDestination.Here -> requested(principal, config, destination.target, text, body)
+            is PeerDestination.Machine -> requested(principal, config, destination.address, text, body, destination)
+        }
+    }
+
+    /** The id and pin read, then the id's earlier sends met: a repeat answers the first send again. A send under an
+     *  id holds that id's lock from this read to the record of its own send (PR #247's review), so of the sends under
+     *  one id that arrive together only the first goes, and each of the others finds it and answers it again. A send
+     *  to [remote], another machine, goes there once this peer's scope and rate allow it. */
+    private suspend fun requested(
+        principal: PeerPrincipal,
+        config: PeerConfig,
+        to: String,
+        text: String,
+        body: JsonObject?,
+        remote: PeerDestination.Machine? = null,
+    ): PeerAnswer {
+        val request = PeerSendRequests.of(body, text)
+        val malformed = request.refusal(body)
+        val id = request.id?.takeIf { malformed == null }
+        return oneAtATime(config.name, id) {
+            val prior = id?.let { parts.mail?.prior(config.name, it) }
+            val turn = PeerSendRequests.turn(prior, request, to)
+            when {
+                malformed != null -> PeerReplies.refuse(HttpStatusCode.BadRequest, malformed)
+                turn is IdTurn.Taken -> PeerReplies.refuse(HttpStatusCode.Conflict, turn.reason)
+                turn == IdTurn.Repeat && prior != null -> PeerReplies.ok(
+                    HttpStatusCode.OK,
+                    PeerReplies.sent(
+                        request.id.orEmpty(),
+                        prior.name,
+                        prior.sessionId,
+                        prior.submission,
+                        repeat = true,
+                    ),
+                )
+                remote != null -> forward(config, remote, Sending(text, request, turn))
+                else -> resolved(principal, drivers.resolve(to), Sending(text, request, turn))
+            }
+        }
+    }
+
+    /** [block] under the lock [peer] and [id] pick, or at once for a send with no id, which waits on no other send. */
+    private suspend inline fun <T> oneAtATime(peer: String, id: String?, block: () -> T): T =
+        if (id == null) block() else idLocks[(peer to id).hashCode().mod(ID_LOCKS)].withLock(action = block)
+
+    /** A target that is not one running session alone on its socket is refused with the resolver's reason. */
+    private suspend fun resolved(
+        principal: PeerPrincipal,
+        resolution: HarnessPeerResolution,
+        sending: Sending,
+    ): PeerAnswer = when (val target = resolution.target) {
+        is PeerTarget.One -> deliver(principal, target.record, sending, resolution)
+        is PeerTarget.None, is PeerTarget.Ambiguous, is PeerTarget.NotRunning, is PeerTarget.NoSocket,
+        is PeerTarget.SharedSocket,
+        -> PeerReplies.unresolved(target)
+    }
+
+    /** Scope, then rate, then the other machine: the order a local send keeps, with the other machine's own target
+     *  resolution standing in for this one's. The sender is this peer's registered name, never the request's. */
+    private suspend fun forward(config: PeerConfig, remote: PeerDestination.Machine, sending: Sending): PeerAnswer {
+        if (!store.mayReach(config, remote.address, null)) {
+            return PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")
+        }
+        val wait = rate.take(config.name, limits.of(config.name))
+        if (wait is SendAllowance.Wait) {
+            return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
+        }
+        val body = buildJsonObject {
+            put("from", config.name)
+            put("to", remote.peer)
+            put("text", sending.text)
+            sending.request.id?.let { put("id", it) }
+        }
+        val answer = when (val reply = tailnet.send(remote.machine, body)) {
+            is TailnetPeerReply.Answered -> PeerAnswer(HttpStatusCode.fromValue(reply.status), reply.body)
+            is TailnetPeerReply.Unavailable ->
+                PeerReplies.unavailable(HttpStatusCode.fromValue(reply.status), reply.reason)
+        }
+        recordRemote(config, remote, sending, answer)
+        return answer
+    }
+
+    /** The other machine's answer kept in this peer's sent mail, as a local send's is: its id, the address it went to
+     *  and the session there, and how far it got. */
+    private fun recordRemote(
+        config: PeerConfig,
+        remote: PeerDestination.Machine,
+        sending: Sending,
+        answer: PeerAnswer,
+    ) {
+        val mail = parts.mail ?: return
+        val body = answer.body
+        val reason = JsonScalars.str(body, "reason") ?: JsonScalars.str(body, "error") ?: "HTTP ${answer.status.value}"
+        val msgId = JsonScalars.str(body, "msgId") ?: sending.request.id
+        val outcome = when {
+            answer.status.value in HttpStatus.OK..HttpStatus.MAX_SUCCESS -> SendOutcome.Submitted(
+                msgId.orEmpty(),
+                PeerSubmission.entries.firstOrNull { it.wire == JsonScalars.str(body, "status") }
+                    ?: PeerSubmission.ACCEPTED,
+            )
+            JsonScalars.str(body, "status") == UNAVAILABLE_STATUS -> SendOutcome.Failed(reason)
+            else -> SendOutcome.Refused(answer.status.value, reason)
+        }
+        val sessionId = JsonScalars.str(body["to"] as? JsonObject, "sessionId")
+        val target = SessionRecord(
+            sessionId,
+            remote.address,
+            SessionStatus(),
+            SessionRoute.Unknown,
+            SessionAvailability.LIVE,
+            SessionProcess(null, null, null, null, null),
+            SessionClient(null, null),
+        )
+        val bytes = sending.text.toByteArray(Charsets.UTF_8).size
+        mail.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, sending.request.digest))
+    }
+
+    /** Scope, the pin and the id, then rate, then the helper: spec 3.3's order, after the target resolved. */
+    private suspend fun deliver(
+        principal: PeerPrincipal,
+        target: SessionRecord,
+        sending: Sending,
+        resolution: HarnessPeerResolution,
+    ): PeerAnswer {
+        val snap = store.snapshot
+        val config = snap.resolve(principal) ?: return PeerReplies.refuse(HttpStatusCode.Unauthorized, "unauthorized")
+        val refusal = refusal(config, target, sending, resolution.seat, snap)
+        if (refusal != null) return refusal
+        val wait = rate.take(config.name, limits.of(config.name))
+        return if (wait is SendAllowance.Wait) {
+            PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
+        } else {
+            val sender = sender(config, snap)
+            if (sender == null) {
+                PeerReplies.unavailable(HttpStatusCode.ServiceUnavailable, HELPER_NOT_RUNNING)
+            } else {
+                val message = HarnessPeerMessage(
+                    target = target,
+                    text = sending.text,
+                    sender = sender,
+                    id = sending.request.id,
+                    local = resolution.local,
+                )
+                submit(config, sending, message)
+            }
+        }
+    }
+
+    /** A native-inbox peer's receipts go to its return helper's journal, and its replies to its session's own inbox,
+     *  which is the only one its conversation reads. */
+    private suspend fun sender(config: PeerConfig, snap: PeerSnapshot): PeerSender? {
+        val name = config.name
+        return if (name in snap.nativeInboxes) {
+            nativeSender(name, snap)
+        } else {
+            parts.helpers?.running(name)?.socket?.let { PeerSender(it, name) }
+        }
+    }
+
+    private suspend fun nativeSender(name: String, snap: PeerSnapshot): PeerSender? {
+        val inbox = drivers.ownerRecord(name, snap)?.process?.messagingSocketPath ?: return null
+        val receipts = if (store.inboxRouting.usesReturnHelper(snap, name)) {
+            receiptSocket(name) ?: if (parts.helpers == null) inbox else null
+        } else {
+            inbox
+        }
+        return receipts?.let { PeerSender(it, name, replySocket = inbox) }
+    }
+
+    private suspend fun receiptSocket(name: String): String? {
+        val helpers = parts.helpers ?: return null
+        return helpers.running(name)?.socket ?: run {
+            helpers.start(name)
+            helpers.running(name)?.socket
+        }
+    }
+
+    private fun refusal(
+        config: PeerConfig,
+        target: SessionRecord,
+        sending: Sending,
+        seat: SeatdSeat? = null,
+        snap: PeerSnapshot = store.snapshot,
+    ): PeerAnswer? {
+        val moved = PeerSendRequests.targetRefusal(target, sending.request, sending.turn)
+        val targetLabel = target.name?.let(snap.labels::get)
+        val aliases = listOfNotNull(
+            seat?.seat,
+            seat?.hostSession,
+            seat?.pid?.let { "cc-$it" },
+            targetLabel?.seat,
+            targetLabel?.displayName,
+        )
+        return when {
+            isSelfTarget(config, target, seat, snap) ->
+                PeerReplies.refuse(HttpStatusCode.Conflict, "the target is this peer itself")
+            !store.mayReach(config, target.name, target.sessionId, aliases) ->
+                PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")
+            moved != null -> PeerReplies.refuse(HttpStatusCode.Conflict, moved)
+            else -> null
+        }
+    }
+
+    private fun isSelfTarget(
+        config: PeerConfig,
+        target: SessionRecord,
+        seat: SeatdSeat?,
+        snap: PeerSnapshot,
+    ): Boolean {
+        val ownerPid = snap.nativeOwners[config.name]?.pid
+        val callerSeat = snap.labels[config.name]?.seat
+        val samePid = ownerPid != null && target.process.pid == ownerPid
+        val sameSeat = seat != null && callerSeat != null && seat.seat == callerSeat
+        return target.sessionId == config.sessionId || samePid || sameSeat
+    }
+
+    /** The sender is the principal's registration and its running helper, never anything from the request. */
+    private suspend fun submit(config: PeerConfig, sending: Sending, message: HarnessPeerMessage): PeerAnswer {
+        val target = message.target
+        val request = sending.request
+        val outcome = drivers.deliver(message)
+        val msgId = (outcome as? SendOutcome.Submitted)?.msgId ?: request.id
+        val bytes = sending.text.toByteArray(Charsets.UTF_8).size
+        parts.mail?.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, request.digest))
+        return PeerReplies.delivered(outcome, target)
+    }
+}

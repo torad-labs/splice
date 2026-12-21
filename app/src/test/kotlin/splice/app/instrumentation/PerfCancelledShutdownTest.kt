@@ -10,8 +10,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.observability.PerfTelemetry
-import splice.app.sources.PerfSourceFiles
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -19,7 +17,10 @@ import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.io.PerfWorkBudget
 import splice.usage.alerts.AlertStore
+import splice.usage.observability.PerfTelemetry
 import splice.usage.perf.query.PerfQuery
+import splice.usage.sources.PerfSourceFiles
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.LockSupport

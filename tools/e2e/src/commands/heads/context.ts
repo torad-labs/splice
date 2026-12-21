@@ -70,9 +70,11 @@ export async function authed(bearer: string, url: string, timeoutMs: number, ini
 
 export async function reachable(url: string, timeoutMs: number): Promise<boolean> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-    await res.text();
-    return true;
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
+    if (!res.ok) return false;
+    const health: unknown = await res.json();
+    return !!health && typeof health === "object" && "version" in health &&
+      typeof health.version === "string" && health.version.length > 0;
   } catch (err) {
     recordHandledError("e2e.heads.reachable", err);
     return false;

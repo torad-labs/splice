@@ -2,7 +2,6 @@
 // (honoring `[daemon] mcp_hosting`, `mcp_hosting_exclude`, and `mcp_share`) for harness sync.
 package splice.app.mcp
 
-import splice.app.McpGlobalRead
 import splice.app.cli.AdminSupport
 import splice.client.mcp.McpAccessKey
 import splice.client.mcp.McpServiceRegistry
@@ -17,6 +16,8 @@ import splice.core.topology.DaemonConfig
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessSyncSeams
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.mcp.FileMcpRootsVerdicts

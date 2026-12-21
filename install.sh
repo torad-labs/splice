@@ -1317,27 +1317,16 @@ post_install() {
     echo "splice: the ✗/! checks above are next steps with their fixes — the install itself landed."
   fi
 
-  # The installed jar owns the explanation, the prompt and the consent record.
-  # Piped installs (`! [ -t 0 ] || ! [ -t 1 ]`) and SPLICE_NONINTERACTIVE=1 always pass --show so they
-  # never block or hijack /dev/tty; interactive runs (`splice setup` / `splice setup --update`) prompt there.
   _interactive_tty=0
   if [ "${SPLICE_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ] && [ -t 1 ]; then _interactive_tty=1; fi
-  seatd_offer=(offer-seatd-pipe)
-  if [ "$_interactive_tty" != 1 ]; then
-    seatd_offer+=(--show)
-  fi
-  if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${seatd_offer[@]}"; then
-    echo "splice: seatd was not installed or refreshed; to retry, run: splice setup --update"
-  fi
   # On upgrades, refresh managed launchers, plugins, shims, and hub units identically to `splice upgrade`.
-  # Seatd was already offered/refreshed by `offer-seatd-pipe` above, so pass `--skip-seatd` to avoid double-fetching.
+  # The candidate already verified its runtime before publication.
   if [ "$HAD_JAR" = 1 ]; then
     if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" upgrade --aftercare --auto --skip-seatd; then
       echo "splice: post-install maintenance did not finish; run 'splice setup --update' to check" >&2
     fi
   fi
-  # Every install mutation (Java runtime/link, jar, launcher, hub, release links, managed marker, and consented seatd
-  # refresh) is complete, so let go of the shared writer lock before any interactive post-install prompts.
+  # Release the shared writer lock before interactive post-install prompts.
   release_lock
 
   # Offer to restart an already-running daemon for existing users on an interactive terminal.
@@ -1432,6 +1421,11 @@ main() {
   fetch_hub_pair
   validate_candidate
   acquire_lock
+  # Use the candidate's own pin, under the writer lock, before replacing any running Splice files.
+  if ! SPLICE_JAR="$JAR_TMP" run_jar "$JAR_TMP" require-seatd </dev/null; then
+    echo "splice: required seatd runtime unavailable. Splice was not activated." >&2
+    exit 1
+  fi
   prepare_commit
   commit_artifacts
   install_commands

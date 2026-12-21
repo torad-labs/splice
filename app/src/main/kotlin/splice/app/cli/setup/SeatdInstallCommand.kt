@@ -1,18 +1,43 @@
 package splice.app.cli.setup
 
-import splice.app.seatd.SeatdAdvice
-import splice.app.seatd.SeatdChoice
 import splice.core.util.EnvReader
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 
-/** install.sh uses the same offer and record as setup. The shell can explicitly request advice only. */
+/** Install the required runtime before activation. Keep the older offer verb for earlier installers. */
 internal class SeatdInstallCommand(
-    env: EnvReader = EnvReader(System::getenv),
+    private val env: EnvReader = EnvReader(System::getenv),
     private val prompts: SetupPrompts = SetupPrompts(),
-    installer: SeatdCompanion = SeatdInstaller(env),
+    private val installer: SeatdCompanion = SeatdInstaller(env),
 ) {
     private val seatd = SetupSeatd(prompts, env, installer)
+
+    /** A fresh Splice install includes its verified runtime. Never override a recorded refusal or a
+     *  manually supplied runtime. A rollback can keep a newer, already installed version. */
+    fun requireRuntime(): Int {
+        if (usableRuntime()) return 0
+        val consent = SeatdConsent(env)
+        val choice = consent.choice()
+        val unmanaged = choice == null && installer.hasInstallation()
+        if (choice == SeatdChoice.DECLINED || unmanaged) {
+            prompts.frame.step("Splice requires seatd. Run `splice setup --update` to approve installation.")
+            return 1
+        }
+        prompts.frame.step(SeatdAdvice.about)
+        val result = installer.install(SeatdAdvice.SETUP)
+        SeatdAdvice.lines(result).forEach(prompts.frame::step)
+        if (result is SeatdInstaller.Result.Failed) return 1
+        consent.save(SeatdChoice.OPTED_IN)?.let(prompts.frame::step)
+        return 0
+    }
+
+    private fun usableRuntime(): Boolean {
+        if (!installer.ready()) return false
+        return installer.onMachine()?.ours == false || installer.current()
+    }
 
     fun run(showOnly: Boolean): Int {
         val launchable = seatd.pinned()
@@ -26,7 +51,7 @@ internal class SeatdInstallCommand(
         val choice = offerOrAdvise(interactive)
         val installed = seatd.apply(choice)
         if (choice != SeatdChoice.OPTED_IN) {
-            prompts.frame.step("To add seatd later, run: ${SeatdAdvice.SETUP}")
+            prompts.frame.step("Splice requires seatd. Run: ${SeatdAdvice.SETUP}")
         }
         return if (installed) 0 else 1
     }

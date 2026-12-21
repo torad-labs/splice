@@ -1,14 +1,15 @@
 // NEW: publish current Claude membership off admission while retaining existing selectors, leases and quota owners.
 package splice.app.head
 
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.order.AccountOrderStore
-import splice.app.auth.claude.ClaudePoolChange
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.head.books.SharedPools
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
+import splice.auth.ProviderHoldFiles
+import splice.auth.Wired
+import splice.auth.WiredAccount
+import splice.auth.claude.ClaudePoolChange
 import splice.head.usage.QuotaHooks
 import splice.head.usage.QuotaTracker
 import splice.head.usage.TrackedAccountQuota

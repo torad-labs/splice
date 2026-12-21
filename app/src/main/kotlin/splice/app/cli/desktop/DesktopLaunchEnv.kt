@@ -10,13 +10,8 @@
 package splice.app.cli.desktop
 
 import splice.app.cli.AdminSupport
-import splice.app.desktop.DESKTOP_PATH
-import splice.app.desktop.DOOR_PATH
-import splice.app.desktop.REMOTE_DOOR_PATH
 import splice.app.desktop.pipe.LegEnvironment
 import splice.app.desktop.pipe.NativePeerLeg
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.setup.CLAUDE_SPLICE_DESKTOP_ENV
 import splice.client.desktop.GATEWAY_PROMPT_CACHE_TTL
 import splice.client.desktop.PROMPT_CACHE_TTL_1H
 import splice.core.config.UserHome
@@ -27,6 +22,11 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.DESKTOP_PATH
+import splice.desktop.DOOR_PATH
+import splice.desktop.REMOTE_DOOR_PATH
+import splice.desktop.record.DesktopKey
+import splice.desktop.setup.CLAUDE_SPLICE_DESKTOP_ENV
 import splice.storage.config.STATE_DIR_ENV
 import splice.storage.config.StatePaths
 import splice.storage.io.PathProbe

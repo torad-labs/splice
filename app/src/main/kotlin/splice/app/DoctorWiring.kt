@@ -7,16 +7,14 @@ package splice.app
 import splice.app.capability.CapabilityLook
 import splice.app.capability.CapabilityTools
 import splice.app.cli.AdminSupport
-import splice.app.desktop.lane.ClaudeLaneLook
-import splice.app.desktop.setup.DesktopLook
-import splice.app.provider.local.JdkLocalHttp
-import splice.app.provider.local.LocalProbeInputs
 import splice.client.wrap.WrappedHead
 import splice.codemode.nativehost.NativeHostArtifact
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.lane.ClaudeLaneLook
+import splice.desktop.setup.DesktopLook
 import splice.diagnostics.doctor.ClaudeLaneRead
 import splice.diagnostics.doctor.DaemonAnswers
 import splice.diagnostics.doctor.DoctorCommand
@@ -27,6 +25,8 @@ import splice.diagnostics.doctor.ToolsRead
 import splice.diagnostics.doctor.codemode.CodeModeHostRead
 import splice.diagnostics.doctor.codemode.CodeModeHostReading
 import splice.diagnostics.doctor.codemode.CodeModePreflight
+import splice.diagnostics.probe.JdkLocalHttp
+import splice.diagnostics.probe.LocalProbeInputs
 import splice.storage.config.RunningJar
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.availability.CodeModeAvailability

@@ -43,13 +43,13 @@ import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
 import splice.app.control.FixturePorts
-import splice.app.desktop.setup.DesktopAppLibrary
-import splice.app.desktop.setup.DesktopPolicyLayers
-import splice.app.desktop.setup.DesktopPolicyOverrides
-import splice.app.desktop.setup.DesktopPolicyTarget
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.GatewayModel
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopPolicyLayers
+import splice.desktop.setup.DesktopPolicyOverrides
+import splice.desktop.setup.DesktopPolicyTarget
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.nio.file.Files

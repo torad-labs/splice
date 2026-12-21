@@ -12,15 +12,13 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.EndpointModels
 import splice.app.control.gateway.GatewaySnapshot
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
+import splice.auth.EndpointModels
 import splice.client.desktop.DesktopAppConfig
 import splice.core.head.GateHealth
 import splice.core.head.RateLimitHealth
@@ -37,6 +35,8 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayLineupJson
+import splice.desktop.ProviderLogin
+import splice.desktop.setup.DesktopAppLibrary
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
 import splice.storage.config.ConfigService

@@ -7,8 +7,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.run.ModCallRows
 import splice.launch.LaunchModSettings
+import splice.mods.run.ModCallRows
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SEEN_SESSIONS_DIR
 import splice.sessions.registry.SessionRegistry

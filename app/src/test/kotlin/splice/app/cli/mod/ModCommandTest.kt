@@ -8,9 +8,9 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.app.mods.install.InstalledMods
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.mods.install.InstalledMods
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

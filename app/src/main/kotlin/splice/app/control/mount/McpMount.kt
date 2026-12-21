@@ -38,7 +38,7 @@ internal class McpMount(
     private val hub = host.hub?.let(::McpHubRoutes)
     private val access = McpAccessRoutes(guard.mcpAccessKey)
     private val harnesses = harnessesOverride ?: statePaths?.let {
-        McpHarnessRoutes(it, log = log, seams = splice.app.mcp.McpHarnessSyncSeams(snapshot = snapshot))
+        McpHarnessRoutes(it, log = log, seams = splice.mcp.harness.McpHarnessSyncSeams(snapshot = snapshot))
     }
 
     /** Shared mutex serializing `/api/mcp/harnesses/{import,sync}` with daemon background auto-sync. */

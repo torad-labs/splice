@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.instrumentation.WorkBudgetMark
 import splice.core.perf.UsageMeasurementStamp
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
@@ -29,6 +28,8 @@ import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import splice.usage.sources.observability.PerfEvidenceFileSource
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 
 class PerfEvidenceRetainedWindowTest {

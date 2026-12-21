@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.AccountMutation
 import splice.accounts.signin.ConsoleAccounts
@@ -21,6 +22,15 @@ import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountLanding
+import splice.auth.claude.ClaudeAccountSignIn
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsPort
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.NativeAuthStart
+import splice.auth.claude.NativeClaudeAuth
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.auth.CredentialKey

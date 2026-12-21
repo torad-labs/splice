@@ -6,7 +6,6 @@
 // already on is left as it is; the console's Modes page turns one off.
 package splice.app.cli.setup
 
-import splice.app.modes.ModeBoot
 import splice.core.topology.TopologyWriteResult
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -14,6 +13,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.modes.api.ModeCaller
 import splice.modes.api.ModeRule
+import splice.modeshost.ModeBoot
 import splice.topology.ModeTableEdit
 import splice.topology.ModeTableWrite
 import splice.topology.TopologyLoader

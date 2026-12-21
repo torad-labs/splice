@@ -1,5 +1,6 @@
 package splice.app.auth
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -9,24 +10,35 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.signin.AccountMutation
 import splice.accounts.signin.LoginFailure
 import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginState
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.LoginFlow
+import splice.auth.LoginSessions
+import splice.auth.SignInResult
+import splice.auth.testing.loginStatus
+import splice.core.config.UserHome
 import splice.core.topology.AuthConfig
+import splice.core.topology.AuthKind
 import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.oauth.OAuthPrimaryAccount
 import splice.oauth.codex.LoginCodex
 import splice.upstream.LifecycleScope
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.nio.file.Files
 import java.nio.file.Path
 
 class LoginSessionsTest {
     @Test
     fun `polling an unknown login id answers null, never throws`() {
-        assertNull(LoginSessions().poll("no-such-login-id"))
+        assertNull(LoginSessions().loginStatus("no-such-login-id"))
     }
 
     @Test
@@ -94,6 +106,54 @@ class LoginSessionsTest {
         assertEquals(LoginFailure.CANCELLED, accounts.cancelLogin(second.status.id)?.failureKind)
         assertEquals(LoginFailure.CANCELLED, accounts.pollLogin(first.status.id)?.failureKind)
         assertTrue(accounts.openLogins().isEmpty())
+    }
+
+    @Test
+    fun `an explicit primary renewal cannot refile a removed first login`(@TempDir home: Path) = runTest {
+        UserHome.within(home) {
+            val file = home.resolve(".config/splice/auth/codex.json")
+            Files.createDirectories(file.parent)
+            Files.writeString(file, "{}")
+            val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
+            val finish = CompletableDeferred<Unit>()
+            val sessions = LoginSessions(
+                scope,
+                flow = LoginFlow { _, _ ->
+                    finish.await()
+                    Files.writeString(file, """{"account":"replacement"}""")
+                    SignInResult.SignedIn()
+                },
+            )
+            val accounts = accounts(AuthConfig("chatgpt-oauth", file = file.toString()), sessions)
+            val renewal = accounts.startLogin("team", "primary") { } as LoginStart.Started
+            testScheduler.runCurrent()
+
+            assertEquals(AccountMutation.Ok, accounts.removeAccount("team", "primary") { })
+            finish.complete(Unit)
+            scope.coroutineContext.job.children.toList().joinAll()
+            assertEquals(LoginFailure.CANCELLED, accounts.pollLogin(renewal.status.id)?.failureKind)
+            assertTrue(Files.notExists(file))
+            val fresh = accounts.addLogin("team") { } as LoginStart.Started
+            scope.coroutineContext.job.children.toList().joinAll()
+            assertEquals(LoginState.LIVE_AFTER_RESTART, accounts.pollLogin(fresh.status.id)?.state)
+            assertEquals("""{"account":"replacement"}""", Files.readString(file))
+        }
+    }
+
+    @Test
+    fun `a refused shared-file removal leaves its pending login and alias intact`(@TempDir home: Path) = runTest {
+        val file = Files.writeString(home.resolve("shared.json"), "{}")
+        val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
+        val sessions = LoginSessions(scope, flow = LoginFlow { _, _ -> kotlinx.coroutines.awaitCancellation() })
+        val accounts = accounts(AuthConfig("chatgpt-oauth", file = file.toString()), sessions)
+        assertEquals(AccountMutation.Ok, accounts.nameAccount("team", "primary", "Work Team") { })
+        val login = accounts.startLogin("team", null) { } as LoginStart.Started
+
+        assertTrue(accounts.removeAccount("team", "primary") { } is AccountMutation.Refused)
+        assertEquals(listOf(login.status.id), accounts.openLogins().map { it.id })
+        assertEquals(LoginFailure.CANCELLED, accounts.cancelLogin(login.status.id)?.failureKind)
+        assertEquals("{}", Files.readString(file))
+        assertEquals("Work Team", OAuthPrimaryAccount().name(AuthKind.ChatgptOAuth, file))
     }
 
     @Test

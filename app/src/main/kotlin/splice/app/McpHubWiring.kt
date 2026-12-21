@@ -11,8 +11,6 @@
 package splice.app
 
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.app.process.LinuxProc
-import splice.app.process.linuxProcRoot
 import splice.client.mcp.McpLaunchPlanner
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.McpHandshakeBudget
@@ -38,6 +36,8 @@ import splice.launch.install.InstallLayout
 import splice.sessions.registry.DarwinPs
 import splice.sessions.registry.ProcessEnvironment
 import splice.storage.process.LaunchOwners
+import splice.storage.process.LinuxProc
+import splice.storage.process.linuxProcRoot
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files

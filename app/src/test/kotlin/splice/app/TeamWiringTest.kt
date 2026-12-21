@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.SilentHeadProbes
+import splice.core.util.EnvReader
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.storage.config.ConfigService
@@ -47,7 +48,10 @@ class TeamWiringTest {
 
     @Test
     fun `the routes and the heads share one team store`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("plane-state"))
+        val paths = StatePaths(
+            baseOverride = tmp.resolve("plane-state"),
+            envReader = EnvReader { name -> tmp.toString().takeIf { name == "HOME" } },
+        )
         val plane = ControlPlane(
             DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }),
             { },

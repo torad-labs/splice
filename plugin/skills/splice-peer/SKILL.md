@@ -1,18 +1,6 @@
 ---
 name: splice-peer
-description: >-
-  Coordinate, message, inspect, launch, stop, and resume multi-agent peer sessions
-  through Splice (`splice-peers` MCP tools, `splice launch claude`, `splice peer`,
-  and `splice session`). Make sure to use this skill whenever listing peers or
-  Claude Desktop pipe seats, sending agent-to-agent messages over Splice UDS
-  sockets (`send_peer_message`, `splice peer send`), checking delivery receipts
-  (`peer_status`), reading a peer's screen or scrollback (`read_peer_session`,
-  `splice session screen`), launching detached worker sessions
-  (`splice launch claude --detach`), stopping or resuming peer seats, pruning
-  stale peers (`splice peer prune`), enforcing anti-spoofing rules, or
-  troubleshooting peer auth and delivery. Always consult this skill before
-  messaging another agent session so agent traffic stays on Splice UDS sockets
-  instead of human `seatd` channels.
+description: "Coordinate peer messages and manage worker sessions through Splice."
 ---
 <!-- splice-managed: splice-plugin -->
 

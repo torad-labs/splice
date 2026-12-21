@@ -84,7 +84,7 @@ public class LimitResetRoutes(private val resolver: AccountHeadResolver) {
     public suspend fun list(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()
         val head = resolver.resolveOrRespond(call, key) ?: return
-        val resets = head.pool as? HeadAccountResetSource
+        val resets = head.activePool as? HeadAccountResetSource
         if (resets == null || resets.resetLabels().isEmpty()) {
             AccountReplies.respondError(call, "head '$key' has no logins with limit resets", HttpStatusCode.BadRequest)
             return
@@ -112,7 +112,7 @@ public class LimitResetRoutes(private val resolver: AccountHeadResolver) {
         val body = jsonBody.parse(call)
         val label = AccountReplies.stringField(body, AccountReplies.LABEL_FIELD)
         val kind = AccountReplies.stringField(body, KIND_FIELD)
-        val resets = head.pool as? HeadAccountResetSource
+        val resets = head.activePool as? HeadAccountResetSource
         when {
             label.isNullOrBlank() -> refuse(call, "body must name a 'label'")
             kind.isNullOrBlank() -> refuse(call, "body must name a 'kind': fable, weekly, full or 5-hour")

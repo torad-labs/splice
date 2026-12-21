@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.auth.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.Credentials
 import splice.core.model.ModelCatalog

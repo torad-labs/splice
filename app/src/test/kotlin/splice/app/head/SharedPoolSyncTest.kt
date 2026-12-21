@@ -15,8 +15,6 @@ import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.order.HeadAccountOrderSource
 import splice.accounts.pool.HeadAccountPinSource
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.SignInPlanner
-import splice.app.auth.claude.ClaudeCredentialProfiles
 import splice.app.head.books.AssembledRoute
 import splice.app.head.books.QuotaPollSeams
 import splice.app.head.books.StartQuotaPoller
@@ -24,10 +22,12 @@ import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedTarget
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.ProviderHoldFiles
+import splice.auth.SignInPlanner
+import splice.auth.claude.ClaudeCredentialProfiles
 import splice.core.auth.CredentialKey
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
@@ -45,6 +45,7 @@ import splice.core.usage.PlanLimit
 import splice.core.usage.SEVEN_DAY_CLAIM
 import splice.core.util.LogSink
 import splice.core.wire.NativeReply
+import splice.desktop.ProviderLogin
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.oauth.OAuthAccountFiles

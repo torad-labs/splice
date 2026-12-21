@@ -35,6 +35,8 @@
 // are untouched.
 package splice.control.mcp
 
+import splice.core.install.HostSystem
+import splice.core.process.UserManagerBus
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -70,7 +72,7 @@ internal class McpContainment(
     private val oom: OomScoreAdjWrite = ProcOomScoreAdj(),
     /** The macOS bound, or null off macOS, where the slice and the adj above contain the child. */
     private val darwin: McpDarwinBound? =
-        if (System.getProperty("os.name").orEmpty().startsWith("Mac")) McpDarwinBound(log) else null,
+        if (HostSystem().os == HostSystem.Os.MAC) McpDarwinBound(log) else null,
 ) {
     private val uncappedSaid = AtomicBoolean(false)
 
@@ -126,9 +128,8 @@ internal class SystemdSliceCap : SliceMemoryCap {
     // A box with no systemd, or one where the call fails, is a box whose slices cannot be read at all; null is the
     // complete answer.
     override fun invoke(slice: String): String? = try {
-        val process = ProcessBuilder("systemctl", "--user", "show", slice, "-p", "MemoryMax", "--value")
-            .redirectErrorStream(false)
-            .start()
+        val builder = ProcessBuilder("systemctl", "--user", "show", slice, "-p", "MemoryMax", "--value")
+        val process = UserManagerBus().supply(builder).start()
         if (!process.waitFor(CONTAINMENT_READ_MS, TimeUnit.MILLISECONDS)) {
             process.destroyForcibly()
             return null

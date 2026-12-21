@@ -7,9 +7,8 @@ import splice.app.head.HeadStores
 import splice.app.head.HeadTelemetryStores
 import splice.app.head.HeadTraceStores
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
-import splice.app.sources.PerfSourceFiles
+import splice.auth.Wired
+import splice.auth.WiredAccount
 import splice.core.model.TurnPrice
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -34,6 +33,7 @@ import splice.storage.model.ClientWindows
 import splice.usage.AccountPlanLookup
 import splice.usage.HeadQuotaPlan
 import splice.usage.UsageBilling
+import splice.usage.sources.PerfSourceFiles
 
 // why: the name a head's own sign-in goes by wherever a reading names its login (QuotaAccount.label), for the
 // history line of a head that wired no account of its own.

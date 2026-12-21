@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.McpGlobalRead
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.FakeMcpServer
 import splice.control.mcp.McpHost
@@ -21,6 +20,10 @@ import splice.core.mcp.McpHarness
 import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpServiceStartup
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter

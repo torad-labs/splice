@@ -58,7 +58,7 @@ internal data class TurnInputs(
     val noHold: Boolean get() = slot.pace.noHold
     val heapLease: HeapLease? get() = slot.heapLease
     val harness: HarnessRequest? get() = slot.harness?.request
-    val rebuild: TurnRebuild? get() = slot.harness?.rebuild
+    val rebuild: ProviderTurnBuild.Turn? get() = slot.harness?.rebuild
     val live: LiveReply? get() = slot.reply.live
     val surface: ActiveToolSurface? get() = slot.reply.surface
     val policyDigest: String? get() = surface?.policyDigest

@@ -10,7 +10,7 @@ import splice.app.control.HeadSources
 import splice.app.head.HeadQuotaPolling
 import splice.app.head.HeadStores
 import splice.app.head.PreparedProvider
-import splice.app.provider.Wired
+import splice.auth.Wired
 import splice.head.ProviderRuntime
 import splice.head.compact.FileCompactionRecordings
 import splice.head.usage.QuotaTracker

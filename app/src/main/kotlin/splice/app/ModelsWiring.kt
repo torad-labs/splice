@@ -2,9 +2,8 @@
 // §9i: and each local runtime's own answers for GET /api/models/local.
 package splice.app
 
-import splice.app.auth.StoredModelCredentials
-import splice.app.auth.claude.AddedLoginHeaders
-import splice.app.provider.local.JdkLocalHttp
+import splice.auth.StoredModelCredentials
+import splice.auth.claude.AddedLoginHeaders
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
@@ -13,6 +12,7 @@ import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
+import splice.diagnostics.probe.JdkLocalHttp
 import splice.models.list.HeldLogin
 import splice.models.list.LocalListAuthority
 import splice.models.list.LocalRuntimeModel

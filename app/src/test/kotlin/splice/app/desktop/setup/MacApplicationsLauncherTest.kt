@@ -9,12 +9,17 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.CapabilityAftercare
 import splice.app.cli.desktop.DefaultDesktopHooks
 import splice.app.cli.hook.StreamTerminal
-import splice.app.desktop.record.DesktopAppRecord
-import splice.app.desktop.record.DesktopRecords
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.record.DesktopAppRecord
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.AppLauncherInstall
+import splice.desktop.setup.AppLauncherRefresh
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.setup.SideBySideLaunchers
+import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import java.nio.file.Files
@@ -159,7 +164,7 @@ class MacApplicationsLauncherTest {
             )
             Files.writeString(mainLib.resolve("_meta.json"), """{"appliedId":"$appId","entries":[{"id":"$appId"}]}""")
             records.update { it.copy(on = true, appId = appId, appLibrary = DesktopAppRecord(null, null, false)) }
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 CapabilityAftercare(env, hub = AftercareStep { emptyList() }, osName = "Mac OS X")
                     .aftercare(TerminalOutput {})
                     .run(auto = true)
@@ -200,7 +205,7 @@ class MacApplicationsLauncherTest {
             DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).update { it.copy(on = true) }
 
             val activeLines = mutableListOf<String>()
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 CapabilityAftercare(env, hub = AftercareStep { emptyList() }, osName = "Mac OS X")
                     .aftercare(TerminalOutput { activeLines += it })
                     .run(auto = true)

@@ -244,14 +244,24 @@ to run `splice restart`.
 Pick a label when you sign in, or leave it unnamed. A login is shown by the name you chose; with none, by the account's
 e-mail address when its provider proves one; otherwise by its plan word ("Max"), then "Max 2" and so on, counted per
 provider in the order splice first saw each. Signing in again to a head's first account replaces it in place under its
-own label. No page shows an account id: splice keeps an opaque eight-character reference for each login (`ref`) that the
-console and the API use to point at one. Every login has **Sign out**, one press.
+own label. **Add login** is different: it keeps an existing primary and adds another login beside it. The
+Console sends `{"intent":"add"}` to the login route for this action. A targeted sign-in uses the existing
+label; an empty body retains the default sign-in behavior. The provider's configured auth kind determines
+whether it can add logins, sign in to a single account, or has no interactive login.
+
+A login with a known reference has an opaque eight-character `ref`; the page never displays an account ID.
+**Rename** and **Sign out** follow the login's separate permissions. For example, a shared primary file
+can be named but must be signed out through the application that owns it.
 
 To name a login, press **Rename** on its card, or send `PUT /api/accounts/names/<ref>` with `{"name": "..."}` and the
 management key. A name is trimmed, at most 48 characters, and has no control character; a blank name sent
 to the route clears your choice (on the page, a blank field keeps the old name). Chosen names live in
 `account-names.json` in the state directory (`~/.splice/state/`, mode 0600) with the numbers given to unnamed logins,
-and apply on the next request with no restart. A login that has no reference yet is renamed in its own file instead.
+and apply on the next request with no restart. For an editable login without a reference, the Console
+sends `{"name":"..."}` to its edit target. OAuth slots keep the name beside the pool credentials, not
+in the credential filename. A display name can contain spaces and capitals. It does not change the
+selector, pin or order. An explicit `{"label":"..."}` to relabel a stored OAuth file still requires a
+safe filename.
 
 In a terminal, `splice login claudex [--label <name>]` opens the browser flow, as before. Kimi and Muse use the device
 code in both places.

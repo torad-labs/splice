@@ -7,11 +7,11 @@ import splice.app.cli.peer.PeerAsk
 import splice.app.cli.peer.PeerCall
 import splice.app.cli.peer.PeerExit
 import splice.app.mods.MOD_CATALOG_PATH
-import splice.app.mods.ModNames
-import splice.app.mods.install.ModBun
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.mods.ModNames
+import splice.mods.install.ModBun
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.InvalidPathException

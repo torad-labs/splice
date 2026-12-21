@@ -10,11 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.put
-import splice.app.auth.SignInPlanner
-import splice.app.provider.local.LocalProbeInputs
-import splice.app.provider.local.LocalProbeRound
-import splice.app.provider.local.LocalRosterWindows
-import splice.app.provider.local.LocalRowsCheck
+import splice.auth.SignInPlanner
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.config.SpliceConfig
 import splice.core.model.DiscoveredModel
@@ -29,6 +25,10 @@ import splice.core.topology.gateway.HeadFallbacks
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.WatchdogBudget
 import splice.core.util.EnvReader
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalProbeRound
+import splice.diagnostics.probe.LocalRosterWindows
+import splice.diagnostics.probe.LocalRowsCheck
 import splice.provider.codex.CodexLegacyKnobs
 import splice.provider.grok.GrokLegacyKnobs
 import splice.storage.config.ConfigService

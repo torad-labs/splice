@@ -1,9 +1,9 @@
 package splice.app
 
-import splice.app.sources.mcp.McpSessionRef
-import splice.app.sources.mcp.McpSessionsByPid
 import splice.core.config.UserHome
 import splice.core.prompt.SessionAddress
+import splice.mcp.sources.McpSessionRef
+import splice.mcp.sources.McpSessionsByPid
 import splice.sessions.activity.NameHolders
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionAvailability

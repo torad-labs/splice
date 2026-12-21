@@ -220,7 +220,7 @@ Paths below are relative to the repository; package prefixes are abbreviated onl
 | Control API | `app/.../control/usage/UsageMount.kt`, `UsageReadRoutes.kt`, `HistoryWiring.kt`; `control/mount/ControlGuard.kt`, `TraceMount.kt`, `TurnsMount.kt` |
 | Console and doctor | [perf-heads.js](../../app/src/main/resources/console/perf-heads.js), [reqview.js](../../app/src/main/resources/console/reqview.js), [DoctorReportPerf.kt](../../features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorReportPerf.kt) |
 | Alerts | `features/usage/.../alerts/AlertStore.kt`, existing `AlertDelivery` |
-| Benchmark foundations | [HeadServerLoadTest.kt](../../features/turns/src/test/kotlin/splice/head/HeadServerLoadTest.kt), [PerfHistoryProfile.kt](../../app/src/test/kotlin/splice/app/sources/PerfHistoryProfile.kt), sibling `Splice-Benchmarks/tools/agent-bench/telemetry.ts` |
+| Benchmark foundations | [HeadServerLoadTest.kt](../../features/turns/src/test/kotlin/splice/head/HeadServerLoadTest.kt), [PerfHistoryProfile.kt](../../features/usage/src/test/kotlin/splice/usage/sources/PerfHistoryProfile.kt), sibling `Splice-Benchmarks/tools/agent-bench/telemetry.ts` |
 
 ## Acceptance and benchmark design
 

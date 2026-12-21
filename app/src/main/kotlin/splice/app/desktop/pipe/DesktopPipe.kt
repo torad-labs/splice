@@ -11,6 +11,8 @@ import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import splice.core.terminal.TerminalOutput
 import splice.core.util.HandledFailures
+import splice.desktop.pipe.ClaudeLine
+import splice.desktop.pipe.PipeLeg
 import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets

@@ -111,6 +111,14 @@ public data class AuthConfig(
     /** True for the command scheme — [COMMAND_AUTH_WIRE]: a command the team ships prints the key. */
     public val isCommand: Boolean get() = kind == COMMAND_AUTH_WIRE
 
+    /** No interactive action for key-only or unconfigured external credentials. */
+    public val accountLogin: AccountLogin?
+        get() = if (isCommand && !loginCommand.isNullOrBlank()) {
+            AccountLogin.SINGLE
+        } else {
+            AuthKindRegistry.from(kind)?.accountLogin
+        }
+
     /** The api-key env var a head actually reads: the explicit [env], else the derived
      *  `<KEY>_API_KEY` default the daemon synthesizes. One source for daemon wiring AND the CLI so a
      *  head on the derived default never reads as "not signed in" while the daemon serves it fine. */

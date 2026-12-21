@@ -4,10 +4,12 @@ package splice.accounts.signin
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.accounts.AccountHead
 import splice.accounts.AccountHeadResolver
 import splice.accounts.AccountReplies
 import splice.http.JsonBody
@@ -21,14 +23,33 @@ public class LoginRoutes(
     private val jsonBody = JsonBody()
 
     /** POST /api/auth/{head}/login (FEATURES.md §6): starts a device or browser login off-request
-     *  and answers immediately with its STARTING view; the console polls [pollLogin] for the code,
-     *  the link and the terminal state. Body: `{"label": "..."}`, optional. */
+     *  and answers immediately with its STARTING view. Explicit Add allocates a new login; a label
+     *  selects an existing slot and the legacy empty body still signs in the default. */
     public suspend fun startLogin(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()
         val head = resolver.resolveOrRespond(call, key) ?: return
         val accounts = accounts() ?: return AccountReplies.respondUnwired(call, AccountReplies.ACCOUNTS_PORT)
-        val label = AccountReplies.stringField(jsonBody.parse(call), AccountReplies.LABEL_FIELD)
-        when (val started = accounts.startLogin(head.key, label, head.restart)) {
+        val started = begin(accounts, head, jsonBody.parse(call))
+            ?: return AccountReplies.respondError(call, "invalid login intent", HttpStatusCode.BadRequest)
+        respondStart(call, started)
+    }
+
+    /** The login [body] asks for, or null for a body that names no intent this route knows. */
+    private suspend fun begin(accounts: ConsoleAccounts, head: AccountHead, body: JsonObject?): LoginStart? {
+        val fields = body.orEmpty()
+        val label = AccountReplies.stringField(body, AccountReplies.LABEL_FIELD)
+        val defaultSlot = (fields[AccountReplies.LABEL_FIELD] ?: JsonNull) == JsonNull
+        return when {
+            "intent" !in fields && (defaultSlot || !label.isNullOrBlank()) ->
+                accounts.startLogin(head.key, label, head.restart)
+            AccountReplies.stringField(body, "intent") == "add" && AccountReplies.LABEL_FIELD !in fields ->
+                accounts.addLogin(head.key, head.restart)
+            else -> null
+        }
+    }
+
+    private suspend fun respondStart(call: ApplicationCall, started: LoginStart) {
+        when (started) {
             is LoginStart.Started -> AccountReplies.respond(call, LoginStatusJson.json(started.status))
             LoginStart.UnknownHead -> AccountReplies.respondError(call, "unknown head", HttpStatusCode.NotFound)
             is LoginStart.UnsupportedAuthKind -> AccountReplies.respondError(

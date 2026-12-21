@@ -54,13 +54,16 @@ class ConfigFixMultilineTest : ConfigFixRig() {
         listOf(literal, basic).forEachIndexed { case, prompt ->
             val dir = Files.createDirectories(root.resolve("case$case"))
             val file = served(dir, "", prompt + mode)
+            val before = Files.readString(file)
             val said = mutableListOf<String>()
 
             val fixed = session(file, dir, ArrayDeque(listOf("m")), said, advisory = true).run()
 
             val text = Files.readString(file)
             assertTrue(fixed, "$said\n$text")
-            assertTrue(text.startsWith("[providers.demo]\n$prompt$mode"), "both land under the real header: $text")
+            val header = "[providers.demo]\n"
+            assertEquals(before.removeSuffix(prompt + mode).replaceFirst(header, header + prompt + mode), text)
+            assertEquals(before, Files.readString(dir.resolve("backup.toml")))
             val head = text.substringAfter("[heads.one]")
             assertFalse(head.contains("system_prompt"), "every line of the head's prompt is taken off: $text")
             readsClean(file, dir)
@@ -134,6 +137,7 @@ class ConfigFixMultilineTest : ConfigFixRig() {
 
             assertFalse(fixed, "$said")
             assertEquals(before, Files.readString(file), "nothing is written")
+            assertFalse(Files.exists(root.resolve("backup.toml")))
             assertFalse(said.any { it.contains("[m]") }, "no move is offered only to be refused: $said")
             assertFalse(said.any { it.contains("cannot be moved") }, "$said")
         }

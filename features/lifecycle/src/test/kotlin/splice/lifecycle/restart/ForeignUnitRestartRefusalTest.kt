@@ -7,6 +7,7 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -199,7 +200,7 @@ class ForeignUnitRestartRefusalTest {
 
     /** The reader over a manager whose environment block is [block]: no host manager, no host home. */
     private fun readerOver(block: String?): UnitDaemonReader =
-        SystemdUnitDaemon(DaemonSettings(TerminalOutput { lines += it }), ManagerEnvironmentBlock { block })
+        SystemdUnitDaemon(ManagerEnvironmentBlock { block })
 
     @Test
     fun `a unit's daemon is read from the manager's HOME and that home's splice toml`(@TempDir tmp: Path) {
@@ -207,6 +208,12 @@ class ForeignUnitRestartRefusalTest {
         val config = Files.createDirectories(home.resolve(".config").resolve("splice")).resolve("splice.toml")
         Files.writeString(config, "[daemon]\ncontrol_port = 4321\n")
         assertEquals(UnitDaemon(home, 4321), readerOver("HOME=$home\nPATH=/usr/bin\n")(UNIT))
+    }
+
+    @Test
+    fun `a manager config that is a directory cannot prove ownership of the default port`(@TempDir tmp: Path) {
+        val directory = Files.createDirectory(tmp.resolve("not-a-file"))
+        assertNull(readerOver("HOME=$tmp\nSPLICE_CONFIG=$directory\n")(UNIT))
     }
 
     @Test

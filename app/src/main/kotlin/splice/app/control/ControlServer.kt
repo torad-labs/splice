@@ -54,7 +54,6 @@ import splice.app.control.mount.StandaloneMounts
 import splice.app.control.mount.TeamsMount
 import splice.app.control.mount.TraceMount
 import splice.app.control.mount.TurnsMount
-import splice.app.control.peer.PeerServices
 import splice.app.control.peer.PeersMount
 import splice.app.control.usage.UsageMount
 import splice.app.head.HeadRemovalAssembly
@@ -67,6 +66,7 @@ import splice.core.version.ClientVersionTracker
 import splice.diagnostics.logs.LogFileSource
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.sessions.peercontrol.PeerServices
 import splice.sessions.registry.SessionSource
 import splice.share.server.SharePeers
 import splice.storage.config.ConfigService

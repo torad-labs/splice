@@ -16,12 +16,12 @@ import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
-import splice.app.desktop.setup.DesktopPrograms
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopPrograms
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.net.InetSocketAddress

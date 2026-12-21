@@ -4,11 +4,11 @@ package splice.app.cli
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.topology.Topology
-import splice.storage.config.StatePaths
 import splice.storage.process.LaunchDeclaration
 import splice.storage.process.LaunchOwners
 import splice.storage.process.LaunchTerminal
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.net.URI
 
 // why: the kind and origin follow the pid, head and base URL.
@@ -32,7 +32,8 @@ internal class LaunchOwnerCommand(private val args: List<String>) : Command() {
         // A sign-in names a provider, which no head is: there is no session to own, so nothing is recorded, and the
         // launcher has nothing to warn about. A session that names no head is the failure the launcher reports.
         val head = resolveHead(topology, selector, baseUrl, kind) ?: return if (kind == "session") 1 else 0
-        LaunchOwners(StatePaths().stateDir).write(pid, LaunchDeclaration(head, baseUrl, kind, origin, terminal))
+        val owners = LaunchOwners(TopologyStatePaths().of(topology).stateDir)
+        owners.write(pid, LaunchDeclaration(head, baseUrl, kind, origin, terminal))
         return 0
     }
 

@@ -3,6 +3,7 @@ package splice.app.models
 import splice.core.pool.UpstreamCandidates
 import splice.core.pool.UpstreamIdentity
 import splice.core.pool.UpstreamProbeState
+import splice.desktop.PoolModelCoverage
 import splice.models.list.ListedModel
 import splice.server.pool.PoolMemberObservation
 import splice.server.pool.PoolModelRow
@@ -52,5 +53,3 @@ internal data class UpstreamModelSnapshot(val members: List<UpstreamMemberSnapsh
     private fun serving(id: String): List<UpstreamMemberSnapshot> =
         members.filter { member -> member.models.orEmpty().any { it.id == id } }
 }
-
-internal enum class PoolModelCoverage { COMPLETE, INCOMPLETE }

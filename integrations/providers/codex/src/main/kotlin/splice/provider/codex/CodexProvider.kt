@@ -66,15 +66,22 @@ public class CodexProvider(
     /** codex-rs's per-turn routing/session headers — the measurement is in CodexRoutingHeaders. */
     override fun perTurnHeaders(meta: TurnMeta): Map<String, String> = routing.forTurn(meta)
 
-    override fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? =
-        super.requestRefusal(body) ?: CodexRequestConstraints.refusal(body.typed)
+    protected override fun requestRefusal(
+        body: AnthropicTurnBody,
+        availability: ResponsesDynamicToolChanges.Availability,
+    ): RequestRefusal? = super.requestRefusal(body, availability) ?: CodexRequestConstraints.refusal(body.typed)
 
     /** This path sees numeric max_tokens, not whether the caller chose it or Claude CLI supplied its default.
      *  It does not enforce a generation ceiling. Reported usage and deadlines are not token-cap enforcement. */
-    override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
-        val availability = ResponsesDynamicToolChanges.availability(body.typed)
-        val base = buildResponsesTurn(body, compact, sessionId, availability)
-        val built = routing.oneThread(codeMode.prepareTurn(media, body, sessionId, base, availability))
+    protected override fun buildResponsesTurn(
+        body: AnthropicTurnBody,
+        compact: Boolean,
+        sessionId: String?,
+        availability: ResponsesDynamicToolChanges.Availability?,
+    ): BuiltTurn {
+        val tools = availability ?: ResponsesDynamicToolChanges.availability(body.typed)
+        val base = super.buildResponsesTurn(body, compact, sessionId, tools)
+        val built = routing.oneThread(codeMode.prepareTurn(media, body, sessionId, base, tools))
         return speed.applied(built, sessionId, body.agentId)
     }
 

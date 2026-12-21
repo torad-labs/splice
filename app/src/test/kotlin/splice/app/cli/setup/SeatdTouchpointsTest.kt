@@ -80,21 +80,21 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     fun `setup update defaults to No and remembers an explicit decline only on a terminal`() = inHome {
         seedToml()
         val installer = SeatdRehearsal(env).installer()
-        assertTrue(update(installer, answer = null))
+        assertFalse(update(installer, answer = null))
         assertFalse("Install seatd?" in said, said.toString())
         assertFalse(Files.exists(state.resolve("seatd.json")))
         said.clear()
-        assertTrue(update(installer, answer = false))
+        assertFalse(update(installer, answer = false))
         assertOffer()
         assertFalse(Files.exists(target))
         assertTrue("declined" in Files.readString(state.resolve("seatd.json")))
     }
 
     @Test
-    fun `setup update stays usable when the archive checksum is wrong`() = inHome {
+    fun `setup update reports failure when the archive checksum is wrong`() = inHome {
         seedToml()
         val installer = SeatdRehearsal(env).mismatched()
-        assertTrue(update(installer, answer = true))
+        assertFalse(update(installer, answer = true))
         assertTrue("checksum" in said && "splice setup --update" in said, said.toString())
         assertFalse(Files.exists(target))
     }
@@ -158,7 +158,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         val newTarget = share.resolve("seatd/0.2.0/seatd-pipe")
         assertFalse(Files.exists(newTarget))
         assertFalse("seatd" in said || "What's new / action needed" in said, said.toString())
-        assertTrue(update(next, answer = false))
+        assertFalse(update(next, answer = false))
         assertTrue(aftercare(next, auto = true))
         assertFalse(Files.exists(newTarget))
     }
@@ -195,7 +195,7 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     private fun assertOffer() {
-        listOf("Install seatd?", "open-source", seatdPipeRepository, "terminal claude", "Gemini").forEach {
+        listOf("Install seatd?", "open-source", seatdPipeRepository, "requires seatd", "Gemini").forEach {
             assertTrue(said.contains(it, ignoreCase = true), said.toString())
         }
     }

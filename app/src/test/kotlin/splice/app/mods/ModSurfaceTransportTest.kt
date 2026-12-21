@@ -23,17 +23,21 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.install.ModInstall
-import splice.app.mods.install.ModRefusal
-import splice.app.mods.run.ModCallRows
-import splice.app.mods.run.ModEvent
-import splice.app.mods.run.ModSurface
-import splice.app.mods.sessions.ModLaunches
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.launch.ModsOff
+import splice.mods.ModRuntimeState
+import splice.mods.install.ModInstall
+import splice.mods.install.ModRefusal
+import splice.mods.run.ModCallRows
+import splice.mods.run.ModEvent
+import splice.mods.run.ModSurface
+import splice.mods.sessions.ModLaunches
+import splice.mods.testing.enqueue
+import splice.mods.testing.hasListener
+import splice.mods.testing.installBunPath
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
@@ -66,8 +70,8 @@ class ModSurfaceTransportTest {
             assertTrue(ECHO in surface.events)
             assertTrue(TOOL in surface.events)
             // A request handler is not an observer: only turn.start is offered to this mod.
-            assertTrue(rig.runner.events.listening("turn.start"))
-            assertFalse(rig.runner.events.listening(TOOL))
+            assertTrue(rig.runner.events.hasListener("turn.start"))
+            assertFalse(rig.runner.events.hasListener(TOOL))
             val tool = surface.tools.single().jsonObject
             assertEquals(JsonPrimitive("finish"), tool["name"])
             assertEquals(JsonPrimitive("Finish it."), tool["description"])
@@ -75,7 +79,7 @@ class ModSurfaceTransportTest {
             assertEquals(Json.parseToJsonElement("""{"ui":{"visibility":["app"]}}"""), tool["_meta"])
             val loaded = rig.runner.revision
             assertNotEquals(before, loaded)
-            rig.runner.events.offer(ModEvent("turn.start", "s", JsonObject(emptyMap())))
+            rig.runner.events.enqueue(ModEvent("turn.start", "s", JsonObject(emptyMap())))
             rig.eventually { rig.log(BOARD).takeIf { "observing" in it } }
             coroutineScope {
                 val slow = async { command(surface, "hold") }
@@ -189,7 +193,7 @@ class ModSurfaceTransportTest {
     @Test
     fun `cancelling a command and timing out another leave the mod usable`() = runTest {
         val rig = RunnerTestRig(root)
-        rig.mods.install(ModInstall(fixture(rig), false, rig.mods.bun.atInstall()?.toString()))
+        rig.mods.install(ModInstall(fixture(rig), false, rig.mods.installBunPath()?.toString()))
         rig.runner.start()
         try {
             val live = withContext(Dispatchers.IO) { rig.eventually { rig.runner.surfaces().singleOrNull() } }
@@ -212,9 +216,9 @@ class ModSurfaceTransportTest {
             rig.runner.start()
             try {
                 rig.install(client, fixture(rig))
-                rig.runner.events.offer(ModEvent("turn.start", "s", JsonObject(emptyMap())))
+                rig.runner.events.enqueue(ModEvent("turn.start", "s", JsonObject(emptyMap())))
                 rig.eventually { rig.log(BOARD).takeIf { "observing" in it } }
-                rig.runner.events.offer(ModEvent("turn.start", "s", JsonObject(emptyMap())))
+                rig.runner.events.enqueue(ModEvent("turn.start", "s", JsonObject(emptyMap())))
                 skew.addAndGet(BACKLOG_AGE_MS)
                 assertEquals(ModRuntimeState.STUCK, rig.runner.of(BOARD)?.state)
                 val reply = rig.runner.surfaces().single().request(
@@ -278,7 +282,7 @@ class ModSurfaceTransportTest {
             """.trimIndent(),
         )
         Files.writeString(
-            source.resolve(MOD_MANIFEST_PATH),
+            source.resolve(".splice-mod/mod.json"),
             """
             {"name":"board","version":"1.0.0","description":"Task board","tools":["finish"],
              "views":[{"name":"Card","uri":"ui://board/card","file":"card.html"}],

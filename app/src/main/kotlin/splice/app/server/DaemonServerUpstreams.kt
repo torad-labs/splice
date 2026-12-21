@@ -1,7 +1,6 @@
 package splice.app.server
 
 import splice.app.control.ManagedHead
-import splice.app.desktop.TeamNames
 import splice.core.model.ModelCatalog
 import splice.core.pool.UpstreamPool
 import splice.core.server.ServedTokens
@@ -9,6 +8,7 @@ import splice.core.server.UpstreamStateReading
 import splice.core.topology.Dialect
 import splice.core.topology.HourlyPrices
 import splice.core.topology.Topology
+import splice.desktop.TeamNames
 import splice.server.pool.PoolObservation
 import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams

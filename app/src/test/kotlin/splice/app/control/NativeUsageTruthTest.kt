@@ -28,10 +28,10 @@ import splice.accounts.claude.ClaudeLoginPlaceId
 import splice.accounts.claude.ClaudeLoginPlaceView
 import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.LoginStatus
-import splice.app.auth.claude.ClaudeCarryingPlaces
-import splice.app.auth.claude.ClaudeCredentialProfiles
-import splice.app.auth.claude.ClaudeLoginLocation
-import splice.app.auth.claude.ClaudeLoginRead
+import splice.auth.claude.ClaudeCarryingPlaces
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeLoginLocation
+import splice.auth.claude.ClaudeLoginRead
 import splice.client.ClaudeHead
 import splice.client.ClaudeLoginTarget
 import splice.core.auth.AuthDescription

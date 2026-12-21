@@ -5,13 +5,13 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import splice.app.probe.MS_PER_SECOND
 import splice.core.server.UpstreamDirectoryParse
 import splice.core.server.UpstreamDirectoryParser
 import splice.core.topology.ServerUpstreamSource
 import splice.core.topology.UpstreamConfig
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
+import splice.diagnostics.probe.MS_PER_SECOND
 import splice.upstream.LifecycleScope
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers

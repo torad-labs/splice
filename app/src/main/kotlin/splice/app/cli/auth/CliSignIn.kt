@@ -7,7 +7,7 @@
 package splice.app.cli.auth
 
 import splice.accounts.status.CredentialPresence
-import splice.app.auth.SignInResult
+import splice.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
 import splice.client.wrap.WrappedHead
 import splice.core.config.UserHome

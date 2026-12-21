@@ -34,16 +34,16 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.app.mods.handover.MOD_HANDOVER_PATH
-import splice.app.mods.handover.MOD_HANDOVER_RECEIPT_MS
-import splice.app.mods.handover.ModDelivery
-import splice.app.mods.handover.ModHandover
-import splice.app.mods.handover.ModHandoverBatch
-import splice.app.mods.handover.ModHandoverStarts
-import splice.app.mods.run.ModEvent
 import splice.core.testing.TestPorts
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.mods.handover.MOD_HANDOVER_PATH
+import splice.mods.handover.ModDelivery
+import splice.mods.handover.ModHandoverBatch
+import splice.mods.handover.ModHandoverStarts
+import splice.mods.run.ModEvent
+import splice.mods.testing.HandoverFixture
+import splice.mods.testing.RECEIPT_MS
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import java.net.InetSocketAddress
@@ -154,7 +154,7 @@ class ModHandoverFlushTest {
             rig.installRecorder()
             HttpClient(CIO).use { client ->
                 ChangingHandover(client, rig.oldHandoverUrl, rig.key.get()).use { relay ->
-                    val sender = ModHandover(CoroutineScope(coroutineContext), relay.port, rig.key, LogSink {})
+                    val sender = HandoverFixture(CoroutineScope(coroutineContext), relay.port, rig.key, LogSink {})
                     val event = lostReply("chained").events.single()
                     sender.offer(event)
                     sender.leave()
@@ -201,7 +201,7 @@ class ModHandoverFlushTest {
                 first.open()
                 first.installRecorder(client)
                 ChangingHandover(client, first.handoverUrl, first.key.get()).use { relay ->
-                    val sender = ModHandover(scope, relay.port, first.key, LogSink {})
+                    val sender = HandoverFixture(scope, relay.port, first.key, LogSink {})
                     sender.offer(first.delivery("chained-far"))
                     sender.leave()
                     withTimeout(10_000) { relay.lostReply.await() }
@@ -238,10 +238,10 @@ class ModHandoverFlushTest {
                     sender = "carrier",
                     startsComplete = true,
                     accepted = mapOf("old-a" to 3L, "old-b" to 3L),
-                    acceptedAgeMs = mapOf("old-a" to 2 * MOD_HANDOVER_RECEIPT_MS, "old-b" to 600_000L),
+                    acceptedAgeMs = mapOf("old-a" to 2 * RECEIPT_MS, "old-b" to 600_000L),
                 )
                 assertEquals(HttpStatusCode.NoContent, client.send(rig.handoverUrl, rig.key.get(), carried))
-                wall.addAndGet(2 * MOD_HANDOVER_RECEIPT_MS)
+                wall.addAndGet(2 * RECEIPT_MS)
                 for (sender in listOf("old-a", "old-b")) {
                     val event = ModEvent("turn.complete", sender, JsonObject(mapOf("session" to JsonPrimitive(sender))))
                     val retry = ModHandoverBatch(listOf(ModDelivery(event)), sender = sender, ordinal = 3)
@@ -263,7 +263,7 @@ class ModHandoverFlushTest {
             val scope = CoroutineScope(SupervisorJob())
             HttpClient(CIO).use { client ->
                 StalledHandover(client, rig.handoverUrl, rig.key.get(), holdReport = true).use { relay ->
-                    val sender = ModHandover(scope, relay.port, rig.key, LogSink { lines.add(it) })
+                    val sender = HandoverFixture(scope, relay.port, rig.key, LogSink { lines.add(it) })
                     sender.offer(ModDelivery(ModEvent("turn.start", "session", JsonObject(emptyMap()))))
                     sender.leave()
                     withTimeout(10_000) { relay.batchStarted.await() }
@@ -321,7 +321,7 @@ class ModHandoverFlushTest {
             rig.retire()
             HttpClient(CIO).use { client ->
                 StalledHandover(client, rig.handoverUrl, rig.key.get()).use { relay ->
-                    val sender = ModHandover(CoroutineScope(coroutineContext), relay.port, rig.key, LogSink {})
+                    val sender = HandoverFixture(CoroutineScope(coroutineContext), relay.port, rig.key, LogSink {})
                     sender.offer(ModDelivery(ModEvent("turn.start", "session", JsonObject(emptyMap()))))
                     sender.leave()
                     withTimeout(10_000) { relay.batchStarted.await() }

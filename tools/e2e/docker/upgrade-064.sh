@@ -64,7 +64,7 @@ stop_if_failed
 need "private work and configuration directories" mkdir -p "$PRIVATE" "$WORK" "$CONFIG"
 FROM_VERSION=${FROM_TAG#v}
 FROM_SHIM=$(shim_marker "$FROM/splice-launch")
-CANDIDATE_VERSION=$(jar_release "$CANDIDATE_JAR")
+CANDIDATE_VERSION=$SPLICE_UPGRADE_CANDIDATE
 CANDIDATE_SHIM=$(shim_marker "$ARTIFACTS/splice-launch")
 need "baseline tag, candidate gateway and shim versions match their artifacts" versions
 
@@ -94,6 +94,16 @@ CODEX_REFRESH="http://127.0.0.1:$CODEX_MOCK_PORT/oauth/token"
 export CODEX_OAUTH_TOKEN_URL="$CODEX_REFRESH"
 unset MOCK_CHAT_API_KEY
 
+start_release_http() {
+  nohup bun "$HELPER" serve "$ARTIFACTS" "$HTTP_LOG" "$CODEX_MOCK_PORT" "$CODEX_MOCK_AUTH_FILE" \
+    > "$OUT/mock_release.out" 2> "$OUT/mock_release.err" &
+  printf '%s\n' "$!" > "$OUT/mock_release.pid"
+  await_port mock_release.out
+}
+need "loopback HTTP release server starts inside the offline container" start_release_http
+need "candidate HTTP release port readable" mock_values release mock_release.out port
+RELEASE_PORT=$(mock_field mock_release.out port)
+
 seed_topology() {
   # Both RealInfer heads already say the SAME window, tiers, standing prompt and maxInflight. Moving
   # one to their provider must not hand a sibling a value it did not ask for (the fix session refuses
@@ -104,7 +114,7 @@ control_port = $CONTROL_PORT
 
 [providers.codex]
 dialect = "openai-responses"
-base_url = "http://127.0.0.1:$CODEX_MOCK_PORT"
+base_url = "http://127.0.0.1:$RELEASE_PORT"
 auth = { kind = "chatgpt-oauth", file = "$CODEX_MOCK_AUTH_FILE" }
 quirks = { store = false, account_id_header = true, cache_key = "first-message-hash", summary_field = true }
 [[providers.codex.models]]
@@ -240,7 +250,8 @@ check_serving() { # version shim artifact; also record the serving PID for the f
   wait_health 60 || return 1
   current=$(health_field version) && [ "$current" = "$1" ] || return 1
   [ "$(health_field wantShimVersion)" = "$2" ] && [ "$(splice version)" = "splice $1" ] || return 1
-  [ "$(shim_marker "$HOME/.local/share/splice/splice-launch")" = "$2" ] || return 1
+  [ "$(shim_marker "$HOME/.local/share/splice/splice-launch")" = "$2" ] &&
+    cmp -s "$HOME/.local/share/splice/splice-launch" "${3%/*}/splice-launch" || return 1
   pid=$(health_field pid) && [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
   for fd in /proc/"$pid"/fd/*; do
     case "$(readlink "$fd" 2>/dev/null)" in
@@ -324,12 +335,23 @@ need "old CLI stores the chat key, with no key set in the daemon environment" st
 need "old CLI writes grok.json through browser OAuth" grok_login
 need "old CLI writes kimi.json through device OAuth" kimi_login
 need "start the published daemon" splice restart
-need "published daemon serves all five heads on its own jar and shim" check_serving "$FROM_VERSION" "$FROM_SHIM" "$FROM_JAR"
+need "H6a: published daemon serves all five heads on its own jar and shim" check_serving "$FROM_VERSION" "$FROM_SHIM" "$FROM_JAR"
 need "old Desktop sets its own key and serves a turn, preserving the Claude lane where available" desktop_baseline
 need "old control API persists maxQueued in config.json" patch_knob
 need "save the launch recipe of a session open before the upgrade" save_old_recipe
 need "the saved recipe completes a turn on the old daemon before upgrade" replay_old
-need "old claudex answers and writes fixed session $SID" wrapper_at 0 --session-id "$SID"
+# Match the actual answer, never a warning, the echoed prompt or a label from an earlier request.
+# Neither the random marker nor any wrapper diagnostics belong in the receipt.
+history_turn() {
+  local prompt="$1" expected="$2" out
+  shift 2
+  out=$(cd "$WORK" && DISABLE_AUTOUPDATER=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 claudex -p "$prompt" --output-format text "$@" \
+    </dev/null 2>"$PRIVATE/history.err") || { echo "history turn failed"; return 1; }
+  [[ $out =~ ^${expected}$ ]] || { echo "unexpected upstream history answer"; return 1; }
+}
+need "H6a: seed the original session" history_turn "Create the rehearsal record." 'H6A_PRIMARY_[0-9a-f-]{36}' --session-id "$SID"
+need "H6a: seed an unrelated session" history_turn "Create the unrelated record." 'H6A_OTHER_[0-9a-f-]{36}'
 for i in 1 2 3 4; do need "old ${HEADS[i]} completes a turn" wrapper_at "$i"; done
 # Capture the pre-upgrade usage and perf the real wrapper turns generated.
 perf_log() {
@@ -363,11 +385,6 @@ installed_only() {
 }
 
 rollback() { splice upgrade --rollback </dev/null; }
-start_release_http() {
-  nohup bun "$HELPER" serve "$ARTIFACTS" "$HTTP_LOG" > "$OUT/mock_release.out" 2> "$OUT/mock_release.err" &
-  printf '%s\n' "$!" > "$OUT/mock_release.pid"
-  await_port mock_release.out
-}
 upgrade_http() {
   local before=0
   [ ! -f "$HTTP_LOG" ] || before=$(wc -l < "$HTTP_LOG")
@@ -398,9 +415,6 @@ need "return through candidate rollback so the old CLI can drive B" rollback
 need "rollback replaced the daemon with the published baseline version and shim" handover "$FROM_VERSION" "$FROM_SHIM" "$FROM_JAR"
 need "rollback pointers and both archived jars are correct" links "$FROM_VERSION" "$CANDIDATE_VERSION"
 need "rolled-back Grok wrapper completes a real turn" wrapper_at 1
-need "loopback HTTP release server starts inside the offline container" start_release_http
-need "candidate HTTP release port readable" mock_values release mock_release.out port
-RELEASE_PORT=$(mock_field mock_release.out port)
 need "B: the old installed splice upgrade fetches and verifies the candidate over loopback HTTP" upgrade_http
 need "B: the old CLI replaced its live daemon; candidate version, shim and all heads ready" handover \
   "$CANDIDATE_VERSION" "$CANDIDATE_SHIM" "$CANDIDATE_JAR"
@@ -418,7 +432,7 @@ rolled_back_kimi() {
 }
 need "rolled-back Kimi wrapper completes a real turn" rolled_back_kimi
 need "old CLI can upgrade forward again over loopback" upgrade_http
-need "candidate is serving again after the second CLI handover" handover "$CANDIDATE_VERSION" "$CANDIDATE_SHIM" "$CANDIDATE_JAR"
+need "H6a: candidate is serving again after the second CLI handover" handover "$CANDIDATE_VERSION" "$CANDIDATE_SHIM" "$CANDIDATE_JAR"
 need "candidate runs its own aftercare explicitly" splice upgrade --aftercare --auto
 need "aftercare did not rewrite existing config, credentials or the transcript" unchanged
 
@@ -440,8 +454,9 @@ preflight() { # before or after; never leak the checker text when it contains a 
   cat "$log"
 }
 
+FOLLOW_UP="Read the rehearsal record."
 resume_old() {
-  wrapper_at 0 --resume "$SID" &&
+  history_turn "$FOLLOW_UP" H6A_RECALLED --resume "$SID" &&
     bun "$LIB_TS" appended "$PRIVATE/transcript.before" "$TRANSCRIPT"
 }
 
@@ -508,7 +523,8 @@ need "all five named wrappers survive the upgrade without automatic retirement" 
 step "the original recipe still turns before relaunching its own head" replay_old
 for i in 0 1 2 3 4; do step "candidate ${HEADS[i]} completes a real turn" wrapper_at "$i"; done
 step "the original recipe still turns after relaunching its own head" replay_old
-step "real Claude Code resumes fixed SID and appends after the old transcript bytes" resume_old
+step "H6a: resumed transcript grows and upstream recalls only its prior turn" resume_old
+step "H6a: identical fresh prompt reaches upstream without history" history_turn "$FOLLOW_UP" H6A_EMPTY
 step "splice launch claude runs a real turn on the door" launch_door
 step "terminal door routes every provider, preserves prefixes, maps tiers and applies prompt and window" \
   door_turns /door "$STATE/terminal-key"

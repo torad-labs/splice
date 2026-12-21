@@ -3,15 +3,15 @@ package splice.app.head
 import splice.app.HeadSentCredentials
 import splice.app.head.books.ProviderBooks
 import splice.app.head.route.RouteScope
-import splice.app.probe.PlaygroundProviders
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
+import splice.auth.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.topology.Dialect
 import splice.core.topology.ProjectConfig
 import splice.core.topology.ProviderConfig
+import splice.diagnostics.probe.PlaygroundProviders
 import splice.dialect.responses.ResponsesStandingPrompt
 import splice.head.HeadDeps
 import splice.head.HeadModels

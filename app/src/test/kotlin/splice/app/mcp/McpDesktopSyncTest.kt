@@ -13,14 +13,17 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.mcp.McpStdioCommand
 import splice.app.cli.mcp.McpStdioPipes
-import splice.app.desktop.setup.DesktopOwnMcp
 import splice.app.mcp.stdio.McpStdioResolution
 import splice.app.mcp.stdio.McpStdioTargets
+import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.OwnMcpServers
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.setup.DesktopOwnMcp
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
 import splice.storage.config.StatePaths
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -47,6 +50,72 @@ class McpDesktopSyncTest {
         frontLive = McpFrontCheck { _, _ -> false },
         bearerOverride = { "TEST-MCP-BEARER" },
     )
+
+    @Test
+    fun `only gateway profiles count toward the limit even when the last app has no config library`() {
+        val base = Files.createDirectories(home.resolve(".config"))
+        val source = Files.createDirectories(base.resolve("Claude"))
+        repeat(2_001) { Files.createDirectory(base.resolve("app-$it")) }
+        // Directory iteration order differs by filesystem. Add the profile inside the last existing entry.
+        val last = Files.list(base).use { entries -> entries.toList().last() }
+        val profile = Files.createDirectory(last.resolve("Claude-3p"))
+        val config = "claude_desktop_config.json"
+        Files.writeString(source.resolve(config), """{"mcpServers":{"notes":{"command":"notes"}}}""")
+
+        val synced = McpDesktopSync(home, paths, env, "Linux").sync()
+        assertEquals(listOf(profile), synced.map { it.profile })
+        assertTrue("notes" in Files.readString(profile.resolve(config)))
+        assertFalse(Files.exists(profile.resolve("configLibrary")))
+    }
+
+    @Test
+    fun `H5a discovery and sync agree on native Desktop without following linked gateway targets`() {
+        val vars = mapOf("HOME" to home.toString(), "XDG_CONFIG_HOME" to tmp.resolve("other").toString())
+        val mac = EnvReader { vars[it] ?: env(it) }
+        val root = home.resolve("Library/Application Support")
+        val primary = Files.createDirectories(root.resolve("Claude-3p"))
+        val beside = Files.createDirectories(root.resolve("claude-splice/Claude-3p"))
+        val library = Files.createDirectory(beside.resolve("configLibrary"))
+        val elsewhere = Files.createDirectories(tmp.resolve("foreign/Claude-3p"))
+        Files.createDirectory(elsewhere.resolve("configLibrary"))
+        val linkedRoot = Files.createSymbolicLink(root.resolve("linked-root"), elsewhere.parent)
+        val sibling = Files.createDirectory(root.resolve("linked"))
+        val linked = Files.createSymbolicLink(sibling.resolve("Claude-3p"), elsewhere)
+        val config = "claude_desktop_config.json"
+        val source = Files.createDirectory(root.resolve("Claude")).resolve(config)
+        val original = """{"mcpServers":{"notes":{"command":"notes"}}}"""
+        Files.writeString(source, original)
+        val winner = McpHarnessDiscovery(home, mac, "Darwin").discover().single()
+        assertEquals(source, winner.sourceFile)
+        assertEquals("notes", winner.name)
+        // Desktop can see a library through a link; that does not authorize MCP to write through it.
+        assertEquals(
+            listOf(library, linked.resolve("configLibrary"), linkedRoot.resolve("Claude-3p/configLibrary")),
+            DesktopAppConfig(mac, "Darwin").beside().map { it.library },
+        )
+        val synced = McpDesktopSync(home, paths, mac, "Darwin").sync()
+        assertEquals(listOf(primary, beside), synced.map { it.profile })
+        for (profile in listOf(primary, beside)) {
+            assertTrue("notes" in Files.readString(profile.resolve(config)))
+        }
+        assertEquals(original, Files.readString(source))
+        assertFalse(Files.exists(elsewhere.resolve(config)))
+        assertFalse(Files.exists(tmp.resolve("other")))
+    }
+
+    @Test
+    fun `Windows imports the native roaming config without treating APPDATA as a sync target`() {
+        val roaming = tmp.resolve("roaming data")
+        val windows = EnvReader { if (it == "APPDATA") roaming.toString() else env(it) }
+        val native = Files.createDirectories(roaming.resolve("Claude")).resolve("claude_desktop_config.json")
+        val profile = Files.createDirectory(roaming.resolve("Claude-3p"))
+        Files.writeString(native, """{"mcpServers":{"notes":{"command":"notes"}}}""")
+        val found = McpHarnessDiscovery(home, windows, "Windows 11").discover().single()
+        assertEquals(native, found.sourceFile)
+        assertEquals("notes", found.name)
+        assertTrue(McpDesktopSync(home, paths, windows, "Windows 11").sync().isEmpty())
+        assertFalse(Files.exists(profile.resolve("claude_desktop_config.json")))
+    }
 
     @Test
     fun `sync separates Desktop connectors and modes from Splice MCP servers synced to agy`() = runBlocking {

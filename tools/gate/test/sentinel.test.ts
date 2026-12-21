@@ -47,7 +47,7 @@ async function holderProcess(path: string): Promise<{ pid: number; kill: (sig: N
       `process.env.SPLICE_GATE_SENTINEL=${JSON.stringify(path)};` +
         `const { acquireRunSentinel } = await import(${JSON.stringify(join(import.meta.dir, "../src/lib/sentinel.ts"))});` +
         `if (acquireRunSentinel("cafebabe") !== null) process.exit(3);` +
-        `console.log("HELD"); await new Promise(() => {});`,
+        `console.log("HELD"); setInterval(() => {}, 60_000);`,
     ],
     { stdout: "pipe", stderr: "ignore" },
   );

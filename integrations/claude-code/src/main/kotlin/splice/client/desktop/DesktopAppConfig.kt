@@ -21,7 +21,6 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
-import java.nio.file.Files
 import java.nio.file.Path
 
 /** Where Desktop keeps its 3P configuration, and what splice's own configuration and its `_meta.json` entry hold. */
@@ -31,25 +30,15 @@ public class DesktopAppConfig(
     private val userName: String = System.getProperty("user.name").orEmpty(),
     private val baseDir: Path? = null,
 ) {
-    private val isMac: Boolean get() = osName.startsWith(DESKTOP_MAC_OS_PREFIX, ignoreCase = true)
-
-    /** The config folder Desktop keeps its data under: [baseDir] when explicitly supplied, otherwise
-     *  `~/Library/Application Support` on macOS (Electron uses Cocoa's `NSApplicationSupportDirectory` and ignores
-     *  `XDG_CONFIG_HOME`) and `$XDG_CONFIG_HOME` or `~/.config` on Linux. */
-    private val home: Path
-        get() = baseDir ?: if (isMac) {
-            UserHome.dir(env).resolve(DESKTOP_MAC_APP_SUPPORT)
-        } else {
-            env(XDG_CONFIG_HOME)?.takeIf(String::isNotBlank)?.let(Path::of)
-                ?: UserHome.dir(env).resolve(DOT_CONFIG)
-        }
+    /** Locations shared with launch, setup, and MCP. Actual eligibility stays with each consumer. */
+    public val profiles: DesktopProfiles = DesktopProfiles(env, osName, baseDir = baseDir)
 
     /** What makes and fills splice's policy, over the person's own Claude folder. */
     private val policies: DesktopPolicy get() = DesktopPolicy(ClaudeCodeSetup(UserHome.claudeDir(env)))
 
     /** The library folder: `<home>/Claude-3p/configLibrary` (`~/Library/Application Support` on macOS;
      *  `$XDG_CONFIG_HOME` or `~/.config` on Linux; or [baseDir] when explicitly supplied). */
-    public val library: Path get() = home.resolve(APP_DATA).resolve(LIBRARY)
+    public val library: Path get() = profiles.library
 
     /** The platform managed configuration files Desktop reads over any local configuration: on Linux,
      *  [DESKTOP_MANAGED_FILE]; on macOS, the machine- and user-scope MDM preference plists under
@@ -59,7 +48,7 @@ public class DesktopAppConfig(
         get() = System.getProperty(DESKTOP_MANAGED_PROPERTY)
             ?.takeIf(String::isNotBlank)
             ?.let { listOf(Path.of(it)) }
-            ?: if (isMac) {
+            ?: if (profiles.mac) {
                 listOfNotNull(
                     Path.of(DESKTOP_MAC_MANAGED_PREFS_DIR, DESKTOP_MAC_MANAGED_PLIST),
                     userName.takeIf(String::isNotBlank)?.let {
@@ -74,13 +63,8 @@ public class DesktopAppConfig(
      *  (`~/.config/<name>` or `$XDG_CONFIG_HOME/<name>` on Linux, `~/Library/Application Support/<name>` on macOS):
      *  a second Desktop run beside the person's own, which keeps its claude.ai account, has its library there. Only a
      *  folder that holds a library is one. */
-    public fun beside(): List<DesktopAppConfig> {
-        if (!Files.isDirectory(home)) return emptyList()
-        val folders = Files.newDirectoryStream(home) { Files.isDirectory(it.resolve(APP_DATA).resolve(LIBRARY)) }
-            .use { it.toList() }
-        return folders.sorted().map { folder ->
-            DesktopAppConfig(env = env, osName = osName, userName = userName, baseDir = folder)
-        }
+    public fun beside(): List<DesktopAppConfig> = profiles.besideLibraries().map { folder ->
+        DesktopAppConfig(env = env, osName = osName, userName = userName, baseDir = folder)
     }
 
     /** [config] with [models] as its model list (`inferenceModels`), which is where Desktop reads the Claude model
@@ -200,14 +184,8 @@ internal const val META_FILE: String = "_meta.json"
 // why: Desktop runs the helper again once its credential is this old, so a rotated key reaches it within five minutes.
 private const val HELPER_TTL_SEC = 300
 
-private const val XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
-private const val DOT_CONFIG = ".config"
-private const val DESKTOP_MAC_OS_PREFIX = "Mac"
-private const val DESKTOP_MAC_APP_SUPPORT = "Library/Application Support"
 private const val DESKTOP_MAC_MANAGED_PREFS_DIR = "/Library/Managed Preferences"
 private const val DESKTOP_MAC_MANAGED_PLIST = "com.anthropic.claudefordesktop.plist"
-private const val APP_DATA = "Claude-3p"
-private const val LIBRARY = "configLibrary"
 private const val LIBRARY_FILE_SUFFIX = ".json"
 private const val APP_GATEWAY_BASE_URL = "inferenceGatewayBaseUrl"
 

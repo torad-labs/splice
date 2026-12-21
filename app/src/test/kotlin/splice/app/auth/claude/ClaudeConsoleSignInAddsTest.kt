@@ -42,8 +42,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.LoginStatus
-import splice.app.auth.ConsoleAccountsImpl
-import splice.app.auth.ConsoleAccountsTopology
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.HeadSources
@@ -54,6 +52,17 @@ import splice.app.control.controlServerServing
 import splice.app.control.fixture
 import splice.app.provider.ServedTarget
 import splice.app.provider.ServedTargets
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.claude.ClaudeAccount
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeIdentityRefresh
+import splice.auth.claude.ClaudeLoginArm
+import splice.auth.claude.ClaudeLoginWiring
+import splice.auth.claude.ClaudeProfileCall
 import splice.client.ClaudeHead
 import splice.client.ClaudeLogins
 import splice.client.HeadSessions

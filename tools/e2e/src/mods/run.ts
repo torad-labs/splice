@@ -6,6 +6,7 @@ import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { homeEnv, makeHome, writeText } from "../../../console-own/home.ts";
 import { Daemon, providers, toml } from "../../../console-own/splice.ts";
 import type { EventName, ModManifest } from "../../../../mods/contract/index.ts";
+import { shimPath } from "../../../release/src/lib/shim.ts";
 import type { Answer } from "./fake-claude.ts";
 
 const repo = join(import.meta.dir, "../../../..");
@@ -119,12 +120,12 @@ export class ModRun {
     return child;
   }
 
-  async prepare(artifact: string): Promise<void> {
+  async prepare(artifact: string, launcher = shimPath(repo)): Promise<void> {
     const h = this.home;
     console.log(`Scratch home: ${h.root}; loopback ports only; no login or real Claude Code runs.`);
     copyFileSync(artifact, h.jar);
     const shim = join(h.bin, "splice-launch");
-    copyFileSync(join(repo, "app/src/main/dist/bin/splice-launch"), shim);
+    copyFileSync(launcher, shim);
     chmodSync(shim, 0o700);
     const heads = await providers();
     heads[1]!.model = MODEL_PROBE;

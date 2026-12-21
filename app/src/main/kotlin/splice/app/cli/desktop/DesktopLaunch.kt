@@ -15,16 +15,16 @@
 package splice.app.cli.desktop
 
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.app.desktop.pipe.ClaudeLineReader
 import splice.app.desktop.pipe.DesktopPipe
 import splice.app.desktop.pipe.LegEnvironment
 import splice.app.desktop.pipe.NOT_STARTED_EXIT
 import splice.app.desktop.pipe.NativePeerLeg
 import splice.app.desktop.pipe.PipeLegs
-import splice.app.desktop.setup.SpliceSelf
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.desktop.pipe.ClaudeLineReader
+import splice.desktop.setup.SpliceSelf
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.io.InputStream

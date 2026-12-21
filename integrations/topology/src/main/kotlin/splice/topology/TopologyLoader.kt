@@ -25,11 +25,11 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
 import splice.core.util.TopologyTypeFailure
+import splice.storage.config.ConfigPaths
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 
 /** DR-66 redo: the first-run claim as a seam (the DR-67 WrapperClaim precedent) — the
  *  no-concurrent-clobber property (the claim LOSES to a creator that lands between the
@@ -244,16 +244,8 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 # are in splice.example.toml.
 """
 
-    /** An empty SPLICE_CONFIG or XDG_CONFIG_HOME is unset, as the launch shim reads them (`[ -z ]`, `${3:-...}`) and
-     *  as the XDG spec says. Read as a path, empty is the working directory: the daemon then served a starter file
-     *  wherever it was started, on another port than the one the shim probed, or failed to read a directory. */
-    public fun configPath(env: EnvReader = EnvReader(System::getenv)): Path {
-        val override = env("SPLICE_CONFIG")?.takeIf { it.isNotEmpty() }
-        if (override != null) return Paths.get(UserHome.expand(override, env))
-        val xdg = env("XDG_CONFIG_HOME")?.takeIf { it.isNotEmpty() }
-        val base = if (xdg != null) Paths.get(xdg) else UserHome.dir(env).resolve(".config")
-        return base.resolve("splice").resolve("splice.toml")
-    }
+    /** The same file selection that locates the installation's key store. */
+    public fun configPath(env: EnvReader = EnvReader(System::getenv)): Path = ConfigPaths().topology(env)
 
     public fun loadOrMaterialize(path: Path): Topology = loadOrMaterializeWithDigest(path).topology
 

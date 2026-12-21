@@ -8,7 +8,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.peer.PeerMcpLaunch
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpPlan
@@ -19,6 +18,17 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.mcp.harness.AgyMcpConfigWriter
+import splice.mcp.harness.AgyMcpStaleEntries
+import splice.mcp.harness.CodexMcpTomlWriter
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.HarnessSyncOutcome
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpStrictSyncSnapshot
+import splice.mcp.harness.McpSyncReport
+import splice.mcp.harness.McpUrlAuthNormalizer
+import splice.mcp.harness.NativeCodexMcp
+import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import java.io.IOException

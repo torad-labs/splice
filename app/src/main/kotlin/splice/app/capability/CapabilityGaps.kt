@@ -4,9 +4,9 @@
 // tool a gap is about has no gap. Nothing here changes anything.
 package splice.app.capability
 
-import splice.app.desktop.setup.DesktopMode
-import splice.app.seatd.SeatdAdvice
 import splice.core.mcp.McpHarness
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.setup.DesktopMode
 
 /** What a gap is about, so `splice setup --update` can offer the step that closes it. */
 internal enum class GapKind {

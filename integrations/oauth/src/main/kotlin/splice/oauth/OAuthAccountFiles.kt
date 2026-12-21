@@ -8,7 +8,6 @@ import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.upstream.credentials.CredentialLock
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -141,9 +140,10 @@ public class OAuthAccountRefused(
 
 /** Finds the in-place legacy primary and validated labeled accounts for one OAuth kind. */
 public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys = true }) {
-    private val validation = OAuthAccountValidation(json)
+    internal val validation = OAuthAccountValidation(json)
     private val writes = OAuthAccountWrites(json, validation)
     private val unloaded = OAuthPoolListing(validation)
+    internal val edits = OAuthSlotEdits(validation, writes)
 
     /** Every account of [primaryFile]'s pool, the primary first. [log] receives each pool file skipped
      *  as not a credential: the daemon hands in the head's log, so the line reaches /mgmt/logs. It
@@ -266,55 +266,15 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
     }
 
     /** DELETE /api/auth/{head}/accounts/{label} (FEATURES.md §6): the credential and any retained
-     *  quota file. True when a credential existed to remove. The primary is refused — it is not a
+     *  quota and name. A retained quota alone is a listed, signed-out slot too. The primary is refused — not a
      *  labeled file under [poolDir], there is nothing here to delete for it. */
-    public fun remove(kind: AuthKind.OAuth, primaryFile: Path, label: String): Boolean {
-        if (label == PRIMARY) refuse("the primary account cannot be removed; delete its credential file directly")
-        // The label comes from a URL path: it names a file under the pool and nothing else, so it passes the one
-        // label rule before it reaches the filesystem (a label such as ../../x once resolved outside the pool).
-        validation.requireLabel(label)
-        val dir = poolDir(kind, primaryFile)
-        val existed = Files.deleteIfExists(dir.resolve("$label$JSON_SUFFIX"))
-        Files.deleteIfExists(dir.resolve("$label-quota$JSON_SUFFIX"))
-        return existed
-    }
+    public suspend fun remove(kind: AuthKind.OAuth, primaryFile: Path, label: String): Boolean =
+        edits.remove(poolDir(kind, primaryFile), label)
 
-    /** PATCH /api/auth/{head}/accounts/{label} (FEATURES.md §6): renames a labeled account's
-     *  credential (and any retained quota) in place, re-embedding the new label — [OAuthAccountValidation.poolFile]
-     *  requires the file's `splice_account_label` to match its own filename, so a rename that only
-     *  moved the file would make discovery refuse that login on the very next boot. Reuses [decorated] (via
-     *  [writes]) for that re-embedding and its label-syntax check, rather than re-deriving them. */
-    public suspend fun relabel(kind: AuthKind.OAuth, primaryFile: Path, label: String, newLabel: String): Path {
-        if (label == PRIMARY) refuse("the primary account cannot be relabeled")
-        // Both names come from a request and name files under the pool, so both pass the one label rule first.
-        validation.requireLabel(label)
-        validation.requireLabel(newLabel)
-        val dir = poolDir(kind, primaryFile)
-        val credential = dir.resolve("$label$JSON_SUFFIX")
-        if (!Files.isRegularFile(credential, LinkOption.NOFOLLOW_LINKS)) {
-            refuse("no OAuth account labeled '$label'")
-        }
-        // writeLabeled's own retainedQuota guard only refuses an ORPHANED quota with no credential
-        // at the destination; a destination that already has its OWN credential would otherwise be
-        // silently overwritten, so that collision is checked here first.
-        if (label != newLabel && Files.exists(dir.resolve("$newLabel$JSON_SUFFIX"), LinkOption.NOFOLLOW_LINKS)) {
-            refuse("an OAuth account is already labeled '$newLabel'")
-        }
-        // Under the lock every refresh of this file holds across its read, POST and write: a refresh in flight
-        // writes its rotated tokens first and they move with the account, instead of re-creating the old file.
-        val destination = CredentialLock.withLock(credential) {
-            // Unreadable and unparseable both refuse below by the same name.
-            val parsed = validation.jsonObjectOrNull(credential) ?: refuse("credential for '$label' is not valid JSON")
-            val written = writes.writeLabeled(kind, dir, newLabel, parsed)
-            if (written != credential) Files.delete(credential)
-            written
-        }
-        val quota = dir.resolve("$label-quota$JSON_SUFFIX")
-        if (label != newLabel && Files.isRegularFile(quota, LinkOption.NOFOLLOW_LINKS)) {
-            Files.move(quota, dir.resolve("$newLabel-quota$JSON_SUFFIX"))
-        }
-        return destination
-    }
+    /** PATCH /api/auth/{head}/accounts/{label} (FEATURES.md §6): renames a labeled account in place, its credential,
+     *  retained quota and name together ([OAuthSlotEdits.relabel]). */
+    public suspend fun relabel(kind: AuthKind.OAuth, primaryFile: Path, label: String, newLabel: String): Path =
+        edits.relabel(kind, poolDir(kind, primaryFile), label, newLabel)
 
     private fun account(label: String, path: Path, poolDir: Path, primary: Boolean): OAuthAccountFile =
         OAuthAccountFile(
@@ -334,7 +294,7 @@ public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys
         return OAuthAccountLabel { resolved }
     }
 
-    private fun occupiedLabels(kind: AuthKind.OAuth, primaryFile: Path): Set<String> {
+    internal fun occupiedLabels(kind: AuthKind.OAuth, primaryFile: Path): Set<String> {
         val dir = poolDir(kind, primaryFile)
         if (!Files.isDirectory(dir)) return emptySet()
         val labels = mutableSetOf<String>()

@@ -44,6 +44,7 @@ class InstallPathsTest {
         assertEquals(Paths.get("/pinned/share"), paths.shareDir)
     }
 
+    // The version is the release pin bundled from tools/release/seatd.json, so a new pin needs no edit here.
     @Test
     fun `seatdBin and desktopPipe both resolve inside the pinned version folder`() {
         val version = requireNotNull(JsonScalars.str(seatdPipePinDocument, "version"))

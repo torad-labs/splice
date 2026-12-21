@@ -1,12 +1,12 @@
-// NEW: typed client for seatd 0.1.0 CLI subcommands used by `splice launch` and `splice session`.
+// NEW: typed client for the pinned seatd CLI subcommands used by `splice launch` and `splice session`.
 package splice.app.cli.session
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.util.JsonScalars
+import splice.sessions.peerhost.SEATD_JSON_FLAG
 import java.nio.file.Path
 
 internal enum class SeatStartMode {
@@ -38,7 +38,7 @@ internal sealed class SeatdReply {
     ) : SeatdReply()
 }
 
-/** Typed client for the `seatd` 0.1.0 CLI commands used by `splice launch` and `splice session`. */
+/** Typed client for the pinned `seatd` CLI commands used by `splice launch` and `splice session`. */
 internal class SeatdCli(
     private val locator: SeatdLocator = DefaultSeatdLocator(),
     private val runner: SeatdRunner = ProcessSeatdRunner(),

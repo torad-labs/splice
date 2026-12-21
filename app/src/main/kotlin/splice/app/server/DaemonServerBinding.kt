@@ -30,8 +30,8 @@ internal data class ServerAttachments(
     val served: ServedTurnBoard,
     val gateway: TeamGateway?,
     val mods: ServerModRoutes?,
-    val policyResolver: splice.app.modes.ModePolicyResolver?,
-    val lifecycleSource: splice.app.modes.ModeLifecycleSource?,
+    val policyResolver: splice.modeshost.ModePolicyResolver?,
+    val lifecycleSource: splice.modeshost.ModeLifecycleSource?,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */

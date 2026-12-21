@@ -50,23 +50,26 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         // F1: SEE the shutdown status — a 401/403 names the root cause (mgmt-key mismatch), which
         // the old fire-and-forget silently swallowed, then escalated as if the daemon were merely
         // slow (observed twice on 2026-08-11). statusOf does not gate on 2xx the way request() does.
-        when (val status = ControlPlaneClient.statusOf(url, "POST", key)) {
+        return when (val status = ControlPlaneClient.statusOf(url, "POST", key)) {
             HttpStatus.CONFLICT -> {
                 output.line("splice: not stopping the daemon on :$port: it is no longer the standalone target")
-                return false
+                false
             }
-            HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN -> output.line(
-                "splice: shutdown request REJECTED: the mgmt key on disk does not match the " +
-                    "running daemon's. Escalating to OS signals (scoped to the daemon on :$port).",
-            )
-            null -> Unit // transport drop on graceful teardown is expected; the poll decides
-            in HTTP_OK..HTTP_LAST_SUCCESS -> Unit // 202 Accepted: the daemon is stopping cooperatively
-            // Everything else — 404 from a daemon predating the endpoint, 500, 503 — used to fall
-            // into the same `else` as 202 and be read as a cooperative stop, so the CLI sat out the
-            // whole graceful rung waiting on a request the daemon never honoured.
-            else -> output.line("splice: shutdown returned HTTP $status, which is not an accepted stop; escalating.")
+            HttpStatus.UNAUTHORIZED, HttpStatus.FORBIDDEN -> {
+                output.line(
+                    "splice: shutdown request REJECTED: the mgmt key on disk does not match the " +
+                        "running daemon's. Not signalling another installation on :$port.",
+                )
+                false
+            }
+            null -> true // transport drop on graceful teardown is expected; the poll decides
+            in HTTP_OK..HTTP_LAST_SUCCESS -> true
+            else -> {
+                val next = if (target.cooperativeOnly) "stop it and retry" else "escalating"
+                output.line("splice: shutdown returned HTTP $status, which is not an accepted stop; $next.")
+                !target.cooperativeOnly
+            }
         }
-        return true
     }
 
     /** Recheck the original identity after the compaction wait, then observe it through every rung.
@@ -84,27 +87,41 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         } else {
             0
         }
-        val gracefulPolls = GRACEFUL_POLLS + extraPolls
-        val sigtermPolls = SIGTERM_POLLS + extraPolls
         // The wait is said only when a turn may be holding the daemon: [turnsInFlight] is zero when the daemon said it
         // carries none, and until Nov 30, 2026 that stop was announced as a 60-second wait it never had.
         if (turnsInFlight != 0) {
             output.line(
-                "splice: waiting up to ${TimeUnit.MILLISECONDS.toSeconds(gracefulPolls * POLL_INTERVAL_MS)}s " +
+                "splice: waiting up to " +
+                    "${TimeUnit.MILLISECONDS.toSeconds((GRACEFUL_POLLS + extraPolls) * POLL_INTERVAL_MS)}s " +
                     "for in-flight turns to finish before the daemon stops (a held turn is the feature, not a hang).",
             )
         }
-        var state = pollStopped(target, headPorts, gracefulPolls)
-        if (state == StopState.BOUND) {
-            escalate(target, "SIGTERM", "ignored the shutdown request") { it.destroy() }
-            state = pollStopped(target, headPorts, sigtermPolls)
+        return climb(target, headPorts, extraPolls)
+    }
+
+    /** The ladder after the shutdown request: cooperative wait, then SIGTERM, then SIGKILL. A stop that is
+     *  [StopTarget.cooperativeOnly] never signals; it reports the stale daemon and gives up. */
+    private fun climb(target: StopTarget, headPorts: List<Int>, extraPolls: Int): Boolean {
+        var state = pollStopped(target, headPorts, GRACEFUL_POLLS + extraPolls)
+        if (state == StopState.BOUND && target.cooperativeOnly) {
+            output.line("splice: the stale daemon did not stop; run splice restart to recover it")
+            return false
         }
-        if (state == StopState.BOUND) {
-            escalate(target, "SIGKILL", "survived SIGTERM past the halt floor") { it.destroyForcibly() }
-            state = pollStopped(target, headPorts, SIGKILL_POLLS)
-        }
+        val sigterm = Rung("SIGTERM", "ignored the shutdown request", SIGTERM_POLLS + extraPolls) { it.destroy() }
+        val sigkill = Rung("SIGKILL", "survived SIGTERM past the halt floor", SIGKILL_POLLS) { it.destroyForcibly() }
+        state = climbRung(state, target, headPorts, sigterm)
+        state = climbRung(state, target, headPorts, sigkill)
         if (state == StopState.BOUND) output.line("splice: the daemon's ports did not become free; restart aborted")
         return state == StopState.FREE
+    }
+
+    private data class Rung(val signal: String, val why: String, val polls: Int, val send: SignalSend)
+
+    /** One rung: when the ports are still bound, signal and observe for its polls; otherwise the state stands. */
+    private fun climbRung(state: StopState, target: StopTarget, headPorts: List<Int>, rung: Rung): StopState {
+        if (state != StopState.BOUND) return state
+        escalate(target, rung.signal, rung.why, rung.send)
+        return pollStopped(target, headPorts, rung.polls)
     }
 
     /** Send one rung's signal, and SAY SO when it could not be sent.

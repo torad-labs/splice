@@ -34,10 +34,23 @@ public const val API_KEY_WIRE: String = "api-key"
  *  api-key's rides. Compare through [AuthConfig.isCommand]. */
 internal const val COMMAND_AUTH_WIRE: String = "command"
 
+/** How Add is filed. The Console needs only the offered action, not the credential storage scheme. */
+public enum class AccountLogin(public val action: String) {
+    /** The first login occupies a fixed slot; later logins need a new selector. */
+    PRIMARY_AND_POOL("add"),
+
+    /** The sign-in owner allocates its own slots. */
+    OWNER_ALLOCATED("add"),
+
+    /** A configured external command signs in the single existing login. */
+    SINGLE("sign_in"),
+}
+
 public sealed class AuthKind(
     public val wire: String,
     public val defaultAuthFile: String?,
     public val isOAuth: Boolean,
+    public val accountLogin: AccountLogin,
     public val signInLabel: String,
     /** The dialect on which code mode is available for this kind; null means never. */
     public val codeModeDialect: Dialect?,
@@ -54,7 +67,7 @@ public sealed class AuthKind(
         public val nativeApp: String,
         signInLabel: String,
         codeModeDialect: Dialect? = null,
-    ) : AuthKind(wire, authFile, isOAuth = true, signInLabel, codeModeDialect)
+    ) : AuthKind(wire, authFile, true, AccountLogin.PRIMARY_AND_POOL, signInLabel, codeModeDialect)
 
     public data object ChatgptOAuth : OAuth(
         "chatgpt-oauth",
@@ -105,6 +118,7 @@ public sealed class AuthKind(
         "client",
         null,
         isOAuth = false,
+        accountLogin = AccountLogin.OWNER_ALLOCATED,
         "Claude (client's own login)",
         codeModeDialect = null,
     )

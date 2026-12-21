@@ -62,6 +62,17 @@ class UserHomeContractTest {
         seen.add(UserHome.dir(env))
         assertEquals(listOf(outer, Paths.get("/home/a")), seen)
     }
+
+    @Test
+    fun `a blank CODEX_HOME names no home and an explicit one wins over the default`() {
+        val vars = mutableMapOf("HOME" to "/home/a", "CODEX_HOME" to "  ")
+        val env = EnvReader { vars[it] }
+        assertEquals(null, UserHome.codexConfigured(env))
+        assertEquals(Paths.get("/home/a/.codex"), UserHome.codexDir(env))
+        vars["CODEX_HOME"] = "/srv/codex"
+        assertEquals("/srv/codex", UserHome.codexConfigured(env))
+        assertEquals(Paths.get("/srv/codex"), UserHome.codexDir(env))
+    }
 }
 
 private val NO_ENV = EnvReader { null }

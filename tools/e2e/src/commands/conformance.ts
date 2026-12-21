@@ -31,13 +31,14 @@
  */
 import http from "node:http";
 import net from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { isErrno, recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv } from "../daemon-env.ts";
+import { DaemonStartError, waitForDaemonHealth } from "../lib/private-daemon.ts";
 
 export const usage =
   "conformance [--artifact JAR] [--class NAME] [--json OUT] [--keep]   " +
@@ -597,45 +598,52 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
 
   const tmp = mkdtempSync(join(tmpdir(), "splice-conformance-"));
   const fake = new FakeUpstream();
-  const fakePort = await fake.listen();
-  const heads = dialects.flatMap((d) => modes.map((m) => headKey(d, m)));
-  const allPorts = await freePorts(heads.length + 1);
-  const ports = { control: allPorts[0]!, heads: Object.fromEntries(heads.map((k, n) => [k, allPorts[n + 1]!])) };
-  const authFile = join(tmp, "auth.json");
-  writeFileSync(authFile, JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: "id-1", access_token: "tok-conf", refresh_token: "refresh-1", account_id: "acct-conf" }, last_refresh: "2026-01-01T00:00:00Z" }));
-  mkdirSync(join(tmp, "state"), { recursive: true });
-  writeFileSync(join(tmp, "splice.toml"), topologyToml(corpus.manifest, dialects, modes, ports, `http://127.0.0.1:${fakePort}`, authFile));
-
-  const env = daemonEnv({
-    SPLICE_CONFIG: join(tmp, "splice.toml"),
-    CLAUDEX_STATE_DIR: join(tmp, "state"),
-    CONF_PASSTHROUGH_KEY: "synthetic-passthrough-key",
-    CONF_CHAT_KEY: "synthetic-chat-key",
-    CODEX_OAUTH_TOKEN_URL: `http://127.0.0.1:${fakePort}/oauth/token`,
-  });
-  const daemon = spawn("java", ["-Xmx1024m", "-jar", jar, "daemon"], { env, stdio: ["ignore", "pipe", "pipe"] });
-  let dlog = "";
-  daemon.stdout.on("data", (c) => (dlog += c));
-  daemon.stderr.on("data", (c) => (dlog += c));
-  const dead = new Promise<never>((_, bad) => daemon.once("exit", (code) => bad(new HarnessError(`daemon exited (${code}) before it answered\n${dlog.slice(-1500)}`))));
-  dead.catch((err) => {
-    recordHandledError("e2e.conformance.daemon-dead-race", err);
-  });
+  let daemon: ChildProcess | undefined;
   const kill = () => {
     try {
-      daemon.kill("SIGKILL");
+      daemon?.kill("SIGKILL");
     } catch (err) {
       if (!isErrno(err, "ESRCH")) recordHandledError("e2e.conformance.daemon-kill", err);
     }
   };
-  process.on("exit", kill);
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => (kill(), process.exit(130)));
+  const onSignal = () => (kill(), process.exit(130));
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
   let results: CellResult[] = [];
   try {
+    const fakePort = await fake.listen();
+    const heads = dialects.flatMap((d) => modes.map((m) => headKey(d, m)));
+    const allPorts = await freePorts(heads.length + 1);
+    const ports = { control: allPorts[0]!, heads: Object.fromEntries(heads.map((k, n) => [k, allPorts[n + 1]!])) };
+    const authFile = join(tmp, "auth.json");
+    writeFileSync(authFile, JSON.stringify({ auth_mode: "chatgpt", tokens: { id_token: "id-1", access_token: "tok-conf", refresh_token: "refresh-1", account_id: "acct-conf" }, last_refresh: "2026-01-01T00:00:00Z" }));
+    mkdirSync(join(tmp, "state"), { recursive: true });
+    writeFileSync(join(tmp, "splice.toml"), topologyToml(corpus.manifest, dialects, modes, ports, `http://127.0.0.1:${fakePort}`, authFile));
+
+    const env = daemonEnv({
+      SPLICE_CONFIG: join(tmp, "splice.toml"),
+      CLAUDEX_STATE_DIR: join(tmp, "state"),
+      CONF_PASSTHROUGH_KEY: "synthetic-passthrough-key",
+      CONF_CHAT_KEY: "synthetic-chat-key",
+      CODEX_OAUTH_TOKEN_URL: `http://127.0.0.1:${fakePort}/oauth/token`,
+    });
+    const child = spawn("java", ["-Xmx1024m", "-jar", jar, "daemon"], { env, stdio: ["ignore", "pipe", "pipe"] });
+    daemon = child;
+    process.on("exit", kill);
+    for (const sig of signals) process.on(sig, onSignal);
+    let dlog = "";
+    child.stdout.on("data", (c) => (dlog += c));
+    child.stderr.on("data", (c) => (dlog += c));
+    const dead = new Promise<never>((_, bad) => child.once("exit", (code) => bad(new HarnessError(`daemon exited (${code}) before it answered\n${dlog.slice(-1500)}`))));
+    dead.catch((err) => {
+      recordHandledError("e2e.conformance.daemon-dead-race", err);
+    });
     await Promise.race([
       (async () => {
-        await waitHttp(ports.control, "/health");
+        // The management key goes to these ports below: only the child we spawned may answer on the control port.
+        await waitForDaemonHealth(child, ports.control, 60_000).catch((err) => {
+          throw err instanceof DaemonStartError ? new HarnessError(`${err.message}\n${dlog.slice(-1500)}`) : err;
+        });
         for (const k of heads) {
           await waitHttp(ports.heads[k]!, "/health").catch((err) => {
             recordHandledError("e2e.conformance.head-health-fallback", err);
@@ -649,6 +657,11 @@ async function run({ jar, only, keep, jsonOut }: Options): Promise<number> {
     results = await runCells(corpus, dialects, modes, fake, ports.heads, bearer, only);
   } finally {
     kill();
+    // The state directory goes only after the daemon has stopped writing to it.
+    const running = daemon;
+    if (running && running.exitCode === null && running.signalCode === null) await new Promise((ok) => running.once("exit", ok));
+    process.off("exit", kill);
+    for (const sig of signals) process.off(sig, onSignal);
     fake.server.close();
     if (!keep) rmSync(tmp, { recursive: true, force: true });
     else console.error(`conformance: kept ${tmp}`);

@@ -33,6 +33,9 @@ import splice.core.auth.RefreshAttempt
 import splice.core.parse.AnthropicParse
 import splice.core.turn.WatchdogBudget
 import splice.diagnostics.playground.PlaygroundHead
+import splice.diagnostics.probe.PlaygroundProviders
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -169,7 +172,7 @@ class PlaygroundTurnParityTest {
     ) = runTest {
         val provider = assembledProviders(root).getValue(key)
         val creds = syntheticCredentials.getValue(key)
-        val asked = Json.parseToJsonElement(PlaygroundTurn.of(provider.pinnedModel, PROMPT))
+        val asked = Json.parseToJsonElement(PlaygroundFixture.of(provider.pinnedModel, PROMPT))
         assertEquals(Json.parseToJsonElement(onePrompt(provider.pinnedModel)), asked, "the probe's one-message turn")
         val turn = provider.buildTurn(AnthropicParse.parseAnthropicBody(onePrompt(provider.pinnedModel)), false, null)
         val request = sent(root, key)

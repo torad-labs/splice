@@ -15,6 +15,7 @@ import splice.storage.config.RunningJar
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 class DaemonLaunchTest {
 
@@ -62,9 +63,13 @@ class DaemonLaunchTest {
         )
         assertTrue(java.toFile().setExecutable(true), "the java stub must be executable")
         val logs = tmp.resolve("logs")
+        val bootLog = Files.createDirectories(logs).resolve("daemon-boot.log")
+        Files.writeString(bootLog, "prior boot\n")
+        Files.setPosixFilePermissions(bootLog, PosixFilePermissions.fromString("rw-r--r--"))
         val script = ProcessBuilder(launch().daemonLaunchArgv(tmp.resolve("splice.jar"), logs))
         script.environment().apply {
             put("PATH", "$bin:/usr/bin:/bin")
+            remove("SPLICE_JAVA")
             remove("SPLICE_JVM_OPTS")
             put("SPLICE_GENERATIONS", "parent-shim")
             put("SPLICE_SUCCEEDS", "123")
@@ -72,7 +77,7 @@ class DaemonLaunchTest {
         assertEquals(0, script.start().waitFor(), "the launch script itself exits 0")
 
         // The JVM runs in the background (nohup … &), so its argv lands after the script returns.
-        val bootLog = logs.resolve("daemon-boot.log")
+        assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(bootLog)))
         val deadline = System.nanoTime() + STUB_WAIT_NANOS
         while (!Files.readString(bootLog).contains("argv-end") && System.nanoTime() < deadline) Thread.onSpinWait()
         val lines = Files.readAllLines(bootLog)

@@ -4,12 +4,12 @@
 // fails leaves the declared windows in force and says why in one log line; `splice doctor` says it too.
 package splice.app.provider
 
-import splice.app.provider.local.JdkLocalHttp
-import splice.app.provider.local.LocalProbeInputs
 import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.diagnostics.probe.JdkLocalHttp
+import splice.diagnostics.probe.LocalProbeInputs
 import splice.upstream.local.ServedWindowProbe
 import java.util.concurrent.ConcurrentHashMap
 

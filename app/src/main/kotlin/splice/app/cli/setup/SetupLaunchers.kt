@@ -5,13 +5,13 @@
 package splice.app.cli.setup
 
 import splice.app.capability.DesktopFacts
-import splice.app.desktop.setup.AppLauncherInstall
-import splice.app.desktop.setup.SIDE_BY_SIDE_APP_NAME
-import splice.app.desktop.setup.SideBySideLaunchers
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.AppLauncherInstall
+import splice.desktop.setup.SIDE_BY_SIDE_APP_NAME
+import splice.desktop.setup.SideBySideLaunchers
 import splice.launch.install.InstallCommand
 import splice.launch.install.SideBySideCliResult
 import splice.terminal.MultiSelectOutcome

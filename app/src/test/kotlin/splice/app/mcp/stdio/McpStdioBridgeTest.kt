@@ -17,6 +17,10 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.terminal.TerminalOutput
+import splice.mcp.harness.stdio.McpLegacySse
+import splice.mcp.harness.stdio.McpStdioTarget
+import splice.mcp.harness.stdio.McpStdioTransport
+import splice.mcp.harness.stdio.McpStreamableHttp
 import java.io.BufferedReader
 import java.io.OutputStream
 import java.io.Reader

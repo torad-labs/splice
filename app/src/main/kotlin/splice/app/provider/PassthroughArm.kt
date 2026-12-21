@@ -3,6 +3,7 @@
 // KimiPassthroughArm. ProviderAssembly rejects registered incompatible kinds first.
 package splice.app.provider
 
+import splice.auth.Wired
 import splice.core.auth.ClientAuthProvider
 import splice.dialect.anthropic.PassthroughQuirks
 import splice.dialect.anthropic.PassthroughRequestQuirks
@@ -11,7 +12,7 @@ import splice.dialect.anthropic.PassthroughThinkingQuirks
 internal class PassthroughArm(
     private val passthroughAssembly: PassthroughAssembly,
     private val claudeAccounts: ClaudeAccountWiring,
-    private val changes: splice.app.auth.claude.ClaudePoolChanges = splice.app.auth.claude.ClaudePoolChanges(),
+    private val changes: splice.auth.claude.ClaudePoolChanges = splice.auth.claude.ClaudePoolChanges(),
 ) {
     // Unregistered API-key vendors read the standard. Registered providers can name their own refusals.
     private val claudeAssembly = PassthroughAssembly(HeadReplies.claude)

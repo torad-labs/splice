@@ -3,8 +3,8 @@
 package splice.lifecycle.process
 
 import splice.core.process.ProcessTree
+import splice.core.process.UserManagerBus
 import splice.core.util.Cancellables
-import splice.lifecycle.start.UserManagerBus
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
@@ -60,7 +60,7 @@ internal class ProcessRunner {
     /** Start a detached process described by [request] without waiting for it to exit. */
     fun spawn(request: SpawnRequest): Process {
         val builder = ProcessBuilder(request.command)
-        if (request.userManagerBus) UserManagerBus.supply(builder)
+        if (request.userManagerBus) UserManagerBus().supply(builder)
         request.directory?.let { builder.directory(it.toFile()) }
         if (request.environment.isNotEmpty()) builder.environment().putAll(request.environment)
         builder.redirectOutput(request.output)
@@ -75,7 +75,7 @@ internal class ProcessRunner {
 
     private fun configureRun(request: ProcessRequest): ProcessBuilder {
         val builder = ProcessBuilder(request.command)
-        if (request.userManagerBus) UserManagerBus.supply(builder)
+        if (request.userManagerBus) UserManagerBus().supply(builder)
         when (request.stdout) {
             ProcessStdout.CAPTURE -> Unit
             ProcessStdout.DISCARD -> builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)

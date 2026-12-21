@@ -25,8 +25,6 @@ import splice.app.control.ControlAuth
 import splice.app.control.FixturePorts
 import splice.app.control.perf.MetricsKey
 import splice.app.control.perf.PerfMount
-import splice.app.observability.PerfTelemetry
-import splice.app.sources.PerfSourceFiles
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -35,6 +33,8 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.io.PerfWorkBudget
 import splice.usage.alerts.AlertStore
+import splice.usage.observability.PerfTelemetry
+import splice.usage.sources.PerfSourceFiles
 import java.nio.file.Path
 
 class PerfAssemblyRoutesTest {

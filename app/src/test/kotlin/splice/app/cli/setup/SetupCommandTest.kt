@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.seatd.SeatdAdvice
 import splice.core.config.UserHome
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
@@ -26,6 +25,7 @@ import splice.core.util.EnvReader
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
+import splice.desktop.seatd.SeatdAdvice
 import splice.onboarding.AddProfiles
 import splice.onboarding.DaemonRestart
 import splice.storage.config.DeprecatedHeads
@@ -62,7 +62,7 @@ class SetupCommandTest {
         val questions = mutableListOf<String>()
         val desktopOff = splice.app.capability.DesktopFacts(
             Path.of("/usr/bin/claude-desktop"),
-            splice.app.desktop.setup.DesktopMode.OFF,
+            splice.desktop.setup.DesktopMode.OFF,
             sideBySideCli = false,
             sideBySideApp = false,
         )
@@ -817,6 +817,7 @@ class SetupCommandTest {
     }
 
     private fun <T> withHome(home: Path, block: () -> T): T {
+        splice.app.RuntimeFixture.install(home)
         return UserHome.within(home) {
             block()
         }

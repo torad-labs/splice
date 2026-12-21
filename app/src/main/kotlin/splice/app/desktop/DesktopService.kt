@@ -13,17 +13,19 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.desktop.catalog.DesktopLineup
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.DoorCatalog
-import splice.app.desktop.catalog.LineupJson
-import splice.app.desktop.lane.ClaudeLane
-import splice.app.desktop.lane.DOOR_LANE
-import splice.app.desktop.record.DesktopPickerRow
-import splice.app.desktop.record.DesktopRecords
-import splice.app.desktop.setup.DesktopFeatures
-import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.DesktopSwitch
+import splice.desktop.DesktopDoor
+import splice.desktop.RemoteDoorRelay
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.LineupJson
+import splice.desktop.lane.ClaudeLane
+import splice.desktop.lane.DOOR_LANE
+import splice.desktop.record.DesktopPickerRow
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopFeatures
+import splice.desktop.setup.DesktopMode
 import splice.models.catalog.ProviderCatalog
 
 /** The door, its switch, the terminal's lane, and what `splice desktop` and `splice claude` say, for the routes. */
@@ -133,7 +135,7 @@ internal class DesktopService(
     suspend fun lineup(): DesktopLineup = providers.lineup()
 
     /** Current persisted Desktop state record. */
-    fun desktopRecord(): splice.app.desktop.record.DesktopRecord = records.get()
+    fun desktopRecord(): splice.desktop.record.DesktopRecord = records.get()
 
     /** Desktop's picker rows, each `{id, label}`, in order. */
     private fun pickerJson(rows: List<DesktopPickerRow>): JsonArray = buildJsonArray {

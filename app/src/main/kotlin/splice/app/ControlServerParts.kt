@@ -54,7 +54,7 @@ internal class ControlServerParts(
      *  mints a second management key and strands the daemon's prior history after restart. */
     fun successorStateDir(): Path = daemon.statePaths.stateDir
 
-    fun peers(guard: ControlGuard, scope: LifecycleScope): splice.app.control.peer.PeerServices {
+    fun peers(guard: ControlGuard, scope: LifecycleScope): splice.sessions.peercontrol.PeerServices {
         // A blank knob would hand systemd `--slice=`, which it rejects, so it falls back to the declared default.
         val slice = config.getConfig().mcpSlice.ifBlank { APP_MCP_SLICE }
         // The helpers and the journal read the same settings folder the store the guard admits from reads, so both

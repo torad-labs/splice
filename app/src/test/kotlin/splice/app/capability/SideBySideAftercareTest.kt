@@ -7,12 +7,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.lane.ClaudeLaneLook
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.lane.ClaudeLaneLook
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.aftercare.AftercareStep
 import splice.storage.config.StatePaths

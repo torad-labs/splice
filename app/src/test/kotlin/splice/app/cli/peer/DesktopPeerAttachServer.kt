@@ -5,12 +5,12 @@ import io.ktor.server.netty.Netty
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
-import splice.app.control.peer.PeerParts
-import splice.app.control.peer.PeerRegisterRoute
-import splice.app.control.peer.PeerServiceSource
-import splice.app.control.peer.PeerServices
 import splice.core.util.LogSink
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerRegisterRoute
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import java.nio.file.Path

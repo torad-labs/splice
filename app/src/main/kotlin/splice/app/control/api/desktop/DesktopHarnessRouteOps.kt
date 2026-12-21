@@ -12,18 +12,18 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.desktop.harness.FamilyState
-import splice.app.desktop.harness.HARNESS_KEY_ENABLED
-import splice.app.desktop.harness.HARNESS_KEY_FAMILIES
-import splice.app.desktop.harness.HARNESS_KEY_HARNESS
-import splice.app.desktop.harness.HarnessChoice
-import splice.app.desktop.harness.HarnessFamily
-import splice.app.desktop.harness.HarnessFileRead
-import splice.app.desktop.harness.HarnessSwitch
-import splice.app.desktop.harness.HarnessTarget
-import splice.app.desktop.harness.HarnessWords
 import splice.core.harness.HarnessDefinition
 import splice.core.util.JsonScalars
+import splice.desktop.harness.FamilyState
+import splice.desktop.harness.HARNESS_KEY_ENABLED
+import splice.desktop.harness.HARNESS_KEY_FAMILIES
+import splice.desktop.harness.HARNESS_KEY_HARNESS
+import splice.desktop.harness.HarnessChoice
+import splice.desktop.harness.HarnessFamily
+import splice.desktop.harness.HarnessFileRead
+import splice.desktop.harness.HarnessSwitch
+import splice.desktop.harness.HarnessTarget
+import splice.desktop.harness.HarnessWords
 
 /** What a PATCH asks of one family: a harness, a switch, or both; null leaves that part as it is. */
 internal data class HarnessEdit(val harness: HarnessDefinition?, val enabled: Boolean?)

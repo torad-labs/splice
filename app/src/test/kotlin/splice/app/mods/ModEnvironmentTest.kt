@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.mods.testing.installBunPath
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -23,7 +24,7 @@ class ModEnvironmentTest {
             "SPLICE_MCP_ACCESS_KEY" to "scratch-mcp-key",
             "SPLICE_MOD_UNEXPECTED" to "scratch-not-an-owned-variable",
         )
-        val bun = checkNotNull(RunnerTestRig(root).mods.bun.atInstall())
+        val bun = checkNotNull(RunnerTestRig(root).mods.installBunPath())
         val wrapper = root.resolve("bun-wrapper")
         Files.writeString(wrapper, "#!/bin/sh\nexport SHIM_ONLY=from-the-wrapper\nexec '$bun' \"\$@\"\n")
         check(wrapper.toFile().setExecutable(true, true))

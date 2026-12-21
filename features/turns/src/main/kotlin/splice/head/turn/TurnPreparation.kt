@@ -191,9 +191,13 @@ internal class TurnPreparation(
         val asked = named.copy(model = parsed.typed.model)
         val sessionId = asked.sessionId
         guards.refusalOf(parsed, asked)?.let { return it }
+        val admission = builder.admit(parsed)
+        admission.refusal?.let { refused ->
+            return Preparation.Rejected(refused.cause, refused.detail?.let { asked.copy(detail = it) } ?: asked)
+        }
         guards.observeMessages(parsed, sessionId)
         guards.activity(parsed, sessionId, perf)?.let { return it }
-        return builder.build(call, parsed, TurnArrival(sessionId, asked.inbound, shape.surface), perf)
+        return builder.build(call, parsed, TurnArrival(sessionId, asked.inbound, shape.surface), perf, admission.build)
     }
 
     // V4-100: SESSION_TAG_CHARS is the ONE session-tag width (declared in TurnDrive.kt, same

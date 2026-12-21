@@ -4,13 +4,7 @@
 // concentration). It only reads.
 package splice.app.capability
 
-import splice.app.desktop.record.DesktopRecords
-import splice.app.desktop.setup.DesktopAppLibrary
-import splice.app.desktop.setup.DesktopAppMode
-import splice.app.desktop.setup.DesktopMode
-import splice.app.desktop.setup.DesktopPrograms
 import splice.app.desktop.setup.SideBySideDesktop
-import splice.app.desktop.setup.SideBySideLaunchers
 import splice.client.ManagedSettings
 import splice.client.desktop.DesktopAppConfig
 import splice.core.terminal.TerminalOutput
@@ -20,6 +14,12 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.SideBySideLaunchers
 import splice.launch.install.InstallCommand
 import splice.topology.TopologyStatePaths
 

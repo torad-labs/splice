@@ -7,12 +7,17 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
 import splice.storage.config.RunningJar
+import java.nio.file.Path
 
 /** Only a standalone daemon may be stopped by the CLI. */
 internal sealed class RestartRoute {
-    data class Managed(val unit: String) : RestartRoute()
     data class Refused(val reason: String) : RestartRoute()
-    data object Standalone : RestartRoute()
+    sealed class Selected : RestartRoute() {
+        abstract val start: ColdStartRoute
+    }
+
+    data class Managed(override val start: ColdStartRoute.Unit) : Selected()
+    data class Standalone(override val start: ColdStartRoute) : Selected()
 }
 
 /** The daemon cold start `splice dashboard` and `splice restart` share: the supervisor unit when this
@@ -24,12 +29,14 @@ public class DaemonColdStart(
     errors: TerminalOutput,
     env: EnvReader,
     jar: RunningJar,
-    supervised: SupervisedStart = HostSupervisedStart.of(env, errors),
+    private val supervised: SupervisedStart = HostSupervisedStart.of(env, errors),
     startupPolls: Int = STARTUP_POLLS,
+    unitWaitSeconds: Long? = null,
 ) {
 
     private val launch = DaemonHealth().let { health ->
-        DaemonLaunch(output, health, DaemonSpawn(output, health, jar), supervised, startupPolls)
+        val spawn = DaemonSpawn(output, health, jar, env)
+        DaemonLaunch(output, health, spawn, supervised, startupPolls, unitWaitSeconds)
     }
 
     /** Cold-start the daemon detached (survives this CLI exiting) and wait until it answers with
@@ -37,7 +44,11 @@ public class DaemonColdStart(
     public fun ensureDaemon(port: Int, expectedVersion: String = GATEWAY_VERSION): Boolean =
         launch.ensureDaemon(port, expectedVersion)
 
-    internal fun restartRoute(port: Int): RestartRoute = launch.restartRoute(port)
+    internal fun restartRoute(port: Int, target: LaunchTarget? = null, wrapper: Boolean = false): RestartRoute =
+        launch.restartRoute(port, supervised.route(port = port, stateDir = target?.stateDir, wrapper = wrapper))
+
+    internal fun ensureOn(route: ColdStartRoute, port: Int, expectedVersion: String): Boolean =
+        launch.ensureDaemon(port, expectedVersion, route)
 
     /** The active supervisor on this shell's route, or null for a standalone daemon or a unit at rest. */
     public fun activeUnit(): String? = launch.activeUnit()
@@ -50,9 +61,11 @@ public class DaemonColdStart(
      *  cold start does where a unit serves this shell (V4-190), running or not; null where none does, and
      *  the daemon runs in the calling process. A `start` typed while splice.service
      *  restarted took its port, with no heap cap and nothing to restart it. */
-    public fun startThroughUnit(port: Int): Int? {
-        supervisorUnit() ?: return null
-        return if (ensureDaemon(port)) 0 else 1
+    @JvmOverloads
+    public fun startThroughUnit(port: Int, stateDir: Path? = null): Int? {
+        val route = supervised.route(port = port, stateDir = stateDir)
+        if (route is ColdStartRoute.Raw) return null
+        return if (ensureOn(route, port, GATEWAY_VERSION)) 0 else 1
     }
 
     /** V4-395: what a restart says when the supervisor unit runs another home's daemon (or cannot be shown

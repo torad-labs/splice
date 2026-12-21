@@ -12,13 +12,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import splice.app.desktop.AntigravityDoorAdapter
 import splice.core.model.ModelCatalog
 import splice.core.turn.ToolSurfacePolicyResolver
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.desktop.AntigravityDoorAdapter
+import splice.desktop.ProviderLogin
 import splice.head.GatewayTurn
 import splice.http.RefusalVoice
 import splice.provider.antigravity.ANTIGRAVITY_KEY

@@ -13,6 +13,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopMcpWanted
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.DesktopPrograms
 import java.nio.file.Files
 import java.nio.file.Path
 

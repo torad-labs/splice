@@ -1,6 +1,6 @@
 ---
 name: splice
-description: Use for any question about running, configuring, extending or debugging splice, the local proxy that puts Claude Code on many model backends. That covers its heads and providers, splice.toml, adding a head or an unsupported backend, accounts and logins, models and routing, sessions and Teams, the console, retries and errors, MCP hosting, install, upgrade and logs, and showing or doing things for the person in the console with `splice console <action>`. Load it before you answer about splice or change its configuration.
+description: "Help the console user operate, configure or troubleshoot Splice."
 ---
 
 Last read: 2026-11-10 against splice 0.4.0 on main (the feat/v0.4.0 branch merged 2026-10-31; the verb list, the mental
@@ -94,7 +94,7 @@ Reading `../splice.toml` or its backups is not free: Claude Code asks the person
 answer to ask for. `splice <verb> --help` prints usage and runs nothing, though Claude Code asks the person to approve it.
 
 **Ask first, and wait for a yes.** Editing `splice.toml`, and running `splice restart`, `upgrade`, `install`,
-`uninstall`, `init`, `add`, `add-model`, `setup`, `rotate-key`, `sessions relaunch`, `share`, `remote`, bare
+`uninstall`, `init`, `add`, `add-model`, `setup`, `sessions relaunch`, `share`, `remote`, bare
 `console`, `trace` or `wire`. Anything that deletes, signs
 out, kills a process or spends money. `splice add`, `splice add-model`, `splice share` and `splice remote` write
 splice.toml themselves, and the last two restart the daemon. A
@@ -105,7 +105,7 @@ setting or touches a running session: say what you will press and why first.
 
 **Secrets.** Everything you read goes to the head the person picked, which can be a hosted provider. Never
 read, print, copy, summarize or send `keys.toml`, `key-ledger.json` or anything under `auth/`. Read nothing in
-the state dir directly: besides `mgmt-key` it holds `console-open.html`, which carries the management key, and
+the state dir directly: besides `mgmt-key` it holds `console-open.html`, which carries a single-use sign-in code, and
 other credentials. Refer to a key by its env var name, never its value. When a key or a login must change,
 give the person the command to type in their own terminal, such as `splice key set OPENROUTER_API_KEY` (it
 prompts without echo) or `splice login claudex`. You type nothing secret.

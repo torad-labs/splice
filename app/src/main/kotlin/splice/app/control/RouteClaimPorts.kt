@@ -4,7 +4,6 @@ import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.head.SessionFallbackStore
 import splice.app.provider.codex.HeadCodeModeControls
-import splice.app.sources.mcp.McpAttached
 import splice.core.client.ForegroundToolActivity
 import splice.core.mcp.McpInventory
 import splice.core.mcp.McpSharing
@@ -20,6 +19,7 @@ import splice.lifecycle.restart.DaemonSupervised
 import splice.lifecycle.upgrade.UpgradeChecks
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeStatus
+import splice.mcp.sources.McpAttached
 import splice.models.list.LocalRuntimes
 import splice.models.roster.DeclaredHeads
 import splice.onboarding.AddConsole
@@ -37,12 +37,12 @@ import java.nio.file.Path
 
 /** Isolated route enumeration and qualification probes only; never used by the serving daemon. */
 internal class RouteClaimPorts(codeMode: HeadCodeModeControls? = null) : ConsolePorts {
-    override val modePolicies: splice.app.modes.ModePolicyResolver? = null
-    override val modeLaunchClaims: splice.app.modes.ModeLaunchClaimer? = null
-    override val performance: splice.app.observability.PerfTelemetry? = null
-    override val mods: splice.app.mods.install.InstalledMods? = null
-    override val modRunner: splice.app.mods.run.ModRunner? = null
-    override val modLaunches: splice.app.mods.sessions.ModLaunches? = null
+    override val modePolicies: splice.modeshost.ModePolicyResolver? = null
+    override val modeLaunchClaims: splice.modeshost.ModeLaunchClaimer? = null
+    override val performance: splice.usage.observability.PerfTelemetry? = null
+    override val mods: splice.mods.install.InstalledMods? = null
+    override val modRunner: splice.mods.run.ModRunner? = null
+    override val modLaunches: splice.mods.sessions.ModLaunches? = null
     override val compaction: CompactionInstructions? = null
     override val activity: ActivityStores? = null
     override val teams: TeamStore? = null
@@ -57,7 +57,7 @@ internal class RouteClaimPorts(codeMode: HeadCodeModeControls? = null) : Console
     override val serverMode: ServerModeSource? = null
     override val desktop: splice.app.desktop.DaemonDesktop? = null
     override val gatewayBooks: GatewayBooksSource? = null
-    override val modes: splice.app.modes.DaemonModes? = null
+    override val modes: splice.modeshost.DaemonModes? = null
     override val quotaReadFailures: QuotaReadFailureSource? = null
     override val sessionFallbacks: SessionFallbackStore? = null
     override val budgets: BudgetStore? = null

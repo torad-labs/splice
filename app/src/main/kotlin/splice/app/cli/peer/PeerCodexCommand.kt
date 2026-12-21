@@ -24,7 +24,7 @@ import java.nio.file.Path
 
 internal const val CODEX_THREAD_ENV = "CODEX_THREAD_ID"
 private const val CODEX_SESSION_ENV = "CODEX_SESSION_ID"
-private const val CODEX_HOME_ENV = "CODEX_HOME"
+private const val CODEX_HOME_OPTION = "--codex-home"
 
 /** `splice peer codex <attach|detach>`. */
 internal class PeerCodexCommand(
@@ -34,7 +34,10 @@ internal class PeerCodexCommand(
     private val hooks: HarnessHook,
 ) {
     private val names = CodexNames()
-    private val attachArgs = PeerArgsParser(setOf("--cwd", "--codex-home", "--peer-name"), setOf("--json", HOOK_FLAG))
+    private val attachArgs = PeerArgsParser(
+        setOf("--cwd", CODEX_HOME_OPTION, "--peer-name"),
+        setOf("--json", HOOK_FLAG),
+    )
     private val detachArgs = PeerArgsParser(emptySet(), setOf("--purge", HOOK_FLAG))
 
     fun run(args: List<String>): Int? = when (args.firstOrNull()) {
@@ -45,7 +48,7 @@ internal class PeerCodexCommand(
 
     /** `attach [<thread>] [--cwd DIR] [--codex-home DIR] [--json] [--hook]`. */
     private fun attach(args: List<String>): Int? {
-        val parsed = attachArgs.parse(args)
+        val parsed = attachArgs.parse(args)?.takeUnless { it.values[CODEX_HOME_OPTION]?.isBlank() == true }
         val look = hooks.look(parsed?.forcesHook() == true || HOOK_FLAG in args)
         val thread = parsed?.takeIf { it.words.size <= 1 }?.let { named(it.words, look) }
         return when {
@@ -57,7 +60,7 @@ internal class PeerCodexCommand(
 
     /** The attach: the thread, its Codex home and working directory, and the Codex process above this command. */
     private fun body(thread: String, values: Map<String, String>, look: HookLook): JsonObject {
-        val home = values["--codex-home"] ?: env(CODEX_HOME_ENV) ?: UserHome.dir().resolve(".codex").toString()
+        val home = values[CODEX_HOME_OPTION] ?: UserHome.codexDir(env).toString()
         val cwd = values["--cwd"] ?: look.directory.orEmpty()
         val owner = CodexOwners().find()
         return buildJsonObject {

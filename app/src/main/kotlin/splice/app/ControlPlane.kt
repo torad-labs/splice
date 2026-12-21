@@ -11,13 +11,6 @@ package splice.app
 
 import kotlinx.coroutines.cancel
 import splice.accounts.signin.ConsoleAccounts
-import splice.app.auth.EndpointModels
-import splice.app.auth.SignInPlanner
-import splice.app.auth.claude.AddedLoginHeaders
-import splice.app.auth.claude.ClaudeAccountsArm
-import splice.app.auth.claude.ClaudeAccountsSource
-import splice.app.auth.claude.ClaudeLoginOwner
-import splice.app.auth.claude.LoginJoined
 import splice.app.control.AccountPortsWiring
 import splice.app.control.ConsolePortsWiring
 import splice.app.control.ConsoleTurnPortsWiring
@@ -45,15 +38,20 @@ import splice.app.head.LaunchSpeedWiring
 import splice.app.models.PoolAwareHeadModels
 import splice.app.models.PoolCatalogRosters
 import splice.app.models.PoolModelSnapshots
-import splice.app.modes.DaemonModes
 import splice.app.mods.mcp.ModMcp
 import splice.app.mods.mcp.ModMcpLaunch
-import splice.app.mods.run.ModCallRows
 import splice.app.provider.ClaudeAccountWiring
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ServedTargets
+import splice.auth.EndpointModels
+import splice.auth.SignInPlanner
+import splice.auth.claude.AddedLoginHeaders
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeLoginOwner
+import splice.auth.claude.LoginJoined
 import splice.core.config.UserHome
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
@@ -63,6 +61,8 @@ import splice.launch.RemoteCommands
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.modeshost.DaemonModes
+import splice.mods.run.ModCallRows
 import splice.oauth.codex.CodexRefresh
 import splice.storage.compaction.CompactionInstructions
 import splice.upstream.LifecycleScope
@@ -103,7 +103,7 @@ internal class ControlPlane(
     private val compactionInstructions: CompactionInstructions = CompactionInstructions(),
     performanceHeads: Set<String> = emptySet(),
     modeFactory: ControlModes = ControlModes { null },
-    telemetry: splice.app.observability.PerfTelemetry? = null,
+    telemetry: splice.usage.observability.PerfTelemetry? = null,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
@@ -169,11 +169,11 @@ internal class ControlPlane(
 
     /** The control server's owner from construction to the stop: see [ControlOwnership]. */
     internal val ownership = ControlOwnership(boundary, log, shutdownDaemon)
-    private val claudeIdentities = splice.app.auth.claude.ClaudeIdentityRefresh(
+    private val claudeIdentities = splice.auth.claude.ClaudeIdentityRefresh(
         probeScope,
         ProcessDispatchers().io(),
-        splice.app.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
-        splice.app.auth.claude.ClaudeProfileProbe(
+        splice.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
+        splice.auth.claude.ClaudeProfileProbe(
             splice.usage.quota.ClientUserAgent(clientVersions::newestClaudeCodeUserAgent),
             log,
         ),
@@ -200,12 +200,13 @@ internal class ControlPlane(
     internal val modRunner = stores.modRunner
     internal val modProjects = stores.modProjects
 
-    internal val performance = telemetry ?: splice.app.observability.PerfTelemetry(
+    internal val performance = telemetry ?: splice.usage.observability.PerfTelemetry(
         config,
         performanceHeads,
         perfRows,
         alerts,
         log,
+        createIdentity = splice.app.observability.PerfBuildIdentity::create,
     )
 
     internal val providerAssembly = ProviderAssembly(
@@ -226,29 +227,29 @@ internal class ControlPlane(
     /** One view of name ownership and live servers for launches, Desktop and requests to /mcp. */
     internal val personMcpNames = stores.personMcpNames
     internal val ownMcp = ModMcp(modRunner, personMcpNames) { modes }
-    private val modeHost = splice.app.modes.ModeHostServices(modLaunches)
-    internal val modePolicies = splice.app.modes.ModePolicyResolver(splice.app.modes.ModesNow { modes }, log = log)
-    internal val modeLifecycle = splice.app.modes.ModeLifecycleSource(
-        splice.app.modes.ModesNow {
+    private val modeHost = splice.modeshost.ModeHostServices(modLaunches)
+    internal val modePolicies = splice.modeshost.ModePolicyResolver(splice.modeshost.ModesNow { modes }, log = log)
+    internal val modeLifecycle = splice.modeshost.ModeLifecycleSource(
+        splice.modeshost.ModesNow {
             modes
         },
-        splice.app.modes.ModeLaunchLookup(modeHost::launch),
+        splice.modeshost.ModeLaunchLookup(modeHost::launch),
         log,
     )
-    internal val modeLaunchClaims = splice.app.modes.ModeLaunchClaimer(splice.app.modes.ModesNow { modes }, log)
+    internal val modeLaunchClaims = splice.modeshost.ModeLaunchClaimer(splice.modeshost.ModesNow { modes }, log)
     private val mcp = ControlMcpWiring(daemon, mcpHosting, ownMcp, modePolicies, topology.snapshot) { head ->
         performance.recorder.takeIf { head in performance.sources.heads() }
     }
 
     internal val modSessions = stores.modSessions
-    internal val modTurns = splice.app.mods.events.ModObservationGate(modSessions, stores.modTurns)
-    internal val modTracking = splice.app.mods.ModSessionTracking(
+    internal val modTurns = splice.mods.events.ModObservationGate(modSessions, stores.modTurns)
+    internal val modTracking = splice.mods.ModSessionTracking(
         probeScope,
         stores.mods.presence,
         modSessions,
         modLaunches,
         statePaths.envReader(splice.app.daemon.SPLICE_SUCCEEDS).let { predecessor ->
-            splice.app.mods.handover.ModHandoverStarts(predecessor != null, predecessor?.toLongOrNull())
+            splice.mods.handover.ModHandoverStarts(predecessor != null, predecessor?.toLongOrNull())
         },
     ).also { modRunner.handoverStarts = it.starts }
 
@@ -352,7 +353,8 @@ internal class ControlPlane(
             ),
             webhooks = stores.webhooks,
         )
-        providerAssembly.codeModeControls.liveness?.served = splice.app.mods.sessions.HeadlessSessionRows(srv.ports)
+        providerAssembly.codeModeControls.liveness?.served =
+            splice.mods.sessions.HeadlessSessionRows { srv.ports.modLaunches }
         providerAssembly.claudePoolChanges.onJoined = LoginJoined { head -> srv.sessionWake?.joined(head) }
         providerAssembly.claudePoolChanges.watch(probeScope, log)
         stores.loginAlerting(srv, topology).watch(probeScope)

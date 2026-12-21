@@ -4,9 +4,17 @@ plugins {
     `java-test-fixtures`
 }
 
+// Fixtures exercise this module's internals without publishing those types to application code.
+kotlin.target.compilations.named("testFixtures") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
 dependencies {
     api(project(":core"))
+    implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-storage"))
+    implementation(project(":integrations-topology"))
+    implementation(project(":integrations-upstream"))
     api(project(":integrations-http"))
     api(libs.kotlinx.serialization.json)
     api(libs.kotlinx.coroutines.core)

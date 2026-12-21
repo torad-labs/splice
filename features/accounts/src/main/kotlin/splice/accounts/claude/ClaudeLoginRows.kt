@@ -79,7 +79,10 @@ internal class ClaudeLoginRows(
         }
         put("primary", false)
         put("single_login", true)
-        putJsonObject("login_place") { put("id", view.id.wire) }
+        putJsonObject("login_place") {
+            put("id", view.id.wire)
+            put("route", "claude-logins")
+        }
         put("plan", view.quota?.plan)
         windows(this, view, nowSeconds)
         put("last_read_failure", readFailures?.failure(view.head, place)?.json() ?: JsonNull)

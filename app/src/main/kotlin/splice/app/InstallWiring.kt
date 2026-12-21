@@ -5,8 +5,6 @@ package splice.app
 
 import splice.app.cli.AdminSupport
 import splice.app.desktop.setup.DesktopRetire
-import splice.app.desktop.setup.SideBySideLaunchers
-import splice.app.manager.ManagerHome
 import splice.client.login.DoorLogin
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
@@ -15,8 +13,10 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.SideBySideLaunchers
 import splice.launch.install.InstallCommand
 import splice.lifecycle.hub.HubUnits
+import splice.lifecycle.manager.ManagerHome
 import splice.lifecycle.units.DAEMON_UNIT_NAME
 import splice.lifecycle.units.DaemonUnit
 import splice.lifecycle.units.ListenerSockets

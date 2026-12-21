@@ -6,11 +6,15 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.record.DesktopRecords
-import splice.app.peer.PeerMcpLaunch
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.testing.DesktopFixtures
+import splice.sessions.peerhost.PeerMcpLaunch
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -97,7 +101,7 @@ class DesktopLaunchFilesTest {
         }
 
     @Test
-    fun `native child receives switch targets and keeps smaller caps with or without the companion`() =
+    fun `native child receives switch targets and keeps smaller caps through the required companion`() =
         UserHome.within(home) {
             val f = DesktopFileRig(home)
             f.putIn(4567)
@@ -115,7 +119,6 @@ class DesktopLaunchFilesTest {
                 assertEquals(Json.parseToJsonElement(want), Json.parseToJsonElement(value))
             }
             checkLaunch(409600)
-            Files.delete(f.pipe)
             Files.writeString(
                 home.resolve(".claude/settings.local.json"),
                 """{"modelSettings":{"ink":{"autoCompactWindow":180000}}}""",
@@ -147,8 +150,7 @@ class DesktopLaunchFilesTest {
             f.args(),
         )
         Files.delete(f.pipe)
-        f.run(door)
-        assertEquals(f.wordsWithPeer.drop(1), f.args())
+        f.refused(door)
     }
 
     @Test
@@ -171,7 +173,7 @@ class DesktopLaunchFilesTest {
     }
 
     @Test
-    fun `removing the companion runs Desktop's original program model and credential without its profile overrides`() =
+    fun `removing seatd refuses the gateway launch before credentials or arguments reach Claude`() =
         UserHome.within(home) {
             val f = DesktopFileRig(home)
             f.putIn(5678)
@@ -187,12 +189,9 @@ class DesktopLaunchFilesTest {
                 "ANTHROPIC_BASE_URL" to "http://localhost:5678/door",
                 "CLAUDE_CONFIG_DIR" to "sessions",
             )
-            f.run(profile + door)
-            assertEquals(f.wordsWithPeer.drop(1), f.args())
-            assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
-            assertEquals("sessions", f.env("CLAUDE_CONFIG_DIR"))
-            for (name in profile.keys) assertEquals("", f.env(name))
-            assertEquals("1h", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
+            f.refused(profile + door)
+            assertFalse(Files.exists(home.resolve("argv")))
+            assertFalse(Files.exists(home.resolve("environment")))
         }
 
     @Test
@@ -367,7 +366,7 @@ internal class DesktopFileRig(private val home: Path) {
     fun putIn(port: Int) {
         standIns()
         val records = DesktopRecords(state.resolve("desktop.json")) {}
-        DesktopManagedPolicy.within(home.resolve("managed-settings.json")) {
+        DesktopFixtures.within(home.resolve("managed-settings.json")) {
             DesktopAppMode(records, DesktopAppLibrary(DesktopAppConfig(env)), DesktopPrograms(state, env, pipe))
                 .putIn("http://127.0.0.1:$port/door")
         }
@@ -385,6 +384,17 @@ internal class DesktopFileRig(private val home: Path) {
         val output = process.inputStream.bufferedReader().readText()
         assertTrue(output.isEmpty(), "launcher emitted output")
         assertEquals(0, process.waitFor())
+    }
+
+    fun refused(extra: Map<String, String>) {
+        val child = ProcessBuilder(listOf(launch.toString()) + words).directory(home.toFile())
+            .redirectErrorStream(true).apply {
+                environment().clear()
+                environment().putAll(vars + ("PATH" to "/usr/bin:/bin") + extra)
+            }.start()
+        val output = child.inputStream.bufferedReader().readText()
+        assertEquals(1, child.waitFor())
+        assertTrue("seatd is required" in output, output)
     }
 
     fun args(): List<String> = Files.readAllLines(home.resolve("argv"))

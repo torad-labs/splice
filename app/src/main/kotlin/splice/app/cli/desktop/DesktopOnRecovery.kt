@@ -36,15 +36,11 @@ internal data class DesktopCommandHooks(
     val agyCheck: SetupAgyCheck,
     val agyMcpSync: AgyMcpSyncHook = AgyMcpSyncHook {},
 ) {
-    /** Prompts on a terminal after seatd is declined or fails to install: 0 retry, 1 continue, else cancel. */
-    fun chooseCompanionRecovery(failedMessage: String?): Int? {
-        val title = if (failedMessage != null) {
-            "seatd install failed ($failedMessage). How would you like to proceed?"
-        } else {
-            "seatd was not installed. How would you like to proceed?"
-        }
-        return recovery.choose(title, SEATD_RECOVERY_OPTIONS, defaultIndex = 0)
-    }
+    fun chooseCompanionRecovery(failedMessage: String): Int? = recovery.choose(
+        "seatd install failed ($failedMessage). How would you like to proceed?",
+        SEATD_RECOVERY_OPTIONS,
+        defaultIndex = 0,
+    )
 
     /** Installs/merges the Code-tab wrapper, checks agy readiness, and syncs agy MCP servers after Desktop enable. */
     suspend fun afterEnabled(allowSudo: Boolean = true): ManagedPolicyOutcome {
@@ -134,7 +130,6 @@ internal object DefaultDesktopHooks {
 
 private val SEATD_RECOVERY_OPTIONS = listOf(
     RecoveryOption("Retry"),
-    RecoveryOption("Continue without seatd (no Gemini/live-switch)"),
     RecoveryOption("Cancel"),
 )
 

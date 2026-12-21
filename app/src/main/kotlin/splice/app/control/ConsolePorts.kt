@@ -3,7 +3,6 @@ package splice.app.control
 import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.head.SessionFallbackStore
-import splice.app.sources.mcp.McpAttached
 import splice.core.mcp.McpInventory
 import splice.core.mcp.McpSharing
 import splice.core.usage.QuotaReadFailureSource
@@ -11,6 +10,7 @@ import splice.diagnostics.doctor.DoctorFixes
 import splice.diagnostics.doctor.DoctorReport
 import splice.diagnostics.playground.PlaygroundProbe
 import splice.head.wire.WireTaps
+import splice.mcp.sources.McpAttached
 import splice.models.list.LocalRuntimes
 import splice.models.roster.DeclaredHeads
 import splice.onboarding.AddConsole
@@ -46,15 +46,15 @@ internal interface TurnMountPorts : SessionPorts, ObservationPorts, SetupPorts
 internal interface UsageMountPorts : UsagePorts, SessionPorts, ObservationPorts, AccountPorts
 
 internal interface ModPorts {
-    val mods: splice.app.mods.install.InstalledMods?
-    val modRunner: splice.app.mods.run.ModRunner?
-    val modLaunches: splice.app.mods.sessions.ModLaunches?
+    val mods: splice.mods.install.InstalledMods?
+    val modRunner: splice.mods.run.ModRunner?
+    val modLaunches: splice.mods.sessions.ModLaunches?
 }
 
 internal data class ModPortsWiring(
-    override val mods: splice.app.mods.install.InstalledMods,
-    override val modRunner: splice.app.mods.run.ModRunner,
-    override val modLaunches: splice.app.mods.sessions.ModLaunches,
+    override val mods: splice.mods.install.InstalledMods,
+    override val modRunner: splice.mods.run.ModRunner,
+    override val modLaunches: splice.mods.sessions.ModLaunches,
 ) : ModPorts
 
 internal interface SessionPorts {
@@ -76,7 +76,7 @@ internal data class SessionPortsWiring(
 ) : SessionPorts
 
 internal interface ObservationPorts {
-    val performance: splice.app.observability.PerfTelemetry?
+    val performance: splice.usage.observability.PerfTelemetry?
     val turns: ConsoleTurnPorts
     val wires: WireTaps?
     val traceDir: Path?
@@ -85,7 +85,7 @@ internal interface ObservationPorts {
 }
 
 internal data class ObservationPortsWiring(
-    override val performance: splice.app.observability.PerfTelemetry,
+    override val performance: splice.usage.observability.PerfTelemetry,
     override val turns: ConsoleTurnPortsWiring,
     override val wires: WireTaps,
     override val traceDir: Path,
@@ -150,17 +150,17 @@ internal data class SetupPortsWiring(
 ) : SetupPorts
 
 internal interface GatewayPorts {
-    val modePolicies: splice.app.modes.ModePolicyResolver?
-    val modeLaunchClaims: splice.app.modes.ModeLaunchClaimer?
-    val modes: splice.app.modes.DaemonModes?
+    val modePolicies: splice.modeshost.ModePolicyResolver?
+    val modeLaunchClaims: splice.modeshost.ModeLaunchClaimer?
+    val modes: splice.modeshost.DaemonModes?
     val desktop: splice.app.desktop.DaemonDesktop?
     val serverMode: ServerModeSource?
 }
 
 internal data class GatewayPortsWiring(
-    override val modePolicies: splice.app.modes.ModePolicyResolver,
-    override val modeLaunchClaims: splice.app.modes.ModeLaunchClaimer,
-    override val modes: splice.app.modes.DaemonModes?,
+    override val modePolicies: splice.modeshost.ModePolicyResolver,
+    override val modeLaunchClaims: splice.modeshost.ModeLaunchClaimer,
+    override val modes: splice.modeshost.DaemonModes?,
     override val desktop: splice.app.desktop.DaemonDesktop?,
     override val serverMode: ServerModeSource?,
 ) : GatewayPorts

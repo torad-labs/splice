@@ -6,12 +6,12 @@ import splice.app.capability.Gap
 import splice.app.capability.GapKind
 import splice.app.capability.WrapperSettings
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
-import splice.app.desktop.setup.DesktopMode
-import splice.app.seatd.SeatdChoice
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.setup.DesktopMode
 import splice.terminal.WizardFrame
 import java.nio.file.Path
 

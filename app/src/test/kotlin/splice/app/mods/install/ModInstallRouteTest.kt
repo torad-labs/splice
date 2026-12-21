@@ -28,6 +28,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.FixturePorts
 import splice.app.mods.ModsMount
 import splice.core.util.LogSink
+import splice.mods.install.InstalledMods
 import splice.server.profile.KeyRequest
 import splice.server.profile.ServerKeys
 import splice.storage.config.MgmtKey

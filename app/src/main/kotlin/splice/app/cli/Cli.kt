@@ -77,7 +77,7 @@ public class Cli {
  *  terminal of 80 columns shows whole; as one line of 470 characters it wrapped in the middle of a word. */
 private const val VERBS_USAGE =
     "usage: splice [setup|launch <claude|claude-desktop>|add <profile>|add-model|models [provider]|\n" +
-        "  accounts [--available] [--json]|upgrade|status|feed <name> [--follow]|\n" +
+        "  accounts [--available] [--json]|upgrade|status|target --json|feed <name> [--follow]|\n" +
         "  session <list|read|screen|stop|resume>|sessions [relaunch|--json]|perf|usage --json|\n" +
         "  wire <head> [--last N] [--json]|peer <verb>|server <key|person> <verb>|\n" +
         "  share [on|off|status]|remote [add|remove]|desktop [on|off|rotate-key]|\n" +

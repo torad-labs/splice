@@ -34,17 +34,18 @@ import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeRoute
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeBoot
+import splice.modeshost.ModeServerRoutes
+import splice.modeshost.ModeTools
 import splice.storage.config.RunningJar
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
@@ -253,33 +254,6 @@ class ExternalModesTest {
             assertEquals(original.process, stillServing.process)
         } finally {
             daemon.stop()
-        }
-    }
-
-    @Test
-    fun `a server dripping bytes cannot keep a mod download alive past its deadline`() {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val drip = Executors.newSingleThreadScheduledExecutor()
-        server.createContext("/slow.jar") { exchange ->
-            exchange.sendResponseHeaders(200, 0)
-            drip.scheduleAtFixedRate(
-                {
-                    exchange.responseBody.write(0)
-                    exchange.responseBody.flush()
-                },
-                0,
-                50,
-                TimeUnit.MILLISECONDS,
-            )
-        }
-        server.start()
-        try {
-            val url = URI("http://127.0.0.1:${server.address.port}/slow.jar")
-            val error = assertThrows<ModFileFailure> { ModDownload.read(url, deadlineMs = 2_000) }
-            assertEquals("download exceeded its deadline", error.reason)
-        } finally {
-            drip.shutdownNow()
-            server.stop(0)
         }
     }
 

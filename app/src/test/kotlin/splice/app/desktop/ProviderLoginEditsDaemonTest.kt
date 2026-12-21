@@ -32,11 +32,11 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.auth.ConsoleAccountsImpl
-import splice.app.auth.ConsoleAccountsTopology
-import splice.app.auth.LoginFlow
-import splice.app.auth.LoginSessions
-import splice.app.auth.SignInResult
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.LoginFlow
+import splice.auth.LoginSessions
+import splice.auth.SignInResult
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
 import splice.head.awaitListening

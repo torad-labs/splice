@@ -13,7 +13,10 @@ import kotlinx.serialization.json.JsonPrimitive
 private const val CONTROL_LIMIT = ' '
 
 /** Key spelling: how a TOML key compares, renders and escapes, and the canonical JSON tree. */
-public class TomlKeys {
+public class TomlKeys(private val controls: Controls = Controls.UNICODE) {
+    /** Topology escapes all controls, while clients that only read short escapes use \\r for carriage return. */
+    public enum class Controls { UNICODE, SHORT }
+
     private val bare = Regex("[A-Za-z0-9_-]+")
 
     /** One layer of TOML quoting removed. ktoml hands a quoted key back WITH its quotes (see
@@ -35,10 +38,15 @@ public class TomlKeys {
                 char == '"' -> append("\\\"")
                 char == '\n' -> append("\\n")
                 char == '\t' -> append("\\t")
-                char < CONTROL_LIMIT -> append("\\u%04x".format(char.code))
+                char < CONTROL_LIMIT -> append(control(char))
                 else -> append(char)
             }
         }
+    }
+
+    private fun control(char: Char): String = when (controls) {
+        Controls.UNICODE -> "\\u%04x".format(char.code)
+        Controls.SHORT -> if (char == '\r') "\\r" else char.toString()
     }
 
     public fun canonical(element: JsonElement): JsonElement = when (element) {

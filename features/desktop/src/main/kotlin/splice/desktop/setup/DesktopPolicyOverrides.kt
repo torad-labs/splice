@@ -49,8 +49,17 @@ public class DesktopPolicyOverrides(
     private fun held(text: String): PolicyOverridesRead {
         val held = JsonScalars.objectOrNull(Json, text)
             ?: return PolicyOverridesRead.Unreadable("${file.fileName} is not a JSON object")
-        val (kept, ignored) = held.entries.partition { (key, value) -> usable(key, value) }
-        return PolicyOverridesRead.Held(JsonObject(kept.associate { it.key to it.value }), ignored.map { it.key })
+        val kept = mutableMapOf<String, JsonElement>()
+        val ignored = mutableListOf<String>()
+        for ((key, value) in held) {
+            val kind = catalog.field(key)?.kind
+            if (kind == null || kind.refusal(value) != null) {
+                ignored += key
+            } else {
+                kept[key] = kind.normalized(value)
+            }
+        }
+        return PolicyOverridesRead.Held(JsonObject(kept), ignored)
     }
 
     /** The overrides held now, or none when the file can't be read. */
@@ -59,10 +68,5 @@ public class DesktopPolicyOverrides(
     /** [values] written as the whole file, owner-only. */
     public fun write(values: JsonObject) {
         SecureFile.writeAtomic0600(file, json.encodeToString(JsonObject.serializer(), values) + "\n")
-    }
-
-    private fun usable(key: String, value: JsonElement): Boolean {
-        val field = catalog.field(key) ?: return false
-        return field.kind.refusal(value) == null
     }
 }

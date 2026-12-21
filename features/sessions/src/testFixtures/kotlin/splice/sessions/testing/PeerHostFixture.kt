@@ -1,8 +1,10 @@
 package splice.sessions.testing
 
+import kotlinx.serialization.json.JsonObject
 import splice.core.util.LogSink
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.SeatdPeerBridge
+import splice.sessions.peercontrol.TailnetSessionRows
 import splice.sessions.peerhost.HELPER_MAIN_CLASS
 import splice.sessions.peerhost.PEER_BUILD_FLAG
 import splice.sessions.peerhost.PEER_HOST_COMMAND
@@ -11,6 +13,7 @@ import splice.sessions.peerhost.PEER_STATE_FLAG
 import splice.sessions.peerhost.PeerBuild
 import splice.sessions.peerhost.PeerHostFiles
 import splice.sessions.peerhost.owner.PeerOwnerRetirement
+import splice.sessions.registry.SessionSource
 import java.nio.file.Path
 
 /** Prepare the same handover request a second Splice process writes for its helper. */
@@ -22,6 +25,9 @@ object PeerHostFixture {
         PEER_SETTINGS_FLAG, settings.toString(), PEER_STATE_FLAG, state.toString(),
         "--registry", registry.toString(), "--runtime", runtime.toString(), PEER_BUILD_FLAG, currentBuild,
     )
+
+    fun sessionRows(registry: SessionSource, listed: List<JsonObject>): List<JsonObject> =
+        TailnetSessionRows(registry).rows(listed)
 
     fun request(state: Path, name: String) {
         PeerHostFiles(state).request(name, currentBuild)

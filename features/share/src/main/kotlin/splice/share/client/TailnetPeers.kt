@@ -7,6 +7,11 @@
 //
 // Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): the directory reads each machine's `GET /peers` at
 // the tailnet addresses Tailscale lists for it, briefly, and keeps only well-formed entries.
+//
+// Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): a machine's list also holds its plain
+// Claude Code sessions (`source: "session"`), each by a free-text name and its session id; one whose name may not be
+// shown, or whose id is not one, is skipped. Before the @ of an address may go such a name, spaces and all, and a send
+// to such a session names its session id as the `to` the other machine reads (PeerDestination.Machine.to).
 package splice.share.client
 
 import kotlinx.coroutines.CoroutineDispatcher
@@ -39,8 +44,9 @@ public sealed class PeerDestination {
     /** This machine: [target] is what the local resolution reads (the address without `@<this machine>`). */
     public data class Here(val target: String) : PeerDestination()
 
-    /** Another machine of the tailnet: [peer] is the target there, [machine] its Tailscale name. */
-    public data class Machine(val peer: String, val machine: String) : PeerDestination() {
+    /** Another machine of the tailnet: [peer] is the target there as a person named it, [machine] its Tailscale
+     *  name, and [to] what the message names for that machine's resolver: [peer], or a plain session's id. */
+    public data class Machine(val peer: String, val machine: String, val to: String = peer) : PeerDestination() {
         /** The address as the sender wrote it, which a sendTo scope names. */
         public val address: String get() = "$peer@$machine"
     }
@@ -53,6 +59,7 @@ public sealed class PeerDestination {
 public class PeerDestinations(private val identity: TailnetIdentity, private val localName: String) {
     private val machineName = Regex(MACHINE_NAME_PATTERN)
     private val peerName = Regex(PEER_PART_PATTERN)
+    private val sessions = SessionNames()
 
     /** Where [to] sends. Blocking: asking Tailscale this machine's name runs its CLI, at most once in a while. */
     public fun route(to: String): PeerDestination {
@@ -61,8 +68,8 @@ public class PeerDestinations(private val identity: TailnetIdentity, private val
         val machine = to.substringAfter('@').lowercase()
         return when {
             to.count { it == '@' } > 1 -> PeerDestination.Malformed("a peer address is <peer>@<machine>, with one @")
-            !peerName.matches(peer) -> PeerDestination.Malformed(
-                "before the @ goes the session on that machine: its peer name, seat, display name or session id",
+            !peerName.matches(peer) && !sessions.safe(peer) -> PeerDestination.Malformed(
+                "before the @ goes the session on that machine: its peer name, seat, session name or session id",
             )
             !machineName.matches(machine) -> PeerDestination.Malformed(
                 "after the @ goes the other machine's Tailscale name, one label such as build-box " +
@@ -82,6 +89,42 @@ public class PeerDestinations(private val identity: TailnetIdentity, private val
     }
 }
 
+/** The sessions one machine's `GET /peers` answer lists: each peer or seat by its name, display name, seat, whether it
+ *  is up and how it receives, and each plain Claude Code session by its name and session id. An entry with no usable
+ *  name, or a plain session whose name may not be shown or whose id is not one, is skipped. */
+internal class RemotePeerEntries {
+    private val peerName = Regex(PEER_PART_PATTERN)
+    private val sessions = SessionNames()
+
+    /** The sessions [body] lists, on [machine]. */
+    fun of(machine: String, body: JsonObject): List<RemotePeer> =
+        (body["peers"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { entry ->
+            if (JsonScalars.str(entry, "source") == SESSION_SOURCE) session(machine, entry) else peer(machine, entry)
+        }
+
+    private fun peer(machine: String, entry: JsonObject): RemotePeer? {
+        val name = JsonScalars.str(entry, "name")?.takeIf(peerName::matches) ?: return null
+        return RemotePeer(
+            name = name,
+            machine = machine,
+            displayName = JsonScalars.str(entry, "displayName")?.takeIf(peerName::matches),
+            seat = JsonScalars.str(entry, "seat")?.takeIf(peerName::matches),
+            alive = alive(entry),
+            transport = transport(entry),
+        )
+    }
+
+    private fun session(machine: String, entry: JsonObject): RemotePeer? {
+        val name = JsonScalars.str(entry, "name")?.takeIf(sessions::safe) ?: return null
+        val sessionId = JsonScalars.str(entry, "sessionId")?.takeIf(sessions::id) ?: return null
+        return RemotePeer(name, machine, alive = alive(entry), transport = transport(entry), sessionId = sessionId)
+    }
+
+    private fun alive(entry: JsonObject): Boolean = (entry["alive"] as? JsonPrimitive)?.booleanOrNull != false
+
+    private fun transport(entry: JsonObject): String? = JsonScalars.str(entry, "transport")?.takeIf(peerName::matches)
+}
+
 /** What another machine's peer route answered: its status and JSON body, or why there was no usable answer, with the
  *  status that stands for it (503 unreachable, 502 an answer that is not a peer route's). */
 public sealed class TailnetPeerReply {
@@ -98,7 +141,7 @@ public class TailnetPeerClient(
     private val names: TailnetNames = TailnetNames { emptyList() },
 ) {
     private val http = ShareHttp(io)
-    private val peerName = Regex(PEER_PART_PATTERN)
+    private val entries = RemotePeerEntries()
     private val tailnet = listOfNotNull(IpLiterals.prefix(TAILNET_IPV4_RANGE), IpLiterals.prefix(TAILNET_IPV6_RANGE))
 
     /** Posts [body] (`{"from"?, "to", "text", "id"?}`) to [machine]'s `/peers/send` on [port]. */
@@ -114,23 +157,13 @@ public class TailnetPeerClient(
     }
 
     /** The sessions [machine] lists on its `GET /peers` on [port], asked at the tailnet addresses Tailscale holds for
-     *  it and waited for [answerMs]: each by its name, display name, seat, whether it is up, and how it receives. Null
-     *  when it refuses, cannot be reached, or answers as no peer route does; an entry with no usable name is skipped. */
+     *  it and waited for [answerMs], as [RemotePeerEntries] reads them. Null when it refuses, cannot be reached, or
+     *  answers as no peer route does. */
     public suspend fun peers(machine: TailnetMachine, port: Int, answerMs: Long): List<RemotePeer>? {
         val base = base(machine.addresses.filter(::onTailnet), port) ?: return null
         val reply = reply(machine.name, http.get(URI.create("$base/peers"), answerMs = answerMs))
         val body = (reply as? TailnetPeerReply.Answered)?.takeIf { it.status == HttpStatus.OK }?.body ?: return null
-        return (body["peers"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { entry ->
-            val name = JsonScalars.str(entry, "name")?.takeIf(peerName::matches) ?: return@mapNotNull null
-            RemotePeer(
-                name = name,
-                machine = machine.name,
-                displayName = JsonScalars.str(entry, "displayName")?.takeIf(peerName::matches),
-                seat = JsonScalars.str(entry, "seat")?.takeIf(peerName::matches),
-                alive = (entry["alive"] as? JsonPrimitive)?.booleanOrNull != false,
-                transport = JsonScalars.str(entry, "transport")?.takeIf(peerName::matches),
-            )
-        }
+        return entries.of(machine.name, body)
     }
 
     /** `http://<tailnet address>:<port>` for [machine]: IPv4 first, as Tailscale's own CLI prefers it. Null when the

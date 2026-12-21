@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
+
 ### Highlights
 - **Message a session on another machine over Tailscale.** `splice peer send walk-a@build-box "…"` reaches the session
   `walk-a` on `build-box`, another machine of the same Tailscale user with `splice share on`, which sees it as from
@@ -16,6 +19,13 @@
   and Claude Code's own `ListAgents` and `SendMessage` reach those sessions through stand-ins the daemon keeps in the
   session registry. `@<machine>` is needed only when two sessions share a name. See
   [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
+- **Plain Claude Code sessions show and send under their names on your other machines.** A share listener's `GET
+  /peers` now also lists each live plain Claude Code session (Claude Desktop's Code-tab sessions included) under its
+  session name, spaces and all, with its session id, so `splice peer list`, `list_peers` and Claude Code's own
+  `ListAgents` on your other machines show it, and `splice peer send "can we please check the storage" "…"` or a
+  `SendMessage` to its stand-in reaches it by that id. A message such a session writes to a stand-in arrives under its
+  session name rather than `shell@<machine>`, so the other side can reply. Paths, pids and sockets stay on the machine.
+  See [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
 
 ## splice v0.7.3: live cloud model discovery, non-freezing gateway policy, and `seatd` 0.1.2 - 2026-12-11
 

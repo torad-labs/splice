@@ -10,6 +10,10 @@
 // Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): the lists show the sessions on the owner's other
 // machines as if local (TailnetPeerRows), a plain name nothing here answers to is sent there, and `POST
 // /api/peers/locate` tells a shell's `splice peer send` where a plain name is.
+//
+// Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): the share listener's GET /peers also
+// lists this machine's plain Claude Code sessions (TailnetSessionRows), and such a session on another machine is sent
+// to by its session id and shows its senders by their session names.
 package splice.app.control.peer
 
 import io.ktor.server.routing.Route

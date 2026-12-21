@@ -68,7 +68,7 @@ public class DesktopPolicyCatalog {
         listOf(
             of("defaultModelEffort", Choice(desktopEffortLevels), "Default effort", "Effort a new session starts at"),
             switch("modelPrefer1mContext", "Prefer 1M context", "Use the long window where a model has one"),
-            of("codeDefaultPermissionMode", Choice(desktopPermissionModes), "Permission mode", "How Code asks first"),
+            of("codeDefaultPermissionMode", desktopPermissionModes, "Permission mode", "How Code asks first"),
             switch("autoModeEnabled", "Auto mode", "Code sessions may run in auto mode"),
             of(
                 "autoModeClassifierModel",

@@ -87,9 +87,12 @@ internal object PeerReplies {
     fun ok(status: HttpStatusCode, body: JsonObject): PeerAnswer = PeerAnswer(status, body)
 
     /** A plain name [to] that sessions on more than one of the owner's machines answer to: 409, with each one's
-     *  address to send to instead. */
+     *  address to send to instead (for two plain sessions of one name on one machine, each one's session id there). */
     fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
-        val addresses = found.map { it.address }.distinct().sorted()
+        val repeated = found.groupingBy { it.address }.eachCount()
+        val addresses = found.map { peer -> if ((repeated[peer.address] ?: 0) > 1) peer.idAddress else peer.address }
+            .distinct()
+            .sorted()
         return PeerAnswer(
             HttpStatusCode.Conflict,
             buildJsonObject {

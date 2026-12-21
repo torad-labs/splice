@@ -73,7 +73,8 @@ curl -fsS -X PATCH \
   http://127.0.0.1:3096/api/desktop/policy
 ```
 
-- **Fail-closed validation:** Any locked key, unknown key, wrong JSON type, out-of-range integer, or credentialed marketplace URL rejects the entire PATCH with `400` and `{ "error": "...", "keys": { ... } }`.
+- **Permission mode:** `codeDefaultPermissionMode: "default"` selects Ask first (`"manual"` in Desktop); `null` removes the override. Older builds require `"manual"`. If an old build rejected a batch, resend all intended keys.
+- **Per-key validation:** Check `applied` for accepted changes and resets, and `keys` for any rejections even on `200`. Locked, unknown and invalid keys keep their previous values. Malformed or entirely invalid requests return `400` and change nothing.
 - **Malformed overrides file:** If `desktop-policy-overrides.json` is invalid JSON on disk, `GET` reports `overrides_error` and `PATCH` returns `409 Conflict` until fixed or moved aside.
 - **Applied config location:** by default, the isolated profile's `~/.config/claude-splice/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/claude-splice/Claude-3p/configLibrary/<id>.json` (macOS); with `--replace-default`, `~/.config/Claude-3p/configLibrary/<id>.json` (Linux) or `~/Library/Application Support/Claude-3p/configLibrary/<id>.json` (macOS).
 

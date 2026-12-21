@@ -41,8 +41,9 @@ public interface TailnetPeerSends {
     /** The sessions on the owner's other machines that [query] names; a miss asks those machines again. */
     public suspend fun remote(query: String): List<RemotePeer>
 
-    /** A message just came from the session [name] on [machine]: list it now, so a reply by its name goes back. */
-    public fun heard(machine: String, name: String)
+    /** A message just came from [peer], a named peer or a plain session on its machine: list it now, so a reply by
+     *  its name goes back. */
+    public fun heard(peer: RemotePeer)
 }
 
 /** The real one: Tailscale names this machine and lists the owner's others, and their share listeners answer. */
@@ -76,8 +77,8 @@ public class ShareTailnetSends(
 
     override suspend fun remote(query: String): List<RemotePeer> = if (shared()) owned.lookup(query) else emptyList()
 
-    override fun heard(machine: String, name: String) {
-        if (shared()) owned.heard(machine, name)
+    override fun heard(peer: RemotePeer) {
+        if (shared()) owned.heard(peer)
     }
 
     /** `[share] enabled` as booted: without it no answer from another machine's session could reach this one. */

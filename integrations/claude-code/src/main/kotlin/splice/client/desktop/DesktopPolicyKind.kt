@@ -15,6 +15,9 @@ public sealed class DesktopPolicyKind(public val wire: String) {
     /** Why [value] is not a value of this kind, or null when it is. */
     public abstract fun refusal(value: JsonElement): String?
 
+    /** The exact value Desktop should receive, including any accepted spelling from Claude Code. */
+    public open fun normalized(value: JsonElement): JsonElement = value
+
     /** On or off. */
     public data object Switch : DesktopPolicyKind("boolean") {
         override fun refusal(value: JsonElement): String? =
@@ -22,10 +25,21 @@ public sealed class DesktopPolicyKind(public val wire: String) {
     }
 
     /** One of [options]. */
-    public data class Choice(val options: List<String>) : DesktopPolicyKind("enum") {
+    public data class Choice(
+        val options: List<String>,
+        val aliases: Map<String, String> = emptyMap(),
+    ) : DesktopPolicyKind("enum") {
+        internal fun canonical(word: String): String? = (aliases[word] ?: word).takeIf { it in options }
+
+        override fun normalized(value: JsonElement): JsonElement {
+            val word = (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return value
+            return canonical(word)?.takeUnless { it == word }?.let(::JsonPrimitive) ?: value
+        }
+
         override fun refusal(value: JsonElement): String? {
             val word = (value as? JsonPrimitive)?.takeIf { it.isString }?.content
-            return if (word in options) null else "expected one of ${options.joinToString(", ")}"
+            if (word != null && canonical(word) != null) return null
+            return "expected one of ${(options + aliases.keys).joinToString(", ")}"
         }
     }
 

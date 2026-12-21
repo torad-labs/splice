@@ -5,6 +5,11 @@
 // it; a message from a remote sender names its stand-in's socket, so a native reply goes back; splice's own registry
 // read never lists a stand-in; and one whose session leaves the directory is removed, record, key file and socket.
 // The other machines are faked; the registry, the sockets and the anchors are real, under a temporary folder.
+//
+// Plain Claude Code sessions (Dec 21, 2026, door-network decision 8's addendum): one elsewhere gets a stand-in under
+// its own session name, and what it is sent names its session id there; a plain session here that writes to a stand-in
+// goes as its session name with its session id, never as a shell; and a reply through the stand-in of a plain session
+// that wrote from elsewhere goes back to that session's id.
 package splice.app.control.peer
 
 import kotlinx.coroutines.CompletableDeferred
@@ -68,6 +73,10 @@ import java.util.concurrent.ConcurrentLinkedQueue
 private const val HERE_SESSION = "walk-a"
 private const val THERE_SESSION = "walk-b"
 private const val THERE = "build-box"
+private const val HERE_ID = "0a8e7c2b-5d14-4f3a-9b61-2c7e8d9f0a1b"
+private const val HERE_NAME = "fix the flaky test"
+private const val THERE_NAME = "can we please check the storage"
+private const val THERE_ID = "5b7e19c4-2d8a-4f61-a3e0-9c4d7b2e8f15"
 
 /** The other machines: the sessions they list, and the message one of them was posted. */
 private class StandInMachines(sessions: List<RemotePeer>) : TailnetPeerSends {
@@ -85,8 +94,8 @@ private class StandInMachines(sessions: List<RemotePeer>) : TailnetPeerSends {
 
     override suspend fun remote(query: String): List<RemotePeer> = listed.filter { it.answers(query) }
 
-    override fun heard(machine: String, name: String) {
-        if (listed.none { it.address == "$name@$machine" }) listed += RemotePeer(name, machine)
+    override fun heard(peer: RemotePeer) {
+        if (listed.none { it.key == peer.key }) listed += peer
     }
 }
 
@@ -134,6 +143,7 @@ class TailnetStandInsTest {
         assertEquals(THERE, machine)
         assertEquals(THERE_SESSION, JsonScalars.str(body, "to"))
         assertEquals(HERE_SESSION, JsonScalars.str(body, "from"))
+        assertEquals(HERE_ID, JsonScalars.str(body, "fromSession"), "a plain session here goes with its id")
         assertEquals("is the build green?", JsonScalars.str(body, "text"))
         assertEquals("m-7", JsonScalars.str(body, "id"))
 
@@ -179,8 +189,58 @@ class TailnetStandInsTest {
         assertTrue(world.standInRecords().isEmpty(), "the daemon's stop removes every stand-in")
     }
 
-    /** One daemon's peer parts over [dir]: a registry holding the session [HERE_SESSION], and stand-ins on. */
-    private inner class World(dir: Path, private val machines: StandInMachines) {
+    @Test
+    fun `a plain session elsewhere gets a stand-in under its own name, and what it is sent goes to its id`(
+        @TempDir dir: Path,
+    ) {
+        val desktop = RemotePeer(THERE_NAME, THERE, transport = "native", sessionId = THERE_ID)
+        val machines = StandInMachines(listOf(desktop))
+        val world = World(dir, machines, hereName = HERE_NAME)
+        runBlocking { world.standIns.sync(world.places) }
+        val record = world.standInRecords().single()
+        assertEquals(THERE_NAME, JsonScalars.str(record, "name"), "$record")
+        val socket = Path.of(JsonScalars.str(record, "messagingSocketPath").orEmpty())
+
+        write(socket, frame(world.senderSocket, "m-8", "how full is the disk?"))
+        val (machine, body) = runBlocking { withTimeout(FORWARD_WAIT_MS) { machines.posted.await() } }
+        assertEquals(THERE, machine)
+        assertEquals(THERE_ID, JsonScalars.str(body, "to"), "the session there is named by its id")
+        assertEquals(HERE_NAME, JsonScalars.str(body, "from"), "the plain session here by its own name, not shell")
+        assertEquals(HERE_ID, JsonScalars.str(body, "fromSession"))
+        world.close()
+    }
+
+    @Test
+    fun `a plain session's message names its stand-in, and a native reply to it goes to that session's id`(
+        @TempDir dir: Path,
+    ) {
+        val machines = StandInMachines(emptyList())
+        val world = World(dir, machines)
+        val inbox = StandInSessionHere()
+        val mount = PeersMount(world.parts(inbox), guard(dir, world.store), tailnet = machines)
+        mount.startStandIns()
+        val sent = """{"from":"$THERE_NAME","fromSession":"$THERE_ID","to":"$HERE_SESSION","text":"it is full"}"""
+        val answer = runBlocking { mount.sharePeers.send(THERE, Json.parseToJsonElement(sent).jsonObject) }
+        assertEquals(202, answer.status, "${answer.body}")
+        val from = runBlocking { withTimeout(FORWARD_WAIT_MS) { inbox.from.await() } }
+        assertEquals(THERE_NAME, from.name)
+        val record = world.standInRecords().single { JsonScalars.str(it, "name") == THERE_NAME }
+        val socket = JsonScalars.str(record, "messagingSocketPath").orEmpty()
+        assertEquals("uds:$socket", from.replyFrom)
+
+        write(Path.of(socket), frame(world.senderSocket, "m-9", "clear the cache"))
+        val (machine, body) = runBlocking { withTimeout(FORWARD_WAIT_MS) { machines.posted.await() } }
+        assertEquals(THERE, machine)
+        assertEquals(THERE_ID, JsonScalars.str(body, "to"))
+        world.close()
+    }
+
+    /** One daemon's peer parts over [dir]: a registry holding the session [hereName], and stand-ins on. */
+    private inner class World(
+        dir: Path,
+        private val machines: StandInMachines,
+        private val hereName: String = HERE_SESSION,
+    ) {
         private val sessions: Path = Files.createDirectories(dir.resolve("sessions"))
         val senderSocket: Path = dir.resolve("cc-socks/here.sock")
         val store = PeerStore(dir.resolve("settings"))
@@ -200,7 +260,7 @@ class TailnetStandInsTest {
 
         init {
             val pid = ProcessHandle.current().pid()
-            Files.writeString(sessions.resolve("$pid.json"), registration(pid, senderSocket))
+            Files.writeString(sessions.resolve("$pid.json"), registration(pid, senderSocket, hereName))
         }
 
         fun parts(outbox: PeerOutbox): PeerParts {
@@ -221,10 +281,10 @@ class TailnetStandInsTest {
         }
     }
 
-    private fun registration(pid: Long, socket: Path): String = buildJsonObject {
+    private fun registration(pid: Long, socket: Path, name: String): String = buildJsonObject {
         put("pid", pid)
-        put("sessionId", "0a8e7c2b-5d14-4f3a-9b61-2c7e8d9f0a1b")
-        put("name", HERE_SESSION)
+        put("sessionId", HERE_ID)
+        put("name", name)
         put("kind", "interactive")
         put("version", "2.1.310")
         put("peerProtocol", 1)

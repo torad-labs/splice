@@ -180,6 +180,49 @@ class DesktopDoorWindowTest {
     }
 
     @Test
+    fun `a Code-tab request on a model narrower than clientLaunchWindow reports exact counts unless below 100k`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(
+                reply { chatAnswer("answered") },
+                reply { chatAnswer("answered") },
+            )
+            // ScriptedHeads leaves pinnedModel blank and defaultContextWindow at 200,000, so clientLaunchWindow is
+            // 200,000 while this row's own contextWindow is 140,000 (the same shape as Codex pinned 400k vs Astra 272k).
+            val astraId = "gpt-6.3-astra"
+            val runtime = headless.chat(
+                HeadShape(model = astraId),
+                windows = HeadlessWindows(140_000),
+            ).runtime
+            val codeAsk = Ask(astraId, headers = emptyList(), model = "$prefix$astraId", window = 140_000)
+            val catalog = ModelCatalog(
+                discoveryPrefix = prefix,
+                models = listOf(
+                    ModelEntry("gpt-6.1-sol", label = "Sol", contextWindow = 200_000),
+                    ModelEntry(astraId, label = "Astra", contextWindow = 140_000, maxContextWindow = 872_000),
+                ),
+                defaultContextWindow = 200_000,
+                pinnedModel = "gpt-6.1-sol",
+            )
+            assertEquals(
+                12L,
+                reportedInput(asked(tmp.resolve("astra"), runtime, DesktopConfig(), TURN, codeAsk, catalog)),
+                "Code-tab turns carry per-model autoCompactWindow and must not inflate against clientLaunchWindow",
+            )
+            val tinyId = "inkling-mini"
+            val smallRuntime = headless.chat(
+                HeadShape(model = tinyId),
+                windows = HeadlessWindows(10_240),
+            ).runtime
+            val tinyAsk = Ask(tinyId, headers = emptyList(), model = "$prefix$tinyId", window = 10_240)
+            val tinyReported =
+                reportedInput(asked(tmp.resolve("tiny"), smallRuntime, DesktopConfig(), TURN, tinyAsk))
+            assertTrue(tinyReported > 1_000L, "sub-100k models omitted from desktop-code-windows must still scale up")
+        }
+    }
+
+    @Test
     fun `statusline displays the real usage from the reply not the window posted with it`(
         @TempDir tmp: Path,
     ) = runTest {
@@ -250,6 +293,7 @@ class DesktopDoorWindowTest {
             listOf("x-splice-desktop" to "app", "anthropic-beta" to "context-1m-2025-08-07"),
             model = "${prefix}muse-spark",
         ),
+        catalogOverride: ModelCatalog? = null,
     ): String =
         UserHome.within(state.resolve("home")) {
             val log = LogSink {}
@@ -257,7 +301,7 @@ class DesktopDoorWindowTest {
             val key = DesktopKey(paths.desktopKeyFile, log)
             val records = DesktopRecords(paths.desktopFile, log).also { r -> r.update { it.copy(on = true) } }
             val providers = DesktopProviders(
-                serving = ServingProviders { listOf(Served(runtime, ask)) },
+                serving = ServingProviders { listOf(Served(runtime, ask, catalogOverride)) },
                 desktopOnly = ServingProviders { emptyList() },
                 aliases = SelectorAliases(emptyList()),
                 published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO),
@@ -302,15 +346,19 @@ class DesktopDoorWindowTest {
         Json.parseToJsonElement(answer).jsonObject.getValue("input_tokens").jsonPrimitive.content.toLong()
 
     /** The scripted provider as the door reads it: its `[1m]` row under its selector, its turns run by [runtime]. */
-    private inner class Served(private val runtime: ProviderRuntime, ask: Ask) : ServedProvider {
+    private inner class Served(
+        private val runtime: ProviderRuntime,
+        ask: Ask,
+        catalogOverride: ModelCatalog? = null,
+    ) : ServedProvider {
         override val key: String = "scripted-headless-chat"
-        override val catalog: ModelCatalog = ModelCatalog(
+        override val catalog: ModelCatalog = catalogOverride ?: ModelCatalog(
             discoveryPrefix = prefix,
             models = listOf(ModelEntry(ask.row, label = "Scripted", contextWindow = ask.window)),
             defaultContextWindow = ask.window,
         )
         override val tiers: Map<String, String> = emptyMap()
-        override val pinnedModel: String = ask.row
+        override val pinnedModel: String = catalogOverride?.pinnedModel?.ifEmpty { ask.row } ?: ask.row
         override val dialect: String = "openai-chat"
         override val usage: HeadUsageSource = HeadUsageSource { UsageView(0L, 0, null) }
         override val usesLogin: Boolean = false

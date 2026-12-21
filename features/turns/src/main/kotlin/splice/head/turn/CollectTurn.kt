@@ -100,6 +100,7 @@ internal class CollectTurn(
         channel: ClientChannel,
     ) {
         val built = inputs.built
+        detachOwner.turns.supersede(inputs, provider.key, detachOwner.log)
         inputs.trace?.collectedAnswer {
             ClientAnswer(
                 terminal.httpStatus(),

@@ -3,6 +3,7 @@ package splice.app.desktop.catalog
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.head.MINIMUM_CODE_WINDOW
 import splice.storage.io.SecureFile
 import java.nio.file.Path
 
@@ -24,6 +25,3 @@ internal class DesktopCodeWindows(state: Path) {
         SecureFile.writeAtomic0600(file, settings.toString() + "\n")
     }
 }
-
-// Claude Code rejects smaller values for autoCompactWindow. Never round a serving ceiling up.
-private const val MINIMUM_CODE_WINDOW = 100_000L

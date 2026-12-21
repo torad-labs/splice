@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonStartup
+import splice.app.control.engine.ControlRouteClaims
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
@@ -273,7 +274,9 @@ class McpModeDoorLaunchTest {
                         log = {},
                         refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                         topologyPath = config,
-                        startup = DaemonStartup(modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)),
+                        startup = DaemonStartup(
+                            modeBoot = ModeBoot(Thread.currentThread().contextClassLoader, ::ControlRouteClaims),
+                        ),
                     )
                     daemon.start()
                     try {

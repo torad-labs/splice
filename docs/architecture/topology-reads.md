@@ -24,5 +24,7 @@ The following commands need to read or create configuration independently:
   and `DesktopOfferCommand` inspect or edit a candidate before starting it.
 - The CLI paths in `InstallWiring`, `ModelsWiring.run`, `TraceWiring` and `PerfWiring`
   support installation and offline inspection.
-- `BootCanary`, `ConfigPreflight` and `ConfigFixOffer` must inspect the file even when
-  it cannot boot. They use the findings reader rather than accepting a cached verdict.
+- `check-config`, the boot canary and listener inventory use one read-only `ConfigPreflight`.
+  They and `ConfigFixOffer` share the daemon’s mode, route and runtime checks with
+  current-build restart and launcher preflight. An upgrade checks the successor jar’s
+  declarations with that jar, not the outgoing build’s mode catalog.

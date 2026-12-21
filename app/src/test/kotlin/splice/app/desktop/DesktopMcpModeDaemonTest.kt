@@ -31,6 +31,7 @@ import splice.app.Daemon
 import splice.app.DaemonStartup
 import splice.app.cli.mcp.McpStdioCommand
 import splice.app.cli.mcp.McpStdioPipes
+import splice.app.control.engine.ControlRouteClaims
 import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
@@ -413,7 +414,9 @@ class DesktopMcpModeDaemonTest {
                             log = {},
                             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                             topologyPath = config,
-                            startup = DaemonStartup(modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)),
+                            startup = DaemonStartup(
+                                modeBoot = ModeBoot(Thread.currentThread().contextClassLoader, ::ControlRouteClaims),
+                            ),
                         )
                         var daemon = boot()
                         daemon.start()

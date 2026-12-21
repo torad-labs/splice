@@ -2,17 +2,15 @@ package splice.app.cli
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.daemon.BootRead
 import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.diagnostics.probe.LocalRowBootFindings
-import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
 import splice.lifecycle.start.DaemonColdStart
 import splice.lifecycle.start.LaunchTargets
-import splice.modeshost.ModeBoot
 import splice.storage.config.InstallPaths
 import splice.storage.config.RunningJar
 import java.nio.file.Files
@@ -62,7 +60,7 @@ internal class EnsureLaunchCommand : Command() {
             env,
             jar,
             coldStart = DaemonColdStart(errors, errors, env, jar, unitWaitSeconds = unitWait),
-            checks = RestartChecks(ModeBoot().beside(env), LocalRowBootFindings(env)),
+            checks = BootRead(env).restartChecks(),
         )
         val target = command.ensureLaunch() ?: return 1
         println("${target.controlPort}\n${target.stateDir}")

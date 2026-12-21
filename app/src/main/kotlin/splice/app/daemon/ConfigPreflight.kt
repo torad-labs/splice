@@ -5,14 +5,12 @@
 // ConfigFixOffer.fixAll). upgrade-compat (Nov 23, 2026): what boot serves past is printed as warnings, and exits 0.
 package splice.app.daemon
 
-import splice.app.control.engine.ControlRouteClaims
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.core.util.TopologyRefusal
-import splice.diagnostics.probe.LocalRowBootFindings
-import splice.modeshost.ModeBoot
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader
@@ -49,7 +47,7 @@ internal class ConfigPreflight(
      *  `POST /api/daemon/restart` so a bad config never reaches the launcher). */
     fun refusal(): String? = inspect().refusal
 
-    private fun inspect(): Inspected {
+    fun inspect(): Inspected {
         val path = TopologyLoader.configPath(env)
         val text = try {
             Files.readString(path)
@@ -59,15 +57,19 @@ internal class ConfigPreflight(
             return Inspected(unreadableReason(failure))
         }
         val dir = path.toAbsolutePath().parent ?: path
-        val beside = ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env)
-        return when (val read = ConfigFindings.read(text, dir, dir, LocalRowBootFindings(env), beside)) {
+        val boot = BootRead(env)
+        return when (val read = ConfigFindings.read(text, dir, dir, boot.runtimes(), boot.beside())) {
             is ConfigRead.Refused -> Inspected(SafeFailureText.render(TopologyRefusal(read.findings)))
-            is ConfigRead.Ready -> Inspected(null, read.warnings)
+            is ConfigRead.Ready -> Inspected(null, read.warnings, read.topology)
         }
     }
 
     /** What one read of splice.toml says: why boot refuses it, else nothing, and what boot serves past. */
-    private data class Inspected(val refusal: String?, val warnings: List<TopologyFinding> = emptyList())
+    data class Inspected(
+        val refusal: String?,
+        val warnings: List<TopologyFinding> = emptyList(),
+        val topology: Topology? = null,
+    )
 
     private fun unreadableReason(failure: IOException): String =
         "splice.toml cannot be read, so splice will not start: ${SafeFailureText.render(failure)}"

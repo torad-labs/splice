@@ -6,7 +6,7 @@ package splice.app
 
 import splice.app.capability.CapabilityAftercare
 import splice.app.cli.ConfigFixOffer
-import splice.app.control.engine.ControlRouteClaims
+import splice.app.daemon.BootRead
 import splice.core.GATEWAY_VERSION
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
@@ -34,7 +34,6 @@ import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
 import splice.lifecycle.upgrade.aftercare.AftercareStep
-import splice.modeshost.ModeBoot
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
 import splice.topology.BootSettings
@@ -65,9 +64,12 @@ internal object LifecycleWiring {
         target: RestartTarget = RestartTarget.CURRENT_BUILD,
     ): Boolean {
         val env = EnvReader(System::getenv)
-        val (launchJar, beside) = when (target) {
-            RestartTarget.CURRENT_BUILD -> jar to ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env)
-            RestartTarget.UPGRADE -> installedJar() to BootSettings(RetiredSettings(env))
+        val (launchJar, checks) = when (target) {
+            RestartTarget.CURRENT_BUILD -> jar to BootRead(env).restartChecks()
+            RestartTarget.UPGRADE -> installedJar() to RestartChecks(
+                BootSettings(RetiredSettings(env)),
+                LocalRowBootFindings(env),
+            )
         }
         val command = RestartCommand(
             output,
@@ -75,7 +77,7 @@ internal object LifecycleWiring {
             env,
             launchJar,
             repair = ConfigRepair { ConfigFixOffer().offer() },
-            checks = RestartChecks(beside, LocalRowBootFindings(env)),
+            checks = checks,
         )
         val sockets = InstallWiring.listenerSockets(env)
         return if (sockets == null) {

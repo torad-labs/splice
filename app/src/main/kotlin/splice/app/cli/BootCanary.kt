@@ -5,8 +5,8 @@
 // 3 when the topology itself refuses boot; 1 for any boot or readiness failure.
 package splice.app.cli
 
-import splice.app.control.engine.ControlRouteClaims
 import splice.app.daemon.CONFIG_REFUSED_EXIT
+import splice.app.daemon.ConfigPreflight
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CanaryTopology
 import splice.core.topology.Topology
@@ -14,18 +14,10 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.core.util.TopologyRefusal
-import splice.diagnostics.probe.LocalRowBootFindings
-import splice.modeshost.ModeBoot
 import splice.storage.io.SecureFile
-import splice.topology.ConfigFindings
-import splice.topology.ConfigRead
-import splice.topology.TopologyLoader
 import splice.topology.TopologyToml
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.Comparator
 
@@ -43,7 +35,7 @@ internal class BootCanary(
     private val runner = CanaryRunner(env, said, timeoutMs)
 
     fun check(): Int {
-        val user = readUser()
+        val user = ConfigPreflight(env).inspect()
         val refusal = user.refusal
         if (refusal != null) {
             said.line("splice: $refusal")
@@ -95,27 +87,6 @@ internal class BootCanary(
         false
     }
 
-    private fun readUser(): UserConfig {
-        val path = TopologyLoader.configPath(env)
-        val text = try {
-            Files.readString(path)
-        } catch (missing: NoSuchFileException) {
-            val dangling = Files.exists(path, LinkOption.NOFOLLOW_LINKS)
-            return if (dangling) UserConfig(null, unreadable(missing)) else UserConfig(Topology())
-        } catch (failure: IOException) {
-            return UserConfig(null, unreadable(failure))
-        }
-        val dir = path.toAbsolutePath().parent ?: path
-        val beside = ModeBoot(claimsFactory = ::ControlRouteClaims).beside(env)
-        return when (val read = ConfigFindings.read(text, dir, dir, LocalRowBootFindings(env), beside)) {
-            is ConfigRead.Refused -> UserConfig(null, SafeFailureText.render(TopologyRefusal(read.findings)))
-            is ConfigRead.Ready -> UserConfig(read.topology)
-        }
-    }
-
-    private fun unreadable(failure: IOException): String =
-        "splice.toml cannot be read, so splice will not start: ${SafeFailureText.render(failure)}"
-
     private fun createRoot(): Path? = try {
         Files.createTempDirectory(CANARY_PREFIX)
     } catch (failure: IOException) {
@@ -141,6 +112,4 @@ internal class BootCanary(
         if (topology.share.enabled) add(topology.share.port)
         topology.server.address?.let { add(it.port) }
     }
-
-    private data class UserConfig(val topology: Topology?, val refusal: String? = null)
 }

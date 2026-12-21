@@ -20,7 +20,7 @@ public fun interface RouteClaimsFactory {
 /** The catalog of the jar [loader] reads, and what boot is handed of it. */
 public class ModeBoot(
     public val loader: ClassLoader = ClassLoader.getSystemClassLoader(),
-    private val claimsFactory: RouteClaimsFactory = RouteClaimsFactory { RouteClaimsCheck { _, _ -> emptyList() } },
+    private val claimsFactory: RouteClaimsFactory,
 ) {
     private val builtIn = ModeCatalogReader(loader).read()
     private var external: LoadedMods? = null

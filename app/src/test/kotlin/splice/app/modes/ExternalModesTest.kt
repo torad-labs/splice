@@ -1,7 +1,6 @@
 package splice.app.modes
 
 import com.sun.net.httpserver.HttpServer
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -12,11 +11,12 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonProcess
+import splice.app.cli.ListenerInventory
+import splice.app.daemon.BootRead
 import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.app.daemon.ConfigPreflight
 import splice.core.server.ModAnswer
@@ -29,7 +29,6 @@ import splice.core.util.EnvReader
 import splice.core.util.TopologyRefusal
 import splice.daemonclient.DaemonProbe
 import splice.harness.agent.AgentSession
-import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
@@ -37,7 +36,6 @@ import splice.modes.api.ModeCall
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeRoute
 import splice.modeshost.DaemonModes
-import splice.modeshost.ModeBoot
 import splice.modeshost.ModeServerRoutes
 import splice.modeshost.ModeTools
 import splice.storage.config.RunningJar
@@ -211,7 +209,7 @@ class ExternalModesTest {
         fixture.config(modRow("missing", "path", "missing.jar", pin(modJar())))
         val lines = mutableListOf<String>()
         val output = TerminalOutput { lines += it }
-        val checks = RestartChecks(ModeBoot().beside(fixture.env))
+        val checks = BootRead(fixture.env).restartChecks()
         val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
 
         assertFalse(command.restart())
@@ -220,47 +218,52 @@ class ExternalModesTest {
         assertTrue("nothing was stopped" in said, said)
     }
 
-    // A real Netty daemon and its shutdown run on wall time, not the coroutine test scheduler.
     @Test
-    @Timeout(60)
-    fun `restart and check-config refuse a pinned mod that claims a control route`(@TempDir root: Path) =
-        runBlocking {
-            val fixture = ModFixture(root)
-            val port = TestPorts.reserve()
-            val daemonConfig = "control_port = $port"
-            fixture.config("", daemonConfig)
-            val start = DaemonProcess().prepare(fixture.env)
-            val daemon = Daemon(start.loaded.topology, start.statePaths, log = {})
-            daemon.start()
-            try {
-                val original = requireNotNull(DaemonProbe.healthView(port))
-                val claims = "GET /api/modes\nGET /api/mcp\nPOST /hooks/speed/claude"
-                val bytes = modJar(extras = mapOf("pinned-claim.txt" to claims.toByteArray()))
-                fixture.store("demo.jar", bytes)
-                fixture.config(modRow("Demo", "path", "demo.jar", pin(bytes)), daemonConfig)
+    fun `restart and check-config refuse a pinned mod that claims a control route`(@TempDir root: Path) = runTest {
+        val fixture = ModFixture(root)
+        val port = TestPorts.reserve()
+        val daemonConfig = "control_port = $port"
+        fixture.config("", daemonConfig)
+        val start = DaemonProcess().prepare(fixture.env)
+        val daemon = Daemon(start.loaded.topology, start.statePaths, log = {})
+        daemon.start()
+        try {
+            val original = requireNotNull(DaemonProbe.healthView(port))
+            val claims = "GET /api/modes\nGET /api/mcp\nPOST /hooks/speed/claude"
+            val bytes = modJar(extras = mapOf("pinned-claim.txt" to claims.toByteArray()))
+            fixture.store("demo.jar", bytes)
+            fixture.config(modRow("Demo", "path", "demo.jar", pin(bytes)), daemonConfig)
 
-                val lines = mutableListOf<String>()
-                val output = TerminalOutput { lines += it }
-                val checks = RestartChecks(ModeBoot().beside(fixture.env))
-                val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
-                assertFalse(command.restart())
-                val said = lines.joinToString("\n")
-                assertTrue("nothing was stopped" in said, said)
+            val lines = mutableListOf<String>()
+            val output = TerminalOutput { lines += it }
+            val checks = BootRead(fixture.env).restartChecks()
+            val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
+            assertFalse(command.restart())
+            val said = lines.joinToString("\n")
+            assertTrue("nothing was stopped" in said, said)
+            lines.clear()
+            assertEquals(null, command.ensureLaunch())
+            val launch = lines.joinToString("\n")
+            lines.clear()
+            val inventory = ListenerInventory(fixture.env, { error("unexpected listeners: $it") }, output)
+            assertEquals(CONFIG_REFUSED_EXIT, inventory.print())
+            val listeners = lines.joinToString("\n")
 
-                val (code, preflight) = fixture.preflight()
-                assertEquals(CONFIG_REFUSED_EXIT, code, preflight)
-                claims.lineSequence().forEach { claim ->
-                    assertTrue("$claim is splice's own" in said, said)
-                    assertTrue("$claim is splice's own" in preflight, preflight)
+            val (code, preflight) = fixture.preflight()
+            assertEquals(CONFIG_REFUSED_EXIT, code, preflight)
+            claims.lineSequence().forEach { claim ->
+                listOf(said, launch, listeners, preflight).forEach { report ->
+                    assertTrue("$claim is splice's own" in report, report)
                 }
-                val stillServing = requireNotNull(DaemonProbe.healthView(port))
-                assertEquals(true, stillServing.ok)
-                assertEquals(ProcessHandle.current().pid(), original.process.pid)
-                assertEquals(original.process, stillServing.process)
-            } finally {
-                daemon.stop()
             }
+            val stillServing = requireNotNull(DaemonProbe.healthView(port))
+            assertEquals(true, stillServing.ok)
+            assertEquals(ProcessHandle.current().pid(), original.process.pid)
+            assertEquals(original.process, stillServing.process)
+        } finally {
+            daemon.stop()
         }
+    }
 
     @Test
     fun `a tampered file refuses boot with the same pin finding as preflight`(@TempDir root: Path) {

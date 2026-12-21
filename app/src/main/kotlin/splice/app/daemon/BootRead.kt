@@ -6,6 +6,7 @@ package splice.app.daemon
 import splice.app.control.engine.ControlRouteClaims
 import splice.core.util.EnvReader
 import splice.diagnostics.probe.LocalRowBootFindings
+import splice.lifecycle.restart.RestartChecks
 import splice.modeshost.ModeBoot
 import splice.topology.BootSettings
 import splice.topology.LocalRowFindings
@@ -19,4 +20,7 @@ internal class BootRead(private val env: EnvReader) {
 
     /** What boot reads beside the file: the retired knobs still set, and the modes' findings and names. */
     fun beside(): BootSettings = modes.beside(env)
+
+    /** A restart or a cold launch must reject the same declaration before stopping any listener. */
+    fun restartChecks(): RestartChecks = RestartChecks(beside(), runtimes())
 }

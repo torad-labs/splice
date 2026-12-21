@@ -12,8 +12,8 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.modes.api.ModeCaller
+import splice.modes.api.ModeCatalogReader
 import splice.modes.api.ModeRule
-import splice.modeshost.ModeBoot
 import splice.topology.ModeTableEdit
 import splice.topology.ModeTableWrite
 import splice.topology.TopologyLoader
@@ -48,7 +48,8 @@ internal fun interface ModeRows {
 internal class CarriedModes : ModeRows {
     override fun invoke(path: Path): List<ModeRow> {
         val tables = if (Files.exists(path)) TopologyLoader.read(path).modes else emptyMap()
-        return ModeBoot().catalog.modes.filterNot { it.name in MODE_TEMPLATES }.map { mode ->
+        val catalog = ModeCatalogReader(ClassLoader.getSystemClassLoader()).read()
+        return catalog.modes.filterNot { it.name in MODE_TEMPLATES }.map { mode ->
             val setting = tables[mode.name]
             val every = ModeRule.everyHead(mode.manifest, setting).on
             val callers = ModeCaller.entries.filter { ModeRule.everyHead(mode.manifest, setting, it).on }

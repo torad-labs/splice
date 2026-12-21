@@ -332,11 +332,19 @@ async function restartedGateway(port: string, state: string): Promise<void> {
     return obj(await response.json());
   };
   const { heads } = await read("/api/perf/summary?window=1h", "mgmt-key");
-  check(Array.isArray(heads) && heads.some((h) => h.key === "claudex"), "missing claudex performance summary");
+  // Performance follows gateway provider keys; claudex is the wrapper for codex, not a second provider.
+  check(Array.isArray(heads), "missing performance summary");
+  for (const provider of ["codex", "mockchat", "mockchat2"]) {
+    check(heads.some((h) => h.key === provider && Number.isInteger(h.count)), `missing ${provider} performance count`);
+  }
   const { mods } = await read("/api/mods", "mgmt-key");
   check(Array.isArray(mods), "missing installed mod catalog");
   const { data } = await read("/door/v1/models", "terminal-key");
-  check(Array.isArray(data) && data.some((m) => m.id === "claude-codex--gpt-5-codex"), "missing Codex door row");
+  // The terminal uses a client-readable id. The original provider selector is its routing alias.
+  check(Array.isArray(data), "missing terminal catalog");
+  const rows = data.filter((m) => m.aliases?.includes("claude-codex--gpt-5-codex"));
+  check(rows.length === 1 && selectorFree(rows[0].id) === "claude-oai--5-oai",
+    `unexpected Codex alias mapping: ${data.map((m) => m.id).join(", ")}`);
 }
 
 if (import.meta.main) {

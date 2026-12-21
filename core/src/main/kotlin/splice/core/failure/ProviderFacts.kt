@@ -4,9 +4,11 @@ package splice.core.failure
 /**
  * Who answered no. [MONITOR] is a provider's safety monitor, which stops the conversation and not the one request: it
  * reviews what the model reasoned and did, and once it has flagged a conversation every later message in it meets the
- * same stop. Sending again never clears it, so its line sends the person to a new session.
+ * same stop. Sending again never clears it, so its line sends the person to a new session. [CLIENT_APP] is a provider
+ * that serves a subscription login only to its own client app and refused this request as not coming from it: no
+ * re-send and no other login of that kind changes it, and the login stays open to the app it serves.
  */
-public enum class RefusedBy { MODEL, POLICY, FILTER, MONITOR }
+public enum class RefusedBy { MODEL, POLICY, FILTER, MONITOR, CLIENT_APP }
 
 public enum class LimitWindow { FIVE_HOUR, WEEKLY, MODEL_WEEKLY, BILLING_CYCLE, OTHER }
 

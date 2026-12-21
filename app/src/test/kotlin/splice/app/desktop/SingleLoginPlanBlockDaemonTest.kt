@@ -120,8 +120,9 @@ class SingleLoginPlanBlockDaemonTest {
             """.trimIndent()
             val selector = running(config) {
                 val id = report().providers.single { it.provider == "deepseek" }.models.readyModels.single()
+                // DeepSeek's answer on Dec 20, 2026, 9:41 PM CT, verbatim but for the request id.
                 deepSeek.refusing = 402 to """
-                    {"error":{"type":"insufficient_balance_error","message":"Insufficient Balance (request_id: demo)"}}
+                    {"type":"error","error":{"type":"billing_error","message":"Insufficient Balance (request_id: x)"}}
                 """.trimIndent()
                 val (status, body) = post(id)
                 assertEquals(400, status, body)
@@ -133,6 +134,8 @@ class SingleLoginPlanBlockDaemonTest {
                 assertTrue("Insufficient balance" in row.reason, row.reason)
                 assertTrue(refused.filterAvailable().providers.none { it.provider == "deepseek" })
                 assertTrue(refused.filterAvailable().providers.any { it.provider == "xai" })
+                val listed = AvailabilitySummaryText().tableLines(refused, availableOnly = true)
+                assertTrue(listed.none { it.startsWith("deepseek") }, "`splice accounts --available`: $listed")
                 id
             }
             running(config) {

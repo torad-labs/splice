@@ -163,6 +163,11 @@ internal class ProviderSentences(private val spoken: Spoken) {
         RefusedBy.FILTER -> Said("$head's content filter stopped this answer", cause.said)
         RefusedBy.MONITOR ->
             Said("$head's safety monitor stopped this conversation", cause.said, Next.Then(AFTER_MONITOR_STOP))
+        RefusedBy.CLIENT_APP -> Said(
+            "$head serves its subscription logins only to ${cause.app ?: "its own app"}, and refused this request " +
+                "because it did not come from there",
+            next = Next.Then("Choose a model on another provider, or connect $head with an API key."),
+        )
     }
 
     private fun unrecognized(cause: FailureCause.Provider.Unrecognized, head: String): Said =

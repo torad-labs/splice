@@ -162,12 +162,21 @@ public sealed class FailureCause {
             override val permanent: Boolean get() = true
         }
 
-        /** The model or the provider's policy answered no: a refusal, a policy code or a content filter. */
-        public data class Refused(val by: RefusedBy, override val said: ProviderWords? = null) : Provider() {
+        /** The model or the provider's policy answered no: a refusal, a policy code or a content filter. [app] names
+         *  the client app a [RefusedBy.CLIENT_APP] login is served to, as its provider's reader knows it. */
+        public data class Refused(
+            val by: RefusedBy,
+            override val said: ProviderWords? = null,
+            val app: String? = null,
+        ) : Provider() {
             override fun saying(words: ProviderWords?): Provider = copy(said = words)
 
             override val persisted: PersistedCause
-                get() = if (by == RefusedBy.MODEL) PersistedCause.MODEL_REFUSED else PersistedCause.CONTENT_FILTERED
+                get() = when (by) {
+                    RefusedBy.MODEL -> PersistedCause.MODEL_REFUSED
+                    RefusedBy.CLIENT_APP -> PersistedCause.UPSTREAM_STATUS_4XX
+                    RefusedBy.POLICY, RefusedBy.FILTER, RefusedBy.MONITOR -> PersistedCause.CONTENT_FILTERED
+                }
             override val permanent: Boolean get() = true
         }
 

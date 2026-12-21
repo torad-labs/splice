@@ -1153,6 +1153,10 @@ run_jar() {
 install_commands() {
   # Snapshot whether a splice.toml already existed before `init` materializes one for new installs.
   CONFIG_FILE="${SPLICE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/splice/splice.toml}"
+  # Match ConfigPaths.topology for a literal ~/ selector supplied by a launcher.
+  case "${SPLICE_CONFIG:-}" in
+    "~/"*) CONFIG_FILE="$HOME/${SPLICE_CONFIG#\~/}" ;;
+  esac
   HAD_CONFIG=0
   [ -f "$CONFIG_FILE" ] && HAD_CONFIG=1
 

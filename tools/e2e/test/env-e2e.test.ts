@@ -407,6 +407,25 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(consent).toContain("opted_in");
   }, 60_000);
 
+  test("a reinstall recognizes a home-relative SPLICE_CONFIG before offering a restart", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    const selected = join(sb.box.home, "chosen.toml");
+    const original = "[daemon]\ncontrol_port = 42413\n";
+    writeFileSync(selected, original);
+    const prompt = "restart the running splice daemon onto the new build now?";
+    const run = await runPty(["bash", r2.installerCopy], {
+      cwd: sb.box.work,
+      env: sb.env({ SPLICE_CONFIG: "~/chosen.toml", SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      steps: [{ match: prompt, reply: "n\n" }],
+      timeoutMs: 45_000,
+    });
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain(prompt);
+    expect(readFileSync(selected, "utf8")).toBe(original);
+    expect(existsSync(sb.configFile)).toBe(false);
+  }, 60_000);
+
   // ── 2. splice desktop on: missing seatd -> prompted -> installed -> Desktop enabled -> managed policy ─
   test("2. splice desktop on installs missing seatd from loopback R2, enables Desktop, and merges managed policy via sudo", async () => {
     const sb = newSandbox();

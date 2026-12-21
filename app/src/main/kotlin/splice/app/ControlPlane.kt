@@ -16,6 +16,7 @@ import splice.app.auth.SignInPlanner
 import splice.app.auth.claude.AddedLoginHeaders
 import splice.app.auth.claude.ClaudeAccountsArm
 import splice.app.auth.claude.ClaudeAccountsSource
+import splice.app.auth.claude.ClaudeLoginOwner
 import splice.app.auth.claude.LoginJoined
 import splice.app.control.AccountPortsWiring
 import splice.app.control.ConsolePortsWiring
@@ -323,13 +324,16 @@ internal class ControlPlane(
         val guard = parts.guard()
         val listen = services.adopted.control(controlPort)
         val launcher = launcher(home, bound, controlPort, heads, services)
+        // The launch service wires the Claude login arm, which is what fills the slot: read the owner here, beside the
+        // call that fills it, so a reordering of this function fails with this sentence instead of a null far below.
+        val claudeOwner = checkNotNull(claudeLogin.owner) { "the launch service fills the Claude login slot" }
         val srv = ControlServer(
             listen,
             heads,
             config,
             guard,
             log,
-            ports = consolePorts(services, bound, controlPort),
+            ports = consolePorts(services, bound, controlPort, claudeOwner),
             peerServices = parts.peers(guard, probeScope),
             snapshot = topology.snapshot,
             readings = ControlReadings(
@@ -384,7 +388,12 @@ internal class ControlPlane(
         ).also { gatherers.attach(it, heads) }
     }
 
-    private fun consolePorts(services: ControlStart, bound: ControlMcp, controlPort: Int): LiveConsoleWiring {
+    private fun consolePorts(
+        services: ControlStart,
+        bound: ControlMcp,
+        controlPort: Int,
+        claudeOwner: ClaudeLoginOwner,
+    ): LiveConsoleWiring {
         val wiring = ConsolePortsWiring(topology, modelRosters, statePaths.configBackupsDir, log)
         val generic = services.accounts ?: wiring.accounts()
         return LiveConsoleWiring(
@@ -421,7 +430,7 @@ internal class ControlPlane(
             ),
             account = AccountPortsWiring(
                 ClaudeAccountsArm(generic, ClaudeAccountsSource { claudeLogin.accounts }),
-                checkNotNull(claudeLogin.owner),
+                claudeOwner,
                 wiring.keys(),
                 quotaReadFailures,
                 topology.declaredHeads,

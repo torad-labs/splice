@@ -86,6 +86,13 @@ describe("a change to the hook runs its tests on a stub gradle, never the real o
     }
   });
 
+  test("the CLI's write-hook tests run once even though they spawn the entry point rather than importing it", () => {
+    const hook = "tools/gate/test/hook.test.ts";
+    for (const source of ["tools/gate/index.ts", "tools/gate/src/lib/hook.ts", hook]) {
+      expect(selected([source]).filter(path => path === hook)).toEqual([hook]);
+    }
+  });
+
   test("the probes that run real gradle still run when their own file changes", () => {
     const probes = selected(["tools/gate/test/gradle-inputs.test.ts"]);
     expect(probes).toEqual(["tools/gate/test/gradle-inputs.test.ts"]);

@@ -145,7 +145,7 @@ internal class ResponsesTerminalDecision(
             val partial = payload.partialOrNull(state)
             val torn = FailureCause.Path.Torn(
                 if (tear != null) Tear.SOCKET_CLOSED else Tear.NO_TERMINAL,
-                toolOpen = partial?.toolTearOpen == true,
+                toolOpen = partial.toolTearOpen,
             )
             failed(torn, "splice: upstream stream ended without response.completed ($how); retry", partial)
         }

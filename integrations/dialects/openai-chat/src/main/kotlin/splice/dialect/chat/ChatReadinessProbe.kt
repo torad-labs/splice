@@ -63,7 +63,7 @@ public class ChatReadinessProbe(
 }
 
 // Where an OpenAI chat-completions server takes a completion, under its API root.
-private const val COMPLETIONS_PATH = "/chat/completions"
+internal const val COMPLETIONS_PATH = "/chat/completions"
 
 // The words asked. Short and plain, so any model answers with something and a tokenizer spends little on it.
 private const val PROBE_PROMPT = "ping"

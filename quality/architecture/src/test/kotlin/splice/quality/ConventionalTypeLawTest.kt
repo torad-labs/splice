@@ -59,7 +59,7 @@ private const val SCRATCH = "scratch.md"
 
 /** Pure-ish functions ported from checks/config/one-conventional-type-list.ts (V4-30). The census
  *  (which candidate files exist) is kept separate from the verdict (which of them restate the
- *  vocabulary) — the same split [SilentConstants] uses. */
+ *  vocabulary). */
 internal object ConventionalType {
     private const val MIN_TYPES = 3
     private val TYPES_LINE = Regex("""^export const TYPES = "([^"]+)";$""", RegexOption.MULTILINE)

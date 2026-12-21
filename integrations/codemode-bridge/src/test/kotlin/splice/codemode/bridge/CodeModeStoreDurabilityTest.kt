@@ -46,7 +46,7 @@ class CodeModeStoreDurabilityTest {
         val store = store()
         store.load()
         store.save(listOf(record), emptyList())
-        record.origin.source = "new source"
+        record.update { copy(origin = origin.copy(source = "new source")) }
         store.save(listOf(record), emptyList(), changedRecord = record)
         val file = CodeModeStateFiles(location.dir).files().single()
         val before = Files.readAllBytes(file)
@@ -147,8 +147,7 @@ class CodeModeStoreDurabilityTest {
         val now = 1_790_000_000_000L
         val records = listOf("alpha", "beta").map { key ->
             CodeModeRecords.of(key, 1, now).apply {
-                phase = CodeModePhase.COMPLETED
-                progress.output = "completed $key"
+                update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "completed $key")) }
             }
         }
         store().also { it.load() }.save(records, emptyList())
@@ -200,8 +199,12 @@ class CodeModeStoreDurabilityTest {
         val store = store(retryWriter(blocked))
         store.load()
         store.save(listOf(record), emptyList())
-        record.progress.output = "final completion not yet forced"
-        record.phase = CodeModePhase.COMPLETED
+        record.update {
+            copy(
+                progress = progress.copy(output = "final completion not yet forced"),
+                phase = CodeModePhase.COMPLETED,
+            )
+        }
         blocked.set(true)
         assertThrows<CodeModePersistenceException> { store.save(listOf(record), emptyList(), changedRecord = record) }
         assertFalse(store.release(), "an unsaved completion cannot lose its retry index")
@@ -305,15 +308,14 @@ class CodeModeStoreDurabilityTest {
             }
             CodeModeStateJournal.write(path, text)
         }
-        val record = CodeModeRecords.of("alpha", 1).apply { origin.source = "a;" }
+        val record = CodeModeRecords.of("alpha", 1).apply { update { copy(origin = origin.copy(source = "a;")) } }
         val store = store(writer)
         store.load()
         store.save(listOf(record), emptyList())
-        record.origin.source = "a;b;"
+        record.update { copy(origin = origin.copy(source = "a;b;")) }
         refuse = true
         assertThrows<CodeModePersistenceException> { store.save(listOf(record), emptyList(), changedRecord = record) }
-        record.origin.source = "a;"
-        record.error = "lost"
+        record.update { copy(origin = origin.copy(source = "a;"), error = "lost") }
         refuse = false
         store.save(listOf(record), emptyList(), changedRecord = record)
         val restored = store().load().records.single()
@@ -324,7 +326,7 @@ class CodeModeStoreDurabilityTest {
     @Test
     fun `a retry repairs uncertain disk even when every live field equals the last successful state`() {
         var refuse = false
-        val record = CodeModeRecords.of("alpha", 1).apply { origin.source = "a;" }
+        val record = CodeModeRecords.of("alpha", 1).apply { update { copy(origin = origin.copy(source = "a;")) } }
         val store = store(
             CodeModeStateWrite { path, text ->
                 if (refuse) {
@@ -336,10 +338,10 @@ class CodeModeStoreDurabilityTest {
         )
         store.load()
         store.save(listOf(record), emptyList())
-        record.origin.source = "a;b;"
+        record.update { copy(origin = origin.copy(source = "a;b;")) }
         refuse = true
         assertThrows<CodeModePersistenceException> { store.save(listOf(record), emptyList(), changedRecord = record) }
-        record.origin.source = "a;"
+        record.update { copy(origin = origin.copy(source = "a;")) }
         refuse = false
         store.save(listOf(record), emptyList(), retryOnly = true)
         assertEquals("a;", store().load().records.single().source)
@@ -354,7 +356,7 @@ class CodeModeStoreDurabilityTest {
         store.load()
         store.save(listOf(first, second), emptyList())
         store.save(listOf(second), emptyList())
-        first.progress.output = "late callback"
+        first.update { copy(progress = progress.copy(output = "late callback")) }
         store.save(listOf(second), emptyList(), dirtyKeys = setOf("alpha"), changedRecord = first)
         assertEquals(listOf(second.id), store().load().records.map { it.id })
     }

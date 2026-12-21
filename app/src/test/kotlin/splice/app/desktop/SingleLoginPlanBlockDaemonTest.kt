@@ -104,6 +104,50 @@ class SingleLoginPlanBlockDaemonTest {
         }
     }
 
+    @Test
+    fun `a DeepSeek balance refusal ends the turn and stays exhausted until a funded turn succeeds`() = runBlocking {
+        val deepSeek = FormatProvider(Format.MESSAGES, "deepseek-flash", "funded")
+        try {
+            val config = toml() + "\n" + """
+
+                [providers.deepseek]
+                dialect = "anthropic-passthrough"
+                base_url = "${deepSeek.baseUrl}"
+                auth = { kind = "api-key", file = "${tmp.resolve("xai.json").toString().replace("\\", "/")}" }
+                [[providers.deepseek.models]]
+                id = "deepseek-flash"
+                context_window = 128000
+            """.trimIndent()
+            val selector = running(config) {
+                val id = report().providers.single { it.provider == "deepseek" }.models.readyModels.single()
+                deepSeek.refusing = 402 to """
+                    {"error":{"type":"insufficient_balance_error","message":"Insufficient Balance (request_id: demo)"}}
+                """.trimIndent()
+                val (status, body) = post(id)
+                assertEquals(400, status, body)
+                assertTrue("Add credit" in body && "rate_limit_error" !in body, body)
+                assertEquals(1, deepSeek.turns.size)
+                val refused = report()
+                val row = refused.providers.single { it.provider == "deepseek" }
+                assertEquals(AvailabilityStatus.EXHAUSTED, row.status, "$row")
+                assertTrue("Insufficient balance" in row.reason, row.reason)
+                assertTrue(refused.filterAvailable().providers.none { it.provider == "deepseek" })
+                assertTrue(refused.filterAvailable().providers.any { it.provider == "xai" })
+                id
+            }
+            running(config) {
+                assertTrue(report().filterAvailable().providers.none { it.provider == "deepseek" })
+                deepSeek.refusing = null
+                assertEquals(200, post(selector).first)
+                assertTrue(report().filterAvailable().providers.any { it.provider == "deepseek" })
+            }
+        } finally {
+            deepSeek.stop()
+            xai.stop()
+            client.close()
+        }
+    }
+
     private fun assertBlocked(report: AvailabilityReport) {
         val row = report.providers.single { it.provider == "xai" }
         assertEquals(AvailabilityStatus.UNAUTHENTICATED, row.status, "$row")
@@ -138,9 +182,9 @@ class SingleLoginPlanBlockDaemonTest {
         return response.status.value to response.bodyAsText()
     }
 
-    private suspend fun <T> running(checks: suspend () -> T): T {
+    private suspend fun <T> running(config: String = toml(), checks: suspend () -> T): T {
         val daemon = Daemon(
-            topology = TopologyLoader.parse(toml()),
+            topology = TopologyLoader.parse(config),
             statePaths = statePaths,
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },

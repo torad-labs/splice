@@ -369,7 +369,7 @@ features/sessions/src/main/kotlin/splice/sessions/registry/SessionRouteWire.kt::
 features/sessions/src/main/kotlin/splice/sessions/transcript/AskedQuestions.kt::AskedQuestions
 features/sessions/src/main/kotlin/splice/sessions/transcript/CallSummary.kt::CallSummary
 features/sessions/src/main/kotlin/splice/sessions/transcript/SessionActivity.kt::SessionActivity
-features/share/src/main/kotlin/splice/share/server/AnsweredStatus.kt::AnsweredStatus
+integrations/http/src/main/kotlin/splice/http/relay/AnsweredStatus.kt::AnsweredStatus
 features/share/src/main/kotlin/splice/share/server/ShareErrors.kt::ShareErrors
 features/turns/src/main/kotlin/splice/head/ClientAuth.kt::HeldLoginVerdict
 features/turns/src/main/kotlin/splice/head/GatewayTurn.kt::GatewayBody
@@ -465,7 +465,7 @@ integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Said
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Words
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeModelLists.kt::ClaudeModelLists
-integrations/claude-code/src/main/kotlin/splice/client/ClaudeTiers.kt::ClaudeTiers
+core/src/main/kotlin/splice/core/client/ClaudeTiers.kt::ClaudeTiers
 integrations/claude-code/src/main/kotlin/splice/client/HeadFolderLayout.kt::HeadFolderLayout
 integrations/claude-code/src/main/kotlin/splice/client/HookSettings.kt::HookSettings
 integrations/claude-code/src/main/kotlin/splice/client/ManagedReading.kt::PathAbsence

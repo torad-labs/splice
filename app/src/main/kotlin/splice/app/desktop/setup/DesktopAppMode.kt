@@ -9,6 +9,8 @@
 package splice.app.desktop.setup
 
 import kotlinx.serialization.json.JsonArray
+import splice.app.desktop.DOOR_PATH
+import splice.app.desktop.REMOTE_DOOR_PATH
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DoorCatalog
 import splice.app.desktop.record.DesktopAppRecord
@@ -62,10 +64,21 @@ internal class DesktopAppMode(
     fun models(lineup: DesktopLineup, first: String?): JsonArray = DoorCatalog(lineup, desktop).inferenceModels(first)
 
     /** Keep every applied gateway configuration on [door] aligned with the provider catalog and given splice's policy. */
-    fun publish(door: String, lineup: DesktopLineup, first: String?): Boolean {
-        val projected = models(lineup, first)
-        return (listOf(library) + library.beside()).count { it.publish(door, projected) } > 0
-    }
+    fun publish(door: String, lineup: DesktopLineup, first: String?): Boolean =
+        publishModels(door, models(lineup, first))
+
+    /** [models] written into every applied gateway configuration on [door], with splice's policy; whether any was. */
+    fun publishModels(door: String, models: JsonArray): Boolean =
+        (listOf(library) + library.beside()).count { it.publish(door, models) } > 0
+
+    /** desktop-remote-door: where Claude (Splice) reaches another machine's door, this machine's relay beside [door]
+     *  (RemoteDoorRelay); Desktop takes an http gateway address on loopback alone. */
+    fun relay(door: String): String = door.trimEnd('/').removeSuffix(DOOR_PATH) + REMOTE_DOOR_PATH
+
+    /** The address Claude (Splice)'s profile names: the relay while [record] puts it on another machine's door, else
+     *  [door]. */
+    fun besideDoor(door: String, record: DesktopRecord = records.get()): String =
+        if (record.remoteDoor != null) relay(door) else door
 
     /** Sets up the isolated `Claude (Splice)` gateway profile (`claude-splice/Claude-3p/configLibrary`) pointing at
      *  [door] with valid UUID [SIDE_BY_SIDE_CONFIG_ID] and ensures the OS `Claude (Splice)` launcher, without creating
@@ -164,7 +177,7 @@ internal class DesktopAppMode(
             false
         }
         val besideRefreshed = if (record.on) {
-            refreshBeside(beside, door, laid = laid, repair = repair)
+            refreshBeside(beside, besideDoor(door, record), laid = laid, repair = repair)
         } else {
             beside.forEach { sibling ->
                 Cancellables.runCatchingCancellable { repair.retire(sibling.config) }
@@ -249,6 +262,14 @@ internal class DesktopAppMode(
 
     private fun appliesApp(record: DesktopRecord): Boolean =
         record.appLibrary != null && record.appId?.let { DesktopConfigId.valid(it) && library.applies(it) } == true
+
+    /** Which mode Desktop is in, in words; Claude (Splice) on another machine's door (desktop-remote-door) names it. */
+    fun said(record: DesktopRecord = records.get()): String {
+        val mode = mode()
+        val remote = record.remoteDoor?.takeIf { mode == DesktopMode.SIDE_BY_SIDE } ?: return mode.said(other(record))
+        return "on: Claude (Splice) gateway mode on ${remote.machine}'s door at ${remote.url} (your regular Claude " +
+            "Desktop stays untouched)"
+    }
 
     /** The name of the configuration Desktop applies that is not splice's, "a managed configuration" for the managed
      *  file; null when Desktop applies splice's or none. */

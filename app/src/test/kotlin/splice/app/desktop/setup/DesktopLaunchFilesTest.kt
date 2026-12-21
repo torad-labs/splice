@@ -69,6 +69,33 @@ class DesktopLaunchFilesTest {
         assertFalse(Files.readString(f.launch).contains("rotated"))
     }
 
+    // desktop-remote-door: the launcher restores the key for this machine's relay to another machine's door, and for
+    // nothing that names that door itself; the door's own windows and peers are that machine's, so none are added.
+    @Test
+    fun `the relay to another machine's door alone receives the key, without this door's settings`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(4567)
+            val prefix = listOf(
+                "--program",
+                "desktop",
+                "--harness-map",
+                "${f.state}/desktop-harnesses.json",
+                "--extra-settings",
+                "${f.state}/desktop-hooks.json",
+            )
+            val managed = mapOf("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to "1")
+            f.run(managed + ("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/remote-door"))
+            assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
+            assertEquals("1h", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
+            assertEquals(prefix + f.words, f.args())
+            for (elsewhere in listOf("http://devbox.lan:3097/door", "http://127.0.0.1:4568/remote-door")) {
+                f.run(managed + ("ANTHROPIC_BASE_URL" to elsewhere))
+                assertEquals("", f.env("ANTHROPIC_AUTH_TOKEN"), elsewhere)
+                assertEquals(prefix + f.words, f.args(), elsewhere)
+            }
+        }
+
     @Test
     fun `native child receives switch targets and keeps smaller caps with or without the companion`() =
         UserHome.within(home) {
@@ -233,7 +260,69 @@ class DesktopLaunchFilesTest {
             f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid", "CLAUDE_CONFIG_DIR" to organization))
             assertEquals(organization, f.env("CLAUDE_CONFIG_DIR"))
         }
+
+    @Test
+    fun `with no seat group the launcher is its template byte for byte, under the variables it always had`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.configure("[desktop]\ncode_window = 200000\n")
+            f.putIn(4567)
+            val lines = Files.readString(f.launch).split('\n')
+            assertEquals(listOf("#!/bin/sh", "set +x"), lines.take(2))
+            val header = lines.drop(2).take(LAUNCH_VARIABLES.size)
+            assertEquals(LAUNCH_VARIABLES, header.map { it.substringBefore('=') })
+            val template = checkNotNull(javaClass.getResource("/desktop-launch.sh")).readText()
+            assertEquals(template, lines.drop(2 + LAUNCH_VARIABLES.size).joinToString("\n"))
+        }
+
+    @Test
+    fun `a seat group in splice toml reaches every seatd-pipe exec, with and without the companion`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.configure("[desktop]\nseat_group = \"crew-7\"\n")
+            f.putIn(4567)
+            val prefix = listOf(
+                "--program",
+                "desktop",
+                "--group",
+                "crew-7",
+                "--harness-map",
+                "${f.state}/desktop-harnesses.json",
+                "--extra-settings",
+                "${f.state}/desktop-hooks.json",
+            )
+            // Not on the door: the launcher execs seatd-pipe itself.
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
+            assertEquals(prefix + f.words, f.args())
+            // On the door with Code-tab windows: the companion execs seatd-pipe with the launcher's prefix.
+            val caps = """{"modelSettings":{"ink":{"autoCompactWindow":409600}}}"""
+            Files.writeString(f.state.resolve("desktop-code-windows.json"), caps)
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door"))
+            assertEquals(prefix + f.wordsWithPeer.first() + "--settings", f.args().take(prefix.size + 2))
+
+            // Taken out of splice.toml, the next lay passes no group.
+            f.configure("[desktop]\n")
+            f.putIn(4567)
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
+            assertEquals(prefix - setOf("--group", "crew-7") + f.words, f.args())
+        }
 }
+
+// The variables the launcher has always been laid with, in order; a seat group adds none unless one is named.
+private val LAUNCH_VARIABLES = listOf(
+    "desktop_key",
+    "port",
+    "pipe",
+    "fallback_pipe",
+    "seatd_bin_dir",
+    "harness_map",
+    "hooks",
+    "code_launch",
+    "windows",
+    "peer_mcp",
+    "code_config_dir",
+    "SPLICE_STATE_DIR",
+)
 
 internal class DesktopFileRig(private val home: Path) {
     val state = home.resolve("state's files")

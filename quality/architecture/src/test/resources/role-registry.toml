@@ -1,82 +1,30 @@
-# checks/config/role-registry.toml — the DISPOSITIONS for checks/role-registry.ts (V4-89,
-# ARCH-AUDIT 2026-09-17, audit B row 5).
-#
-# ONE ROLE, ONE INTERFACE. Several hundred `fun interface` declarations in main sources normalise to
-# far fewer single-abstract-method signatures, and dozens of those signatures are carried by two or
-# more NAMES. The exact three numbers are NOT written here, deliberately: this header claimed "200
-# declarations over 132 signatures, 26 shared" from the Sept 17 audit and was never recounted, and by
-# Oct 10 the tree held 458 declarations — a census in prose goes stale silently, which is the failure
-# this whole file exists to prevent. The live count is RoleRegistryLawTest's own, printed with every
-# group when the law fails, and kept honest by its second test, which recounts the denominator through
-# Konsist's AST and fails when the two disagree. Read it from a run, never from a line here.
-# Sharing a shape is not a defect — kt-no-lambda-seam.yml's header is explicit that collapsing
-# distinct roles into a shared `BooleanSupplier` would be STRICTLY WORSE than the lambdas it
-# replaced, and its canonical example lives in this file: ClientGone (the client hung up — abandon
-# the turn) and ClientFrameEmitted (the client already saw output — too late to retry) are read a
-# few lines apart on the same retry path and drive OPPOSITE decisions. Swapping them compiled
-# before that wave and produced either an abandoned healthy turn or duplicate output on the wire.
-#
-# So the wall cannot decide; it can only insist the decision be WRITTEN. Every name in a shared
-# group must appear in this file under its signature, with a non-empty reason. Absence is not a
-# disposition: an unlisted name fails BY NAME, which is how ADDING a lambda-shaped port costs one
-# sentence, and a name listed here that no longer exists fails as STALE, which is how a fix is
-# detected.
-#
-# THREE NAMES WERE DELIBERATELY ABSENT, and V4-122 RECONCILED ALL THREE rather than disposing of
-# them — which is what this file said the fix row would have to do:
-#   ElapsedNow    (upstream/RuntimeSeams.kt)          -> typealias of ElapsedClock  (core/util/RuntimePorts.kt)
-#   AccountNow    (upstream/credentials/AccountSelection.kt) -> typealias of WallClock     (core/util/RuntimePorts.kt)
-#   HeaderLookup  (gateway/usage/RateLimitHeaders.kt) -> typealias of QuotaHeaderRead (core/usage/QuotaHeaders.kt)
-# They were never distinct roles, and the evidence was in the declarations rather than the audit:
-# ElapsedNow's KDoc said "a monotonic now-reading in milliseconds … retry deadlines and the shared
-# 429 cooldown", which is ElapsedClock's contract verbatim; AccountNow's said "epoch time seam used to
-# compare provider reset timestamps", exactly WallClock's "compared against a foreign epoch"; and
-# QuotaHeaderRead's KDoc ADMITTED the duplication — "the gateway's own HeaderLookup lives a module
-# above this one". The honest fix was to make each pair ONE declaration, not to write a reason for
-# two names of one role: listing them here would have closed the wall without merging anything, which
-# is what the note above meant by calling that a lie. A typealias merges them and keeps every call
-# site and SAM conversion compiling, so the names are gone from this file because they are gone from
-# the tree — a disposition may not outlive its subject, and these subjects were fixed.
-#
-# WHAT IS STILL LISTED, AND WHY: every remaining name in a shared group is a role that genuinely
-# differs from its siblings, and each carries a reason saying what it IS. The wall stays useful
-# because ADDING a lambda-shaped port still costs one sentence.
-#
-# HOW TO ADD AN ENTRY. The census comes from the law itself — `./gradlew :quality-architecture:test
-# --tests 'splice.quality.RoleRegistryLawTest'` computes it on every run and prints it under the
-# failure that sent you here. (Until 2026-09-21 this line named `bun checks/role-registry.ts report
-# .`; that script was deleted with the port to Kotlin, so the remedy named a command nobody could
-# run, which is an absence wearing a label.) Then write the signature verbatim, today's date, the
-# names, and a reason that says what each role IS. A reason a reviewer cannot check is worse than
-# none, because it looks like work.
+# RoleRegistryLawTest (V4-89): one entry per signature shared by distinct fun interface names.
+# Copy the signature from the failure, list every name, and explain why the roles differ.
+# For example, ClientGone means abandon the turn; ClientFrameEmitted means do not retry it.
+# Git records when a disposition changed. A hand-maintained date says nothing about the seam.
 
 [[groups]]
 signature = "(Path)->Path"
-dated = "2026-12-19"
 names = ["ConfigBackup", "RealPath"]
 reason = """ConfigBackup (app ConfigFixSession.kt) copies a config file before the fix session's first change to it and returns where the copy was kept, so a refused or abandoned edit can be restored. RealPath (core LaunchProfileConfig.kt) resolves a folder through every symlink on the way, so a profile folder is compared against ~/.claude and ~/.gemini where those folders really are. Wiring one as the other would keep a copy of a profile folder as if it were a config edit, or compare a config backup path through symlinks as though it were the folder being refused."""
 
 [[groups]]
 signature = "(Path)->Unit"
-dated = "2026-12-18"
 names = ["ProjectServed", "RotationArchive"]
 reason = """ProjectServed (app ModProjects.kt) is told once, the first time a session in a folder Claude Code trusts asks for that folder's extensions; the mod runner answers by watching the folder's .splice/mods so its packages start. RotationArchive (core JsonlSink.kt) is handed a log segment that is about to be replaced and moves it out first. Wiring the archive as ProjectServed would move a project's folder away as if it were a rolled log; wiring the project watch as RotationArchive would start mod packages from a log segment path."""
 
 [[groups]]
 signature = "()->PerfAggregateSnapshot"
-dated = "2026-12-16"
 names = ["PerfAggregateSource", "PerfTotalsSource"]
 reason = """PerfAggregateSource answers minute windows: each point is one metric, scope and minute, a cumulative replacement of that minute that a reader must not add to the same minute read earlier. PerfTotalsSource answers process-lifetime totals: one point per series since the accumulator started, plus each gauge's latest reading. Until Dec 16, 2026 the exporter took minute windows and rebuilt totals with a ledger of every (series, minute) it had read; that ledger held about 5 MB of the shared work budget, starved history checkpoints and cost 90% of the day's perf data. The exporter now takes PerfTotalsSource. Wiring a minute source in its place would publish one minute as a lifetime counter, and wiring totals into history or the query side would write lifetime sums into every minute. PerfCollection implements both, so only the type keeps a caller from taking the wrong one."""
 
 [[groups]]
 signature = "suspend ()->JsonObject?"
-dated = "2026-12-15"
 names = ["HeadModels", "UsageFields"]
 reason = """HeadModels (features/turns HeadModels.kt) reads the daemon's published model catalog page for a legacy head's GET /v1/models route, returning null before the door opens or for a client-auth head outside the door's catalog so the head falls back to its own live catalog. UsageFields (features/usage MuseQuota.kt) fetches a provider account's quota usage payload for rate-limit and quota tracking. The two live in unrelated modules and serve opposite planes: wiring UsageFields into HeadModels would serve quota telemetry as a model catalog list, and wiring HeadModels into UsageFields would feed a model list into quota parsing."""
 
 [[groups]]
 signature = "()->JsonObject"
-dated = "2026-11-06"
 names = [
     "GlobalMcpServers",
     "RawMessageFragmentBuild",
@@ -92,32 +40,27 @@ PerfJsonRead supplies a performance HTTP response on the I/O dispatcher; PerfHtt
 
 [[groups]]
 signature = "(Usage?)->Unit"
-dated = "2026-10-04"
 names = ["RowRelease", "RowWrite"]
 reason = """RowRelease ends ONE hold a source round has on its posting turn's perf row: the provider calls it once per round, it writes nothing, and only the last release lets the row go. RowWrite writes the row itself, once, with the usage every settled round left. A RowWrite passed as a release would write one row per round; a RowRelease passed as the write would never write the row."""
 
 [[groups]]
 signature = "suspend (WireSink)->Unit"
-dated = "2026-10-04"
 names = ["BufferedSinkWrite", "SourceFrameAction"]
 reason = """BufferedSinkWrite retains tentative client output until certification releases it. SourceFrameAction delivers one validated native event immediately inside an opaque-field scope that always unwinds; delaying that scope would lose source ordering."""
 
 [[groups]]
 signature = "(Path)->Boolean"
-dated = "2026-11-29"
 names = ["AgyLoginRunner", "ClaudeCodeLoginProbe", "DayFileRemoval", "DirectWritableProbe", "PluginFileMatch"]
 reason = """DayFileRemoval performs filesystem deletion and reports whether a file existed; its IOException refuses a purge. PluginFileMatch only classifies a path for plugin discovery and never deletes it. DirectWritableProbe (app/cli/desktop ManagedSettingsTypes.kt) checks whether this process can write the managed settings target without sudo, never modifying the path. AgyLoginRunner (app/cli/setup SetupAgyProbe.kt) executes the interactive `agy acp --login` subprocess for the given binary path and returns whether login succeeded. ClaudeCodeLoginProbe (app/cli/setup SetupDetection.kt) reads whether Claude Code's native credential file holds a live login, without copying, refreshing, or logging it. A read-only permission check, a file matcher, a destructive deletion, an interactive login command, and a read-only native-login check cannot substitute for one another."""
 
 [[groups]]
 signature = "suspend (Long)->Unit"
-dated = "2026-10-19"
 names = ["Wait", "Waiter"]
 reason = """Waiter pauses an upstream retry or probe loop for a number of milliseconds, inside integrations-upstream. Wait pauses the peer webhook pusher between two attempts of one push, from 5 seconds to 30 minutes, and the peer helper wires it to its own Waiter at the one place it builds the pusher. Both only suspend the caller, so the shape is the same and this sentence says why there are two types: features-sessions has no dependency on integrations-upstream and cannot import Waiter, so the pusher names the pause it needs as its own port."""
 
 # ── Nullary effects, () -> Unit ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Unit"
-dated = "2026-11-06"
 names = [
     "FollowerOverflow",
     "AccountMembershipRefresh",
@@ -204,14 +147,12 @@ PerfCloseAction is one phase in PerfCleanup's ordered telemetry shutdown, includ
 
 [[groups]]
 signature = "(PerfWorkPhase.Lease)->Unit"
-dated = "2026-11-08"
 names = ["PerfSamplingWork", "PerfPhaseClose", "PerfCheckpointPass"]
 reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfPhaseClose performs final checkpoints and closes dependent owners only after those producers and alert delivery have stopped. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles could close sources while draining a page, or leave shutdown resources alive after one extra sample."""
 
 # ── 35 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Boolean"
-dated = "2026-11-07"
 names = [
     "ClientFrameEmitted",
     "ClientGone",
@@ -312,7 +253,6 @@ FileIoWrite runs on AsyncFileIo's file lane and returns true only after the pers
 # ── 14 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
 [[groups]]
 signature = "()->Long"
-dated = "2026-12-19"
 names = [
     "ProbeTokenSequence",
     "ElapsedClock",
@@ -383,7 +323,6 @@ by name until the fix row reconciles them; listing them here would be a lie that
 # ── 3 names, () -> Duration ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Duration"
-dated = "2026-10-10"
 names = [
     "McpHandshakeBudget",
     "McpIdleBudget",
@@ -406,7 +345,6 @@ needs its own sentence here before it compiles into the tree."""
 # ── 15 names, () -> String ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->String"
-dated = "2026-11-12"
 names = [
     "PriceFetch",
     "ClaudeVersionRead",
@@ -431,7 +369,6 @@ reason = """Fifteen distinct string roles. PriceFetch (added 2026-11-12) is the 
 # ── 17 names, (String) -> Boolean ──────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->Boolean"
-dated = "2026-11-06"
 names = [
     "BrowserOpener",
     "CodeModeSessionIdle",
@@ -464,14 +401,12 @@ HeldLogins (added 2026-11-17, door-default, OtherHeads.kt) is given a login's la
 
 [[groups]]
 signature = "(String)->Boolean?"
-dated = "2026-10-27"
 names = ["CodeModeSessionAlive", "ResponsesListedLite"]
 reason = """CodeModeSessionAlive is given a Claude Code session id and answers whether that session's process is alive, so a parked code-mode cell outlives timer sweeps; null is unknown, as for a headless client. ResponsesListedLite is given a model id and answers whether the backend's model list marks it use_responses_lite, so the request takes the lite shape, the lite header and the lite verbosity; null is no list known, and the name pattern decides. Substituting one for the other would read a model id as a session or a session id as a model: a cell's lease would follow a model list, and a request's shape would follow whether some session is alive."""
 
 # ── 6 names, (String) -> String ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->String"
-dated = "2026-09-17"
 names = [
     "ClaudeLoginKeys",
     "DeltaSliceRenderer",
@@ -485,7 +420,6 @@ reason = """TomlTextPatch (core/topology, Nov 19, 2026, modes) is handed splice.
 # ── 20 names, (String) -> Unit ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->Unit"
-dated = "2026-11-06"
 names = [
     "CodeModeJsonFieldEncounter",
     "CodeModeJsonField",
@@ -516,7 +450,6 @@ Unlinks (added 2026-11-16, server-profile, RemoteRefresh.refresh) is handed the 
 # ── 4 names, suspend () -> T ──────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend ()->#1"
-dated = "2026-09-17"
 names = [
     "CoalescedWork",
     "CredentialRefresh",
@@ -533,7 +466,6 @@ reason = """Four generic suspend producers whose contracts are about DUPLICATION
 # ── 7 names, () -> Int ────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Int"
-dated = "2026-09-17"
 names = [
     "FailedHeads",
     "LiveLimit",
@@ -549,7 +481,6 @@ reason = """Two GAUGES and a CAP, and InflightGate's own KDoc draws the line: Li
 # ── 2 names, (Path) -> Long ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Path)->Long"
-dated = "2026-10-10"
 names = [
     "DayVolumeSpace",
     "FileStamp",
@@ -560,7 +491,6 @@ reason = """Two measures of a path that no caller may swap. DayVolumeSpace answe
 # Oct 1: original-copy failure injection requires forced bytes, never a link activation or claim.
 [[groups]]
 signature = "(Path,Path)->Unit"
-dated = "2026-10-01"
 names = [
     "LinkPointer",
     "SymlinkOp",
@@ -572,7 +502,6 @@ reason = """Three link operations at three levels, each a seam for a DIFFERENT s
 # ── 4 names, (String) -> String? (ONE MORE IS A DUPLICATE AND IS NOT LISTED) ─────────────────────
 [[groups]]
 signature = "(String)->String?"
-dated = "2026-09-17"
 names = [
     "ChatGptHeads",
     "CredentialAccountNames",
@@ -677,7 +606,6 @@ LineReader (Nov 29, 2026, SetupRecovery.kt) is an INTERACTIVE TERMINAL INPUT rea
 # ── 5 names, () -> T ──────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->#1"
-dated = "2026-10-21"
 names = [
     "CodeModeConversationBorrower",
     "DayDirectoryAction",
@@ -695,7 +623,6 @@ reason = """ModeWork (app/modes, Nov 19, 2026) is one piece of a mode's own code
 # ── 7 names, () -> String? ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->String?"
-dated = "2026-09-17"
 names = [
     "ClientUserAgent",
     "HeadQuotaPlan",
@@ -712,7 +639,6 @@ dashboard read, left with the console UI on 2026-10-07.) ADDED 2026-09-28 (V4-39
 # ── 2 names, () -> TurnOutcome ────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->TurnOutcome"
-dated = "2026-09-17"
 names = [
     "FinishedOutcome",
     "UnfinishedOutcome",
@@ -722,7 +648,6 @@ reason = """Declared twenty-two lines apart in TerminalStates.kt, and the split 
 # ── 2 names, (Credentials) -> Map<String, String> ─────────────────────────────────────────────────
 [[groups]]
 signature = "(Credentials)->Map<String,String>"
-dated = "2026-09-17"
 names = [
     "HandshakeHeaders",
     "WsExtraHeaders",
@@ -732,7 +657,6 @@ reason = """Both build headers for the responses-WebSocket handshake, and they a
 # ── 4 names, (Int) -> Boolean ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Int)->Boolean"
-dated = "2026-09-28"
 names = [
     "DaemonUp",
     "DaemonUpProbe",
@@ -744,7 +668,6 @@ reason = """All take a PORT and answer Boolean, but their roles differ: DaemonUp
 # ── 3 names, (Int) -> Unit ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Int)->Unit"
-dated = "2026-09-17"
 names = [
     "CodeModeJsonElement",
     "BytesRead",
@@ -756,7 +679,6 @@ reason = """CodeModeJsonElement consumes one JSON tuple element at the given zer
 # ── 3 names, (JsonObject) -> String? ──────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(JsonObject)->String?"
-dated = "2026-09-17"
 names = [
     "OAuthAccountIdentity",
     "PeerLine",
@@ -767,7 +689,6 @@ reason = """OAuthAccountIdentity is the "stable provider identity used only to r
 # ── 2 names, (Long) -> Long ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Long"
-dated = "2026-09-17"
 names = [
     "OutputClamp",
     "SynthesizeExpiry",
@@ -777,7 +698,6 @@ reason = """OutputClamp clamps a turn's output-token figure to what the client a
 # ── 2 names, (Path) -> String ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Path)->String"
-dated = "2026-09-17"
 names = [
     "CompactionFileRead",
     "SystemPromptFileRead",
@@ -791,7 +711,6 @@ prompt, silently busting every session's cache prefix while both reads still \"s
 # ── 2 names, (String, String) -> String ───────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String,String)->String"
-dated = "2026-10-03"
 names = [
     "AddPrompter",
     "TokenPollForm",
@@ -801,7 +720,6 @@ reason = """AddPrompter is INTERACTIVE and has a terminal-absent contract: it "a
 # ── 2 names, (String, String) -> Unit ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String,String)->Unit"
-dated = "2026-09-24"
 names = [
     "BudgetAlert",
     "HeadAudit",
@@ -822,7 +740,6 @@ webhook, while an audit or alert line would attempt to bind a Teams rule to a fa
 # ── 2 names, (Thread) -> Unit ─────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Thread)->Unit"
-dated = "2026-09-17"
 names = [
     "ShutdownHookAdd",
     "ShutdownHookRemove",
@@ -836,7 +753,6 @@ prompt. Two names is the only thing keeping the pair readable at the call site."
 # ── 6 names, suspend () -> Unit ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend ()->Boolean"
-dated = "2026-11-23"
 names = [
     "ProviderProbe",
     "DesktopOn",
@@ -846,7 +762,6 @@ reason = """Three suspend yes-or-no answers with distinct roles. ProviderProbe (
 
 [[groups]]
 signature = "suspend ()->Unit"
-dated = "2026-11-06"
 names = [
     "AntigravityChanged",
     "CurrentModels",
@@ -876,7 +791,6 @@ ADDED 2026-12-19 (generic mode APIs): ModeDisconnect suspends until the client d
 # ── 2 names, suspend (String) -> Boolean ──────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend (String)->Boolean"
-dated = "2026-09-17"
 names = [
     "HeadSignIn",
     "ProfileAdd",
@@ -886,7 +800,6 @@ reason = """Both are wizard steps taking a name and reporting success, and they 
 # ── 2 names, suspend (String) -> Unit ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend (String)->Unit"
-dated = "2026-09-17"
 names = [
     "FrameWrite",
     "SseWrite",
@@ -897,7 +810,6 @@ reason = """Two frame writers on two different planes. FrameWrite "writes one al
 # ── 4 names, () -> List<String> ───────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->List<String>"
-dated = "2026-09-24"
 names = [
     "NetstatRun",
     "ProjectFolders",
@@ -909,7 +821,6 @@ reason = """Two reads that answer with names, where the EMPTY list means opposit
 # ── 2 names, () -> Path? ──────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Path?"
-dated = "2026-09-26"
 names = [
     "RunningJar",
     "TraceDirPort",
@@ -919,20 +830,17 @@ reason = """Two paths whose null means different things and that no caller may s
 
 [[groups]]
 signature = "(String)->ProjectRef?"
-dated = "2026-10-12"
 names = ["ProjectAt", "SessionProjectOf"]
 reason = """ProjectAt answers for a working directory, a team's repo or a request row's cwd; SessionProjectOf answers for a session id, a Teams slot's bound session. Both return the one resolver's project, but a directory path and a session id are different keys that no caller may swap."""
 
 [[groups]]
 signature = "(ProcessBuilder)->Process"
-dated = "2026-10-03"
 names = ["NativeAuthStart", "WorkerSpawn"]
 reason = """NativeAuthStart starts an interactive native Claude browser login with destination-local credentials and open fallback-code stdin. WorkerSpawn starts the daemon-archive code-mode worker with framed protocol pipes. Swapping them would run authentication in a worker protocol or an executable worker under the native account replacement lease."""
 
 # ── 2 names, () -> Map<String,String> ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->Map<String,String>"
-dated = "2026-09-28"
 names = [
     "IdentityHeaders",
     "McpLaunchEnv",
@@ -944,7 +852,6 @@ reason = """Three maps of strings that are never interchangeable. IdentityHeader
 # ── 2 names, (Path,String) -> Unit ────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Path,String)->Unit"
-dated = "2026-09-30"
 names = [
     "CodeModeStateWrite",
     "ProbeWrite",
@@ -954,26 +861,22 @@ reason = """CodeModeStateWrite durably appends an immutable changed-cell snapsho
 # ── 3 names, (Long) -> Boolean ────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Boolean"
-dated = "2026-11-07"
 names = ["FinalExportSample", "PerfExportStop", "PidAlive"]
 reason = """PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from process liveness and from each other: a swap could confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
 
 [[groups]]
 signature = "(Boolean)->Unit"
-dated = "2026-11-08"
 names = ["ReanchorSpentHook", "WsRoundAnswer", "PerfCheckpointSettlement"]
 reason = """ReanchorSpentHook stamps one spent re-anchor on the turn's perf row, with a flag saying whether the re-anchor restarted the request from scratch; it is called once per continuation the loop spends and writes only a count. WsRoundAnswer reports whether the upstream accepted one websocket round without exposing a credential. PerfCheckpointSettlement reports whether an asynchronously persisted aggregate page became durable, so its dirty generation is acknowledged only on success. Exchanging these roles could charge a healthy round as a restart, hide a rejected round, or acknowledge history that never reached disk."""
 
 [[groups]]
 signature = "(SessionRecord)->String?"
-dated = "2026-10-11"
 names = ["MovingSessionModel", "SessionRepoNameOf", "SessionTitleOf"]
 reason = """MovingSessionModel reads the MODEL the session's row reported, at the one moment Continue on needs it: before the move ends that client, because afterwards the row reports the model it moved to and the mark would name its destination as its origin. SessionRepoNameOf reads the FOLDER a session's row belongs to, for the history route's rows, and is read whenever a row is written. SessionTitleOf reads the first line of a session's first message, for the card heading of an unnamed session, on session rows and request rows. Passing the title where the model belongs would write a sentence of the person's into the transcript's move mark; passing the model where the title belongs would head a card with a model id. Passing the repo name where the model belongs would write a folder into the transcript's move mark; passing the model where the repo name belongs would group a session's history under its model."""
 
 # ── 4 names, (String?) -> Boolean ────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String?)->Boolean"
-dated = "2026-10-11"
 names = [
     "AccountOnPlan",
     "BudgetPlans",
@@ -985,7 +888,6 @@ reason = """Three seams for ONE plan question and one unrelated question, all ov
 # ── 2 names, (String) -> JsonObject? ─────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(String)->JsonObject?"
-dated = "2026-10-13"
 names = [
     "OllamaModelCard",
     "ReasoningEnvelopeDecoder",
@@ -995,92 +897,78 @@ reason = """Two unrelated reads that both answer a JSON object for a string. Oll
 # ── 2 names, () -> McpWriteTarget? ────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "()->McpWriteTarget?"
-dated = "2026-10-22"
 names = ["Target", "ReadyWriteTarget"]
 reason = """Target selects the writer that receives one hosted client call. ReadyWriteTarget exposes a writer only after its replacement fence has established readiness. Both may answer null, but one chooses delivery and the other certifies handoff; substituting them can send a client call to an unready generation or make a ready replacement disappear."""
 
 # ── 2 names, (Long) -> Unit ───────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Unit"
-dated = "2026-10-22"
 names = ["CompactionHold", "McpSettled"]
 reason = """CompactionHold receives a duration for which a head holds compaction work. McpSettled receives the numeric identifier of a settled MCP child write. A duration handed to settlement would settle an unrelated write, while a write identifier used as a hold duration would retain compaction work for an arbitrary interval."""
 
 # ── 2 names, (Process) -> Boolean ─────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Process)->Boolean"
-dated = "2026-10-22"
 names = ["ChildReaped", "Generation"]
 reason = """ChildReaped observes whether one child process has been reaped. Generation checks whether a decoded stdout message still belongs to the hosted server's active child generation. A reaped child is not necessarily current, and a current child is not necessarily reaped; substituting them would make cleanup retire a live generation or keep a dead one."""
 
 # ── 2 names, (Process,McpProcessGeneration) -> Boolean ────────────────────────────────────────────
 [[groups]]
 signature = "(Process,McpProcessGeneration)->Boolean"
-dated = "2026-10-22"
 names = ["FailureRelease", "LaunchAdoption"]
 reason = """LaunchAdoption attaches a newly launched child and its generation to hosted ownership. FailureRelease releases that same pair after a hosted transport failure. The first makes a generation eligible to serve and the second removes it after failure; confusing them either retains a failed child or drops a successful launch."""
 
 # ── 2 names, (McpWriteTarget) -> Boolean ───────────────────────────────────────────────────────────
 [[groups]]
 signature = "(McpWriteTarget)->Boolean"
-dated = "2026-10-22"
 names = ["McpFenceHeld", "McpWriteTargetAcceptance"]
 reason = """McpFenceHeld recognizes an already sealed, live generation so replacement-owned reverse work can publish only under that exact fence. McpWriteTargetAcceptance admits new writes only to an open, unretired target. Their Boolean answers describe opposite states, so swapping them would accept writes after sealing or reject work protected by the held fence."""
 
 [[groups]]
 signature = "()->Collection<String>"
-dated = "2026-10-25"
 names = ["CodeModeOnlyModels", "CodeModeOriginalImageModels"]
 reason = """CodeModeOnlyModels selects backend models whose tool_mode requires the exec surface. CodeModeOriginalImageModels selects models that permit original image detail. Surface eligibility and image-detail capability are independent published model facts; substituting these roles would enable exec for an image-capable model or allow unsupported original images. Both ports read the current roster on each turn."""
 
 # ── 3 names, (Throwable) -> Unit ─────────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Throwable)->Unit"
-dated = "2026-12-19"
 names = ["NativeGrpcSessionFailure", "NativeGrpcTransportFailure", "RenewalLockFailure"]
 reason = """NativeGrpcTransportFailure reports a broken byte connection, which invalidates the native host process and every session using it. NativeGrpcSessionFailure reports a failed lease or subscription, which invalidates only its owning session. Swapped, a dead connection would leave its other sessions waiting on it, and one session's failed lease would end every session on a healthy process. RenewalLockFailure (TokenRenewal.kt) reports that a credential lock could not be taken so the provider can log its own lock-unavailable line while the renewal returns ReadFailed; treating it as a session failure would kill unrelated sessions on a read-only credential folder, and treating a session failure as a lock warning would silently swallow a dead native channel."""
 
 # ── 2 names, suspend () -> JsonObject ────────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "suspend ()->JsonObject"
-dated = "2026-10-25"
 names = ["ListingAsk", "NativeGrpcCommand"]
 reason = """ListingAsk is the tools/list request the MCP listing cache sends a hosted child when it holds no listing, and the cache keeps its answer. NativeGrpcCommand is one native gRPC operation's body, whose JSON result the bridge sends back as the response frame for that request id. A command wired as the cache's ask would keep an operation's result as a tool listing, and an ask wired as a command would answer a native request with a listing."""
 
 
 [[groups]]
 signature = "(String,SessionEnding)->Unit"
-dated = "2026-10-27"
 names = ["SessionEndingChanged", "SessionWakeEvent"]
 reason = """These are different parameter types whose package names the signature census intentionally omits. SessionEndingChanged publishes a newly retained splice.head.perf.SessionEnding from one head after state publication; its fields include outcome, account, resetEpochSeconds and ts. SessionWakeEvent carries splice.sessions.http.SessionEnding after app-owned SessionPerfFacts resolves head identity, display account and reset/resume milliseconds for session wake scheduling. A raw per-head perf event cannot be passed where the interpreted session-ending event is required: Kotlin rejects the different DTO types. The app adapter performs that conversion and supplies the head name, keeping sessions independent of turns rather than collapsing the two domains onto one event port."""
 
 [[groups]]
 signature = "(JsonObject)->Boolean"
-dated = "2026-11-06"
 names = ["PerfAlertDelivery", "TerminalEvent"]
 reason = """PerfAlertDelivery enqueues an alert into a bounded nonblocking delivery queue; true means queue acceptance only, and destination delivery is checked separately by deduplication key. TerminalEvent classifies whether an upstream WebSocket event ends the current round, allowing the transport to return its socket to the pool. Enqueue acceptance is an effect on an alert outbox, while terminal classification controls an upstream round's lifetime. Reusing either role would treat rejected alerts as nonterminal frames or finish rounds according to delivery capacity."""
 
 [[groups]]
 signature = "(PerfObservation)->Boolean"
-dated = "2026-11-06"
 names = ["PerfObservationConsumer", "PerfObservationPredicate", "PerfObserver"]
 reason = """PerfObserver accepts live producer observations under a bounded, nonthrowing inference-path contract; false records collection loss while the producer continues. PerfObservationConsumer synchronously consumes deduplicated retained evidence for a query; false stops traversal and produces an incomplete receipt, and observations must not escape the callback without a memory charge. PerfObservationPredicate decides membership once when a cursor population is frozen; false excludes that event while traversal continues, and continuation does not evaluate it again. False therefore means collection loss, end of consumption, or nonmembership, respectively; these callbacks cannot be substituted without changing coverage or the frozen population."""
 
 [[groups]]
 signature = "suspend ()->McpReply"
-dated = "2026-11-06"
 names = ["McpPerfAction", "McpServiceRefresh"]
 reason = """McpPerfAction is the body of one observed MCP transport invocation. McpPerfInvocation installs its performance coroutine context and finishes the tool observation on return, failure or cancellation unless ownership has transferred to the pending request. McpServiceRefresh is the app-owned service installation operation reused at daemon boot and the installer management call; it starts the registered local MCP service and installs its native client entry without restarting existing sessions. A transport invocation's observation lifetime is not the service registration and installation lifecycle, even though both return an McpReply."""
 
 [[groups]]
 signature = "(FailureCause)->Boolean"
-dated = "2026-11-17"
 names = ["OtherLoginFree", "OtherModelRoom"]
 reason = """OtherLoginFree says whether another login of the head can take the uncommitted turn now, so the turn moves to it under the same model. OtherModelRoom says whether no login serves the model the turn asks for while another model has room, so the turn ends as Outlast.MOVES and its re-send goes on under that model. Each is told the cause the turn just met. True means "re-send on this model elsewhere" for the first and "re-send under another model" for the second: a login check passed as the model check would hand a session another model while one of its own logins was free."""
 
 [[groups]]
 signature = "suspend (JsonObject)->Unit"
-dated = "2026-11-18"
 names = ["McpHeard", "PerfBodyRead"]
 reason = """PerfBodyRead (PerfBody.consume) is handed the one JSON document an authenticated control request posted, \
 once, after its bytes were bounded and parsed, and acts on it under the route's memory lease. McpHeard (the harness, \
@@ -1091,7 +979,6 @@ control route's handler stand where a server's mid-call messages go, or the reve
 
 [[groups]]
 signature = "(Long)->String?"
-dated = "2026-12-05"
 names = ["HistoryStores", "ServingBuildRead"]
 reason = """HistoryStores (features/turns HistoryRoutes.kt) maps a conversation or turn history key to its retained \
 serialized store payload on the turns performance plane. ServingBuildRead (features/lifecycle UpgradeDaemon.kt) \
@@ -1103,24 +990,15 @@ build stamp or ask the instrumentation endpoint for turn history."""
 
 [[groups]]
 signature = "(JsonElement)->Unit"
-dated = "2026-12-06"
 names = ["HybridRecovery", "SchemaChildVisitor"]
 reason = """HybridRecovery saves Desktop's selection before removing its live pointer. SchemaChildVisitor traverses child JSON schemas for tool definitions; visiting a selection would not persist it for Desktop to restore."""
 
 [[groups]]
 signature = "(String)->#1?"
-dated = "2026-12-13"
 names = ["BodyReader", "TokenBodyParser"]
 reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response body from a Splice server-mode control endpoint into a typed share response, living in the share feature layer. TokenBodyParser (integrations/oauth TokenEndpointReply.kt) decodes a 2xx OAuth token-refresh response body into provider-specific credential tokens (Codex, Grok, Kimi) inside the OAuth layer. They live in separate modules with unrelated trust boundaries and failure semantics: substituting one for the other would decode an OAuth refresh response as a share API reply or parse a share control payload as a refreshed OAuth credential."""
 
 [[groups]]
 signature = "()->Set<String>"
-dated = "2026-12-19"
-names = ["RuntimeUnread", "SqliteCodeActiveKeys", "ReservedProjectNames", "ModeServerNames"]
-reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. SqliteCodeActiveKeys (codex repository SqliteCodeModeKeptStore.kt) returns the conversation keys a running head currently protects from the SQLite trial's row-aware trim and clear. One marks unmeasured local heads; the other fences live conversations in durable storage, so swapping them would either hide live conversations from maintenance or report durable keys as unmeasured heads. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. Swapping them would let project packages reuse a global mode or person server name or reserve the wrong set."""
-
-[[groups]]
-signature = "(Connection)->#1"
-dated = "2026-12-19"
-names = ["SqliteRead", "SqliteWrite"]
-reason = """SqliteRead runs its lambda directly on the open SQLite connection for loads, counts and pragmas without opening a write transaction. SqliteWrite runs its lambda inside a BEGIN IMMEDIATE transaction whose statements carry revision and owner-generation predicates. Both pass the same Connection and return a generic result, but a write body run through SqliteRead would skip the transaction and ownership fencing, while a read body run through SqliteWrite would take the write lock and commit on every lookup."""
+names = ["RuntimeUnread", "ReservedProjectNames", "ModeServerNames"]
+reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. Swapping them would let project packages reuse a global mode or person server name or reserve the wrong set."""

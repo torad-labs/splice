@@ -79,6 +79,19 @@ class DesktopLaunchTest(@param:TempDir private val tmp: Path) {
         assertEquals(key(), Files.readString(out))
     }
 
+    // desktop-remote-door: Claude (Splice) on another machine's door is on this machine's relay, which the key opens;
+    // the other machine's door itself never gets it. Mutant: key the relay path off DOOR_PATHS, or key any `/door`.
+    @Test
+    fun `a launch on the relay to another machine's door gets the key, and that door itself gets none`() {
+        val relay = mapOf(GATEWAY to "http://127.0.0.1:$PORT/remote-door")
+        assertEquals(0, launch(relay, *printing("ANTHROPIC_AUTH_TOKEN")))
+        assertEquals(key(), Files.readString(out))
+        for (elsewhere in listOf("http://devbox.lan:3097/door", "http://127.0.0.1:${PORT + 1}/remote-door")) {
+            assertEquals(0, launch(mapOf(GATEWAY to elsewhere), *printing("ANTHROPIC_AUTH_TOKEN")), elsewhere)
+            assertEquals(System.getenv("ANTHROPIC_AUTH_TOKEN").orEmpty(), Files.readString(out), elsewhere)
+        }
+    }
+
     @Test
     fun `a launch anywhere else runs as it came, with no key of splice's`() {
         for (vars in listOf(

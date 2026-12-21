@@ -101,6 +101,7 @@ import splice.server.routes.KeyApi
 import splice.server.routes.OpenAiRoute
 import splice.server.routes.ProfileRoute
 import splice.server.routes.ServerAdmin
+import splice.server.routes.ShareCatalog
 import splice.server.routes.TeamDoorRoute
 import splice.server.routing.DelegatedTurnRoute
 import splice.server.routing.OrdinaryCommandRoutes
@@ -114,7 +115,6 @@ import splice.server.web.ForwardAuthRoute
 import splice.server.web.KeyLifecycleRoute
 import splice.server.web.ServerPublicRoutes
 import splice.server.web.ServerReadinessRoute
-import splice.share.server.ShareCatalog
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 

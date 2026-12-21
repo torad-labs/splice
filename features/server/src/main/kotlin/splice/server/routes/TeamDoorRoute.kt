@@ -10,6 +10,7 @@ package splice.server.routes
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
+import splice.core.server.HEAD_API_ROOT
 import splice.core.topology.ServerConfig
 import splice.core.wire.HttpStatus
 import splice.http.RefusalVoice
@@ -33,7 +34,6 @@ import splice.server.relay.TurnAdmission
 import splice.server.relay.TurnPreparation
 import splice.server.relay.ordinaryPreparation
 import splice.server.routing.ServerTurnPaths
-import splice.share.server.HEAD_API_ROOT
 import java.util.concurrent.TimeUnit
 
 internal class TeamDoorRoute(

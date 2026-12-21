@@ -19,8 +19,8 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
-import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
+import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.upstream.transport.LocalHttp
 import java.nio.file.Files
 import java.nio.file.Path
@@ -160,7 +160,7 @@ class StatusCommandTest {
         val lineup = GatewayLineup(listOf(GatewayProvider("deepseek", "DeepSeek", servedModels = 1)))
         val status = StatusCommand(
             healthProbe = { HealthView(GATEWAY_VERSION, heads = noHeads) },
-            accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Read(emptyMap()) },
+            accountPools = AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed("""{"accounts":[]}""") },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },
         )

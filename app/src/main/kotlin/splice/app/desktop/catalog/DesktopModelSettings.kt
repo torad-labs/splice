@@ -36,4 +36,4 @@ internal class DesktopModelSettings(private val tiers: AnthropicTiers, private v
 }
 
 // Built-in Claude model Desktop knows with the full low..max effort ladder, used when no Claude Opus is served.
-private const val DEFAULT_EFFORT_BEHAVES_AS = "claude-opus-4-8"
+internal const val DEFAULT_EFFORT_BEHAVES_AS = "claude-opus-4-8"

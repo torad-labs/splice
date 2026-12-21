@@ -98,11 +98,11 @@ class CodeModeNativeStorageTest : CodeModeBridgeTestSupport() {
         val records = store.load().records.map { it.restore() }
         CodeModeNativeChain.link(records)
         val child = records.last()
-        val sourceState = CodeModeSourceState(complete = true, consumed = true)
-        child.sourceState = sourceState
+        val settled = CodeModeSourceState(complete = true, consumed = true)
+        child.update { copy(sourceState = settled) }
         store.save(listOf(child), emptyList(), dirtyKeys = setOf(child.key))
         assertEquals(1, stateFiles.records().size)
-        assertEquals(sourceState, store.load().records.single().sourceState, "promotion preserves source settlement")
+        assertEquals(settled, store.load().records.single().sourceState, "promotion preserves source settlement")
         val restored = manager(QueuedRuntime(ArrayDeque()))
         // Since 2026-10-23 the client's history is what GPT is sent: splice adds no native copy of its own.
         val history = opening.removeSuffix("]}") + """,{"role":"user","content":"next"}]}"""

@@ -51,7 +51,12 @@ internal class DesktopCaller(
     /** An app-mode request: Desktop has been reopened since splice changed its configuration. Recorded once after each
      *  change, so a turn writes nothing while the record already says so. */
     override fun asked(ask: DoorAsk) {
-        if (!ask.appMode || records.get().seenSinceWritten()) return
+        if (ask.appMode) appSeen()
+    }
+
+    /** A request of Desktop's app mode came, here or at the relay to another machine's door (RemoteDoorRelay). */
+    fun appSeen() {
+        if (records.get().seenSinceWritten()) return
         kept("Claude Desktop's request") { it.copy(appSeenAt = now()) }
     }
 

@@ -138,19 +138,22 @@ class CodeModeCellLeaseTest {
     fun `a new model key admits independently without displacing an executing engine`() {
         val fixture = LeaseFixture(dir)
         val conversation = CodeModeTurnIdentity().digest("first-key${0.toChar()}synthetic-conversation")
-        val record = fixture.park("first-key", 0).also { it.conversationId = conversation }
+        val record = fixture.park("first-key", 0).also { it.update { copy(conversationId = conversation) } }
         assertTrue(fixture.registry.retainedCells.acquire(record) != null)
         val next = CodeModeRecords.of("next-key", 1).also {
-            it.sessionId = "first-key"
-            it.conversationId = record.conversationId
-            it.phase = CodeModePhase.STARTING
+            it.update {
+                copy(
+                    sessionId = "first-key",
+                    conversationId = record.conversationId,
+                    phase = CodeModePhase.STARTING,
+                )
+            }
         }
         assertTrue(fixture.registry.add(next))
         assertEquals(CodeModePhase.ACTIVE, record.phase)
         fixture.registry.retainedCells.release(record)
         val later = CodeModeRecords.of("later-key", 2).also {
-            it.sessionId = record.sessionId
-            it.conversationId = record.conversationId
+            it.update { copy(sessionId = record.sessionId, conversationId = record.conversationId) }
         }
         assertTrue(fixture.registry.add(later))
         assertEquals(CodeModePhase.LOST, record.phase)
@@ -163,7 +166,7 @@ class CodeModeCellLeaseTest {
         val record = fixture.park("first-key", 0)
         assertTrue(fixture.registry.retainedCells.acquire(record) != null)
         fixture.registry.complete(record, "completed")
-        val next = CodeModeRecords.of("next-key", 1).also { it.sessionId = "first-key" }
+        val next = CodeModeRecords.of("next-key", 1).also { it.update { copy(sessionId = "first-key") } }
         assertTrue(fixture.registry.add(next), "completion already closed the predecessor's runtime cell")
         fixture.registry.retainedCells.release(record)
         fixture.registry.onHeadStop()
@@ -174,11 +177,11 @@ class CodeModeCellLeaseTest {
         val fixture = LeaseFixture(dir)
         // Explicit multi-cell state makes insertion order disagree with the eligible idle order.
         val older = CodeModeRecords.of("same", 0).apply {
-            phase = CodeModePhase.ACTIVE
+            update { copy(phase = CodeModePhase.ACTIVE) }
             live.cellIdleSince = 1_000
         }
         val newer = CodeModeRecords.of("same", 1).apply {
-            phase = CodeModePhase.ACTIVE
+            update { copy(phase = CodeModePhase.ACTIVE) }
             live.cellIdleSince = 2_000
         }
         val access = CodeModeRegistryAccess(java.util.concurrent.locks.ReentrantLock(), CodeModeKeyLocks())
@@ -339,7 +342,7 @@ private class LeaseFixture(dir: Path) {
 
     fun park(key: String, at: Long): CodeModeRecord {
         advance(at)
-        val record = CodeModeRecords.of(key, serial++, wall.millis()).also { it.sessionId = key }
+        val record = CodeModeRecords.of(key, serial++, wall.millis()).also { it.update { copy(sessionId = key) } }
         assertTrue(registry.add(record))
         assertTrue(registry.attach(record, LeaseCell()))
         registry.retainedCells.release(record)

@@ -351,7 +351,7 @@ splice remote add http://devbox.lan:3097 --as claude-remote
 claude-remote
 ```
 
-That links `claude-remote` on the second machine to the first machine's door with one URL in `[remote.claude-remote]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Pick a free name with `--as`. Plain `claude` stays personal unless already wrapped. `claude-splice` is reserved for the local launcher. A remote command is for the terminal; it does not switch Desktop. `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts. `splice remote set <command> --window <tokens>` pins the context window that command's sessions hold on this machine, and `--window server` gives the choice back to the serving machine; `splice remote refresh <server>` is for [a team server](team-server-mode.md).
+That links `claude-remote` on the second machine to the first machine's door with one URL in `[remote.claude-remote]` in the second machine's `splice.toml`. It saves no login, key, token or model list; a launch fetches the current picker rows from the sharing machine. Each turn uses the first machine's credentials; `/model` lists its models and `/login` says where to sign in. Pick a free name with `--as`. Plain `claude` stays personal unless already wrapped. `claude-splice` is reserved for the local launcher. A remote command is for the terminal; for Claude Desktop, see [below](#claude-splice-on-another-machines-door). `splice remote` lists links and whether their machines answer; `splice remote remove <command>` removes one. An unreachable machine is reported before Claude Code starts. `splice remote set <command> --window <tokens>` pins the context window that command's sessions hold on this machine, and `--window server` gives the choice back to the serving machine; `splice remote refresh <server>` is for [a team server](team-server-mode.md).
 
 The default share port is 3097; use `splice share on --port <port>` to change it. `splice share status` also prints the environment values for Claude Code clients without splice.
 
@@ -362,6 +362,20 @@ The share listener accepts local-network and tailnet clients only: private and l
 ```bash
 splice share off
 ```
+
+### Claude (Splice) on another machine's door
+
+The isolated **Claude (Splice)** Desktop profile can use another machine's door. Your regular Claude Desktop stays on claude.ai:
+
+```bash
+splice desktop on --door devbox.lan       # or http://devbox.lan:3097, or http://devbox.lan:3097/door
+splice desktop                            # Desktop: on: Claude (Splice) gateway mode on devbox's door at …
+splice desktop on                         # back on this machine's own door
+```
+
+The address is read as `splice remote add` reads one. splice first asks that machine for its door (`GET /door/launch`) and its models. A machine that can't be reached, refuses, or has no door is named with the reason, and nothing changes. `--replace-default` is refused with `--door`.
+
+Claude Desktop accepts a plain-http gateway only on loopback, so Claude (Splice) points at this machine's relay, `http://127.0.0.1:<control_port>/remote-door`. The relay checks Desktop's key as the door does, then sends each request on to the other machine's door with the bearer `splice-lan`, so the desktop key never leaves this machine. Code-tab launches on the relay get the key too, and nothing that names the other machine does. The other door's models are written into the profile when you run `on`. Discovery stays on, so Desktop follows that door at each launch. `<state>/desktop.json` records the door as `remote_door`, and `splice desktop`, `splice desktop --json` and `splice doctor` name the machine. `splice desktop off` forgets it. See [door-network, decision 6](../specs/door-network.md#6-claude-splice-on-another-machines-door-desktop-remote-door).
 
 The first sharing build (October 22–24) wrote imported commands as local heads. Splice refuses to boot with these entries and names each one. Use `splice remote add` with the serving machine's door address to replace an old head with a remote door entry of the same name and remove its old key from `keys.toml`. If you imported more than one name, repeat with `--as <command>` for each name.
 

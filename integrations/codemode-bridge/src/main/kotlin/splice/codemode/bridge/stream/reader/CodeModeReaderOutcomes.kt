@@ -115,7 +115,9 @@ internal class CodeModeReaderOutcomes(
                 if (!capture.ready.isCompleted) capture.ready.completeExceptionally(error)
                 throw error
             }
-            lifecycle.sourceInterrupted = capture.unfinished && error is IOException
+            val ioTear = error is IOException
+            val partial = CodeModeReaderFailures.deliveredPartial(ioTear, delivered)
+            lifecycle.sourceInterrupted = capture.unfinished && ioTear
             // Splice's own non-IO fault loses the record below and closes the cell a client step may be advancing, as an
             // uncertified source does. Set before the source fails, so that step ends as a torn source's step does.
             lifecycle.executionLost = !sourceInterrupted && capture.unfinished
@@ -123,8 +125,8 @@ internal class CodeModeReaderOutcomes(
             capture.interrupted(detail)
             CodeModeReaderFailures.outcome(
                 error,
-                admitted = capture.record != null,
-                partial = CodeModeReaderFailures.deliveredPartial(sourceInterrupted, delivered),
+                admitted = capture.record != null || partial != null,
+                partial = partial,
             )
         }
 }

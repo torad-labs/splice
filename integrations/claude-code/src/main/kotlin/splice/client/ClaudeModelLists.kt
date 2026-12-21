@@ -8,6 +8,7 @@ package splice.client
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.client.ClaudeTiers
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files

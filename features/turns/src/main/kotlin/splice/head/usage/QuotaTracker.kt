@@ -22,6 +22,7 @@ import splice.upstream.transport.CredentialQuotaReceiver
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -47,11 +48,11 @@ public class QuotaTracker(
     private val headers = QuotaHeaders(clock)
     private val latest = AtomicReference<QuotaSnapshot?>(readFile())
     private val writes = ReentrantLock()
-    private var retired = false
+    private val retired = AtomicBoolean(false)
 
     /** Removed members retain in-flight observations in memory, but cannot recreate a deleted folder. */
     public fun retire() {
-        writes.withLock { retired = true }
+        writes.withLock { retired.set(true) }
     }
 
     private val credentialListener: CredentialQuotaListener? = hooks.credentialListener
@@ -101,7 +102,7 @@ public class QuotaTracker(
         val text = codec.encode(snapshot, named?.first)
         val targets = listOfNotNull(file, named?.second)
         writes.withLock {
-            if (!retired) {
+            if (!retired.get()) {
                 targets.forEach { target ->
                     Cancellables.runCatchingCancellable { SecureFile.writeAtomic0600(target, text) }
                         .onFailure { log("[quota] $target write FAILED (${SafeFailureText.render(it)})\n") }

@@ -2,8 +2,6 @@
 # New collisions are blocked at PreToolUse write time and in `bun tools/gate rules`.
 AccountAvailability	features/accounts/src/main/kotlin/splice/accounts/availability/AccountAvailability.kt
 AccountAvailability	integrations/upstream/src/main/kotlin/splice/upstream/credentials/AccountAvailability.kt
-Asked	features/share/src/main/kotlin/splice/share/client/ShareHttp.kt
-Asked	integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyQuestions.kt
 CatalogMetadata	build-logic/src/main/kotlin/splice/hygiene/CatalogMetadata.kt
 CatalogMetadata	features/models/src/main/kotlin/splice/models/catalog/CatalogBuild.kt
 ChannelReads	integrations/storage/src/main/kotlin/splice/storage/BackwardLines.kt

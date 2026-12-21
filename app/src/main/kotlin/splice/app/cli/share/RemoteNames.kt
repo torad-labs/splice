@@ -5,18 +5,15 @@
 // how a refusal is said.
 package splice.app.cli.share
 
+import splice.core.server.RemoteAnswer
+import splice.core.server.ServerProfile
 import splice.core.terminal.CYAN
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.RemoteConfig
-import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
-import splice.core.util.HandledFailures
-import splice.share.client.Asked
-import splice.share.server.ServerProfile
-import java.net.URI
 
 internal class RemoteNames(
     private val err: TerminalOutput,
@@ -30,6 +27,7 @@ internal class RemoteNames(
     // splice's own command. `claude` may name another machine's command once `claude` is wrapped: the wrapped `claude`
     // launches there, and its link stays Claude Code's (Topology.remoteLinks).
     private val reserved = setOf("splice", CLAUDE_SPLICE_COMMAND)
+    private val addresses = ShareAddress()
 
     fun conflict(command: String?): String? = command?.takeIf { it in reserved }?.let {
         "'$it' is reserved for the local launcher. Choose another name, e.g. --as claude-remote"
@@ -46,9 +44,9 @@ internal class RemoteNames(
 
     /** The commands the profile [read] at [server] lists, each at `<server>/<command>`, with whose key asked and the
      *  telemetry relay it names; null, said, when the server refused the key. */
-    fun profiled(server: String, read: Asked<ServerProfile>): ServerOffer? = when (read) {
-        is Asked.Refused -> refused(read.why)
-        is Asked.Had -> ServerOffer(
+    fun profiled(server: String, read: RemoteAnswer<ServerProfile>): ServerOffer? = when (read) {
+        is RemoteAnswer.Refused -> refused(read.why)
+        is RemoteAnswer.Had -> ServerOffer(
             read.value.key.person,
             read.value.commands.associate { it.command to at(server, it.command) },
             read.value.telemetry?.otlp,
@@ -84,31 +82,14 @@ internal class RemoteNames(
         }
     }
 
-    /** [server] (`http://devbox`) on the share port when it is over http and names no port, as a machine sharing its
-     *  commands and its door listens there (door-network); as it is otherwise. */
-    fun onSharePort(server: String): String = try {
-        val uri = URI.create(server)
-        val bare = uri.scheme == "http" && uri.port == -1
-        uri.rawAuthority?.takeIf { bare }?.let { "http://$it:${ShareConfig().port}" } ?: server
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("cli.remote_names.parse_share_url", failure)
-        server
-    }
+    /** [server] on the share port where it names none over http (ShareAddress). */
+    fun onSharePort(server: String): String = addresses.onSharePort(server)
 
-    /** [text] as an address: trimmed, and over http when it names no scheme, as `splice share status` prints one. */
-    fun address(text: String): String = text.trim().let { if ("://" in it) it else "http://$it" }
+    /** [text] as an address, over http where it names no scheme (ShareAddress). */
+    fun address(text: String): String = addresses.address(text)
 
-    /** [address] without a trailing slash when it names a server and nothing after it (`http://devbox.lan:3097`);
-     *  null when it names more, as a command's address does. */
-    fun serverOnly(address: String): String? = try {
-        val uri = URI.create(address)
-        address.trimEnd('/').takeIf {
-            uri.rawPath.orEmpty().trim('/').isEmpty() && uri.rawQuery == null && uri.rawFragment == null
-        }
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("cli.remote_names.parse_server_url", failure)
-        null
-    }
+    /** [address] when it names a server and nothing after it; null otherwise (ShareAddress). */
+    fun serverOnly(address: String): String? = addresses.serverOnly(address)
 
     private fun quoted(command: String): String = "'$command'"
 }

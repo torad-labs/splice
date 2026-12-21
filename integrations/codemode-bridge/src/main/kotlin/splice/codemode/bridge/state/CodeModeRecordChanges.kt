@@ -54,12 +54,20 @@ internal class CodeModeRecordChanges(
                 kept.nativeOutput?.let(stored::json) ?: 0L
             }
         }
-        record.progress.nativeOutput = nativeOutput
-        record.progress.output = output
-        record.progress.completionError = null
-        record.phase = CodeModePhase.COMPLETED
+        val now = config.clock.millis()
+        record.update {
+            copy(
+                phase = CodeModePhase.COMPLETED,
+                dispatch = dispatch?.finished(nativeBatch),
+                progress = progress.copy(
+                    nativeOutput = nativeOutput,
+                    output = output,
+                    completionError = null,
+                    updatedAt = now,
+                ),
+            )
+        }
         record.live.cellStartedAt = null
-        record.progress.updatedAt = config.clock.millis()
         cells.remove(record.id)?.close()
         store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
     }
@@ -67,10 +75,8 @@ internal class CodeModeRecordChanges(
     fun lose(record: CodeModeRecord, message: String, cancellation: CancellationException?) =
         access.withKey(record.key) {
             startup.entries.remove(record.id)
-            record.phase = CodeModePhase.LOST
             record.live.cellStartedAt = null
-            CodeModeRecordErrors.replace(record, message)
-            record.progress.updatedAt = config.clock.millis()
+            CodeModeRecordErrors.replace(record, message, config.clock.millis())
             cleanup.rejected(cells.remove(record.id))
             try {
                 store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
@@ -99,15 +105,19 @@ internal class CodeModeRecordChanges(
                 }
                 retired.forEach { record ->
                     startup.entries.remove(record.id)
-                    record.error = CODE_MODE_NATIVE_RETIRED
-                    record.carry.segments = emptyList()
-                    record.nativeParent = null
-                    record.nativeBaseId = null
-                    record.replayAnchors = record.replayAnchors?.copy(native = emptyMap(), nativeFollowing = emptyMap())
+                    record.update {
+                        copy(
+                            error = CODE_MODE_NATIVE_RETIRED,
+                            carry = carry.copy(segments = emptyList()),
+                            nativeBaseId = null,
+                            replayAnchors = replayAnchors?.copy(native = emptyMap(), nativeFollowing = emptyMap()),
+                        )
+                    }
+                    record.live.nativeParent = null
                 }
                 // Remaining active descendants retain an unknown-parent witness, never the retired payload.
                 records.filter { it.key == key && it.nativeParent?.let(CodeModeNativeChain::retired) == true }
-                    .forEach { it.nativeParent = null }
+                    .forEach { it.live.nativeParent = null }
                 store.save(records, history.entries, dirtyKeys = setOf(key))
             }
         }
@@ -150,7 +160,6 @@ internal class CodeModeRecordChanges(
                 .filter { it.phase != CodeModePhase.STARTING }.forEach { record ->
                     cells.remove(record.id)?.close()
                     close(record)
-                    record.phase = CodeModePhase.LOST
                     record.live.cellStartedAt = null
                     CodeModeRecordErrors.replace(
                         record,
@@ -178,9 +187,14 @@ internal class CodeModeRecordChanges(
         CodeModeHeap.grow(record, record.accepted.heapGrowth(fresh, media, clientOutputDigests)) { kept ->
             record.accepted.kept(kept, fresh)
         }
-        record.progress.lastDigest = digest
-        record.progress.updatedAt = config.clock.millis()
-        record.accepted.accept(fresh, media, clientOutputDigests)
+        val now = config.clock.millis()
+        record.update {
+            copy(
+                progress = progress.copy(lastDigest = digest, updatedAt = now),
+                accepted = accepted.accepting(fresh, media, clientOutputDigests),
+                dispatch = if (fresh.isEmpty()) dispatch else dispatch?.delivered(),
+            )
+        }
     }
 
     /** A change the record's next save carries. */
@@ -219,11 +233,11 @@ internal class CodeModeRecordChanges(
 
 /** Loss must finish even at capacity. The empty error is already covered by the record's charge. */
 internal object CodeModeRecordErrors {
-    fun replace(record: CodeModeRecord, message: String) {
+    fun replace(record: CodeModeRecord, message: String, now: Long? = null) {
         val stored = CodeModeWeight.STORED
         val replaced = record.error
         val growth = (stored.text(message) - stored.text(replaced.orEmpty())).coerceAtLeast(0L)
-        record.error = try {
+        val detail = try {
             CodeModeHeap.grow(record, growth) { kept ->
                 if (replaced === message) {
                     0L
@@ -237,6 +251,14 @@ internal object CodeModeRecordErrors {
         } catch (failure: HeapCapacityException) {
             HandledFailures.record("codex.record_changes.loss_error_capacity", failure)
             ""
+        }
+        record.update {
+            copy(
+                phase = CodeModePhase.LOST,
+                error = detail,
+                dispatch = dispatch?.interrupted(),
+                progress = if (now == null) progress else progress.copy(updatedAt = now),
+            )
         }
     }
 }

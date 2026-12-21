@@ -6,6 +6,7 @@ import splice.accounts.pool.HeadAccountCredential
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeadAccountWindow
 import splice.accounts.pool.HeldWords
+import splice.core.failure.OwnerStep
 import splice.core.usage.QuotaFreshness
 
 public class GatewayAvailability {
@@ -55,7 +56,11 @@ public class GatewayAvailability {
         }
         val ready = if (blocked) emptyList() else models.filterValues { it !in holds }.keys.toList()
         val availability = AccountModelAvailability(ready, held)
-        val status = status(authReason, blocked, availability)
+        val status = if (account.credential.ownerBlock?.step == OwnerStep.ADD_CREDIT) {
+            AvailabilityStatus.EXHAUSTED
+        } else {
+            status(authReason, blocked, availability)
+        }
         val usage = AccountUsageSummary(
             current(quota.fiveHour, quota.observedAtEpochSeconds, nowSeconds),
             current(quota.sevenDay, quota.observedAtEpochSeconds, nowSeconds),

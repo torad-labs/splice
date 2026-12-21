@@ -2,6 +2,8 @@
 // desktop`: put Claude Desktop on splice, or take it back off, and say what is so. The daemon holds the door, the key and
 // the heads, so every verb but `credential`, `launch`, `acp`, and `wrapper` asks the running daemon (DoorClient) and
 // prints its answer: what changed, which model Desktop starts on and why, or what made it refuse.
+// desktop-remote-door (docs/specs/door-network.md, decision 6): `on --door <address>` puts Claude (Splice) on another
+// machine's door, read as `splice remote add` reads an address and asked before anything here changes.
 package splice.app.cli.desktop
 
 import kotlinx.serialization.json.buildJsonObject
@@ -10,10 +12,16 @@ import splice.app.LifecycleWiring
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
+import splice.app.cli.share.ShareAddress
 import splice.app.desktop.acp.DesktopAcpCommand
+import splice.app.desktop.setup.NOT_A_DOOR
+import splice.app.desktop.setup.REMOTE_BESIDE_ONLY
+import splice.app.desktop.setup.RemoteDoorAsk
+import splice.app.desktop.setup.SharedRemoteDoors
 import splice.app.seatd.SeatdAdvice
 import splice.app.seatd.SeatdChoice
 import splice.app.seatd.SeatdConsent
+import splice.core.server.RemoteAnswer
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -22,7 +30,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.topology.TopologyStatePaths
 
 internal const val DESKTOP_USAGE =
-    "[--json] | on [--model <id>] [--replace-default] [--yes] | off | rotate-key | credential | " +
+    "[--json] | on [--model <id>] [--replace-default | --door <address>] [--yes] | off | rotate-key | credential | " +
         "launch <command> [args...] | acp [claude args...] | wrapper [--print | --check | --install | --uninstall]"
 
 /** Whether the person said yes to a question asked on the terminal. */
@@ -39,6 +47,8 @@ internal class DesktopCommand(
     private val confirm: DesktopConfirm = DesktopConfirm(DefaultDesktopHooks::confirmAnswer),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
     private val hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, stdin, seatd),
+    /** How another machine's door is asked before `on --door` changes anything (desktop-remote-door). */
+    private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors(),
 ) {
     private val said = DesktopSaid(out)
     private var lastError: String? = null
@@ -75,12 +85,32 @@ internal class DesktopCommand(
 
     private suspend fun on(args: List<String>): Int {
         val replaceDefault = "--replace-default" in args
-        val open = args.filterNot { it == "--yes" || it == "--replace-default" }
+        val at = args.indexOf("--door")
+        val rest = if (at < 0) args else args.filterIndexed { i, _ -> i != at && i != at + 1 }
+        val open = rest.filterNot { it == "--yes" || it == "--replace-default" }
         if (!verbs.canOpen(open)) return verbs.run(open)
+        // desktop-remote-door: another machine's door is read and asked before anything here changes.
+        val remote = if (at < 0) null else remoteDoor(args.getOrNull(at + 1), replaceDefault) ?: return 1
         return when (val gate = resolveCompanion()) {
             is CompanionGate.Stop -> gate.exitCode
-            is CompanionGate.Proceed -> confirmAndEnable(open, "--yes" in args, gate.allowWithoutSeatd, replaceDefault)
+            is CompanionGate.Proceed ->
+                confirmAndEnable(open, "--yes" in args, gate.allowWithoutSeatd, replaceDefault, remote)
         }
+    }
+
+    /** [text] read as another machine's door, as `splice remote add` reads an address, once that machine answers its
+     *  door's launch; null, with why said and nothing changed, when it can't be used: none given, beside
+     *  --replace-default, an address that names no machine's door, or a machine that does not answer one. */
+    private suspend fun remoteDoor(text: String?, replaceDefault: Boolean): String? {
+        val door = text?.let { ShareAddress().door(it) }
+        val why = when {
+            text == null -> "usage: splice desktop $DESKTOP_USAGE"
+            replaceDefault -> REMOTE_BESIDE_ONLY
+            door == null -> "$text $NOT_A_DOOR"
+            else -> (remoteDoors.launch(door) as? RemoteAnswer.Refused)?.let { "${it.why}; nothing was changed" }
+        }
+        if (why != null) client.refused(why)
+        return door.takeIf { why == null }
     }
 
     /** Setup already asked for companion consent. Never ask a second time. */
@@ -138,6 +168,7 @@ internal class DesktopCommand(
         skipPrompt: Boolean,
         allowWithoutSeatd: Boolean,
         replaceDefault: Boolean,
+        remote: String? = null,
     ): Int {
         if (replaceDefault && !skipPrompt) {
             out.line("splice: $DESKTOP_REASSURANCE")
@@ -148,15 +179,16 @@ internal class DesktopCommand(
                 return 1
             }
         }
-        return postDesktopOn(open.drop(1), allowWithoutSeatd, replaceDefault)
+        return postDesktopOn(open.drop(1), allowWithoutSeatd, replaceDefault, remote)
     }
 
     private suspend fun postDesktopOn(
         rest: List<String>,
         allowWithoutSeatd: Boolean,
         replaceDefault: Boolean,
+        remote: String? = null,
     ): Int {
-        val body = buildOnBody(rest, allowWithoutSeatd, replaceDefault)
+        val body = buildOnBody(rest, allowWithoutSeatd, replaceDefault, remote)
         lastError = null
         val reply = client.posted("on", body) ?: return hooks.recoverRefusal(lastError.orEmpty(), out)
         val state = client.parsed(reply) ?: return client.refused(UNREADABLE)
@@ -167,12 +199,18 @@ internal class DesktopCommand(
         return if (policyOutcome == ManagedPolicyOutcome.FAILED) 1 else 0
     }
 
-    private fun buildOnBody(rest: List<String>, allowWithoutSeatd: Boolean, replaceDefault: Boolean): String {
+    private fun buildOnBody(
+        rest: List<String>,
+        allowWithoutSeatd: Boolean,
+        replaceDefault: Boolean,
+        remote: String?,
+    ): String {
         val model = rest.takeIf { it.size == 2 && it.first() == "--model" }?.last()
         return buildJsonObject {
             if (model != null) put("model", model)
             if (allowWithoutSeatd) put("allow_without_seatd", true)
             if (replaceDefault) put("replace_default", true)
+            if (remote != null) put("door", remote)
         }.toString()
     }
 

@@ -45,6 +45,10 @@ internal data class DesktopRecord(
     @SerialName("app_seen_at") val appSeenAt: String? = null,
     /** The rows the door answered Desktop's last app-mode discovery with, kept across daemon restarts. */
     @SerialName("picker_read") val pickerRead: DesktopPickerRead? = null,
+    /** desktop-remote-door (door-network, decision 6): the other machine's door Claude (Splice) runs on, set by
+     *  `splice desktop on --door` and reached through this machine's relay beside its own door; null while it runs on
+     *  this machine's own door, which every other `on` puts it back on. */
+    @SerialName("remote_door") val remoteDoor: DesktopRemoteDoor? = null,
 ) {
     /** Whether Desktop is on with nothing of splice's in the regular app's library: on through a profile beside it
      *  (Claude (Splice)) or an older splice's environment-store door, and never through the regular app's own. */
@@ -58,6 +62,10 @@ internal data class DesktopRecord(
         return !Instant.parse(seen).isBefore(Instant.parse(written))
     }
 }
+
+/** Another machine's door: its address (`http://devbox.lan:3097/door`) and the name that machine gives itself. */
+@Serializable
+internal data class DesktopRemoteDoor(val url: String, val machine: String)
 
 /** The picker Desktop last read: when, and each row's id and label, in order. */
 @Serializable

@@ -47,4 +47,34 @@ class CodeModePreAdvanceTearTest : CodeModeStatementStreamSupport() {
             manager.onHeadStop()
         }
     }
+
+    @Test
+    @Timeout(20)
+    fun `an IOException after confirmed prose without script admission preserves partial as a transport tear`() =
+        runBlocking {
+            val runtime = IncrementalRuntime()
+            val manager = bridge(runtime)
+            val initial = StepSink()
+            val post = object : RedirectableRoundPost {
+                override suspend fun invoke(bodyJson: String): RoundResult = into(bodyJson, initial)
+
+                override suspend fun into(bodyJson: String, sink: WireSink): RoundResult {
+                    val index = sink.openText()
+                    sink.textDelta(index, "<summary>\n1. Primary Request")
+                    sink.closeBlock(index)
+                    throw IOException("synthetic transport failure mid-compaction")
+                }
+            }
+            try {
+                val outcome = manager.interceptor(turn(), disableParallel = false)
+                    .intercept(BASE_REQUEST, initial, post).turn() as TurnOutcome.Failure
+                assertEquals(PersistedCause.UPSTREAM_CONN_RESET, outcome.cause.persisted)
+                assertEquals("<summary>\n1. Primary Request", outcome.partial?.text?.bodyText)
+                assertTrue(outcome.partial?.text?.emittedText == true)
+                assertTrue(stateFiles.records().isEmpty(), "there was no script to admit or lose")
+                assertEquals(0, runtime.starts)
+            } finally {
+                manager.onHeadStop()
+            }
+        }
 }

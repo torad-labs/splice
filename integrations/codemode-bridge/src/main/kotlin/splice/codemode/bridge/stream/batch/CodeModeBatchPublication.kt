@@ -42,12 +42,8 @@ internal class CodeModeBatchPublication(private val registry: CodexCodeModeRegis
                 if (owner !== record) CodeModeHeap.grow(record, growth(nextMember, record.nativeBatch))
                 before = CodeModeBatchUndo(owner, record)
                 if (!registry.source.seal(record, call, continuity, persist = false)) throw SourceAdmissionDeclined
-                owner.nativeBatch = nextOwner
-                if (!nextOwner.dispatched) owner.phase = CodeModePhase.STARTING
-                if (owner !== record) {
-                    record.nativeBatch = nextMember
-                    if (!nextMember.dispatched) record.phase = CodeModePhase.STARTING
-                }
+                publishBatch(owner, nextOwner)
+                if (owner !== record) publishBatch(record, nextMember)
             }
         } catch (failure: SourceAdmissionDeclined) {
             HandledFailures.record("codex.batch_publication.admission_declined", failure)
@@ -55,6 +51,12 @@ internal class CodeModeBatchPublication(private val registry: CodexCodeModeRegis
             return false
         }
         return true
+    }
+
+    private fun publishBatch(record: CodeModeRecord, batch: CodeModeNativeBatch) {
+        record.update {
+            copy(nativeBatch = batch, phase = if (batch.dispatched) phase else CodeModePhase.STARTING)
+        }
     }
 
     private fun growth(next: CodeModeNativeBatch, prior: CodeModeNativeBatch?): Long =
@@ -70,18 +72,11 @@ private object SourceAdmissionDeclined : IllegalStateException("source admission
 
 /** An unsuccessful append cannot publish live membership or an uncommitted executable seal. */
 private class CodeModeBatchUndo(private val owner: CodeModeRecord, private val record: CodeModeRecord) {
-    private val ownerBefore = owner.snapshot()
-    private val member = if (owner === record) ownerBefore else record.snapshot()
+    private val ownerBefore = owner.state
+    private val member = record.state
+
     fun restore() {
-        owner.nativeBatch = ownerBefore.nativeBatch
-        owner.phase = ownerBefore.phase
-        record.nativeBatch = member.nativeBatch
-        record.phase = member.phase
-        record.sourceState = member.sourceState
-        record.origin.outer = member.outer
-        record.origin.source = member.source
-        record.carry.continuity = member.continuity
-        record.carry.replay = member.continuityReplay
-        record.carry.nativeAfterExec = member.nativeAfterExec
+        owner.update { ownerBefore }
+        if (record !== owner) record.update { member }
     }
 }

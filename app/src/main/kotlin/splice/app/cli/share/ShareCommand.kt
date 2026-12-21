@@ -9,6 +9,8 @@ import splice.app.cli.peer.PeerExit
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.client.desktop.GATEWAY_DISCOVERY
 import splice.client.desktop.GATEWAY_TOKEN
+import splice.core.server.RemoteAnswer
+import splice.core.server.ShareInfo
 import splice.core.terminal.BOLD
 import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
@@ -21,10 +23,8 @@ import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.share.client.Asked
 import splice.share.server.ShareAddresses
 import splice.share.server.ShareDirectory
-import splice.share.server.ShareInfo
 import splice.share.server.ShareReach
 import splice.share.server.SharedDoorLaunch
 import splice.upstream.codemode.ProcessDispatchers
@@ -87,8 +87,8 @@ internal class ShareCommand(
         }
         val here = "http://127.0.0.1:${share.port}"
         return when (val read = directory.read(here)) {
-            is Asked.Had -> sharing(share, read.value, (directory.door(here) as? Asked.Had)?.value)
-            is Asked.Refused -> {
+            is RemoteAnswer.Had -> sharing(share, read.value, (directory.door(here) as? RemoteAnswer.Had)?.value)
+            is RemoteAnswer.Refused -> {
                 err.line("$SHARE_VERB: sharing is on in ${file.path}, but nothing here answers on it: ${read.why}")
                 err.line("  is splice running? ${CYAN}splice restart$RESET")
                 PeerExit.REFUSED
@@ -137,7 +137,7 @@ internal class ShareCommand(
     private suspend fun saved(wanted: Topology, current: Topology): Boolean {
         val port = wanted.share.port
         val refusal = if (wanted.share.enabled) bindRefusal(port) else null
-        if (refusal != null && directory.read("http://127.0.0.1:$port") !is Asked.Had) {
+        if (refusal != null && directory.read("http://127.0.0.1:$port") !is RemoteAnswer.Had) {
             val another = "${CYAN}splice share on --port <N>$RESET"
             err.line("$SHARE_VERB: port $port can't be opened here ($refusal); choose another with $another")
             return false

@@ -5,6 +5,8 @@
 package splice.app.cli.share
 
 import splice.app.cli.peer.PeerExit
+import splice.core.server.RemoteAnswer
+import splice.core.server.ShareInfo
 import splice.core.terminal.CYAN
 import splice.core.terminal.DIM
 import splice.core.terminal.RESET
@@ -14,9 +16,7 @@ import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.RemoteAddress
 import splice.core.topology.RemoteAddressRead
 import splice.core.topology.RemoteAddresses
-import splice.share.client.Asked
 import splice.share.server.ShareDirectory
-import splice.share.server.ShareInfo
 import splice.share.server.SharedDoorLaunch
 internal class RemoteList(
     private val out: TerminalOutput,
@@ -31,8 +31,8 @@ internal class RemoteList(
             out.line("  then here: ${CYAN}splice remote add <address> --as claude-remote$RESET")
             return PeerExit.DONE
         }
-        val doors = mutableMapOf<String, Asked<SharedDoorLaunch>>()
-        val infos = mutableMapOf<String, Asked<ShareInfo>>()
+        val doors = mutableMapOf<String, RemoteAnswer<SharedDoorLaunch>>()
+        val infos = mutableMapOf<String, RemoteAnswer<ShareInfo>>()
         topology.remote.forEach { (command, remote) ->
             if (command == CLAUDE_SPLICE_COMMAND) {
                 out.line("  $command  conflicts with the local launcher. Re-add the remote with --as claude-remote.")
@@ -56,9 +56,9 @@ internal class RemoteList(
     }
 
     /** Whether the door answers now, as its launch [read] says. */
-    private fun doorState(read: Asked<SharedDoorLaunch>): String = when (read) {
-        is Asked.Refused -> read.why
-        is Asked.Had -> if (read.value.rows.isEmpty()) {
+    private fun doorState(read: RemoteAnswer<SharedDoorLaunch>): String = when (read) {
+        is RemoteAnswer.Refused -> read.why
+        is RemoteAnswer.Had -> if (read.value.rows.isEmpty()) {
             "no models available on ${read.value.machine}"
         } else {
             "ready on ${read.value.machine}'s door, ${read.value.rows.size} models"
@@ -67,10 +67,10 @@ internal class RemoteList(
 
     /** What a command's own address [address] gets now: the machine no longer shares it on its own, and the add that
      *  puts this machine on the machine's door. */
-    private fun leftoverState(address: RemoteAddress, read: Asked<ShareInfo>): String {
+    private fun leftoverState(address: RemoteAddress, read: RemoteAnswer<ShareInfo>): String {
         val info = when (read) {
-            is Asked.Refused -> return read.why
-            is Asked.Had -> read.value
+            is RemoteAnswer.Refused -> return read.why
+            is RemoteAnswer.Had -> read.value
         }
         return "${info.machine} no longer shares ${address.head} on its own; on another machine, run: " +
             "splice remote add ${address.server} --as claude-remote"

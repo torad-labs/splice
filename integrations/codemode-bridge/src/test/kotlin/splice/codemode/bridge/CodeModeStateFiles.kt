@@ -110,7 +110,7 @@ class CodeModeStateFiles(val dir: Path) {
 
 /** A record of conversation [key], for a test that needs the store's input and no script. */
 internal object CodeModeRecords {
-    fun of(key: String, n: Int, updatedAt: Long = 1_790_000_000_000L + n): CodeModeRecord = CodeModeRecord(
+    fun of(key: String, n: Int, updatedAt: Long = 1_790_000_000_000L + n): CodeModeRecord = CodeModeRecordState(
         id = "$key-s$n",
         key = key,
         phase = CodeModePhase.LOST,
@@ -128,5 +128,5 @@ internal object CodeModeRecords {
         ),
         progress = CodeModeProgress(updatedAt = updatedAt, lastDigest = "digest-$key-$n"),
         carry = CodeModeNativeContinuity(segments = emptyList(), continuity = emptyList(), replay = emptyList()),
-    )
+    ).live()
 }

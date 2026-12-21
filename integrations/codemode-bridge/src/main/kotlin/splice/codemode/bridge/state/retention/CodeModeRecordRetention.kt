@@ -48,7 +48,7 @@ internal class CodeModeRecordRetention(
     private fun used(records: List<CodeModeRecord>, key: String, now: Long) {
         val finished = CodeModeRecordKeys.of(records, key).filter(CodeModeRecord::terminal)
         finished.maxByOrNull { it.progress.updatedAt }?.let { newest ->
-            newest.progress.updatedAt = maxOf(newest.progress.updatedAt, now)
+            newest.update { copy(progress = progress.copy(updatedAt = maxOf(progress.updatedAt, now))) }
         }
     }
 

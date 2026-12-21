@@ -32,6 +32,7 @@ import splice.core.topology.ProjectConfig
 import splice.core.topology.ProjectHeadPrompt
 import splice.core.turn.WatchdogBudget
 import splice.dialect.chat.ChatQuirks
+import splice.dialect.chat.OpenAiChatProvider
 import splice.head.HeadDeps
 import splice.head.HeadServer
 import splice.head.awaitListening

@@ -1,8 +1,8 @@
 // NEW: client-login model ownership is separate from foreign-head compaction window materialization.
 package splice.launch.recipe
 
-import splice.client.ClaudeTiers
 import splice.core.client.CLIENT_WINDOW_HEADER
+import splice.core.client.ClaudeTiers
 import splice.launch.LaunchSpec
 
 internal object LaunchModelEnvironment {

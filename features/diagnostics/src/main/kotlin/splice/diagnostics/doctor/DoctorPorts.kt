@@ -7,12 +7,12 @@ package splice.diagnostics.doctor
 
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
-import splice.upstream.transport.LocalHttp
+import splice.core.wire.ProbeHttp
 
 /** The transport a turn would use to reach [provider]'s local runtime — its static headers and the
  *  bearer read under [key] the way a head reads it — so doctor asks exactly what a turn asks. */
 public fun interface LocalRuntimeTransport {
-    public fun http(key: String, provider: ProviderConfig, env: EnvReader): LocalHttp
+    public fun http(key: String, provider: ProviderConfig, env: EnvReader): ProbeHttp
 }
 
 /**

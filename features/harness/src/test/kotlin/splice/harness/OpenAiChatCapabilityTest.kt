@@ -6,7 +6,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.dialect.chat.ChatQuirks
-import splice.provider.openai.OpenAiChatProvider
+import splice.dialect.chat.OpenAiChatProvider
 import java.nio.file.Path
 
 class OpenAiChatCapabilityTest(@param:TempDir private val tmp: Path) {

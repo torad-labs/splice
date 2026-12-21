@@ -7,6 +7,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.server.WholeAnswer
+import splice.core.server.WholeEdit
 import splice.core.turn.ActiveToolSurface
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.ToolShapeOutcome
@@ -16,8 +18,6 @@ import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
 import splice.http.RefusalVoice
 import splice.server.relay.ChatAsk
-import splice.share.relay.WholeAnswer
-import splice.share.relay.WholeEdit
 internal const val TOOL_CALLS = "tool_calls"
 internal const val CHAT_FUNCTION_CALL = "function_call"
 internal const val FINISH_REASON = "finish_reason"

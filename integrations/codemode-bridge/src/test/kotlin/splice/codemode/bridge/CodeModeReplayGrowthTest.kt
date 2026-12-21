@@ -74,7 +74,9 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
             client = client + callback("call-${n + 1}")
         }
         records.forEach { record ->
-            record.carry.segments = record.carry.segments.map { it.copy(items = it.items + it.items) }
+            record.update {
+                copy(carry = carry.copy(segments = record.carry.segments.map { it.copy(items = it.items + it.items) }))
+            }
         }
         val before = rewrite(client, records)
         store().also { it.load() }.save(records, emptyList())
@@ -94,10 +96,10 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
     fun `an issued step's delivered witness survives a restart and still owns the client's echo`() {
         val witness = "Reading the rate limiter."
         val carried = CodeModeRecords.of("key", 1).apply {
-            issued += CodeModeIssuedStep(progress.lastDigest, emptyList(), witness)
+            update { copy(issued = issued + CodeModeIssuedStep(progress.lastDigest, emptyList(), witness)) }
         }
         val legacy = CodeModeRecords.of("key", 2).apply {
-            issued += CodeModeIssuedStep(progress.lastDigest, emptyList())
+            update { copy(issued = issued + CodeModeIssuedStep(progress.lastDigest, emptyList())) }
         }
         store().also { it.load() }.save(listOf(carried, legacy), emptyList())
 
@@ -135,7 +137,7 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
     fun `an issued step's delivered native items survive a restart and still own the client's echo`() {
         val native = listOf(reasoning("rs-synthetic-delivered"))
         val carried = record("script-carried", history, "call-0", emptyList()).also { record ->
-            record.issued[0] = record.issued[0].copy(deliveredNative = native)
+            record.update { copy(issued = listOf(issued.single().copy(deliveredNative = native))) }
         }
         val legacy = record("script-legacy", history, "call-0", emptyList())
         store().also { it.load() }.save(listOf(carried, legacy), emptyList())
@@ -184,7 +186,7 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
         completed: List<CodeModeRecord>,
     ): CodeModeRecord {
         val boundary = checkNotNull(CodeModeAnchorCapture.inputBoundary(body(baseline), completed, codec))
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "key",
             phase = CodeModePhase.COMPLETED,
@@ -206,13 +208,18 @@ internal class CodeModeReplayGrowthTest : CodeModeBridgeTestSupport() {
                 continuity = emptyList(),
                 replay = listOf(CodeModeNativeSegment(0, listOf(reasoning("rs-$id")))),
             ),
-        ).also { record ->
-            record.replayAnchors = boundary.replayAnchors
-            record.accepted.accept(mapOf(callback to CodeModeResult(callback, "result")), emptyMap())
-            record.issued += CodeModeIssuedStep(
-                "request",
-                listOf(CodeModePending("runtime", callback, "Read", JsonObject(emptyMap()), true)),
-            )
+        ).live().also { record ->
+            record.update { copy(replayAnchors = boundary.replayAnchors) }
+            record.update {
+                copy(accepted = accepted.accepting(mapOf(callback to CodeModeResult(callback, "result")), emptyMap()))
+            }
+            record.update {
+                val nextIssued = CodeModeIssuedStep(
+                    "request",
+                    listOf(CodeModePending("runtime", callback, "Read", JsonObject(emptyMap()), true)),
+                )
+                copy(issued = issued + nextIssued)
+            }
         }
     }
 

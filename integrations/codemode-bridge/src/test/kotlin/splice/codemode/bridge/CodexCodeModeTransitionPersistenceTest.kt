@@ -193,7 +193,7 @@ class CodexCodeModeTransitionPersistenceTest : CodeModeBridgeTestSupport() {
         val key = stateFiles.records().single().getValue("key").jsonPrimitive.content
         val record = registry.recordsFor(key).single()
         assertEquals(1, record.issued.size)
-        record.progress.lastDigest = "next-request-digest"
+        record.update { copy(progress = progress.copy(lastDigest = "next-request-digest")) }
         val machine = CodexCodeModeMachine(config, registry, CodexCodeModeValidation(config))
         stateFiles.block()
         var failed = false

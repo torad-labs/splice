@@ -56,13 +56,18 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.head.HeadModels
+import splice.http.RefusalVoice
+import splice.http.relay.RelaySpeaker
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.share.relay.AuthenticatedRelay
 import splice.share.server.ShareMachine
+import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.speed.SessionSpeeds
 import splice.upstream.codemode.ProcessDispatchers
+import splice.upstream.codemode.ProcessWaiter
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -212,11 +217,18 @@ internal class DaemonDesktop(
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
-        val callers = listOf(DesktopCaller(key, records, log), terminal)
+        val desktopCaller = DesktopCaller(key, records, log)
+        val callers = listOf(desktopCaller, terminal)
         val doorway = DesktopDoor(callers, lineups, sessionSpeeds = sessionSpeeds, desktop = topology.desktop)
         team.open(lineups, topology)
         network.open(doorway, NetworkCaller(lane, machine), lane, PickerRows(claude::rows), machine)
-        opened = DesktopService(doorway, switch, lane, lineups, records)
+        // desktop-remote-door: Claude (Splice) on another machine's door, through a relay that sends no key there.
+        val speaker = RelaySpeaker(RefusalVoice(DESKTOP_ERROR_PREFIX), "desktop")
+        val relay = AuthenticatedRelay(
+            turnKey ?: TurnKey(MgmtKey(statePaths)),
+        ).open(machine, log, speaker, ProcessWaiter())
+        val remote = RemoteDoorRelay(desktopCaller, records, relay)
+        opened = DesktopService(doorway, switch, lane, remote, lineups, records)
     }
 
     /** The model catalog built again from the providers signed in now and served from here on: a provider's credential
@@ -309,7 +321,12 @@ internal class DaemonDesktop(
         val at = door ?: return@withLock null
         withContext(io) {
             val written = (listOf(library) + library.beside()).count { desktop ->
-                Cancellables.runCatchingCancellable { desktop.publish(at, reset = reset) }.fold(
+                // Claude (Splice) on another machine's door names the relay beside this door (desktop-remote-door).
+                val doors = listOf(at, app.relay(at))
+                val wrote = Cancellables.runCatchingCancellable {
+                    doors.map { desktop.publish(it, reset = reset) }.any { it }
+                }
+                wrote.fold(
                     onSuccess = { it },
                     onFailure = {
                         log("[desktop] the policy was not written: ${SafeFailureText.render(it)}\n")

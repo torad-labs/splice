@@ -77,8 +77,8 @@ internal class CodeModeReasoningArrivesOnceTest : CodeModeBridgeTestSupport() {
             ),
         )
         val owner = record(history).apply {
-            carry.continuity = continuity.logicalItems
-            carry.replay = continuity.replayItems
+            update { copy(carry = carry.copy(continuity = continuity.logicalItems)) }
+            update { copy(carry = carry.copy(replay = continuity.replayItems)) }
         }
         val clientEcho = if (coalesced) {
             val joined = ResponsesAssistantText.item(
@@ -113,7 +113,7 @@ internal class CodeModeReasoningArrivesOnceTest : CodeModeBridgeTestSupport() {
 
     private fun record(baseline: List<JsonElement>): CodeModeRecord {
         val boundary = checkNotNull(CodeModeAnchorCapture.inputBoundary(body(baseline), emptyList(), codec))
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = "script-0",
             key = "key",
             phase = CodeModePhase.COMPLETED,
@@ -135,13 +135,18 @@ internal class CodeModeReasoningArrivesOnceTest : CodeModeBridgeTestSupport() {
                 continuity = emptyList(),
                 replay = listOf(CodeModeNativeSegment(0, round)),
             ),
-        ).also { record ->
-            record.replayAnchors = boundary.replayAnchors
-            record.accepted.accept(mapOf("call-0" to CodeModeResult("call-0", "result")), emptyMap())
-            record.issued += CodeModeIssuedStep(
-                "request",
-                listOf(CodeModePending("runtime", "call-0", "Read", JsonObject(emptyMap()), true)),
-            )
+        ).live().also { record ->
+            record.update { copy(replayAnchors = boundary.replayAnchors) }
+            record.update {
+                copy(accepted = accepted.accepting(mapOf("call-0" to CodeModeResult("call-0", "result")), emptyMap()))
+            }
+            record.update {
+                val nextIssued = CodeModeIssuedStep(
+                    "request",
+                    listOf(CodeModePending("runtime", "call-0", "Read", JsonObject(emptyMap()), true)),
+                )
+                copy(issued = issued + nextIssued)
+            }
         }
     }
 

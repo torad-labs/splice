@@ -1,6 +1,8 @@
 // NEW: only proven unexecuted source is retryable; every dispatch is durably no-rerun first.
 package splice.codemode.bridge.state
 
+import splice.codemode.bridge.CodeModeClientStart
+import splice.codemode.bridge.CodeModeDispatchStage
 import splice.codemode.bridge.CodeModePersistenceException
 import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeRecord
@@ -30,28 +32,47 @@ internal class CodeModeStartupAdmissions(
         when {
             record !in records -> null
             record.phase != CodeModePhase.STARTING -> false
-            record.error != null -> false
-            else -> dispatch(record)
+            record.error != null || !prepared(record) -> false
+            else -> reserve(record)
         }
     }
 
     /** Sealing an admitted item preserves its original stop generation; only a queued item needs a new ticket. */
-    fun claim(record: CodeModeRecord): Boolean = access.withKey(record.key) {
+    fun claim(record: CodeModeRecord, client: CodeModeClientStart?): Boolean = access.withKey(record.key) {
         if (record !in records || record.error != null) return@withKey false
-        entries[record.id]?.let { return@withKey it == generation }
-        if (record.phase != CodeModePhase.STARTING) return@withKey false
-        dispatch(record)
+        if (!prepared(record)) return@withKey false
+        val ticket = entries[record.id]
+        if (ticket == null && record.phase != CodeModePhase.STARTING) return@withKey false
+        if (ticket != null && ticket != generation) return@withKey false
+        val admittedGeneration = generation
+        record.update {
+            copy(
+                phase = CodeModePhase.LOST,
+                dispatch = checkNotNull(dispatch).copy(stage = CodeModeDispatchStage.DISPATCHED),
+                dispatchStarted = true,
+                nativeBatch = nativeBatch?.copy(dispatched = true),
+                replayAnchors = if (client == null) replayAnchors else replayAnchors?.copy(client = client),
+            )
+        }
+        store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
+        entries[record.id] = admittedGeneration
+        true
     }
 
-    private fun dispatch(record: CodeModeRecord): Boolean {
+    private fun prepared(record: CodeModeRecord): Boolean =
+        record.state.dispatch?.stage == CodeModeDispatchStage.PREPARED
+
+    private fun reserve(record: CodeModeRecord): Boolean {
         val admittedGeneration = generation
-        record.phase = CodeModePhase.LOST
+        record.update { copy(phase = CodeModePhase.LOST) }
         val snapshotGeneration = record.live.saveGeneration + 1
         try {
             store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
         } catch (error: CodeModePersistenceException) {
             // No dispatch occurred. Preserve the earlier proof unless a newer transition owns it.
-            if (record.live.saveGeneration <= snapshotGeneration) record.phase = CodeModePhase.STARTING
+            if (record.live.saveGeneration <= snapshotGeneration) {
+                record.update { copy(phase = CodeModePhase.STARTING) }
+            }
             throw error
         }
         entries[record.id] = admittedGeneration
@@ -65,18 +86,26 @@ internal class CodeModeStartupAdmissions(
         if (rejected) {
             cell.close()
             if (record in records) {
-                record.phase = CodeModePhase.LOST
                 CodeModeRecordErrors.replace(
                     record,
                     record.error ?: "code-mode runtime stopped during startup; source was not rerun",
+                    clock.millis(),
                 )
-                record.progress.updatedAt = clock.millis()
                 store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
             }
             false
         } else {
+            record.update {
+                copy(phase = CodeModePhase.ACTIVE, dispatch = dispatch?.copy(stage = CodeModeDispatchStage.ACCEPTED))
+            }
+            try {
+                store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
+            } catch (failure: CodeModePersistenceException) {
+                record.update { copy(phase = CodeModePhase.LOST) }
+                cell.close()
+                throw failure
+            }
             cells[record.id] = cell
-            record.phase = CodeModePhase.ACTIVE
             true
         }
     }
@@ -84,9 +113,16 @@ internal class CodeModeStartupAdmissions(
     /** The typed runtime failure proved source was never sent, including across a head stop. */
     fun failed(record: CodeModeRecord) = access.withKey(record.key) {
         entries.remove(record.id)
-        record.phase = CodeModePhase.STARTING
-        record.error = null
-        record.progress.updatedAt = clock.millis()
+        val now = clock.millis()
+        record.update {
+            copy(
+                phase = CodeModePhase.STARTING,
+                error = null,
+                dispatch = checkNotNull(dispatch).copy(stage = CodeModeDispatchStage.PREPARED),
+                dispatchStarted = false,
+                progress = progress.copy(updatedAt = now),
+            )
+        }
         store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
     }
 

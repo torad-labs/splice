@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -171,10 +172,20 @@ class CodexCodeModeStartupFailureTest : CodeModeBridgeTestSupport() {
         }
         runtime.entered.await()
         assertEquals("LOST", stateFiles.records().single().getValue("phase").jsonPrimitive.content)
+        val dispatched = durableRecord()
+        assertEquals(CodeModeDispatch(dispatched.id, CodeModeDispatchStage.DISPATCHED), dispatched.dispatch)
         val replacement = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("must not run"))))
         val restored = bridge(replacement)
         restored.interceptor(turn(), disableParallel = false)
             .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
+        val recovered = durableRecord()
+        assertEquals(CodeModeDispatch(dispatched.id, CodeModeDispatchStage.UNKNOWN), recovered.dispatch)
+        assertTrue(recovered.revision > dispatched.revision)
+        assertTrue(recovered.output.orEmpty().contains("source was not rerun"))
+        val again = bridge(replacement)
+        again.interceptor(turn(), disableParallel = false)
+            .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }
+        assertEquals(recovered.dispatch, durableRecord().dispatch)
         assertEquals(0, replacement.starts)
         runtime.release.complete(Unit)
         starting.await()
@@ -265,6 +276,8 @@ class CodexCodeModeStartupFailureTest : CodeModeBridgeTestSupport() {
         assertTrue(active.startup.entries.isEmpty(), "a stopped admission cannot retain a dispatch ticket")
     }
 
+    private fun durableRecord(): CodeModeRecordSnapshot = Json.decodeFromJsonElement(stateFiles.records().single())
+
     private suspend fun assertRetry(error: Exception, restore: Boolean = false) {
         val runtime = FailingStartRuntime(error)
         val manager = bridge(runtime)
@@ -280,6 +293,7 @@ class CodexCodeModeStartupFailureTest : CodeModeBridgeTestSupport() {
         val id = kept.getValue("id").jsonPrimitive.content
         assertEquals("STARTING", kept.getValue("phase").jsonPrimitive.content)
         assertEquals("source", kept.getValue("source").jsonPrimitive.content)
+        assertEquals(CodeModeDispatch(id, CodeModeDispatchStage.PREPARED), durableRecord().dispatch)
         val retryManager = if (restore) {
             manager.onHeadStop()
             bridge(runtime)
@@ -293,6 +307,7 @@ class CodexCodeModeStartupFailureTest : CodeModeBridgeTestSupport() {
         assertEquals(2, runtime.attempts)
         val completed = stateFiles.records().single()
         assertEquals(id, completed.getValue("id").jsonPrimitive.content)
+        assertEquals(CodeModeDispatch(id, CodeModeDispatchStage.SETTLED), durableRecord().dispatch)
         assertEquals("COMPLETED", completed.getValue("phase").jsonPrimitive.content)
         retryManager.interceptor(turn(), disableParallel = false)
             .intercept(BASE_REQUEST, RecordingSink()) { RoundResult.Outcome(completedOutcome()) }

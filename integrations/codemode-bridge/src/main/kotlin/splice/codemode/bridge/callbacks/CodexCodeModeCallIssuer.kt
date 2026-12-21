@@ -92,9 +92,16 @@ internal class CodexCodeModeCallIssuer(
             growthBytes = pending.sumOf(CodeModeWeight.STORED::call),
         ) { record ->
             actions.guard.check(record, cell)
-            record.progress.totalCalls += calls.size
-            record.progress.pending += pending
-            record.progress.updatedAt = config.clock.millis()
+            val now = config.clock.millis()
+            record.update {
+                copy(
+                    progress = progress.copy(
+                        totalCalls = progress.totalCalls + calls.size,
+                        pending = progress.pending + pending,
+                        updatedAt = now,
+                    ),
+                )
+            }
         }
         // The worker already took this wave: a failed output save keeps it pending for a retry to re-emit.
         CodexCodeModeIncrementalOutcomes.saveOutput(registry, request.record, step)

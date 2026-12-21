@@ -35,7 +35,7 @@ internal class CodeModeSourceRecords(
         CodeModeHeap.grow(record, (STORED.text(text) - STORED.text(replaced)).coerceAtLeast(0L)) { kept ->
             if (kept.source === replaced) STORED.text(replaced) else 0L
         }
-        record.origin.source = text
+        record.update { copy(origin = origin.copy(source = text)) }
         true
     }
 
@@ -47,8 +47,8 @@ internal class CodeModeSourceRecords(
         persist: Boolean = true,
     ): Boolean = access.withKey(record.key) {
         if (record !in records || record.error != null) return@withKey false
-        stage(record, call, continuity ?: current(record))
-        record.sourceState = (record.sourceState ?: CodeModeSourceState()).copy(itemComplete = true)
+        val sealed = (record.sourceState ?: CodeModeSourceState()).copy(itemComplete = true)
+        stage(record, call, continuity ?: current(record), sealed)
         if (persist) store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
         true
     }
@@ -92,12 +92,12 @@ internal class CodeModeSourceRecords(
         billingOwner: Boolean = true,
     ): Boolean = access.withKey(record.key) {
         if (record !in records || record.error != null) return@withKey false
-        stage(record, call, continuity)
-        record.sourceState = CodeModeSourceState(
+        val finished = CodeModeSourceState(
             complete = true,
             usage = if (billingOwner) sourceUsage(usage) else null,
             consumed = !billingOwner,
         )
+        stage(record, call, continuity, finished)
         // A round that finishes after its client turn ended is still the conversation's newest context.
         if (billingOwner) contexts.note(record.key, usage)
         true
@@ -107,12 +107,18 @@ internal class CodeModeSourceRecords(
     fun interrupted(record: CodeModeRecord, usage: Usage? = null) = access.withKey(record.key) {
         if (record !in records || record.error != null) return@withKey
         val state = record.sourceState?.takeIf { it.itemComplete } ?: return@withKey
-        record.sourceState = state.copy(complete = true, usage = usage?.let(::sourceUsage) ?: state.usage)
+        val terminal = state.copy(complete = true, usage = usage?.let(::sourceUsage) ?: state.usage)
+        record.update { copy(sourceState = terminal) }
         if (usage != null) contexts.note(record.key, usage)
         store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
     }
 
-    private fun stage(record: CodeModeRecord, call: GatewayCustomCall, continuity: CodeModeContinuity) {
+    private fun stage(
+        record: CodeModeRecord,
+        call: GatewayCustomCall,
+        continuity: CodeModeContinuity,
+        source: CodeModeSourceState? = record.sourceState,
+    ) {
         val next = STORED.json(call.raw) + STORED.text(call.input) +
             continuity.logicalItems.sumOf(STORED::json) + continuity.replayItems.sumOf(STORED::segment) +
             continuity.nativeAfterExec.orEmpty().sumOf(STORED::json)
@@ -123,11 +129,17 @@ internal class CodeModeSourceRecords(
         CodeModeHeap.grow(record, (next - before - credit).coerceAtLeast(0L)) { kept ->
             replaced(kept, record, continuity, call)
         }
-        record.origin.outer = call.raw
-        record.origin.source = call.input
-        record.carry.continuity = continuity.logicalItems
-        record.carry.replay = continuity.replayItems
-        record.carry.nativeAfterExec = continuity.nativeAfterExec
+        record.update {
+            copy(
+                origin = origin.copy(outer = call.raw, source = call.input),
+                carry = carry.copy(
+                    continuity = continuity.logicalItems,
+                    replay = continuity.replayItems,
+                    nativeAfterExec = continuity.nativeAfterExec,
+                ),
+                sourceState = source,
+            )
+        }
         record.live.sourceClaims.transferred(continuity.nativeAfterExec)
     }
 
@@ -155,13 +167,13 @@ internal class CodeModeSourceRecords(
         val state = record.sourceState ?: return@withKey null
         if (state.consumed) return@withKey null
         val usage = state.usage ?: return@withKey null
-        record.sourceState = state.copy(consumed = true)
+        record.update { copy(sourceState = state.copy(consumed = true)) }
         if (record !in records) return@withKey usage.value()
         val generation = record.live.saveGeneration + 1
         try {
             store.save(records, history.entries, dirtyKeys = setOf(record.key), changedRecord = record)
         } catch (error: CodeModePersistenceException) {
-            if (record.live.saveGeneration <= generation) record.sourceState = state
+            if (record.live.saveGeneration <= generation) record.update { copy(sourceState = state) }
             throw error
         }
         usage.value()

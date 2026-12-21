@@ -45,6 +45,9 @@ internal class CodeModeStateReplay(
     private val key: String
     private val descriptor = CodeModeRecordSnapshot.serializer().descriptor
     private val fields = (0 until descriptor.elementsCount).map(descriptor::getElementName)
+
+    // A v1 journal can append an entire new row predating revision and dispatch.
+    private val legacyFields = (fields - setOf("revision", "dispatch")).toSet()
     private val required = fields.filterIndexed { index, _ -> !descriptor.isElementOptional(index) }.toSet()
 
     init {
@@ -79,7 +82,7 @@ internal class CodeModeStateReplay(
         }
         patch.patches.forEach { cell ->
             val before = records[cell.id]
-            require(before != null || cell.fields.keys.containsAll(fields)) {
+            require(before != null || cell.fields.keys == legacyFields || cell.fields.keys.containsAll(fields)) {
                 "code-mode journal patch has no complete base cell"
             }
             patched(cell.id, before, cell.fields)

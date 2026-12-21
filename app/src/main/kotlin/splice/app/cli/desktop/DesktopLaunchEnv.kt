@@ -3,13 +3,16 @@
 // sets on an isolated Desktop taken out, so they neither redirect splice.toml resolution nor leak into the session;
 // and, for Claude Code on this splice's door, the desktop key put where Claude Code reads it: AWS_BEARER_TOKEN_BEDROCK
 // for a Mantle base, and for a gateway base the variable Desktop names in CLAUDE_CODE_HOST_AUTH_ENV_VAR
-// (ANTHROPIC_AUTH_TOKEN, the bearer, by default). Any other launch runs as it came, with no key of splice's. It also
-// says where Claude Code keeps the records of running sessions, which a live switch reads the session id from.
+// (ANTHROPIC_AUTH_TOKEN, the bearer, by default). Claude (Splice) on another machine's door is on this machine's
+// relay (desktop-remote-door), so it is keyed the same: the relay puts `splice-lan` in the key's place. Any other
+// launch runs as it came, with no key of splice's. It also says where Claude Code keeps the records of running
+// sessions, which a live switch reads the session id from.
 package splice.app.cli.desktop
 
 import splice.app.cli.AdminSupport
 import splice.app.desktop.DESKTOP_PATH
 import splice.app.desktop.DOOR_PATH
+import splice.app.desktop.REMOTE_DOOR_PATH
 import splice.app.desktop.pipe.LegEnvironment
 import splice.app.desktop.pipe.NativePeerLeg
 import splice.app.desktop.record.DesktopKey
@@ -108,8 +111,9 @@ internal class DesktopLaunchEnv(
         DesktopKey(StatePaths(envReader = here).desktopKeyFile) { line -> err.line(line.trimEnd()) }.get()
 }
 
-// The door's paths on the control port: today's, and the one a Desktop set up before it had two callers.
-private val DOOR_PATHS = setOf(DOOR_PATH, DESKTOP_PATH)
+// The door's paths on the control port: today's, the one a Desktop set up before it had two callers, and the relay to
+// another machine's door (desktop-remote-door), which Desktop's key opens on loopback and the relay never sends on.
+private val DOOR_PATHS = setOf(DOOR_PATH, DESKTOP_PATH, REMOTE_DOOR_PATH)
 
 // Where Claude Code finds the base address, and where it reads the key, under Mantle and under a gateway.
 private const val MANTLE_BASE = "ANTHROPIC_BEDROCK_MANTLE_BASE_URL"

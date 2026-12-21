@@ -100,7 +100,7 @@ private class TailBudgetState(dir: Path) : AutoCloseable {
         dir.resolve("legacy.json"),
         journaling = CodeModeJournaling { journaling },
     )
-    val record = CodeModeRecords.of("tail-budget", 0, 0).also { it.origin.source = "" }
+    val record = CodeModeRecords.of("tail-budget", 0, 0).also { it.update { copy(origin = origin.copy(source = "")) } }
     private val program = "return 'done';"
     val call = GatewayCustomCall(
         record.origin.outerCallId,

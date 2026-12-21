@@ -193,7 +193,10 @@ internal class CodeModeCanonicalOrderTest {
             val posted = checkNotNull(first.body)
             val prefix = input(posted)
             val completed = record(prefix, fixture.completed, "continuation", reasoning("continuation"), 0).apply {
-                carry.continuity = listOf(item("""{"role":"assistant","content":"synthetic continuation tail"}"""))
+                update {
+                    val next = listOf(item("""{"role":"assistant","content":"synthetic continuation tail"}"""))
+                    copy(carry = carry.copy(continuity = next))
+                }
             }
             val records = fixture.completed + completed
             val isolated = history.canonicalize(
@@ -250,7 +253,7 @@ internal class CodeModeCanonicalOrderTest {
         }
         val completed = listOf(parent, earlier, later, added)
         val source = record(captured, completed, "frozen-owner", emptyList(), 1).apply {
-            phase = CodeModePhase.ACTIVE
+            update { copy(phase = CodeModePhase.ACTIVE) }
         }
         val owner = CodeModeNativeChain.snapshot(source, setOf(source.id)).restore()
         val client = prefix + callbacks(parent) + callbacks(later) + callbacks(added) + callbacks(owner)
@@ -269,7 +272,7 @@ internal class CodeModeCanonicalOrderTest {
         val captured = first + emitted(later, laterNative)
         val capturedRecords = listOf(parent, earlier, later)
         val active = record(captured, capturedRecords, "owner", emptyList(), 1).apply {
-            phase = CodeModePhase.ACTIVE
+            update { copy(phase = CodeModePhase.ACTIVE) }
         }
         val owner = CodeModeNativeChain.snapshot(active, setOf(active.id)).restore()
         assertNull(owner.nativeParent)
@@ -291,7 +294,7 @@ internal class CodeModeCanonicalOrderTest {
     ): CodeModeRecord {
         val boundary = checkNotNull(history.anchoredBoundary(body(items), completed))
         val capture = CodeModeNativeChain.capture(boundary.nativeSegments, completed.lastOrNull())
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
             phase = CodeModePhase.COMPLETED,
@@ -315,16 +318,25 @@ internal class CodeModeCanonicalOrderTest {
                 continuity = emptyList(),
                 replay = if (native.isEmpty()) emptyList() else listOf(CodeModeNativeSegment(0, native)),
             ),
-        ).also { record ->
-            record.replayAnchors = boundary.replayAnchors
-            record.nativeParent = capture.parent
-            record.nativeBaseId = capture.parent?.id
-            record.progress.output = "synthetic result"
+        ).live().also { record ->
+            record.update { copy(replayAnchors = boundary.replayAnchors) }
+            record.live.nativeParent = capture.parent
+            record.update {
+                copy(
+                    nativeBaseId = capture.parent?.id,
+                    progress = progress.copy(output = "synthetic result"),
+                )
+            }
             repeat(callbacks) { at ->
                 val clientId = "callback-$id-$at"
-                record.progress.pending +=
-                    CodeModePending("runtime-$id-$at", clientId, "Read", JsonObject(emptyMap()), true)
-                record.accepted.accept(mapOf(clientId to CodeModeResult(clientId, "synthetic result")), emptyMap())
+                record.update {
+                    val pendingCall = CodeModePending("runtime-$id-$at", clientId, "Read", JsonObject(emptyMap()), true)
+                    copy(progress = progress.copy(pending = progress.pending + pendingCall))
+                }
+                record.update {
+                    val supplied = mapOf(clientId to CodeModeResult(clientId, "synthetic result"))
+                    copy(accepted = accepted.accepting(supplied, emptyMap()))
+                }
             }
         }
     }

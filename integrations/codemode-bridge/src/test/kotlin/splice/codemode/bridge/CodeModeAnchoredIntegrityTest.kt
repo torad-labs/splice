@@ -24,7 +24,7 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
         val parent = record("parent", listOf(user), "parent-call")
         val canonicalParent = listOf(user, parent.origin.outer, codec.customOutput(parent))
         val child = record("child", canonicalParent + next, null, listOf(parent))
-        child.nativeParent = parent
+        child.live.nativeParent = parent
         val rewritten = rewrite(canonicalParent + next, listOf(parent, child))
         val logical = projected(rewritten).logicalItems
         assertTrue(logical.indexOf(next) < logical.indexOf(child.origin.outer))
@@ -60,10 +60,13 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
         val parent = record("parent", listOf(native, user), "parent-call")
         val baseline = listOf(native, user, parent.origin.outer, codec.customOutput(parent), next)
         val child = record("child", baseline, "child-call", listOf(parent)).also {
-            it.carry.segments = emptyList()
-            it.replayAnchors = CodeModeAnchorCapture.inputBoundary(body(baseline), listOf(parent), codec)?.replayAnchors
-            it.nativeParent = parent
-            it.nativeBaseId = parent.id
+            it.update { copy(carry = carry.copy(segments = emptyList())) }
+            it.update {
+                val boundary = CodeModeAnchorCapture.inputBoundary(body(baseline), listOf(parent), codec)
+                copy(replayAnchors = boundary?.replayAnchors)
+            }
+            it.live.nativeParent = parent
+            it.update { copy(nativeBaseId = parent.id) }
         }
         val rewritten = rewrite(listOf(user) + callback("parent-call") + next + callback("child-call"), listOf(child))
         assertEquals(1, projected(rewritten).replayItems.sumOf { it.items.count { item -> item == native } })
@@ -82,7 +85,10 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a late unaccepted callback keeps its call and result as ordinary history`() {
         val record = record("interrupted", listOf(user), null)
-        record.progress.pending += CodeModePending("runtime", "late", "Read", JsonObject(emptyMap()), true)
+        record.update {
+            val pendingCall = CodeModePending("runtime", "late", "Read", JsonObject(emptyMap()), true)
+            copy(progress = progress.copy(pending = progress.pending + pendingCall))
+        }
         val rewritten = rewrite(listOf(user) + callback("late"), listOf(record))
         assertTrue("function_call" in rewritten)
         assertTrue("function_call_output" in rewritten)
@@ -96,7 +102,7 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
         completed: List<CodeModeRecord> = emptyList(),
     ): CodeModeRecord {
         val boundary = checkNotNull(CodeModeAnchorCapture.inputBoundary(body(baseline), completed, codec))
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "key",
             phase = CodeModePhase.COMPLETED,
@@ -114,14 +120,19 @@ internal class CodeModeAnchoredIntegrityTest : CodeModeBridgeTestSupport() {
             ),
             progress = CodeModeProgress(output = "done", updatedAt = 1_000, lastDigest = "request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
-        ).also { record ->
-            record.replayAnchors = boundary.replayAnchors
+        ).live().also { record ->
+            record.update { copy(replayAnchors = boundary.replayAnchors) }
             callback?.let {
-                record.accepted.accept(mapOf(it to CodeModeResult(it, "result")), emptyMap())
-                record.issued += CodeModeIssuedStep(
-                    "request",
-                    listOf(CodeModePending("runtime", it, "Read", JsonObject(emptyMap()), true)),
-                )
+                record.update {
+                    copy(accepted = accepted.accepting(mapOf(it to CodeModeResult(it, "result")), emptyMap()))
+                }
+                record.update {
+                    val nextIssued = CodeModeIssuedStep(
+                        "request",
+                        listOf(CodeModePending("runtime", it, "Read", JsonObject(emptyMap()), true)),
+                    )
+                    copy(issued = issued + nextIssued)
+                }
             }
         }
     }

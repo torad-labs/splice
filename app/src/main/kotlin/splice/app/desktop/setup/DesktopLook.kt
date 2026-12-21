@@ -21,7 +21,7 @@ internal class DesktopLook(statePaths: StatePaths, env: EnvReader, log: LogSink)
     fun reading(): DesktopReading {
         val record = records.get()
         val reopen = app.relaunched(record) == false
-        val said = app.mode().said(app.other(record))
+        val said = app.said(record)
         return DesktopReading("Claude Desktop: $said", warn = reopen, fix = REOPEN_TO_APPLY.takeIf { reopen })
     }
 }

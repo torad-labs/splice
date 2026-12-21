@@ -80,9 +80,8 @@ class CodeModeCacheFailureIsolationTest : CodeModeBridgeTestSupport() {
     private fun registry(): CodexCodeModeRegistry {
         val records = listOf("older", "newer").mapIndexed { index, key ->
             CodeModeRecords.of(key, 0, clock.millis() + index * 100).also {
-                it.phase = CodeModePhase.COMPLETED
-                it.progress.output = "saved $key"
-                if (key == "older") it.origin.source = "x".repeat(256 * 1024)
+                it.update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "saved $key")) }
+                if (key == "older") it.update { copy(origin = origin.copy(source = "x".repeat(256 * 1024))) }
             }
         }
         CodexCodeModeStore(stateLocation(), json, {}, heap = heap).save(records, emptyList())
@@ -96,8 +95,8 @@ class CodeModeCacheFailureIsolationTest : CodeModeBridgeTestSupport() {
         val registry = CodexCodeModeRegistry(config, json, 1.hours, writer = writer, heap = heap)
         listOf("older", "newer").forEach { key ->
             registry.recordsFor(key).single().also {
-                it.progress.updatedAt++
-                it.progress.output = "latest $key"
+                it.update { copy(progress = progress.copy(updatedAt = progress.updatedAt + 1)) }
+                it.update { copy(progress = progress.copy(output = "latest $key")) }
             }
         }
         return registry

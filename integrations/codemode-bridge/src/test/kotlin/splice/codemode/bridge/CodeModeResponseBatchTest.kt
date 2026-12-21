@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -105,18 +106,26 @@ class CodeModeResponseBatchTest : CodeModeResponseBatchSupport() {
         val read = RecordingSink()
         manager.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, read, post).turn()
         post.secondSealed.await()
+        val admitted = durableDispatches()
+        assertEquals(listOf(CodeModeDispatchStage.ACCEPTED, CodeModeDispatchStage.PREPARED), admitted.map { it.stage })
         val readId = read.tools.single().id
         val edit = RecordingSink()
         val second = manager.interceptor(turn(readId, "read-result"), disableParallel = false)
             .intercept(followup(readId), edit, post).turn()
         assertTrue(second is TurnOutcome.Success && second.hasToolUse)
         assertFalse(post.finalInput.isCompleted)
+        val delivered = durableDispatches()
+        assertEquals(
+            listOf(CodeModeDispatchStage.DELIVERED, CodeModeDispatchStage.ACCEPTED),
+            delivered.map { it.stage },
+        )
         val editId = edit.tools.single().id
         val result = manager.interceptor(turn(editId, "edit-result"), disableParallel = false)
             .intercept(bothResults(readId, editId), RecordingSink(), post).turn()
         assertTrue(result is TurnOutcome.Success)
         val input = post.finalInput.await()
         assertNativeBatch(input)
+        assertEquals(admitted.map { it.copy(stage = CodeModeDispatchStage.SETTLED) }, durableDispatches())
         assertTrue(canonical(input)[2].toString().contains("read-result"))
         assertTrue(canonical(input)[3].toString().contains("edit-result"))
         assertFalse(logLines.any { "interrupted extra=STEERING" in it })
@@ -225,6 +234,11 @@ class CodeModeResponseBatchTest : CodeModeResponseBatchSupport() {
         assertTrue(items[3].toString().contains("second-output"))
         restored.onHeadStop()
     }
+
+    private fun durableDispatches(): List<CodeModeDispatch> = stateFiles.records()
+        .map { Json.decodeFromJsonElement<CodeModeRecordSnapshot>(it) }
+        .sortedBy { it.nativeBatch?.ordinal }
+        .map { checkNotNull(it.dispatch) }
 
     private fun assertNativeBatch(input: JsonArray) {
         val items = canonical(input)

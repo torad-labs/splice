@@ -91,8 +91,7 @@ class CodeModeStreamDurabilityTest : CodeModeStatementStreamSupport() {
     ) {
         var refuseWrites = false
         val record = CodeModeRecords.of(key, 0).also {
-            it.origin.source = ""
-            it.sourceState = CodeModeSourceState()
+            it.update { copy(origin = origin.copy(source = ""), sourceState = CodeModeSourceState()) }
         }
         private val config = CodeModeBridgeConfig({ error("no worker is needed") }, location)
         private val registry = CodexCodeModeRegistry(
@@ -184,8 +183,7 @@ class CodeModeStreamDurabilityTest : CodeModeStatementStreamSupport() {
 
     private inner class SourceState {
         val record = CodeModeRecords.of("source-test", 0).also {
-            it.phase = CodeModePhase.STARTING
-            it.sourceState = CodeModeSourceState()
+            it.update { copy(phase = CodeModePhase.STARTING, sourceState = CodeModeSourceState()) }
         }
         private val records = listOf(record)
         private val history = CodeModeExpiredHistory(mutableListOf(), null)

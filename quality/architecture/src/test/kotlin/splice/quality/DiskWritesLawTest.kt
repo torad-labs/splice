@@ -819,9 +819,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // of CodeModeHistoryStorage.kt on Nov 10, 2026 (concentration), the same move; in the history row.
     "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/history/durable/CodeModeHistoryMigration.kt" to
         mapOf("Files.move(" to 1),
-    // W3-SQLite trial: creates the DB at 0600, pre-creates 0600 backup targets and writes 0600 downgrade copies.
-    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/repository/SqliteCodeModeFiles.kt" to
-        mapOf("createNew0600(" to 1, "writeAtomic0600(" to 2),
     // The checksum-verified executable is extracted into a private temporary directory and removed at runtime close.
     "integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeHostArtifact.kt" to
         mapOf("Files.newOutputStream(" to 1),

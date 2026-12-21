@@ -17,6 +17,7 @@ import splice.codemode.bridge.CodeModePending
 import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeProgress
 import splice.codemode.bridge.CodeModeRecord
+import splice.codemode.bridge.CodeModeRecordState
 import splice.codemode.bridge.CodeModeRoundLink
 import splice.codemode.bridge.CodeModeRunContext
 import splice.codemode.bridge.CodeModeStateLocation
@@ -84,7 +85,7 @@ internal class CodeModeGatewayProbeSupport(val nonce: String, directory: Path) {
             ),
         )
     }
-    fun record(): CodeModeRecord = CodeModeRecord(
+    fun record(): CodeModeRecord = CodeModeRecordState(
         id = "record-$nonce",
         key = key,
         phase = CodeModePhase.ACTIVE,
@@ -100,19 +101,22 @@ internal class CodeModeGatewayProbeSupport(val nonce: String, directory: Path) {
             emptyList(),
             emptyList(),
         ),
-    ).also { record ->
-        record.replayAnchors = CodeModeReplayAnchors(
+    ).live().also { record ->
+        val anchors = CodeModeReplayAnchors(
             CodeModeHistoryAnchor(InputDigest.hex(initial.first()), 0),
             emptyMap(),
             client = CodeModeClientPrefix(baseline, InputItemDigests()).start(),
         )
         val calls = listOf("one", "two").map { id -> CodeModePending(id, id, "Read", JsonObject(emptyMap()), true) }
-        record.issued += CodeModeIssuedStep("request-$nonce", calls)
-        record.progress.pending += calls
-        record.accepted.accept(
-            calls.associate { it.clientId to CodeModeResult(it.clientId, "result-$nonce") },
-            emptyMap(),
-        )
+        val results = calls.associate { it.clientId to CodeModeResult(it.clientId, "result-$nonce") }
+        record.update {
+            copy(
+                replayAnchors = anchors,
+                issued = listOf(CodeModeIssuedStep("request-$nonce", calls)),
+                progress = progress.copy(pending = calls),
+                accepted = accepted.accepting(results, emptyMap()),
+            )
+        }
     }
     fun input(body: CodeModeBody?): JsonArray = checkNotNull(body?.request?.second) {
         "production history did not produce a Responses input"

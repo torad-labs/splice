@@ -56,8 +56,7 @@ internal class CodeModeLegacyNativeParentTest {
             } else {
                 rejected += restored.nativeRejection?.logFields() ?: restored.error.orEmpty()
             }
-            fresh.record.phase = CodeModePhase.COMPLETED
-            fresh.record.progress.output = "done"
+            fresh.record.update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
             completed += fresh.record
             client = fresh.client
         }
@@ -147,17 +146,20 @@ internal class CodeModeLegacyNativeParentTest {
         val next = item("""{"role":"user","content":"synthetic next"}""")
         val retired = listOf("retired-a", "retired-b").map { id ->
             record(listOf(first), emptyList(), id).apply {
-                phase = CodeModePhase.COMPLETED
-                progress.output = "done"
+                update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
             }
         }
         val baseline = listOf(first, retired[0].origin.outer, output(retired[0].origin.outerCallId)) + native + middle +
             listOf(retired[1].origin.outer, output(retired[1].origin.outerCallId)) + native + latest
         val parent = record(baseline, retired, "parent").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
-            carry.replay = listOf(CodeModeNativeSegment(0, native))
-            replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap())
+            update {
+                copy(
+                    phase = CodeModePhase.COMPLETED,
+                    progress = progress.copy(output = "done"),
+                    carry = carry.copy(replay = listOf(CodeModeNativeSegment(0, native))),
+                    replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap()),
+                )
+            }
         }
         val child = record(
             baseline + native + parent.origin.outer + output(parent.origin.outerCallId) + next,
@@ -166,10 +168,14 @@ internal class CodeModeLegacyNativeParentTest {
         )
         val capture = CodeModeNativeChain.capture(child.carry.segments, parent)
         assertEquals(parent, capture.parent)
-        child.carry.segments = capture.segments
-        child.nativeParent = capture.parent
-        child.nativeBaseId = parent.id
-        child.replayAnchors = child.replayAnchors?.copy(nativeFollowing = emptyMap())
+        child.update { copy(carry = carry.copy(segments = capture.segments)) }
+        child.live.nativeParent = capture.parent
+        child.update {
+            copy(
+                nativeBaseId = parent.id,
+                replayAnchors = child.replayAnchors?.copy(nativeFollowing = emptyMap()),
+            )
+        }
         val client = listOf(first) + native + middle + native + latest + native + callbacks(parent) +
             next + callbacks(child)
         val codec = CodexCodeModeHistoryCodec(Json)
@@ -202,24 +208,27 @@ internal class CodeModeLegacyNativeParentTest {
     fun `an absent native survives its own exec follower becoming ordinary callbacks`() {
         val latest = item("""{"role":"user","content":"synthetic latest"}""")
         val retired = record(listOf(first), emptyList(), "retired").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         val oldBaseline = listOf(first, retired.origin.outer, output(retired.origin.outerCallId))
         val old = record(oldBaseline, listOf(retired), "old").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
-            carry.replay = listOf(CodeModeNativeSegment(0, native))
-            nativeParent = retired
-            nativeBaseId = retired.id
+            update {
+                copy(
+                    phase = CodeModePhase.COMPLETED,
+                    progress = progress.copy(output = "done"),
+                    carry = carry.copy(replay = listOf(CodeModeNativeSegment(0, native))),
+                )
+            }
+            live.nativeParent = retired
+            update { copy(nativeBaseId = retired.id) }
         }
         val baseline = oldBaseline + native + old.origin.outer + output(old.origin.outerCallId) + latest
         val active = record(baseline, listOf(retired, old), "active")
         val capture = CodeModeNativeChain.capture(active.carry.segments, old)
         assertEquals(old, capture.parent)
-        active.carry.segments = capture.segments
-        active.nativeParent = old
-        active.nativeBaseId = old.id
+        active.update { copy(carry = carry.copy(segments = capture.segments)) }
+        active.live.nativeParent = old
+        active.update { copy(nativeBaseId = old.id) }
         assertTrue(active.replayAnchors?.nativeFollowing?.containsKey(old.origin.baseline.logicalCount) == true)
         val client = listOf(first) + callbacks(retired) + callbacks(old) + latest + callbacks(active)
         assertEquals(emptyList<String>(), natives(client), "the ordinary client never carries the native group")
@@ -237,18 +246,26 @@ internal class CodeModeLegacyNativeParentTest {
         val latest = item("""{"role":"user","content":"synthetic latest"}""")
         val duplicate = native + native.first()
         val parent = record(listOf(first) + duplicate + latest, emptyList(), "duplicate-parent").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
-            replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap())
+            update {
+                copy(
+                    phase = CodeModePhase.COMPLETED,
+                    progress = progress.copy(output = "done"),
+                    replayAnchors = replayAnchors?.copy(nativeFollowing = emptyMap()),
+                )
+            }
         }
         val childBaseline = listOf(first) + duplicate + latest + parent.origin.outer + output(parent.origin.outerCallId)
         val child = record(childBaseline, listOf(parent), "duplicate-child")
         val capture = CodeModeNativeChain.capture(child.carry.segments, parent)
         assertEquals(parent, capture.parent)
-        child.carry.segments = capture.segments
-        child.nativeParent = parent
-        child.nativeBaseId = parent.id
-        child.replayAnchors = child.replayAnchors?.copy(nativeFollowing = emptyMap())
+        child.update { copy(carry = carry.copy(segments = capture.segments)) }
+        child.live.nativeParent = parent
+        child.update {
+            copy(
+                nativeBaseId = parent.id,
+                replayAnchors = child.replayAnchors?.copy(nativeFollowing = emptyMap()),
+            )
+        }
         val suffix = listOf(latest) + callbacks(parent) + callbacks(child)
         for (client in listOf(listOf(first) + duplicate + suffix, listOf(first) + suffix)) {
             val restored = history.restoreBaseline(body(client), child)
@@ -265,8 +282,7 @@ internal class CodeModeLegacyNativeParentTest {
         var client = listOf(first)
         repeat(copies) { index ->
             val prior = record(canonical, retired, "retired-$index").apply {
-                phase = CodeModePhase.COMPLETED
-                progress.output = "done"
+                update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
             }
             retired += prior
             canonical = canonical + prior.origin.outer + output(prior.origin.outerCallId) + native
@@ -283,8 +299,7 @@ internal class CodeModeLegacyNativeParentTest {
             canonical + old
         }
         val root = record(rootBaseline, retired, "legacy-root").apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         assertTrue(
             root.replayAnchors?.nativeFollowing?.isNotEmpty() == true,
@@ -305,9 +320,9 @@ internal class CodeModeLegacyNativeParentTest {
         val baseline = input(checkNotNull(canonical.bodyJson))
         val record = record(baseline, completed, "fresh-$step")
         val capture = CodeModeNativeChain.capture(record.carry.segments, completed.last())
-        record.carry.segments = capture.segments
-        record.nativeParent = capture.parent
-        record.nativeBaseId = capture.parent?.id
+        record.update { copy(carry = carry.copy(segments = capture.segments)) }
+        record.live.nativeParent = capture.parent
+        record.update { copy(nativeBaseId = capture.parent?.id) }
         return Fresh(record, request + callbacks(record))
     }
 
@@ -323,7 +338,7 @@ internal class CodeModeLegacyNativeParentTest {
 
     private fun record(items: List<JsonElement>, completed: List<CodeModeRecord>, id: String): CodeModeRecord {
         val boundary = checkNotNull(history.anchoredBoundary(body(items), completed))
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-conversation",
             phase = CodeModePhase.ACTIVE,
@@ -341,10 +356,16 @@ internal class CodeModeLegacyNativeParentTest {
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "synthetic-request"),
             carry = CodeModeNativeContinuity(boundary.nativeSegments, emptyList(), emptyList()),
-        ).also {
-            it.replayAnchors = boundary.replayAnchors
-            it.progress.pending += CodeModePending("runtime-$id", "callback-$id", "Read", JsonObject(emptyMap()), true)
-            it.accepted.accept(mapOf("callback-$id" to CodeModeResult("callback-$id", "synthetic result")), emptyMap())
+        ).live().also {
+            it.update { copy(replayAnchors = boundary.replayAnchors) }
+            it.update {
+                val pendingCall = CodeModePending("runtime-$id", "callback-$id", "Read", JsonObject(emptyMap()), true)
+                copy(progress = progress.copy(pending = progress.pending + pendingCall))
+            }
+            it.update {
+                val supplied = mapOf("callback-$id" to CodeModeResult("callback-$id", "synthetic result"))
+                copy(accepted = accepted.accepting(supplied, emptyMap()))
+            }
         }
     }
 

@@ -122,16 +122,19 @@ class CodexCodeModeHistoryTest : CodeModeBridgeTestSupport() {
 
     private fun staleRecoveryPlacement(record: CodeModeRecord, reason: String, request: JsonElement) {
         val anchors = checkNotNull(record.replayAnchors)
-        record.replayAnchors = if (reason == "anchor") {
-            anchors.copy(
-                baseline = CodeModeHistoryAnchor("synthetic-missing-anchor", 0),
-                nativeFollowing = emptyMap(),
-            )
-        } else {
-            anchors.copy(
-                native = anchors.native.mapValues { CodeModeHistoryAnchor(InputDigest.hex(request), 0) },
-                nativeFollowing = emptyMap(),
-            )
+        record.update {
+            val nextReplayAnchors = if (reason == "anchor") {
+                anchors.copy(
+                    baseline = CodeModeHistoryAnchor("synthetic-missing-anchor", 0),
+                    nativeFollowing = emptyMap(),
+                )
+            } else {
+                anchors.copy(
+                    native = anchors.native.mapValues { CodeModeHistoryAnchor(InputDigest.hex(request), 0) },
+                    nativeFollowing = emptyMap(),
+                )
+            }
+            copy(replayAnchors = nextReplayAnchors)
         }
     }
 

@@ -104,8 +104,8 @@ class CodexCodeModeContinuityTest : CodeModeBridgeTestSupport() {
         val record = CodeModeRecords.of("synthetic-partial", 1)
         val raw = JsonObject(record.origin.outer + ("input" to JsonPrimitive("")))
         val prefix = "await tools.Read({fixture:'synthetic'});\nawait "
-        record.origin.outer = raw
-        record.origin.source = prefix
+        record.update { copy(origin = origin.copy(outer = raw)) }
+        record.update { copy(origin = origin.copy(source = prefix)) }
         val replayed = CodeModeCallReplay.item(record)
         assertEquals(prefix, replayed.getValue("input").jsonPrimitive.content)
         assertEquals(raw - "input", replayed - "input", "all other model-authored fields stay exact")
@@ -116,9 +116,11 @@ class CodexCodeModeContinuityTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a certified terminal call is replayed as the original model item`() {
         val record = CodeModeRecords.of("synthetic-terminal", 1)
-        record.origin.outer =
-            JsonObject(record.origin.outer + ("provider_field" to JsonPrimitive("synthetic-terminal-value")))
-        record.sourceState = CodeModeSourceState(complete = true)
+        record.update {
+            val next = JsonObject(record.origin.outer + ("provider_field" to JsonPrimitive("synthetic-terminal-value")))
+            copy(origin = origin.copy(outer = next))
+        }
+        record.update { copy(sourceState = CodeModeSourceState(complete = true)) }
         val replayed = CodeModeCallReplay.item(record)
         assertSame(record.origin.outer, replayed, "terminal model bytes and fields remain authoritative")
     }

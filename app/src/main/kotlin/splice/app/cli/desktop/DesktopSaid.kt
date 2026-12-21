@@ -12,6 +12,22 @@ import splice.core.util.JsonScalars
 internal class DesktopSaid(private val out: TerminalOutput) : DoorSaid {
     override fun state(state: JsonObject) {
         out.line("Desktop: ${JsonScalars.str(state, "mode_said") ?: "off"}${reopen(state)}")
+        // desktop-remote-door: on another machine's door, that door serves Claude (Splice), and this one's lineup is
+        // not what it lists.
+        val remote = state["remote_door"] as? JsonObject
+        if (remote == null) ownDoor(state) else otherDoor(remote)
+    }
+
+    /** Claude (Splice) on another machine's door, [remote]: where, and where its models are listed. */
+    private fun otherDoor(remote: JsonObject) {
+        val machine = text(remote, "machine")
+        out.line("Door: ${text(remote, "url")} ($machine's), through this machine's relay")
+        out.line("Models: what $machine's door serves; `splice share status` there lists them")
+    }
+
+    /** This machine's door: its address, the default model, the models, what is left out, the features, and the last
+     *  turn sent. */
+    private fun ownDoor(state: JsonObject) {
         out.line("Door: ${JsonScalars.str(state, "door").orEmpty()}")
         out.line("Default model: ${JsonScalars.str(state, "default_model") ?: "none: no provider is in the door"}")
         val models = (state["models"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }

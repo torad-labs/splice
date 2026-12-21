@@ -60,7 +60,7 @@ public class PerfRoutes(
     private val reducer = PerfWindowReducer(heads)
 
     public suspend fun turns(call: ApplicationCall) {
-        if (!PerfQueryHttp.selected(call, null, "rows", clock())) {
+        if (!PerfQueryHttp.refusedLegacy(call, "rows")) {
             legacyTurns(call)
         }
     }

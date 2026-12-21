@@ -10,6 +10,9 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.share.server.SharePeers
+import splice.usage.perf.HeadAccountNames
+import splice.usage.perf.NoProjectTags
+import splice.usage.perf.ProjectTags
 
 internal class ControlOwnership(
     private val boundary: DaemonBoundary,
@@ -25,6 +28,10 @@ internal class ControlOwnership(
     private fun current(): ControlServer? = synchronized(gate) { owned }
 
     fun joined(head: String) { current()?.sessionWake?.joined(head) }
+
+    fun projects(): ProjectTags = current()?.requestProjects?.invoke() ?: NoProjectTags
+
+    fun accountNames(head: String): HeadAccountNames? = current()?.performanceNames?.forHead(head)
 
     fun peers(): SharePeers? = current()?.takeIf { it.bound }?.sharePeers
 

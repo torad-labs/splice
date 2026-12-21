@@ -146,12 +146,8 @@ internal class ControlServer(
     private val sessionMount = SessionsMount(sessions, sessionWiring, heads, config, guard, ports, launchService)
     private val teams = TeamsMount(sessionWiring, sessions, heads, ports, guard)
     private val projects = ProjectsMount(sessionWiring, sessions, config, ports, guard)
-    init {
-        ports.performance?.let { telemetry ->
-            projects.requestTags?.let { telemetry.inspection.projects = it }
-            telemetry.accounts(accounts.performanceNames())
-        }
-    }
+    internal val requestProjects: RequestProjects = projects.requestTags ?: RequestProjects { NoProjectTags }
+    internal val performanceNames = accounts.performanceNames()
 
     private val ownedWebhooks: WebhookClient? = if (webhooks == null) WebhookClient() else null
     private val usage = UsageMount(
@@ -162,7 +158,7 @@ internal class ControlServer(
         ports,
         guard,
         log,
-        projects = projects.requestTags ?: RequestProjects { NoProjectTags },
+        projects = requestProjects,
         accounts = accounts.recordedNames(),
         webhooks = webhooks ?: requireNotNull(ownedWebhooks),
     )

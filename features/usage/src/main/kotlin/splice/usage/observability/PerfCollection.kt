@@ -2,8 +2,10 @@ package splice.usage.observability
 
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfAggregateSource
+import splice.core.perf.observation.PerfHistory
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfIssue
+import splice.core.perf.observation.PerfObjectiveSet
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfTotalsSource
 import splice.core.util.ElapsedClock
@@ -11,11 +13,19 @@ import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
 import splice.observability.aggregate.PerfAccumulator
+import splice.observability.runtime.PerfRuntimeSource
 import splice.observability.runtime.PerfWorkPhase
 import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
+import splice.usage.perf.HeadAccountNames
+import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.history.PerfEvidenceSinkSource
+import splice.usage.perf.history.PerfEvidenceSource
+import splice.usage.perf.objectives.PerfObjectiveStore
+import splice.usage.perf.query.PerfConfigProvenance
+import splice.usage.perf.query.PerfObjectiveSelection
+import splice.usage.perf.query.PerfQuerySources
 import splice.usage.sources.PerfSourceFiles
 import splice.usage.sources.observability.PerfAggregateStore
 import splice.usage.sources.observability.PerfEvidenceFileSource
@@ -55,19 +65,44 @@ internal class PerfCollection(
 
     override fun totals(): PerfAggregateSnapshot = collected(accumulator.totals())
 
-    private fun collected(snapshot: PerfAggregateSnapshot): PerfAggregateSnapshot = if (enabled) {
+    private fun collected(
+        snapshot: PerfAggregateSnapshot,
+        observedMs: Long = 0,
+    ): PerfAggregateSnapshot = if (enabled) {
         snapshot
     } else {
         snapshot.copy(
             coverage = snapshot.coverage.copy(
-                observedMs = 0,
+                observedMs = observedMs,
                 issues = snapshot.coverage.issues + PerfIssue("collection_disabled", "collection"),
             ),
         )
     }
 
-    public fun sources(configuration: PerfConfigHistory): PerfLiveSources =
-        PerfLiveSources(heads, rows, aggregate, accumulator, evidence, configuration)
+    /** A read-only view over this collector, shared by control queries and alerts. */
+    fun sources(
+        configuration: PerfConfigHistory,
+        runtime: PerfRuntimeSource,
+        objectives: PerfObjectiveStore,
+        names: PerfAccountNames,
+    ): PerfQuerySources = object : PerfQuerySources {
+        override fun heads(): Set<String> = heads
+        override fun collectionMode(): String = if (enabled) "local" else "minimal"
+        override fun rows(head: String): PerfRowsSource? = rows.rowsFor(head).takeIf { head in heads }
+        override fun history(): PerfHistory = aggregate
+        override fun evidence(): PerfEvidenceSource = evidence
+        override fun provenance(): PerfConfigProvenance = configuration
+        override fun runtime(): PerfRuntimeSource = runtime
+        override fun accountNames(head: String): HeadAccountNames? = names.forHead(head)
+        override fun objectiveSelection(id: String): PerfObjectiveSelection? = objectives.selection(id)
+        override fun objective(id: String): PerfObjectiveSet? = objectives.objective(id)
+        override fun objectiveCohort(id: String): Map<String, String>? = objectives.cohort(id)
+
+        // A live query retains its observed interval even when collection is disabled.
+        override fun live(): PerfAggregateSnapshot = accumulator.snapshot().let { snapshot ->
+            collected(snapshot, snapshot.coverage.observedMs)
+        }
+    }
 
     public fun start() {
         if (enabled) aggregate.openWriter()

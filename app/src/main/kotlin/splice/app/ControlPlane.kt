@@ -105,7 +105,6 @@ internal class ControlPlane(
     private val compactionInstructions: CompactionInstructions = CompactionInstructions(),
     performanceHeads: Set<String> = emptySet(),
     modeFactory: ControlModes = ControlModes { null },
-    telemetry: splice.usage.observability.PerfTelemetry? = null,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
@@ -204,12 +203,14 @@ internal class ControlPlane(
     internal val modRunner = stores.modRunner
     internal val modProjects = stores.modProjects
 
-    internal val performance = telemetry ?: splice.usage.observability.PerfTelemetry(
+    internal val performance = splice.usage.observability.PerfTelemetry(
         config,
         performanceHeads,
         perfRows,
         alerts,
         log,
+        projects = ownership::projects,
+        names = ownership::accountNames,
         createIdentity = splice.app.observability.PerfBuildIdentity::create,
     )
 

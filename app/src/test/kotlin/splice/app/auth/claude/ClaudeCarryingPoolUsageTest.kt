@@ -38,7 +38,6 @@ import splice.core.auth.CredentialKey
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
-import splice.core.util.LogSink
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -50,10 +49,7 @@ import splice.sessions.registry.SessionStatus
 import splice.storage.config.ConfigService
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.JsonlSink
-import splice.usage.alerts.AlertStore
-import splice.usage.observability.PerfTelemetry
 import splice.usage.sources.PerfSessionAccountIndex
-import splice.usage.sources.PerfSourceFiles
 import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
@@ -328,12 +324,10 @@ class ClaudeCarryingPoolUsageTest {
             it.seed("native")
             it.addLogin()
         }
-        val telemetry = telemetry(fixture)
-        telemetry.start()
         val sent = CopyOnWriteArrayList<String?>()
         val upstream = fixture.nativeUpstream(sent, CopyOnWriteArrayList()).start()
         val port = upstream.engine.resolvedConnectors().single().port
-        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port", performance = telemetry)
+        val rig = fixture.rig(upstreamUrl = "http://127.0.0.1:$port")
         try {
             val pool = requireNotNull(rig.head.authSurface.accountPool)
             assertTrue((pool as HeadAccountOrderSource).setOrder(listOf(NATIVE_SELECTOR, "added")))
@@ -364,14 +358,6 @@ class ClaudeCarryingPoolUsageTest {
             upstream.stop()
         }
     }
-
-    private fun telemetry(fixture: ClaudeNativePoolFixture) = PerfTelemetry(
-        ConfigService(fixture.paths),
-        setOf(NATIVE_HEAD),
-        PerfSourceFiles(fixture.paths),
-        AlertStore(fixture.paths.stateDir.resolve("alerts.json")),
-        LogSink {},
-    )
 
     private suspend fun sendEvidenceTurn(client: HttpClient, rig: ClaudeNativePoolFixture.Rig, sent: List<String?>) {
         val turn = client.post("http://127.0.0.1:${rig.head.head.port}/v1/messages") {

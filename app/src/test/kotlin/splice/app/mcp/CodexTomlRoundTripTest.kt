@@ -73,8 +73,14 @@ class CodexTomlRoundTripTest {
             command = "run\t\"quoted\"\\tool\r\n"
             env = { Z = "last", "a.b" = "x,#={}" }
             tool_timeout_sec = 42 # slow
-            description = ''' # usage [mcp_servers.b] ''' # keep
-            enabled_tools = [ 'read,me', "write#it", ]
+            description = '''
+            # usage
+            [mcp_servers.b]
+            ''' # keep
+            enabled_tools = [
+              'read,me',
+              "write#it",
+            ]
 
             [mcp_servers.z]
             url = "https://example.invalid/#z"

@@ -116,7 +116,9 @@ internal class CodexMcpTomlCodec {
                 val targetName = activeName
                 val inMain = targetName != null && !inSubtable
                 if (inMain && shouldPreserveLine(statement.topKey, existingUrls[targetName], entries[targetName])) {
-                    kept.getOrPut(checkNotNull(targetName)) { mutableListOf() }.add(statement.joined.trim())
+                    // The statement's own lines, not the folded one line: folding a `'''` value onto one line
+                    // rewrites what the user wrote into the value itself, and a kept key is theirs to keep.
+                    kept.getOrPut(checkNotNull(targetName)) { mutableListOf() }.add(statement.original.trim())
                 }
             }
         }

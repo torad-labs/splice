@@ -1,5 +1,6 @@
 package splice.observability.export
 
+import splice.core.config.SpliceConfig
 import splice.core.perf.PerfExportValidation
 
 /** Operator-owned external telemetry. No endpoint or no signals means no network activity. */
@@ -27,4 +28,15 @@ public data class PerfExportConfig(
     override fun toString(): String =
         "PerfExportConfig(prometheus=$prometheus, endpointConfigured=${!endpoint.isNullOrEmpty()}, " +
             "protocol=$protocol, headers=[redacted], signals=$signals)"
+}
+
+/** Reads the operator telemetry knobs into one export configuration. */
+public class TelemetryExportConfig(private val config: SpliceConfig) {
+    public fun read(): PerfExportConfig = PerfExportConfig(
+        prometheus = config.telemetryPrometheusEnabled,
+        endpoint = config.telemetryOtlpEndpoint.takeIf(String::isNotEmpty),
+        protocol = config.telemetryOtlpProtocol,
+        headers = requireNotNull(PerfExportValidation.parseHeaders(config.telemetryOtlpHeaders)),
+        signals = requireNotNull(PerfExportValidation.parseSignals(config.telemetryOtlpSignals)),
+    )
 }

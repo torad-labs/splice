@@ -4,6 +4,7 @@ import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfHistogram
 import splice.core.perf.observation.PerfMetricRegistry
 import splice.core.perf.observation.PerfObservationLimits
+import splice.core.perf.observation.PerfScope
 
 /** One fixed-size aggregate. No raw samples or identifiers survive into this state. */
 internal class PerfCell(private val histogram: Boolean) {
@@ -62,3 +63,7 @@ internal class PerfCell(private val histogram: Boolean) {
         last = value
     }
 }
+
+internal data class PerfCellKey(val metric: String, val scope: PerfScope, val minute: Long)
+
+internal data class PerfSeriesKey(val metric: String, val scope: PerfScope)

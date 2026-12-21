@@ -31,7 +31,7 @@ internal class DesktopPrograms(
     private val stateDir: Path,
     private val env: EnvReader = EnvReader(System::getenv),
     private val pipe: Path? = null,
-    private val codeConfig: DesktopCodeConfigDir = DesktopCodeConfigDir(env),
+    private val launchToml: DesktopLaunchToml = DesktopLaunchToml(env),
 ) {
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
     private val installPaths = InstallPaths(envReader = env)
@@ -68,9 +68,7 @@ internal class DesktopPrograms(
         )
         SecureFile.writeAtomic(
             launch,
-            DesktopShell.script(
-                "desktop-launch.sh",
-                "/bin/sh",
+            launcher(
                 mapOf(
                     "desktop_key" to paths.desktopKeyFile.toString(),
                     "port" to port.toString(),
@@ -82,13 +80,22 @@ internal class DesktopPrograms(
                     "code_launch" to codeLaunch.toString(),
                     "windows" to DesktopCodeWindows(paths.stateDir).file.toString(),
                     "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
-                    "code_config_dir" to codeConfig.path(),
+                    "code_config_dir" to launchToml.codeConfigDir(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
                 ),
+                launchToml.seatGroup(),
             ),
             ownerOnlyExecutable,
         )
         return credential
+    }
+
+    /** Whether the laid launcher starts seats in the seatd group splice.toml names now, and in none where it names
+     *  none; false where no launcher is laid. */
+    fun seatGroupLaid(): Boolean {
+        if (!Files.isRegularFile(launch, LinkOption.NOFOLLOW_LINKS)) return false
+        val held = Files.readAllLines(launch).filter { it.startsWith("$SEAT_GROUP_VARIABLE=") }
+        return held == listOfNotNull(launchToml.seatGroup()?.let { "$SEAT_GROUP_VARIABLE=${DesktopShell.word(it)}" })
     }
 
     /** The MCP bridge laid for this process's Java and jar where it does not already read so; its absolute path. */
@@ -107,6 +114,16 @@ internal class DesktopPrograms(
     /** Every program taken away; whether there was one. */
     fun remove(): Boolean =
         listOf(credential, launch, mcp, codeLaunch, hooks.file, hooks.foreground).map(Files::deleteIfExists).any { it }
+
+    /** The launcher for [variables]; with a [group], each seatd-pipe exec also names it. Without one the launcher is
+     *  the template as it is, byte for byte, so an install that sets no group runs exactly what it ran before. */
+    private fun launcher(variables: Map<String, String>, group: String?): String {
+        if (group == null) return DesktopShell.script(LAUNCH_TEMPLATE, "/bin/sh", variables)
+        val script = DesktopShell.script(LAUNCH_TEMPLATE, "/bin/sh", variables + (SEAT_GROUP_VARIABLE to group))
+        val execs = script.split(PIPE_PROGRAM).size - 1
+        check(execs == PIPE_EXECS) { "$LAUNCH_TEMPLATE has $execs seatd-pipe execs, not $PIPE_EXECS" }
+        return script.replace(PIPE_PROGRAM, "$PIPE_PROGRAM--group \"\${$SEAT_GROUP_VARIABLE}\" ")
+    }
 
     private fun spliceExecScript(header: String, args: String): String {
         val selfCmd = SpliceSelf().command()
@@ -138,3 +155,11 @@ internal val ownerOnlyExecutable = setOf(
 private const val CREDENTIAL_FILE = "desktop-credential"
 private const val LAUNCH_FILE = "desktop-launch"
 private const val MCP_FILE = "desktop-mcp"
+
+// The launcher's template, and how its seatd-pipe execs start: each names the program, then splice's own options.
+private const val LAUNCH_TEMPLATE = "desktop-launch.sh"
+private const val PIPE_PROGRAM = "--program desktop "
+private const val PIPE_EXECS = 2
+
+// The launcher's variable for splice.toml's `[desktop] seat_group`, written only where it names a group.
+private const val SEAT_GROUP_VARIABLE = "seat_group"

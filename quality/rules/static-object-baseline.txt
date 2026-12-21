@@ -118,9 +118,6 @@ core/src/main/kotlin/splice/core/perf/SpeedCounters.kt::SpeedCounters
 core/src/main/kotlin/splice/core/perf/UsageMeasurementStamp.kt::UsageMeasurementStamp
 core/src/main/kotlin/splice/core/perf/observation/PerfDimensions.kt::PerfDimensions
 core/src/main/kotlin/splice/core/perf/observation/PerfHistogram.kt::PerfHistogram
-core/src/main/kotlin/splice/core/perf/observation/PerfLegacy1.kt::PerfLegacy1
-core/src/main/kotlin/splice/core/perf/observation/PerfLegacy2.kt::PerfLegacy2
-core/src/main/kotlin/splice/core/perf/observation/PerfLegacy3.kt::PerfLegacy3
 core/src/main/kotlin/splice/core/perf/observation/PerfLegacyMetrics.kt::PerfLegacyMetrics
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricRegistry.kt::PerfMetricRegistry
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricSchema.kt::PerfMetricSchema

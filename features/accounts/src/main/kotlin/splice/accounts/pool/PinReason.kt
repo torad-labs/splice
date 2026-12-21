@@ -37,6 +37,7 @@ internal class HeldWords {
             "'$label' is blocked until its owner accepts the provider's updated terms in ${block.where}"
         OwnerStep.ALLOW_SUBSCRIPTION_ACCESS ->
             "'$label' is blocked until an admin of its organization allows subscription access in ${block.where}"
+        OwnerStep.ADD_CREDIT -> "'$label' has insufficient balance; add credit in ${block.where}"
         OwnerStep.CHANGE_PLAN ->
             "'$label' is blocked until its owner changes to a plan with access, in ${block.where}"
     }
@@ -45,6 +46,7 @@ internal class HeldWords {
     fun blocked(block: AccountBlock): String = when (block.step) {
         OwnerStep.ACCEPT_TERMS -> "Blocked until its owner accepts the provider's updated terms in ${block.where}"
         OwnerStep.ALLOW_SUBSCRIPTION_ACCESS -> "Blocked until its organization allows subscription access"
+        OwnerStep.ADD_CREDIT -> "Insufficient balance; add credit in ${block.where}"
         OwnerStep.CHANGE_PLAN -> "Blocked: its plan has no access; its owner changes the plan in ${block.where}"
     }
 

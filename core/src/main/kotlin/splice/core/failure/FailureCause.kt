@@ -116,7 +116,12 @@ public sealed class FailureCause {
         ) : Provider() {
             override fun saying(words: ProviderWords?): Provider = copy(said = words)
 
-            override val persisted: PersistedCause get() = PersistedCause.UPSTREAM_STATUS_4XX
+            override val persisted: PersistedCause
+                get() = if (block?.step == OwnerStep.ADD_CREDIT) {
+                    PersistedCause.VENDOR_QUOTA_EXHAUSTED
+                } else {
+                    PersistedCause.UPSTREAM_STATUS_4XX
+                }
             override val permanent: Boolean get() = true
         }
 

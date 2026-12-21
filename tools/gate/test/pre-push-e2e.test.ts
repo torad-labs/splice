@@ -76,7 +76,7 @@ beforeAll(() => {
   git(["fetch", "-q", "origin"]);
   const install = Bun.spawnSync(["bun", "tools/gate", "hook", "install"], { cwd: scratch, env: pushEnv(), stdout: "pipe", stderr: "pipe" });
   if (install.exitCode !== 0) throw new Error(`hook install: ${install.stderr.toString()}`);
-  runner(`echo "$*" >> '${runnerLog}'\nexec "$@"`);
+  runner(`echo "$*" >> '${runnerLog}'\n[ "$1" = "--" ] && shift\nexec "$@"`);
 }, PUSH_TIMEOUT_MS);
 
 afterAll(() => {

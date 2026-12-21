@@ -4,17 +4,22 @@
 //
 // Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): `send <peer>@<machine>` from a shell with no
 // peer bound and no `--as`, and `list --machine <machine>`, go to that machine's share listener (PeerTailnetVerbs).
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): from such a shell, `send <name>` asks the daemon
+// where the plain name is (`POST /api/peers/locate`); a session on another machine is sent to straight, as above.
 package splice.app.cli.peer
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.cli.AdminSupport
 import splice.app.cli.hook.HarnessHook
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.daemonclient.MgmtKeyRead
 import splice.share.client.PeerDestination
 import java.nio.file.Path
 
@@ -188,6 +193,26 @@ internal class PeerCommand(
                 err.line("splice peer: ${destination.reason}")
                 PeerExit.BAD_USAGE
             }
-            is PeerDestination.Here -> null
+            is PeerDestination.Here -> if (call.bound()) null else located(destination.target, text, id, json)
         }
+
+    /** A plain [to] from a caller with no peer bound: the daemon says where it is. A session on another of the
+     *  owner's machines is sent to straight, as from this machine's shell; several, or none, are the daemon's refusal
+     *  and its exit code. Null when a session here has the name, or the daemon cannot be asked with the management
+     *  key, and the send goes on as it always did. */
+    private suspend fun located(to: String, text: String, id: String?, json: Boolean): Int? {
+        val key = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key ?: return null
+        return when (val answer = call.call("POST", "/api/peers/locate", key, buildJsonObject { put("to", to) })) {
+            is PeerAnswer.Exit -> answer.code
+            is PeerAnswer.Ok -> {
+                val peer = JsonScalars.str(answer.body, "peer")
+                val machine = JsonScalars.str(answer.body, "machine")
+                if (peer == null || machine == null) {
+                    null
+                } else {
+                    tailnet.send(PeerDestination.Machine(peer, machine), text, id, json)
+                }
+            }
+        }
+    }
 }

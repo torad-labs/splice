@@ -162,6 +162,7 @@ public class PeerRegistryRecord(
             updatedAt = now,
             statusUpdatedAt = now,
             lifecycleBinding = binding,
+            spliceStandIn = peer.standIn,
         )
         val path = files.record(dir, identity.pid)
         SecureFile.writeAtomic0600(path, files.encode(if (busy) record.copy(status = BUSY_STATUS) else record))

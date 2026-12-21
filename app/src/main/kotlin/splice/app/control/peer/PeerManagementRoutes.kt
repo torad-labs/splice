@@ -1,3 +1,6 @@
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): GET /api/peers also lists the sessions on this
+// machine's owner's other machines, as ordinary rows (TailnetPeerRows). [entries], which the share listener's GET /peers
+// reads, stays this machine's own sessions alone.
 package splice.app.control.peer
 
 import io.ktor.http.HttpStatusCode
@@ -28,16 +31,22 @@ internal class PeerManagementRoutes(
     private val parts: PeerParts,
     private val rate: PeerSendRate,
     private val limits: PeerLimits,
+    private val remote: TailnetPeerRows,
 ) {
     private val store = parts.store
     private val ownerProcesses = PeerOwnerProcesses()
     private val retirement = PeerOwnerRetirement(parts.store, parts.log, parts.seatd)
     private val jsonBody = JsonBody()
 
-    /** GET /api/peers: sweeps stale peers, then lists registered peers plus live seatd seats (including pipes). */
+    /** GET /api/peers: sweeps stale peers, then lists registered peers plus live seatd seats (including pipes), then
+     *  the sessions on the owner's other machines, each under its plain name unless one here has it too. */
     suspend fun list(call: ApplicationCall) {
-        PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("peers", JsonArray(entries(sweep = true))) })
-            .send(call)
+        val local = entries(sweep = true)
+        val names = remote.localNames(
+            local.flatMap { entry -> listOf("name", "seat", "displayName").mapNotNull { JsonScalars.str(entry, it) } },
+        )
+        val others = remote.listed(names).map(remote::row)
+        PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("peers", JsonArray(local + others)) }).send(call)
     }
 
     /** Every registered peer, then every live seatd seat no peer matched, each as GET /api/peers describes it. With

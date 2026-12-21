@@ -179,10 +179,10 @@ internal class TailnetOwnerCheck(
 public const val MACHINE_NAME_PATTERN: String = "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
 
 // why: `tailscale status` says Running only once tailscaled is up and logged in; any other state has no user to trust.
-private const val RUNNING = "Running"
+internal const val RUNNING = "Running"
 
 // why: Tailscale reports user 0 for a machine that is not logged in; no real user has that id.
-private const val NO_USER = "0"
+internal const val NO_USER = "0"
 
 // why: this machine's owner changes only by a logout and login, which a short while still catches; every message asks.
 private const val SELF_KEPT_MS = 30_000L

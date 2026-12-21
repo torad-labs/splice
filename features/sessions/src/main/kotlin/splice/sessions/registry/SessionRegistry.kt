@@ -27,6 +27,10 @@ private const val STALE_AFTER_MS = 30L * 60L * 1000L
 /** Claude Code's word, in a registration's status, for a session at rest. */
 private const val IDLE_STATUS = "idle"
 
+// why: the field the daemon's stand-in for a session on another of the owner's machines writes in its record (Dec 21,
+// 2026); such a record is that machine's session, never one of this machine's, so no read here lists or resolves it.
+private const val STAND_IN_FIELD = "spliceStandIn"
+
 /** A registration is a few hundred bytes; the directory is shared by every head, so a runaway or
  *  foreign file there is skipped rather than read whole on every poll. */
 private const val MAX_RECORD_BYTES = 64L shl 10
@@ -237,6 +241,7 @@ public class SessionRegistry(
         // An oversized, unreadable or malformed registration file names no session; it is left out of the listing.
         val obj = (if (oversized(file)) null else PathProbe.text(file))?.let { JsonScalars.objectOrNull(json, it) }
             ?: return null
+        if (obj.containsKey(STAND_IN_FIELD)) return null
         val pid = JsonScalars.long(obj, "pid")
         val sessionId = JsonScalars.str(obj, "sessionId")
         val updatedAt = JsonScalars.long(obj, "updatedAt")

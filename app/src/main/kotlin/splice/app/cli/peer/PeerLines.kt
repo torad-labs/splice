@@ -1,5 +1,8 @@
 // NEW: Oct 19, 2026, moved verbatim out of PeerReader.kt by concern (ConcentrationLawTest): how `splice peer` prints
 // the daemon's answers, and the inbox read it keeps between pages.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): a session on another of the owner's machines is
+// one line like any other, by the name it is listed under; its machine is in the JSON, not the line.
 package splice.app.cli.peer
 
 import kotlinx.serialization.json.JsonArray
@@ -61,6 +64,8 @@ internal class PeerLines(private val out: TerminalOutput) {
 
     private fun peer(peer: JsonObject): String {
         val alive = if (peer["alive"] == JsonPrimitive(true)) "alive" else "down"
+        // A session on another machine: its pid, scope, webhook and inbox are that machine's, so the line stops here.
+        if (peer["machine"] != null) return "${peerIdentity(peer)}  $alive"
         val pid = JsonScalars.long(peer, "pid")?.toString() ?: "-"
         val scope = (peer["sendTo"] as? JsonArray).orEmpty().joinToString(",") { JsonScalars.strOrEmpty(it) }
         val webhook = (peer["webhook"] as? JsonObject)?.let { host(JsonScalars.str(it, "url")) } ?: "none"

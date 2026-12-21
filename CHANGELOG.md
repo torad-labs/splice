@@ -9,6 +9,13 @@
   only to an untagged tailnet node `tailscale whois` names as this machine's own user; `splice peer list --machine
   build-box` lists the sessions there by name, seat and transport alone. A peer's `sendTo` may name `<peer>@<machine>`.
   See [Message a session on another machine](docs/peers.md#message-a-session-on-another-machine).
+- **Sessions on your other machines appear and are messaged as if local.** With `splice share on`, `splice peer
+  list`, `GET /api/peers` and `list_peers` list the live sessions on your other Tailscale machines under their plain
+  names, and `splice peer send walk-b "…"` reaches `walk-b` on whichever machine runs it when nothing here has that
+  name (two machines with it is a 409 listing `walk-b@<machine>` for each). The recipient sees the sender's plain name,
+  and Claude Code's own `ListAgents` and `SendMessage` reach those sessions through stand-ins the daemon keeps in the
+  session registry. `@<machine>` is needed only when two sessions share a name. See
+  [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
 
 ## splice v0.7.3: live cloud model discovery, non-freezing gateway policy, and `seatd` 0.1.2 - 2026-12-11
 

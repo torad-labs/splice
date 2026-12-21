@@ -1,6 +1,10 @@
 // NEW: peer messaging, package B (docs/specs/peer-messaging.md 2.2) — the shapes of a peer helper's two registry files,
 // moved verbatim out of PeerRegistryRecord.kt: who the helper is, what it names the peer as, and the record and key file
 // field by field. PeerRegistryRecord.kt writes them.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): a stand-in the daemon keeps for a session on another
+// of the owner's machines writes the same record, with `spliceStandIn` naming that machine, so splice's own registry
+// reads leave it out and nothing lists, resolves or shares it as a session of this machine.
 package splice.sessions.peer.helper
 
 import kotlinx.serialization.Serializable
@@ -18,13 +22,15 @@ internal const val PEER_KIND = "splice-peer"
 /** Who a helper is, as a registry record spells it. */
 public data class HelperIdentity(val pid: Long, val procStart: String?, val pidDomain: String?, val startedAt: Long)
 
-/** What a record names the peer as: its registered name, session id and working directory, and for a codex peer the
- *  live Codex process that hosts its thread's lifecycle, which the record binds to the helper. */
+/** What a record names the peer as: its registered name, session id and working directory, for a codex peer the
+ *  live Codex process that hosts its thread's lifecycle, which the record binds to the helper, and for a stand-in the
+ *  other machine the session it stands for runs on. */
 public data class RecordPeer(
     val name: String,
     val sessionId: String,
     val cwd: String,
     val owner: NativeProcess? = null,
+    val standIn: String? = null,
 )
 
 /** A process in a record's lifecycle binding, as external tools read it. */
@@ -63,6 +69,7 @@ internal data class RegistryRecordFile(
     val updatedAt: Long,
     val statusUpdatedAt: Long,
     val lifecycleBinding: RegistryBinding? = null,
+    val spliceStandIn: String? = null,
 )
 
 @Serializable

@@ -529,7 +529,7 @@ integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpc
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcWire.kt::NativeGrpcValues
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcWire.kt::NativeGrpcWire
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcAbandonedCells.kt::NativeGrpcAbandonedCells
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcCallbackIds.kt::NativeGrpcCallbackIds
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcExecutionRecord.kt::NativeGrpcCallbackIds
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativePerfContext.kt::NativePerfContext
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeRuntimeMeasurements.kt::NativeRuntimeMeasurements
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeStartMeasurements.kt::NativeStartTiming

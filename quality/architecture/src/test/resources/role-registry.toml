@@ -1116,11 +1116,5 @@ reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response
 [[groups]]
 signature = "()->Set<String>"
 dated = "2026-12-19"
-names = ["RuntimeUnread", "SqliteCodeActiveKeys", "ReservedProjectNames", "ModeServerNames"]
-reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. SqliteCodeActiveKeys (codex repository SqliteCodeModeKeptStore.kt) returns the conversation keys a running head currently protects from the SQLite trial's row-aware trim and clear. One marks unmeasured local heads; the other fences live conversations in durable storage, so swapping them would either hide live conversations from maintenance or report durable keys as unmeasured heads. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. Swapping them would let project packages reuse a global mode or person server name or reserve the wrong set."""
-
-[[groups]]
-signature = "(Connection)->#1"
-dated = "2026-12-19"
-names = ["SqliteRead", "SqliteWrite"]
-reason = """SqliteRead runs its lambda directly on the open SQLite connection for loads, counts and pragmas without opening a write transaction. SqliteWrite runs its lambda inside a BEGIN IMMEDIATE transaction whose statements carry revision and owner-generation predicates. Both pass the same Connection and return a generic result, but a write body run through SqliteRead would skip the transaction and ownership fencing, while a read body run through SqliteWrite would take the write lock and commit on every lookup."""
+names = ["RuntimeUnread", "ReservedProjectNames", "ModeServerNames"]
+reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. Swapping them would let project packages reuse a global mode or person server name or reserve the wrong set."""

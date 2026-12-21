@@ -53,7 +53,6 @@ dependencies {
     compileOnly(libs.kotlinx.serialization.json)
     compileOnly(libs.ktor.client.core)
     compileOnly(libs.ktor.client.java)
-    compileOnly(libs.sqlite.jdbc)
 }
 
 tasks.named<KotlinCompile>("compileKotlin") {

@@ -1,5 +1,3 @@
-// NEW: W3-SQLite trial — file-repository adapter behind the immutable repository contract; production's
-// existing CodexCodeModeStore and CodeModeHistoryStorage remain the default path and are unchanged.
 package splice.codemode.bridge.state.repository
 
 import kotlinx.serialization.json.Json

@@ -1,9 +1,8 @@
 package splice.app
 
-import splice.app.sources.mcp.McpSessionRef
-import splice.app.sources.mcp.McpSessionsByPid
-import splice.core.config.UserHome
 import splice.core.prompt.SessionAddress
+import splice.mcp.sources.McpSessionRef
+import splice.mcp.sources.McpSessionsByPid
 import splice.sessions.activity.NameHolders
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionAvailability
@@ -14,7 +13,7 @@ import splice.storage.config.StatePaths
 /** The session registry shared by console address, name-holder and MCP attribution adapters. */
 internal object ConsoleSessionWiring {
     /** V4-131: a session id to its SendMessage address, from the same registry /api/sessions reads (the
-     *  home the state dir lives under, as ControlPlane.start derives it), for the slot text's lead line. */
+     *  client home, independent of the state directory), for the slot text's lead line. */
     internal fun sessionAddress(statePaths: StatePaths): SessionAddress {
         val registry = sessionRegistry(statePaths)
         return SessionAddress { session -> registry.read().firstOrNull { it.sessionId == session }?.address }
@@ -36,11 +35,8 @@ internal object ConsoleSessionWiring {
         }
     }
 
-    private fun sessionRegistry(statePaths: StatePaths): SessionRegistry {
-        val home = statePaths.rootDir.parent ?: statePaths.rootDir
-        return SessionRegistry(
-            home.resolve(UserHome.CLAUDE_DIR).resolve("sessions"),
-            RouteOfPid { SessionRoute.Unknown },
-        )
-    }
+    private fun sessionRegistry(statePaths: StatePaths): SessionRegistry = SessionRegistry(
+        statePaths.claudeDir.resolve("sessions"),
+        RouteOfPid { SessionRoute.Unknown },
+    )
 }

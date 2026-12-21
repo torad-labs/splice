@@ -4,10 +4,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.SignInPlanner
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
-import splice.app.provider.local.LocalProbeInputs
+import splice.auth.SignInPlanner
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.model.LiveWindows
 import splice.core.topology.AuthConfig
@@ -18,6 +17,11 @@ import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.topology.gateway.HeadFallbacks
 import splice.core.util.LogSink
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalRuntimeReach
+import splice.diagnostics.probe.LocalRuntimeWatch
+import splice.diagnostics.probe.LocalWindowRefresh
+import splice.diagnostics.testing.checkNow
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.upstream.transport.LocalHttp
@@ -74,10 +78,10 @@ class LocalRuntimeWindowFollowTest {
         val atBoot = advertised()
 
         runtime.window = 8_192L
-        watch.tick()
+        watch.checkNow()
         val afterStart = advertised()
         runtime.window = 32_768L
-        watch.tick()
+        watch.checkNow()
 
         assertNotEquals(8_192L, atBoot, "the runtime was down at boot, so the head held a fallback")
         assertEquals(8_192L, afterStart)
@@ -142,7 +146,7 @@ class LocalRuntimeWindowFollowTest {
             LocalRuntimeReach(http, waitMs = 300L),
         )
         val beforeTick = psCalls.get()
-        watch.tick()
+        watch.checkNow()
         val expected = (beforeTick + 1) * 16_384L
         assertEquals(expected, LiveRosterCatalog(chatCtx, LiveWindows { null }).current().clientLaunchWindow)
         assertEquals(expected, LiveRosterCatalog(otherCtx, LiveWindows { null }).current().clientLaunchWindow)
@@ -169,7 +173,7 @@ class LocalRuntimeWindowFollowTest {
         )
         return listOf(8_192L, 32_768L).map { window ->
             runtime.window = window
-            watch.tick()
+            watch.checkNow()
             LiveRosterCatalog(ctx, LiveWindows { null }).current().clientLaunchWindow
         }
     }

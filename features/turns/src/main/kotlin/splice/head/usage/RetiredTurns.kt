@@ -5,7 +5,7 @@
 package splice.head.usage
 
 import splice.core.perf.PerfSnapshot
-import splice.head.HeadEvents
+import splice.core.session.HeadEvents
 import splice.head.perf.PerfStats
 import splice.head.perf.RetiredRow
 

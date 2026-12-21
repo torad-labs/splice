@@ -33,6 +33,12 @@ import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginFailure
 import splice.accounts.signin.LoginState
 import splice.accounts.signin.LoginStatus
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountSignIn
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeFolderAuth
+import splice.auth.claude.NativeAuthStart
+import splice.auth.claude.NativeClaudeAuth
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.auth.AccountRef

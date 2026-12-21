@@ -1,9 +1,9 @@
-import { copyFileSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { writeStub } from "../sandbox.ts";
-import { type Ctx, type Arm, read } from "./environment.ts";
+import { type Arm, type Ctx, read, javaRuns } from "./environment.ts";
 
 export const launchArms: readonly Arm[] = [
   {
@@ -111,7 +111,7 @@ export const launchArms: readonly Arm[] = [
         const found = execFileSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).trim();
         if (found) symlinkSync(found, join(bare, tool), "file");
       }
-      copyFileSync(join(ctx.dir, "bin", "systemctl"), join(bare, "systemctl"));
+      for (const tool of ["java", "systemctl"]) copyFileSync(join(ctx.dir, "bin", tool), join(bare, tool));
       ctx.daemon.forget();
       const run = await ctx.launch({ ...ctx.harness, PATH: bare });
       if (run.code !== 1 || !run.stderr.includes("needs curl") || !run.stderr.includes("Install curl")) {
@@ -124,14 +124,13 @@ export const launchArms: readonly Arm[] = [
     // v0.4.0 review: the CLI asks System.console() whether a person is at a terminal, and on JDK 22-24
     // it answers yes into a pipe unless java runs with -Djdk.console=java.base, and a verb that prints to
     // a terminal only then prints into an agent's transcript. Both paths that run the CLI must carry it.
-    // LAST on purpose: the java mock marks the daemon "new", which no arm after this one may inherit.
     name: "the CLI's java runs with the terminal-only console",
     run: async (ctx) => {
       const paths: readonly (readonly [string, readonly string[]])[] = [["splice", ["status"]], ["test", ["login"]]];
       for (const [head, argv] of paths) {
         rmSync(ctx.captures.javaArgv, { force: true });
         await ctx.launch({ SPLICE_HEAD: head }, argv);
-        const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+        const runs = javaRuns(ctx);
         const label = `${head} ${argv.join(" ")}`;
         if (runs.length === 0) return `${label}: java never ran`;
         if (!runs.every((javaArgv) => javaArgv[0] === "-Djdk.console=java.base")) {
@@ -159,28 +158,56 @@ export const launchArms: readonly Arm[] = [
         if (ctx.daemon.lastLaunch !== undefined) {
           return `splice ${argv.join(" ")} bypassed the CLI and called ${ctx.daemon.lastLaunch.url}`;
         }
-        const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+        const runs = javaRuns(ctx);
         if (runs.length !== 1) return `splice ${argv.join(" ")} must invoke java once, got ${JSON.stringify(runs)}`;
         const forwarded = runs[0]?.slice(runs[0].indexOf("-jar") + 2);
         if (JSON.stringify(forwarded) !== JSON.stringify(argv)) {
           return `splice ${argv.join(" ")} forwarded ${JSON.stringify(forwarded)} to the CLI`;
         }
       }
-      // Direct / seatd fast path: `claude-splice` talks to `/launch/claude-splice` with no extra JVM hop.
+      // Direct launch reuses an unchanged target. record-launch still writes the exec declaration.
       const directArgs = ["-p", "hi", "--output-format", "text"];
       ctx.daemon.forget();
       rmSync(ctx.captures.javaArgv, { force: true });
-      const direct = await ctx.launch({ ...ctx.harness, SPLICE_HEAD: "claude-splice" }, directArgs);
+      writeFileSync(ctx.daemonState, "up\n");
+      const state = join(ctx.env.HOME!, ".splice", "state");
+      const config = join(ctx.env.HOME!, ".config", "splice", "splice.toml");
+      const receipt = join(state, "launch-target");
+      const digest = createHash("sha256").update(readFileSync(config)).digest("hex");
+      const warm = { SPLICE_HEAD: "claude-splice" };
+      writeFileSync(receipt, `${process.pid} ${ctx.daemon.toml} ${digest} -\n`, { mode: 0o600 });
+      const direct = await ctx.launch(warm, directArgs);
       if (direct.code !== 0) return `claude-splice direct launch failed: ${direct.output}`;
-      if (existsSync(ctx.captures.javaArgv)) return "claude-splice must not spawn java on the direct fast path";
+      if (existsSync(ctx.captures.javaArgv)) return "a matching warm target must need no discovery or lifecycle JVM";
       const launch = ctx.daemon.lastLaunch;
-      if (launch?.url !== `http://127.0.0.1:${ctx.daemon.state}/launch/claude-splice`) {
+      if (launch?.url !== `http://127.0.0.1:${ctx.daemon.toml}/launch/claude-splice`) {
         return `claude-splice must hit /launch/claude-splice, got ${launch?.url ?? "<no request>"}`;
       }
       const sentArgs = new URLSearchParams(launch.body).getAll("arg");
-      return JSON.stringify(sentArgs) === JSON.stringify(directArgs)
-        ? null
-        : `claude-splice sent ${JSON.stringify(sentArgs)}, want ${JSON.stringify(directArgs)}`;
+      if (JSON.stringify(sentArgs) !== JSON.stringify(directArgs)) return `claude-splice sent ${JSON.stringify(sentArgs)}`;
+      const probes = ctx.daemon.healthPorts.length;
+      ctx.daemon.forget();
+      const overridden = await ctx.launch({
+        ...warm, SPLICE_CONTROL_PORT: String(ctx.daemon.state), LAUNCHER_REFUSAL: "explicit port",
+      });
+      if (overridden.code === 0 || !overridden.stderr.includes("explicit port") || ctx.daemon.launches ||
+          ctx.daemon.healthPorts.length !== probes) return "an explicit endpoint must bypass the warm receipt before health";
+      // A changed generation or config revokes discovery. Never send a launch to the stale receipt.
+      for (const [pid, configSha, stateSha] of [
+        [process.pid + 1, digest, "-"], [process.pid, "0".repeat(64), "-"], [process.pid, digest, "0".repeat(64)],
+      ] as const) {
+        ctx.daemon.forget();
+        writeFileSync(receipt, `${pid} ${ctx.daemon.toml} ${configSha} ${stateSha}\n`);
+        const reads = ctx.daemon.healthPorts.length;
+        const refused = await ctx.launch({ ...warm, LAUNCHER_REFUSAL: "target changed" });
+        if (refused.code === 0 || ctx.daemon.launches || !refused.stderr.includes("target changed")) {
+          return `a stale receipt must yield to lifecycle, not authorize launch: ${refused.output}`;
+        }
+        if (pid === process.pid && ctx.daemon.healthPorts.length !== reads) {
+          return "a changed file must invalidate warm discovery before a probe";
+        }
+      }
+      return null;
     },
   },
 ];

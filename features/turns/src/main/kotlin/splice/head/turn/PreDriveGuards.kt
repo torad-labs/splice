@@ -7,6 +7,7 @@ import splice.core.failure.FailureCause
 import splice.core.failure.StoppedBy
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.core.session.ActivityAction
 import splice.core.wire.AnthropicRequest
@@ -51,9 +52,7 @@ internal class PreDriveGuards(
                 FailureCause.Splice.Stopped(StoppedBy.CONSOLE),
                 asked.copy(detail = "re-send of a stopped turn refused (no upstream turn)"),
             )
-        else -> provider.requestRefusal(parsed)?.let { refused ->
-            Preparation.Rejected(refused.cause, refused.detail?.let { asked.copy(detail = it) } ?: asked)
-        }
+        else -> null
     }
 
     /** V4-130: the console's session facts for this parsed request. */

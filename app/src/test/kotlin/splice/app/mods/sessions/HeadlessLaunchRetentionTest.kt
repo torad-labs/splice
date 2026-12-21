@@ -11,6 +11,10 @@ import splice.app.control.FixturePorts
 import splice.client.transcript.TranscriptReader
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
+import splice.mods.sessions.HeadlessSessionRows
+import splice.mods.sessions.InstalledModNames
+import splice.mods.sessions.ModLaunches
+import splice.mods.sessions.SessionLabels
 import splice.sessions.http.SessionRowFacts
 import splice.sessions.http.SessionsRoutes
 import splice.sessions.registry.HeadlessSessionSource
@@ -32,7 +36,10 @@ class HeadlessLaunchRetentionTest {
         val launches = ModLaunches(dir.resolve("mods"), {}, installed, clock = { now })
         val ports = FixturePorts().apply { modLaunches = launches }
         val registry = SessionRegistry(dir.resolve("registry"), routeOf = { SessionRoute.Unknown })
-        val routes = SessionsRoutes(HeadlessSessionSource(registry, HeadlessSessionRows(ports)), TranscriptReader())
+        val routes = SessionsRoutes(
+            HeadlessSessionSource(registry, HeadlessSessionRows { ports.modLaunches }),
+            TranscriptReader(),
+        )
 
         val launch = LaunchNotice(UUID.randomUUID().toString(), null, "/work", LaunchModSettings())
         val session = UUID.randomUUID().toString()
@@ -80,9 +87,9 @@ class HeadlessLaunchRetentionTest {
         Files.writeString(dir.resolve("$pid.json"), """{"pid":$pid,"sessionId":"$id","cwd":"/registered"}""")
         val registry = SessionRegistry(dir, routeOf = { SessionRoute.Unknown })
         val routes = SessionsRoutes(
-            HeadlessSessionSource(registry, HeadlessSessionRows(ports)),
+            HeadlessSessionSource(registry, HeadlessSessionRows { ports.modLaunches }),
             TranscriptReader(),
-            facts = SessionRowFacts(labelsOf = SessionLabels(ports)),
+            facts = SessionRowFacts(labelsOf = SessionLabels { ports.modLaunches }),
         )
         val row = rows(routes).single().jsonObject
         assertEquals("/registered", row.getValue("cwd").jsonPrimitive.content)

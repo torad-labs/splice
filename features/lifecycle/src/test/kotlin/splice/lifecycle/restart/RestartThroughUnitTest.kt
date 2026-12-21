@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -38,13 +39,13 @@ private const val LEGACY_STATE = ".claude-codex/state"
 /** `systemctl is-active` for a unit that is not running. */
 private const val INACTIVE = 3
 
-class RestartThroughUnitTest {
+internal open class UnitRestartRig {
 
     /** A daemon that answers /health with [version], lists no heads, and stops listening when its
      *  shutdown route is called, as a stopping daemon frees its port. [serveAgain] is the new
      *  process a unit start brings up on the same port. [process] is what /health says of the process serving: its
      *  pid, and whether its launcher can start the next daemon beside it (#523). */
-    private class FakeDaemon(@Volatile var version: String) {
+    protected class FakeDaemon(@Volatile var version: String) {
         private var server: HttpServer = serve(0)
         val port: Int = server.address.port
         val shutdowns = AtomicInteger()
@@ -52,19 +53,34 @@ class RestartThroughUnitTest {
         @Volatile
         var process: String = ""
 
+        @Volatile var onHealth: () -> Unit = {}
+
         @Volatile var onHeads: () -> Unit = {}
 
         @Volatile var onShutdown: (() -> Unit)? = null
 
         @Volatile var replacedAtPost = false
 
+        /** What a listener of another installation answers the shutdown POST: the key it was sent is not its own. */
+        @Volatile var shutdownStatus: Int? = null
+
         private fun serve(on: Int): HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", on), 0).apply {
-            createContext("/health") { ex -> ex.reply("""{"ok":true,"version":"$version"$process}""") }
+            createContext("/health") { ex ->
+                val body = """{"ok":true,"version":"$version"$process}"""
+                onHealth()
+                ex.reply(body)
+            }
             createContext("/api/heads") { ex ->
                 onHeads()
                 ex.reply("""{"heads":[]}""")
             }
             createContext("/api/daemon/shutdown") { ex ->
+                val declined = shutdownStatus
+                if (declined != null) {
+                    ex.sendResponseHeaders(declined, -1)
+                    ex.close()
+                    return@createContext
+                }
                 val conflict = replacedAtPost && ex.requestURI.query == "standalone=101"
                 if (!conflict) shutdowns.incrementAndGet()
                 val replacement = onShutdown
@@ -93,7 +109,7 @@ class RestartThroughUnitTest {
 
     /** `cat` finds the unit; `is-active` answers [active]; `restart` and `start` play systemd, and `kill` is the
      *  signal that asks the unit's launcher for the next daemon. */
-    private class FakeSystemctl(
+    protected class FakeSystemctl(
         private val active: Boolean,
         private val restartOk: Boolean = true,
         private val onRestart: () -> Unit = {},
@@ -119,13 +135,13 @@ class RestartThroughUnitTest {
         private fun restart(): Int = if (restartOk) 0.also { onRestart() } else 1
     }
 
-    private val lines = CopyOnWriteArrayList<String>()
+    protected val lines = CopyOnWriteArrayList<String>()
 
     /** The verb, reading its port from a temp config and its mgmt key from a temp state dir, with a
      *  cold start whose systemctl is [ctl] and whose unit is [UNIT]: no host config, no real unit. [state] is what
      *  systemd says the unit is doing; with none, the unit is asked by exit code alone, as [ctl] answers
      *  `is-active`. */
-    private fun command(
+    protected fun command(
         tmp: Path,
         port: Int,
         ctl: FakeSystemctl,
@@ -144,13 +160,306 @@ class RestartThroughUnitTest {
             env,
             settings,
             unitName = { UNIT },
-            unitDaemon = SystemdUnitDaemon(settings) { ctl.environment ?: "HOME=$tmp\n" },
+            unitDaemon = SystemdUnitDaemon { ctl.environment ?: "HOME=$tmp\n" },
             unitState = state,
         )
         val coldStart = DaemonColdStart(out, out, env, RunningJar { null }, supervised, SHORT_STARTUP_POLLS)
         return RestartCommand(out, out, env, RunningJar { null }, coldStart)
     }
+}
 
+internal class EnsureLaunchTest : UnitRestartRig() {
+    @Test
+    fun `a stale wrapper launch rolls the matching legacy unit through its symlink`(@TempDir tmp: Path) {
+        val root = Files.createDirectories(tmp.resolve(LEGACY_STATE))
+        val alias = Files.createSymbolicLink(tmp.resolve("alias"), root)
+        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+        val ctl = FakeSystemctl(
+            active = true,
+            restartOk = false,
+            onSignal = {
+                daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
+                daemon.version = GATEWAY_VERSION
+            },
+        )
+        try {
+            val verb = command(tmp, daemon.port, ctl, mapOf("SPLICE_STATE_DIR" to alias.toString()))
+            val launch = verb.ensureLaunch()
+            assertEquals(daemon.port, launch?.controlPort, lines.toString())
+            assertEquals(alias, launch?.stateDir)
+            assertEquals(0, daemon.shutdowns.get())
+            assertEquals(GATEWAY_VERSION, daemon.version)
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a matching version cannot authorize a launch against another state or a selected unit port`(
+        @TempDir tmp: Path,
+    ) {
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        val other = Files.createDirectory(tmp.resolve("other"))
+        Files.writeString(other.resolve("mgmt-key"), "other-key")
+        val ctl = FakeSystemctl(active = true)
+        try {
+            val selectors = listOf(
+                "SPLICE_STATE_DIR" to other.toString(),
+                "SPLICE_CONTROL_PORT" to daemon.port.toString(),
+            )
+            for (selector in selectors) {
+                val verb = command(tmp, daemon.port, ctl, mapOf(selector))
+                assertEquals(null, verb.ensureLaunch(), "$selector: $lines")
+                daemon.version = OLD
+                assertFalse(verb.restart(NEW, waitForCompactions = false))
+                assertEquals(0, daemon.shutdowns.get(), "$selector: $lines")
+                daemon.version = GATEWAY_VERSION
+            }
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a stale wrapper launch leaves a replacement unit generation alone`(@TempDir tmp: Path) {
+        for (replacement in listOf(OLD, GATEWAY_VERSION)) {
+            val daemon = FakeDaemon(OLD).apply {
+                process = ""","pid":101"""
+                onHealth = {
+                    onHealth = {}
+                    process = ""","pid":202"""
+                    version = replacement
+                }
+            }
+            val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
+            try {
+                val launch = command(tmp, daemon.port, ctl).ensureLaunch()
+                assertEquals(replacement, daemon.version, lines.toString())
+                assertEquals(replacement == GATEWAY_VERSION, launch != null, lines.toString())
+                assertEquals(0, daemon.shutdowns.get())
+            } finally {
+                daemon.close()
+            }
+        }
+    }
+
+    @Test
+    fun `wrapper stale decision cannot transfer to another standalone generation`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101"""
+            onHealth = { process = ""","pid":202""" }
+        }
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            assertEquals(null, verb.ensureLaunch())
+            assertEquals(0, daemon.shutdowns.get(), lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `wrapper cold launch starts the unit and returns the actual endpoint`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD)
+        daemon.close()
+        val ctl = FakeSystemctl(active = false, onStart = { daemon.serveAgain(GATEWAY_VERSION) })
+        try {
+            val launch = command(tmp, daemon.port, ctl).ensureLaunch()
+            assertEquals(daemon.port, launch?.controlPort, lines.toString())
+            assertEquals(tmp.resolve(LEGACY_STATE), launch?.stateDir)
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a failed wrapper handover cannot restart the new unit generation`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+        val ctl = FakeSystemctl(
+            active = true,
+            onSignal = { daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION"""" },
+            onRestart = { daemon.version = GATEWAY_VERSION },
+        )
+        try {
+            assertEquals(null, command(tmp, daemon.port, ctl).ensureLaunch())
+            assertEquals(OLD, daemon.version)
+            assertTrue(lines.any { "did not take over" in it }, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a legacy launcher is replaced by a whole unit restart`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"shim-0"""" }
+        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = GATEWAY_VERSION })
+        try {
+            val launch = command(tmp, daemon.port, ctl).ensureLaunch()
+            assertEquals(daemon.port, launch?.controlPort, lines.toString())
+            assertEquals(0, daemon.shutdowns.get())
+            assertFalse(lines.any { "beside the running one" in it })
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a wrapper shutdown carries the first observed PID to the receiver`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101"""
+            replacedAtPost = true
+        }
+        try {
+            val launch = command(tmp, daemon.port, FakeSystemctl(active = false)).ensureLaunch()
+            assertEquals(null, launch)
+            assertEquals(0, daemon.shutdowns.get())
+            assertTrue(lines.any { "no longer the standalone target" in it }, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a separate port under this home keeps its own running daemon`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(GATEWAY_VERSION)
+        val ctl = FakeSystemctl(active = true, environment = "HOME=$tmp\nSPLICE_CONTROL_PORT=${daemon.port - 1}\n")
+        val selectors = mapOf("SPLICE_CONTROL_PORT" to daemon.port.toString())
+        try {
+            val launch = command(tmp, daemon.port, ctl, selectors).ensureLaunch()
+            assertEquals(daemon.port, launch?.controlPort, lines.toString())
+            assertEquals(0, daemon.shutdowns.get())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `an XDG config root that is the unit's own does not stop a stale launch from rolling it`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+        val ctl = FakeSystemctl(
+            active = true,
+            onSignal = {
+                daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
+                daemon.version = GATEWAY_VERSION
+            },
+        )
+        try {
+            val xdg = mapOf("XDG_CONFIG_HOME" to tmp.resolve(".config").toString())
+            val launch = command(tmp, daemon.port, ctl, xdg).ensureLaunch()
+            assertEquals(daemon.port, launch?.controlPort, lines.toString())
+            assertEquals(0, daemon.shutdowns.get(), lines.toString())
+            assertFalse(lines.any { "selects a separate daemon" in it }, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `an XDG config root that is the unit's own lets the restart verb restart the unit`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD)
+        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
+        try {
+            val xdg = mapOf("XDG_CONFIG_HOME" to tmp.resolve(".config").toString())
+            assertTrue(command(tmp, daemon.port, ctl, xdg).restart(NEW, waitForCompactions = false), lines.toString())
+            assertEquals(0, daemon.shutdowns.get(), lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `an XDG config root with another config on the unit's port still keeps the unit untouched`(
+        @TempDir tmp: Path,
+    ) {
+        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+        val ctl = FakeSystemctl(active = true, onSignal = { daemon.version = GATEWAY_VERSION })
+        try {
+            val other = Files.createDirectories(tmp.resolve("other-config/splice")).resolve("splice.toml")
+            Files.writeString(other, "[daemon]\ncontrol_port = ${daemon.port}\n")
+            val xdg = mapOf("XDG_CONFIG_HOME" to tmp.resolve("other-config").toString())
+            val verb = command(tmp, daemon.port, ctl, xdg)
+            assertEquals(null, verb.ensureLaunch(), lines.toString())
+            assertFalse(verb.restart(NEW, waitForCompactions = false), lines.toString())
+            val acted = ctl.calls.filter { it[0] != "cat" && it[0] != "is-active" }
+            assertTrue(acted.isEmpty(), "an isolated config acted on the unit: $acted\n$lines")
+            assertEquals(0, daemon.shutdowns.get(), lines.toString())
+            assertEquals(OLD, daemon.version)
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a stale daemon that answers without its process id is told apart from no daemon and left up`(
+        @TempDir tmp: Path,
+    ) {
+        for (managed in listOf(true, false)) {
+            lines.clear()
+            val daemon = FakeDaemon(OLD)
+            val ctl = FakeSystemctl(active = managed, onRestart = { daemon.version = GATEWAY_VERSION })
+            try {
+                val dir = Files.createDirectories(tmp.resolve(if (managed) "managed" else "standalone"))
+                assertEquals(null, command(dir, daemon.port, ctl).ensureLaunch(), "managed=$managed: $lines")
+                assertTrue(lines.any { "without its process id" in it }, "managed=$managed: $lines")
+                val acted = ctl.calls.filter { it[0] != "cat" && it[0] != "is-active" }
+                assertTrue(acted.isEmpty(), "managed=$managed acted on the unit: $acted")
+                assertEquals(0, daemon.shutdowns.get(), "managed=$managed: $lines")
+                assertEquals(OLD, daemon.version)
+            } finally {
+                daemon.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a legacy version without proof of the installation lock cannot authorize a stop`(@TempDir dir: Path) {
+        val daemon = FakeDaemon("0.3.2")
+        val ctl = FakeSystemctl(active = false)
+        try {
+            assertEquals(null, command(dir, daemon.port, ctl).ensureLaunch(), lines.toString())
+            assertTrue(lines.any { "without its process id" in it }, lines.toString())
+            assertEquals(0, daemon.shutdowns.get())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a standalone listener of another installation that declines the shutdown is left as it is`(
+        @TempDir tmp: Path,
+    ) {
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101"""
+            shutdownStatus = 403
+        }
+        try {
+            val verb = command(tmp, daemon.port, FakeSystemctl(active = false))
+            assertEquals(null, verb.ensureLaunch(), lines.toString())
+            assertEquals(OLD, daemon.version)
+            assertTrue(lines.any { "REJECTED" in it }, lines.toString())
+            assertFalse(lines.any { "SIGTERM" in it || "SIGKILL" in it }, lines.toString())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
+    fun `a refused topology leaves the serving version alone`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD)
+        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = GATEWAY_VERSION })
+        try {
+            val verb = command(tmp, daemon.port, ctl)
+            Files.writeString(tmp.resolve(".config/splice/splice.toml"), "[daemon]\ncontrol_port = not-a-port\n")
+            assertEquals(null, verb.ensureLaunch())
+            assertEquals(OLD, daemon.version)
+            assertEquals(0, daemon.shutdowns.get())
+        } finally {
+            daemon.close()
+        }
+    }
+}
+
+internal class RestartThroughUnitTest : UnitRestartRig() {
     @Test
     fun `matching the unit's state does not authorize a different home or endpoint`(@TempDir tmp: Path) {
         val state = Files.createDirectories(tmp.resolve(LEGACY_STATE))

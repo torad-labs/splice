@@ -42,8 +42,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.LoginStatus
-import splice.app.auth.ConsoleAccountsImpl
-import splice.app.auth.ConsoleAccountsTopology
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.HeadSources
@@ -52,8 +50,23 @@ import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerServing
 import splice.app.control.fixture
+import splice.app.provider.ProviderLoginSpecs
 import splice.app.provider.ServedTarget
 import splice.app.provider.ServedTargets
+import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
+import splice.auth.LoginSessions
+import splice.auth.claude.ClaudeAccount
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountsArm
+import splice.auth.claude.ClaudeAccountsSource
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeIdentityRefresh
+import splice.auth.claude.ClaudeLoginArm
+import splice.auth.claude.ClaudeLoginLocations
+import splice.auth.claude.ClaudeLoginWiring
+import splice.auth.claude.ClaudeProfileCall
 import splice.client.ClaudeHead
 import splice.client.ClaudeLogins
 import splice.client.HeadSessions
@@ -355,7 +368,7 @@ private class Rig(
     served: ServedTargets = ServedTargets { emptyList() },
 ) : AutoCloseable {
     val home: Path = root.resolve("home")
-    val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"))
+    val paths = StatePaths(baseOverride = home.resolve(".splice").resolve("state"), homeDir = home)
     val nativeDir: Path = home.resolve(".claude")
 
     // The daemon's own scope runs on virtual time, so a sign-in's ten minutes can pass in a moment.
@@ -394,14 +407,17 @@ private class Rig(
             WrapStateRead { ClaudeToRun.Wrapped(claude.toString()) },
             {},
             identityRefresh = refresh,
-        ).create(parsed)
+        ).create(ClaudeLoginLocations(paths).read(parsed))
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
         control = controlServerServing(served, ConfigService(paths), ControlAuth(mgmt, log = {}))
         control.fixture.claudeLogins = arm.owner
         // the accounts port as ControlPlane wraps it: a Claude login's add and remove go to the arm
         control.fixture.accounts = ClaudeAccountsArm(
-            ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { parsed }),
+            ConsoleAccountsImpl(
+                LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+                topologies = ConsoleAccountsTopology { parsed },
+            ),
             ClaudeAccountsSource { arm.accounts },
         )
         runBlocking { control.start() }

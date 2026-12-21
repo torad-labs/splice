@@ -65,10 +65,10 @@ describe("a changed file selects the checks it affects", () => {
   });
 
   test("a module the law does not list is not a dependent of every module", () => {
-    // :features-harness depends on :features-turns, and no module in the law depends on it
+    // Modes consumes the harness; the unrestricted composition root is not in this graph.
     const leaf = pick("features/harness/src/main/kotlin/splice/harness/threads/AgentRounds.kt");
     expect(leaf.modules).not.toContain(":app");
-    expect(leaf.modules).toEqual([":features-harness"]);
+    expect(leaf.modules).toEqual([":features-harness", ":features-modes"]);
   });
 
   test("prose no law reads selects no module and counts as docs-only; prose a law reads does not", () => {

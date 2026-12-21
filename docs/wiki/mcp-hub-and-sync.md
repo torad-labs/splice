@@ -237,6 +237,8 @@ splice mcp sync                    # the harnesses already connected, else the o
 | `agy` | `~/.gemini/config/mcp_config.json`, in agy's own shape. Keeps unrelated keys and the servers you wrote. Backs up first to `~/.splice/state/mcp-sync-backups/`; writes owner-only. Refuses to overwrite a malformed file. Tracks the names it manages in `~/.splice/state/agy-mcp-managed.json` |
 | `codex` | Through Codex's config API when its app-server is reachable, else directly into `config.toml` `[mcp_servers.<name>]` (HTTP headers go to `http_headers`). Keeps other sections and per-server restriction keys. Backs up to `~/.splice/state/native-codex-config-backups/` |
 
+If splice cannot read an existing sharing configuration, sync stops before writing any harness file. Fix the configuration and sync again. For Codex, only an unavailable app-server permits a direct file edit. A failed read, write or reload on an established connection is reported as a failure, not retried through the file writer.
+
 Servers splice hosts are written to agy and Codex as loopback `http://127.0.0.1:<port>/mcp/<name>` entries carrying an MCP-scoped bearer header.
 
 agy counts as installed only when `agy` is an executable on `PATH`, or `~/.gemini/antigravity` or `~/.gemini/antigravity-cli` exists. A Gemini CLI `~/.gemini` alone does not count.

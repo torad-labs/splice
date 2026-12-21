@@ -16,9 +16,9 @@ import kotlinx.serialization.json.JsonElement
 import splice.core.storage.StateFile
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.storage.config.StatePaths
 import splice.storage.io.FileStateFile
 import splice.storage.io.SecureFile
+import splice.topology.TopologyStatePaths
 import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Files
@@ -60,7 +60,7 @@ public class ServerSignedIn(
 /** The logins of the splice whose state [env] names, kept under `<state>/server-logins`: where every command of a laptop
  *  reads them, so `splice login`, `splice logout` and `splice remote` agree on the folder. */
 public class LaptopLogins(env: EnvReader) {
-    public val logins: ServerLogins = ServerLogins(StatePaths(envReader = env).serverLoginsDir)
+    public val logins: ServerLogins = ServerLogins(TopologyStatePaths(env).current().serverLoginsDir)
 }
 
 public class ServerLogins(

@@ -23,12 +23,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.DesktopRosterRefresh
-import splice.app.desktop.setup.DesktopOwnMcp
-import splice.app.modes.DaemonModes
-import splice.app.mods.MOD_MANIFEST_PATH
-import splice.app.mods.sessions.ModLaunches
 import splice.core.client.FOREGROUND_OWNER_ENV
+import splice.core.model.DesktopRosterRefresh
+import splice.desktop.setup.DesktopOwnMcp
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.launch.LaunchRecipe
@@ -42,9 +39,12 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeTool
+import splice.modeshost.DaemonModes
+import splice.mods.sessions.ModLaunches
 import splice.storage.config.MgmtKey
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 class ModMcpTest {
     @TempDir
@@ -141,7 +141,7 @@ class ModMcpTest {
         val rig = fixture.rig
         val source = rig.fixture("harbor", "export function register() {}")
         Files.writeString(
-            source.resolve(MOD_MANIFEST_PATH),
+            source.resolve(".splice-mod/mod.json"),
             """
             {"name":"harbor","version":"1.0.0","description":"A static page","surfaces":["console"],
              "views":[{"uri":"ui://harbor/chart","name":"Chart","file":"chart.html"}]}
@@ -254,6 +254,76 @@ class ModMcpTest {
             assertTrue(servers.names("", "desktop").isEmpty())
             assertNull(servers.server("harbor", null, null))
         }
+
+    @Test
+    fun `project-scoped mods are injected only into launches in that repository`() = testApplication {
+        val scopedHome = Files.createDirectories(home.resolve("scoped-home")).toRealPath()
+        // ProjectRegistration rejects a group-writable home, including one created under umask 002.
+        Files.setPosixFilePermissions(scopedHome, PosixFilePermissions.fromString("rwx------"))
+        val repoA = Files.createDirectories(scopedHome.resolve("repo-a")).toRealPath()
+        val gitA = Files.createDirectories(repoA.resolve(".git"))
+        val wtA = Files.createDirectories(scopedHome.resolve("wt-a")).toRealPath()
+        val wtGit = Files.createDirectories(gitA.resolve("worktrees/wt-a"))
+        Files.writeString(wtGit.resolve("commondir"), "../..\n")
+        Files.writeString(wtA.resolve(".git"), "gitdir: ${wtGit.toAbsolutePath()}\n")
+        val repoB = Files.createDirectories(scopedHome.resolve("repo-b")).toRealPath()
+        Files.createDirectories(repoB.resolve(".git"))
+        val trusts = listOf(repoA, wtA, repoB).joinToString(",") { "\"$it\":{\"hasTrustDialogAccepted\":true}" }
+        val claudeJson = scopedHome.resolve(".claude.json")
+        Files.writeString(claudeJson, """{"projects":{$trusts}}""")
+        Files.setPosixFilePermissions(claudeJson, PosixFilePermissions.fromString("rw-------"))
+        val rig = splice.app.mods.RunnerTestRig(scopedHome)
+        val registration = splice.desktop.ProjectRegistration(scopedHome)
+        assertTrue(registration.granted(wtA), "the isolated trust file must authorize the worktree")
+        val projects = splice.mods.ModProjects(rig.paths, {}, registration = registration, home = scopedHome)
+        val modDir = Files.createDirectories(wtA.resolve(".splice/mods/toolkit"))
+        val hook = "export function register(on) { " +
+            """on("tool.call", { server: "toolkit", tool: "ping" }, async () => ({ content: [] })); }"""
+        val hooks = Files.createDirectory(modDir.resolve("hooks"))
+        Files.writeString(hooks.resolve("hooks.json"), """{"modules":["./register.ts"]}""")
+        Files.writeString(hooks.resolve("register.ts"), hook)
+        val manifestPath = modDir.resolve(".splice-mod/mod.json")
+        Files.createDirectories(manifestPath.parent)
+        Files.writeString(
+            manifestPath,
+            """{"name":"toolkit","version":"1.0.0","description":"Repo mod","surfaces":["mcp"],"tools":["ping"]}""",
+        )
+        val toolsDir = Files.createDirectory(modDir.resolve("tools"))
+        Files.writeString(toolsDir.resolve("ping.json"), """{"type":"object"}""")
+        Files.writeString(toolsDir.resolve("ping.md"), "Ping")
+        val runner = splice.mods.run.ModRunner(rig.paths, rig.mods, {}, projects = projects)
+        val servers = ModMcp(runner, splice.app.modes.PersonMcpNames(scopedHome, rig.paths)) { null }
+        val launches = splice.mods.sessions.ModLaunches(rig.paths.modsDir, {}, rig.mods, projects = projects)
+        val sharing = splice.core.mcp.McpSharing(
+            true,
+            emptySet(),
+            "http://127.0.0.1:1/mcp/",
+            { "k" },
+            splice.core.mcp.DirectoryProbe { false },
+        )
+        val launch = ModMcpLaunch(servers, launches, sharing, rig.paths.stateDir, log = {})
+        runner.start()
+        try {
+            assertTrue(projects.serve(wtA))
+            val surface = rig.eventually { runner.surfaces().firstOrNull { it.name == "toolkit" } }
+            assertTrue("tool.call" in surface.events, "the project mod must register its tool handler")
+            val argv = listOf("claude", "--print", "question")
+            fun launched(owner: String, cwd: String?): List<String> {
+                launches.launched(LaunchNotice(owner, null, cwd, LaunchModSettings()))
+                val out = launch.added(LaunchRecipe(mapOf(FOREGROUND_OWNER_ENV to owner), emptyList(), argv))
+                val cfg = out.argv.singleOrNull { it.startsWith("--mcp-config=") }?.substringAfter('=')
+                    ?: return emptyList()
+                val listed = Json.parseToJsonElement(Files.readString(Path.of(cfg))).jsonObject
+                return listed.getValue("mcpServers").jsonObject.keys.sorted()
+            }
+            assertEquals(listOf("toolkit"), launched("in-wt-a", wtA.toString()))
+            assertEquals(listOf("toolkit"), launched("in-repo-a", repoA.toString()))
+            assertEquals(emptyList<String>(), launched("in-repo-b", repoB.toString()))
+            assertEquals(emptyList<String>(), launched("no-cwd", null))
+        } finally {
+            runner.stop()
+        }
+    }
 
     private fun jarMode(on: Boolean): DaemonModes {
         val offer = ModeOffer(on, emptyList(), emptyList(), emptyList())

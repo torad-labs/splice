@@ -21,6 +21,7 @@
 package splice.head.trace
 
 import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapOwners
@@ -60,7 +61,7 @@ internal data class TraceRead(val turns: List<TracedTurn>, val onDisk: Int, val 
 }
 
 internal class TraceRows(
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val json: Json = SpliceJson.ignoreUnknown,
     heap: HeapBudget = JvmHeap.budget,
     private val decoder: TraceChunkDecoder = TraceChunkDecoder(TracePackFormat::decode),
 ) {

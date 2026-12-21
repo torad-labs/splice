@@ -9,9 +9,7 @@ package splice.diagnostics.doctor
 import splice.core.model.UpstreamWindows
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
-import splice.storage.config.ConfigService
 import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalLiveProbe
 import splice.upstream.local.LocalModel
@@ -34,13 +32,8 @@ internal fun interface HeadWindowOverride {
  *  per-head [heads.<key>.overrides] layer, so a window override tuned for one head reaches doctor
  *  exactly as it reaches boot. */
 internal class ConfigHeadWindowOverride(private val env: EnvReader) : HeadWindowOverride {
-    override fun invoke(topology: Topology, headKey: String): Long? = ConfigService(
-        TopologyStatePaths(env).of(topology),
-        headOverrides = TopologyKnobLayer(topology).configOverrides(),
-        perHeadOverrides = TopologyKnobLayer(topology).layers().own,
-        inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
-        envReader = env,
-    ).getConfig(headKey).contextWindowOverride
+    override fun invoke(topology: Topology, headKey: String): Long? =
+        TopologyStatePaths(env).settings(topology).getConfig(headKey).contextWindowOverride
 }
 
 internal class DoctorLocalRuntime(

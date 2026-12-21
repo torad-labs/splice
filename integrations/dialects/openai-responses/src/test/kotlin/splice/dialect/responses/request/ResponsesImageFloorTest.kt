@@ -25,10 +25,22 @@ import splice.core.turn.ReasoningDisplay
 import splice.dialect.responses.ResponsesLiteQuirks
 import splice.dialect.responses.ResponsesQuirks
 import splice.dialect.responses.ResponsesRequestControlQuirks
+import splice.dialect.responses.media.ResponsesImages
 import splice.dialect.responses.reasoning.InjectPriorReasoning
 import splice.dialect.responses.reasoning.RequestEncryptedReasoning
+import java.util.Base64
 
 class ResponsesImageFloorTest {
+
+    @Test
+    fun `a JPEG frame after a long metadata segment still needs its closing marker`() {
+        val metadata = ByteArray(512)
+        val start = byteArrayOf(-1, -40, -1, -32, 2, 2) + metadata
+        val frame = byteArrayOf(-1, -64, 0, 11, 8, 0, 16, 0, 16, 1, 1, 17, 0)
+        fun url(bytes: ByteArray) = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(bytes)
+        assertTrue(ResponsesImages.usable(url(start + frame + byteArrayOf(-1, -39))))
+        assertFalse(ResponsesImages.usable(url(start + frame)))
+    }
 
     @Test
     fun `incomplete images become notices in direct and structured tool input without losing other parts`() {

@@ -8,7 +8,7 @@ package splice.storage.retired
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
@@ -32,7 +32,7 @@ public data class CommandRetirement(
 /** The retired commands, one JSON file in the state dir. Every call reads the file, so a daemon and the CLI agree. */
 public class CommandRetirements(stateDir: Path) {
     private val file: Path = stateDir.resolve(COMMAND_RETIREMENTS_FILE)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public fun all(): List<CommandRetirement> {
         if (!Files.isRegularFile(file)) return emptyList()

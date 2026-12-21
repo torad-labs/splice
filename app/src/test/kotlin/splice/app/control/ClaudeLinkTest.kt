@@ -9,10 +9,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.setup.DesktopAct
 import splice.client.wrap.WrapStateStore
 import splice.client.wrap.WrappedHead
 import splice.core.wire.HttpStatus
+import splice.desktop.setup.DesktopAct
 import splice.storage.config.InstallPaths
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS

@@ -10,11 +10,15 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.control.ModPorts
 import splice.app.control.mount.ControlReplies
-import splice.app.mods.events.ModEventText
-import splice.app.mods.install.ModRefusal
-import splice.app.mods.run.ModRunner
-import splice.app.mods.sessions.HeadlessSessionRows
 import splice.core.util.JsonScalars
+import splice.mods.events.ModEventText
+import splice.mods.install.ModRefusal
+import splice.mods.run.ModRunner
+import splice.mods.sessions.HeadlessSessionRows
+import splice.mods.ui.CONSOLE
+import splice.mods.ui.ModApp
+import splice.mods.ui.ModRowNotices
+import splice.mods.ui.ModRowReader
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionListing
 
@@ -45,7 +49,7 @@ internal class ModSessionRows(private val ports: ModPorts) {
     /** A launch without a registration can predate the first installed mod and its session ledger. */
     private fun addHeadless() {
         val scrubber = ModEventText()
-        for (record in SessionListing(HeadlessSessionRows(ports).rows()).bySession()) {
+        for (record in SessionListing(HeadlessSessionRows { ports.modLaunches }.rows()).bySession()) {
             val id = record.sessionId?.takeIf { ':' !in it && scrubber.safe(it) }
             if (id == null || id in rows) continue
             rows[id] = buildJsonObject {

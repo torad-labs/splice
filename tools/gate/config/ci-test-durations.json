@@ -671,7 +671,6 @@
   "splice.app.mcp.stdio.McpStdioBridgeTestKt": 0,
   "splice.app.McpGlobalReadTest": 0.104,
   "splice.app.McpInventoryWiringTest": 0.109,
-  "splice.app.models.UpstreamModelProbeTest": 0.075,
   "splice.app.modes.DoorModeProvider": 0,
   "splice.app.modes.ExternalModeCompatibilityTest": 0.582,
   "splice.app.modes.ExternalModesTest": 3.157,
@@ -1004,10 +1003,7 @@
   "splice.app.server.TurnRoute": 0,
   "splice.app.server.UpstreamCompletionProbeTest": 14.016,
   "splice.app.server.UpstreamCompletionProbeTestKt": 0,
-  "splice.app.server.UpstreamDirectorySourceTest": 0.171,
-  "splice.app.server.UpstreamPoolsTest": 0.05,
   "splice.app.server.UpstreamRosterRefreshTest": 0.107,
-  "splice.app.server.UpstreamStateSourceTest": 0.062,
   "splice.app.SessionHeardFromLiveTurnTest": 3.595,
   "splice.app.SessionHeardFromLiveTurnTestKt": 0,
   "splice.app.SharedTranscriptsResumeTest": 0.151,
@@ -1754,5 +1750,9 @@
   "splice.server.SigninKeysTest": 0.005,
   "splice.server.SigninRouteTest": 7.14,
   "splice.server.TeamDoorAdmissionTest": 8.148,
+  "splice.server.pool.UpstreamDirectorySourceTest": 0.171,
+  "splice.server.pool.UpstreamModelProbeTest": 0.075,
+  "splice.server.pool.UpstreamPoolsTest": 0.05,
+  "splice.server.pool.UpstreamStateSourceTest": 0.062,
   "splice.server.telemetry.ResourceStampTest": 0.005
 }

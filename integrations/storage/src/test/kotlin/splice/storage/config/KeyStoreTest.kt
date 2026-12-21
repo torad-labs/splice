@@ -129,8 +129,23 @@ class KeyStoreTest {
         assertEquals(Path.of("/tmp/rig/keys.toml"), withOverride)
         val withXdg = KeyStorePath.defaultPath { k -> if (k == "XDG_CONFIG_HOME") "/tmp/xdg" else null }
         assertEquals(Path.of("/tmp/xdg/splice/keys.toml"), withXdg)
+        val relative = KeyStorePath.defaultPath { k -> if (k == "SPLICE_CONFIG") "work.toml" else null }
+        assertEquals(Path.of("keys.toml"), relative)
         val withNothing = KeyStorePath.defaultPath { null }
         assertEquals(Path.of(System.getProperty("user.home"), ".config", "splice", "keys.toml"), withNothing)
+    }
+
+    @Test
+    fun `an empty config selector leaves keys with the XDG installation`(@TempDir tmp: Path) {
+        val xdg = tmp.resolve("config home")
+        val env = mapOf("HOME" to tmp.toString(), "SPLICE_CONFIG" to "", "XDG_CONFIG_HOME" to xdg.toString())
+        assertEquals(xdg.resolve("splice/keys.toml"), KeyStorePath.defaultPath { env[it] })
+    }
+
+    @Test
+    fun `an empty XDG selector never moves keys to the working directory`(@TempDir tmp: Path) {
+        val env = mapOf("HOME" to tmp.toString(), "XDG_CONFIG_HOME" to "")
+        assertEquals(tmp.resolve(".config/splice/keys.toml"), KeyStorePath.defaultPath { env[it] })
     }
 
     @Test

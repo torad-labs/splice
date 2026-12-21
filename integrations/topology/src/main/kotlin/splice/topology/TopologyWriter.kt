@@ -24,7 +24,6 @@ import splice.core.topology.SHARE_PORT_OWNER
 import splice.core.topology.ServingSelection
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
-import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyWriteResult
 import splice.core.topology.UpstreamChecks
 import splice.core.topology.catalog.FirstModelSelection
@@ -462,14 +461,8 @@ private class TopologyChecks(
      *  [stateBase] only satisfies the constructor: nothing here reads state, and an explicit base keeps
      *  the check off the filesystem. */
     private fun knobs(): List<TopologyFinding> {
-        val layers = TopologyKnobLayer(topology).layers()
-        val ignored = ConfigService(
-            StatePaths(baseOverride = stateBase),
-            headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = layers.own,
-            log = LogSink {},
-            inheritedOverrides = layers.inherited,
-        ).coerceRejects()
+        val ignored = TopologyStatePaths().settings(topology, StatePaths(baseOverride = stateBase), LogSink {})
+            .coerceRejects()
         val daemon = daemonKnobs()
         val global = topology.defaults.keys.mapNotNull { key ->
             val canonical = if (key == "perf_collection_enabled") "perfCollectionEnabled" else key

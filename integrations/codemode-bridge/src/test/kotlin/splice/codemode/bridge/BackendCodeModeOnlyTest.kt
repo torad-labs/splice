@@ -61,6 +61,9 @@ class BackendCodeModeOnlyTest : CodeModeBridgeTestSupport() {
     @Test
     fun `the context suffix and the case of the id are ignored, as they were for the list`() {
         assertEquals(true, offered(builder(), "GPT-6.1-Sol[1m]"))
+        assertEquals(true, offered(builder(), " GPT-6.1-Sol[256K] "))
+        assertEquals(false, offered(builder(), "GPT-6.1-Sol[preview]"))
+        assertEquals(false, offered(builder(), "GPT-6.1-Sol[1m]-preview"))
     }
 
     @Test

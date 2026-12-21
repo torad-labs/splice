@@ -8,13 +8,17 @@ package splice.lifecycle.restart
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
-import splice.daemonclient.DaemonSettings
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.lifecycle.start.ColdStartRoute
 import splice.lifecycle.start.DaemonColdStart
+import splice.lifecycle.start.LaunchTarget
+import splice.lifecycle.start.LaunchTargets
 import splice.lifecycle.start.RestartRoute
+import splice.lifecycle.start.WarmLaunch
 import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.RestartSockets
 import splice.lifecycle.upgrade.CompactionWait
@@ -22,6 +26,7 @@ import splice.lifecycle.upgrade.CompactionWaitMode
 import splice.lifecycle.upgrade.InflightRead
 import splice.lifecycle.upgrade.JdkUpgradeInflight
 import splice.storage.config.RunningJar
+import splice.storage.config.StatePaths
 import splice.topology.BootSettings
 import splice.topology.RetiredSettings
 import splice.topology.TopologyStatePaths
@@ -42,9 +47,7 @@ public class RestartCommand(
     // DaemonStop (the symmetric counterpart of DaemonLaunch), which this verb drives.
     private val daemonStop = DaemonStop(output, errors)
 
-    /** The control port by the daemon's own TOML < state < env precedence; its corrupt-TOML
-     *  diagnostic goes to [errors], because stdout belongs to the verb. */
-    private val settings = DaemonSettings(errors)
+    private val locations = LaunchTargets(env)
 
     private val topologyRead = RestartTopology(output, env, repair, checks)
 
@@ -66,34 +69,88 @@ public class RestartCommand(
         // A file that cannot serve stops the verb here, before anything is stopped: the daemon that
         // comes back reads the same file before it boots.
         val topology = topologyRead.read() ?: return false
-        val port = settings.controlPort(topology, env)
-
-        val targets = RestartTargets(
-            listeners = topologyRead.listenerTargets(topology, port),
-            controlPort = port,
-            headPorts = topology.heads.values.map { it.port },
-            drainSeconds = topology.server.drainSeconds,
-        )
+        val location = locations.of(topology)
+        val targets = targets(topology, location)
         val policy = when {
             !waitForCompactions -> WaitPolicy.NONE
             waitAll -> WaitPolicy.ALL
             else -> WaitPolicy.DEFAULT
         }
-        return when (val route = coldStart.restartRoute(port)) {
+        return when (val route = coldStart.restartRoute(location.controlPort, location)) {
             is RestartRoute.Refused -> {
                 output.line(route.reason)
                 false
             }
-            is RestartRoute.Managed -> restartManaged(route.unit, targets, expectedVersion, policy, sockets)
-            RestartRoute.Standalone -> restartStandalone(targets, expectedVersion, policy)
+            is RestartRoute.Managed -> restartManaged(route.start.unit, targets, expectedVersion, policy, sockets)
+            is RestartRoute.Standalone -> restartStandalone(route.start, targets, expectedVersion, policy)
         }
     }
+
+    /** The wrapper asks for this build, not an unconditional restart. Resolve ownership before even accepting a
+     *  warm listener, then carry that route and the first observed process through replacement. */
+    public fun ensureLaunch(): LaunchTarget? {
+        val warm = WarmLaunch(env)
+        val topology = topologyRead.read() ?: return null
+        val location = locations.of(topology)
+        val port = location.controlPort
+        val route = when (val choice = coldStart.restartRoute(port, location, wrapper = true)) {
+            is RestartRoute.Selected -> choice
+            is RestartRoute.Refused -> {
+                output.line(choice.reason)
+                return null
+            }
+        }
+        val serving = daemonStop.running(port)
+        val current = serving?.version == GATEWAY_VERSION
+        val up = when {
+            current -> true
+            // No health reading to take a process from: nothing listens, or a bound listener has not answered its
+            // first /health yet, which the cold start waits out. A daemon that DID answer, with or without a pid,
+            // is judged below on what it reported.
+            serving?.process == null -> coldStart.ensureOn(route.start, port, GATEWAY_VERSION)
+            else -> replaceStale(route, targets(topology, location), serving)
+        }
+        if (up) warm.remember(location, serving?.process.takeIf { current })
+        return location.takeIf { up }
+    }
+
+    private fun replaceStale(route: RestartRoute.Selected, targets: RestartTargets, serving: StopTarget): Boolean {
+        val pid = serving.process?.pid
+        val original = when {
+            pid != null -> serving.copy(cooperativeOnly = true)
+            route is RestartRoute.Standalone -> daemonStop.legacyTarget(serving, targets.state.daemonLockFile)
+            else -> null
+        }
+        if (original == null) {
+            output.line(
+                "splice: the daemon on :${targets.controlPort} (${serving.version}) answers /health without its " +
+                    "process id, so a launch cannot tell which process it would replace; run splice restart",
+            )
+            return false
+        }
+        output.line("splice: replacing stale daemon ${serving.version} with $GATEWAY_VERSION…")
+        return when (route) {
+            is RestartRoute.Managed ->
+                coldStart.ensureOn(route.start.copy(stalePid = checkNotNull(pid)), targets.controlPort, GATEWAY_VERSION)
+            is RestartRoute.Standalone ->
+                restartStandalone(route.start, targets, GATEWAY_VERSION, WaitPolicy.NONE, original)
+        }
+    }
+
+    private fun targets(topology: Topology, location: LaunchTarget): RestartTargets = RestartTargets(
+        listeners = topologyRead.listenerTargets(topology, location.controlPort),
+        controlPort = location.controlPort,
+        state = location.state,
+        headPorts = topology.heads.values.map { it.port },
+        drainSeconds = topology.server.drainSeconds,
+    )
 
     private enum class WaitPolicy { NONE, DEFAULT, ALL }
 
     private data class RestartTargets(
         val listeners: Map<String, ListenerSocketTarget>,
         val controlPort: Int,
+        val state: StatePaths,
         val headPorts: List<Int>,
         val drainSeconds: Int,
     )
@@ -114,7 +171,7 @@ public class RestartCommand(
             } else {
                 CompactionWaitMode.STOPS_WHOLE_ONLY
             }
-            CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
+            CompactionWait(output, JdkUpgradeInflight(env, port, keyFile = targets.state.mgmtKeyFile)).await(mode)
         }
         sockets.prepare(unit, targets.listeners)
         val restarted = coldStart.restartUnit(unit, port, expectedVersion)
@@ -122,17 +179,17 @@ public class RestartCommand(
         return restarted
     }
 
-    private fun restartStandalone(targets: RestartTargets, expectedVersion: String, policy: WaitPolicy): Boolean {
+    private fun restartStandalone(
+        route: ColdStartRoute,
+        targets: RestartTargets,
+        expectedVersion: String,
+        policy: WaitPolicy,
+        serving: StopTarget? = daemonStop.running(targets.controlPort),
+    ): Boolean {
         val port = targets.controlPort
-        val stopped = stopIfRunning(
-            port,
-            targets.headPorts,
-            policy != WaitPolicy.NONE,
-            policy == WaitPolicy.ALL,
-            targets.drainSeconds,
-        )
+        val stopped = stopIfRunning(serving, targets.headPorts, policy, targets.drainSeconds, targets.state)
         return if (stopped) {
-            coldStart.ensureDaemon(port, expectedVersion).also { started ->
+            coldStart.ensureOn(route, port, expectedVersion).also { started ->
                 if (started) output.line("splice: daemon restarted")
             }
         } else {
@@ -140,22 +197,30 @@ public class RestartCommand(
         }
     }
 
-    // The env is the constructor's (the splitBrainChecks / DaemonSettings idiom) so the stop decision
-    // and its message are drivable against a temp CLAUDEX_STATE_DIR — DR-174's arms drive THIS
-    // function, not the helper under it.
-    internal fun stopIfRunning(
-        port: Int,
+    internal fun stopIfRunning(port: Int, tomlPorts: List<Int>, waitForCompactions: Boolean = true): Boolean {
+        val policy = if (waitForCompactions) WaitPolicy.DEFAULT else WaitPolicy.NONE
+        return stopIfRunning(daemonStop.running(port), tomlPorts, policy, drainSeconds = 0)
+    }
+
+    private fun stopIfRunning(
+        serving: StopTarget?,
         tomlPorts: List<Int>,
-        waitForCompactions: Boolean = true,
-        waitAll: Boolean = false,
-        drainSeconds: Int = 0,
+        policy: WaitPolicy,
+        drainSeconds: Int,
+        state: StatePaths = TopologyStatePaths(env).current(),
     ): Boolean {
-        val running = daemonStop.running(port) ?: return true
-        val key = if (daemonStop.refused(running)) null else stopKeyOrExplain()
+        val running = serving ?: return true
+        val port = running.port
+        val key = if (daemonStop.refused(running)) null else stopKeyOrExplain(state)
         if (key == null) return false
-        if (waitForCompactions) {
-            val mode = if (waitAll) CompactionWaitMode.ALL_REQUESTED else CompactionWaitMode.ALL_NO_UNIT
-            CompactionWait(output, JdkUpgradeInflight(env, port)).await(mode)
+        val active = JdkUpgradeInflight(env, port, keyFile = state.mgmtKeyFile)
+        if (policy != WaitPolicy.NONE) {
+            val mode = if (policy == WaitPolicy.ALL) {
+                CompactionWaitMode.ALL_REQUESTED
+            } else {
+                CompactionWaitMode.ALL_NO_UNIT
+            }
+            CompactionWait(output, active).await(mode)
         }
         val scope = StopScope(DaemonProbe.headPorts(port, key), tomlPorts)
         scope.unseen?.let { why ->
@@ -167,7 +232,7 @@ public class RestartCommand(
         }
         output.line("splice: stopping daemon ${running.version} on :$port…")
         // The daemon's own count, heads and gateway routes alike; a read that could not count is no zero.
-        val inFlight = (JdkUpgradeInflight(env, port)() as? InflightRead.Count)?.turns
+        val inFlight = (active() as? InflightRead.Count)?.turns
         return daemonStop.stopDaemon(running, key, scope.ports, drainSeconds, inFlight)
     }
 
@@ -178,9 +243,9 @@ public class RestartCommand(
      *  opposites — one chmod versus a re-mint the operator cannot even perform while the daemon
      *  holds the old key in memory — so an operator following the message on the unreadable path
      *  was sent to fix the wrong thing, on a verb whose whole job is to stop a running daemon. */
-    private fun stopKeyOrExplain(): String? {
-        val keyFile = TopologyStatePaths(env).current().mgmtKeyFile
-        return when (val read = MgmtKeyFile().read(env)) {
+    private fun stopKeyOrExplain(state: StatePaths): String? {
+        val keyFile = state.mgmtKeyFile
+        return when (val read = MgmtKeyFile().read(keyFile)) {
             is MgmtKeyRead.Present -> read.key
             is MgmtKeyRead.Unreadable -> null.also {
                 output.line(

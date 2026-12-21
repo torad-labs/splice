@@ -12,6 +12,8 @@ import splice.core.process.ProcessTree
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -74,14 +76,9 @@ public class TailscaleCli(
     }
 
     private fun run(argv: List<String>, verb: String): TailscaleReply {
-        val builder = ProcessBuilder(argv)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .redirectInput(ProcessBuilder.Redirect.from(Path.of(NULL_DEVICE).toFile()))
-        val environment = builder.environment()
-        environment.clear()
-        environment["HOME"] = UserHome.dir(env).toString()
+        val context = ProcessContext(environment = mapOf("HOME" to UserHome.dir(env).toString()), inherit = false)
         val process = try {
-            builder.start()
+            ProcessRunner().pipe(argv, context, input = ProcessBuilder.Redirect.from(Path.of(NULL_DEVICE).toFile()))
         } catch (failure: IOException) {
             HandledFailures.record("share.tailscale.start", failure)
             return TailscaleReply.Failed("the Tailscale CLI could not start; is Tailscale installed here?")

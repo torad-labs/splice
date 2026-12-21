@@ -23,6 +23,7 @@
 // lambda over what was declared, which is the same contract the three fields had.
 package splice.app.daemon
 
+import splice.auth.claude.ClaudeLoginLocation
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
 import splice.core.topology.ShareConfig
@@ -71,6 +72,7 @@ internal data class LaunchTopology(
      *  machine's door place a session launched on it (LaunchDoors, door-sessions). */
     val remote: Map<String, RemoteConfig> = emptyMap(),
     val harnesses: HarnessCatalog = HarnessCatalog(),
+    val logins: List<ClaudeLoginLocation> = emptyList(),
 )
 
 /** V4-162: which splice.toml version the daemon runs, and whether the file has moved past it in a way

@@ -11,10 +11,10 @@
 // through integrations/topology; the lines leave through TerminalOutput.
 package splice.diagnostics.wire
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.terminal.BOLD
 import splice.core.terminal.DIM
 import splice.core.terminal.RESET
@@ -29,7 +29,6 @@ import splice.daemonclient.MgmtKeyRead
 import splice.topology.TopologyLoader
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.nio.file.Files
 import java.time.Instant
 
 private const val WIRE_USAGE = "usage: splice wire <head> [--last N] [--json]"
@@ -42,7 +41,7 @@ public class WireCommand(
     private val errors: TerminalOutput,
     private val http: WireFetch = DaemonWireFetch(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val grammar = WireArgs()
 
     public fun wire(args: List<String>, envReader: EnvReader): Boolean {
@@ -79,7 +78,7 @@ public class WireCommand(
     private fun headPort(head: String, envReader: EnvReader): Int? {
         val path = TopologyLoader.configPath(envReader)
         val topology = try {
-            TopologyLoader.parse(Files.readString(path))
+            TopologyLoader.read(path)
         } catch (unreadable: IOException) {
             return fail("cannot read $path: ${SafeFailureText.render(unreadable)}").let { null }
         }

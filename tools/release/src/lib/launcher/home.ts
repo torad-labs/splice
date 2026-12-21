@@ -1,34 +1,31 @@
-import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
-} from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { writeStub } from "../sandbox.ts";
-import { type Arm, read } from "./environment.ts";
+import { type Arm, read, javaRuns, delegated } from "./environment.ts";
 
 export const homeArms: readonly Arm[] = [
   {
-    // V4-218: the jar resolves ~ from HOME first (splice.core.config.UserHome), and every JVM the shim
-    // starts is given that same home as -Duser.home, so the JDK and any library that reads user.home agree
-    // with it instead of naming the passwd entry's home. All three paths: a CLI verb, `<head> login`, and
-    // the daemon's raw spawn. Next to the console arm at the end, and for the same reason: the java mock
-    // marks the daemon "new".
     name: "V4-218 every java the shim starts runs under the launch's HOME",
     run: async (ctx) => {
       const home = `-Duser.home=${ctx.env.HOME}`;
-      const javaRuns = () => read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
-      ctx.cold();
-      await ctx.launch({ LAUNCHER_UNIT_PRESENT: "0" });
-      const daemon = javaRuns().find((javaArgv) => javaArgv.includes("daemon"));
-      if (daemon === undefined) return `the raw spawn never ran the daemon: ${JSON.stringify(javaRuns())}`;
-      if (!daemon.includes(home)) return `the daemon's java ran without ${home}: ${JSON.stringify(daemon)}`;
-      const paths: readonly (readonly [string, readonly string[]])[] = [["splice", ["status"]], ["test", ["login"]]];
+      const paths: readonly (readonly [string, readonly string[]])[] = [
+        ["splice", ["status"]], ["test", ["login"]], ["splice", ["daemon"]], ["test", []],
+      ];
       for (const [head, argv] of paths) {
         rmSync(ctx.captures.javaArgv, { force: true });
-        await ctx.launch({ SPLICE_HEAD: head }, argv);
-        const runs = javaRuns();
+        const run = await ctx.launch({ SPLICE_HEAD: head, SPLICE_CLI_JVM_OPTS: "-Xmx128m -Xss2m" }, argv);
+        if (run.code !== 0) return `the HOME launch failed: ${run.output}`;
+        const runs = javaRuns(ctx);
         const label = `${head} ${argv.join(" ")}`;
         if (runs.length === 0) return `${label}: java never ran`;
+        for (const args of runs) {
+          if (!args.includes("ensure-launch") && !args.includes("target")) continue;
+          const flags = args.slice(0, args.indexOf("-jar"));
+          if (!flags.includes("-Djdk.console=java.base") || !flags.includes("-Xmx128m") || !flags.includes("-Xss2m")) {
+            return `${label}: target discovery lost CLI JVM flags: ${JSON.stringify(flags)}`;
+          }
+        }
         if (!runs.every((javaArgv) => javaArgv.includes(home))) {
           return `${label}: java ran without ${home}: ${JSON.stringify(runs)}`;
         }
@@ -37,9 +34,7 @@ export const homeArms: readonly Arm[] = [
     },
   },
   {
-    // V4-218: another HOME is another profile. Even if the service answers the same version, it
-    // owns a different config and key. The shim must refuse the service's port before probing it;
-    // a different configured port must raw-spawn, not start the service under the old HOME.
+    // Foreign callers supply their own target. No launch or supervisor mutation after refusal.
     name: "V4-218 another HOME never borrows the unit's daemon",
     run: async (ctx) => {
       const otherHome = join(ctx.dir, "other-home");
@@ -51,33 +46,27 @@ export const homeArms: readonly Arm[] = [
       writeFileSync(join(otherHome, ".splice", "state", "mgmt-key"), "test-key\n");
       writeFileSync(config, `[daemon]\ncontrol_port = ${ctx.daemon.toml}\n`);
       ctx.cold();
-      const readsBefore = ctx.daemon.healthReads;
-      const conflict = await ctx.launch({ HOME: otherHome });
-      if (ctx.daemon.healthReads !== readsBefore) return "another HOME contacted the unit's daemon before refusing";
+      const readsBefore = ctx.daemon.healthPorts.length;
+      const refusal = "another HOME owns the port; use an isolated SPLICE_CONTROL_PORT";
+      const conflict = await ctx.launch({ HOME: otherHome, LAUNCHER_REFUSAL: refusal });
+      if (ctx.daemon.healthPorts.length !== readsBefore) return "another HOME contacted the unit's daemon before refusing";
       if (conflict.code !== 1 || !conflict.stderr.includes("SPLICE_CONTROL_PORT")) {
         return `a second HOME on the unit's port must refuse before health: ${conflict.output}`;
       }
-      if (existsSync(ctx.captures.unit) || existsSync(ctx.captures.java)) {
-        return "the conflicting HOME must neither start the unit nor spawn java";
-      }
+      if (ctx.daemon.launches) return "the conflicting HOME must not send a launch";
       ctx.cold();
-      const aliasReads = ctx.daemon.healthReads;
+      const aliasReads = ctx.daemon.healthPorts.length;
       const aliased = await ctx.launch({
-        HOME: otherHome,
+        HOME: otherHome, LAUNCHER_REFUSAL: refusal,
         SPLICE_CONTROL_PORT: String(ctx.daemon.toml).padStart(6, "0"),
       });
-      if (ctx.daemon.healthReads !== aliasReads || aliased.code !== 1) {
+      if (ctx.daemon.healthPorts.length !== aliasReads || aliased.code !== 1) {
         return "a zero-padded spelling of the unit's port must also refuse before health";
       }
       writeFileSync(config, `[daemon]\ncontrol_port = ${ctx.daemon.state}\n`);
       ctx.cold();
-      const isolated = await ctx.launch({ HOME: otherHome });
-      if (isolated.code !== 0) return `a second HOME on its own port must launch: ${isolated.output}`;
-      if (existsSync(ctx.captures.unit)) return "a second HOME must never start the first HOME's unit";
-      if (!existsSync(ctx.captures.java)) return "a second HOME on its own port must raw-spawn";
-      return ctx.daemon.lastLaunch?.url === `http://127.0.0.1:${ctx.daemon.state}/launch/test`
-        ? null
-        : "the second HOME did not reach its own port";
+      const isolated = await ctx.launch({ HOME: otherHome, LAUNCHER_PORT: String(ctx.daemon.state) });
+      return delegated(ctx, isolated, ctx.daemon.state);
     },
   },
   {
@@ -97,27 +86,35 @@ export const homeArms: readonly Arm[] = [
         "process.exit(23);\n",
       );
       const argv = ["plugin", "validate", "--strict", "synthetic plugin dir", "", "line one\nline two"];
-      const launches = [[undefined, argv], [String(ctx.daemon.state), argv], [undefined, ["login", "--label", "synthetic"]]] as const;
-      for (const [port, words] of launches) {
+      const managerConfig = join(ctx.dir, "manager.toml");
+      const launches = [
+        [undefined, argv, undefined],
+        [String(ctx.daemon.state), argv, undefined],
+        [String(ctx.daemon.state), argv, managerConfig],
+        [undefined, ["login", "--label", "synthetic"], undefined],
+      ] as const;
+      for (const [port, words, config] of launches) {
         writeFileSync(state, JSON.stringify({ real_binary_path: binary, shim_path: ctx.shim }));
         const unitState = port === undefined ? undefined : join(ctx.dir, "unit selected state");
         if (unitState !== undefined) {
           mkdirSync(unitState, { recursive: true });
           writeFileSync(join(unitState, "claude-head-wrap.json"), readFileSync(state));
+          if (config) writeFileSync(config, `[daemon]\nstate_dir = "${unitState}"\n`);
           writeFileSync(state, JSON.stringify({ real_binary_path: join(ctx.dir, "wrong-default") }));
         }
         ctx.cold();
-        const reads = ctx.daemon.healthReads;
+        const reads = ctx.daemon.healthPorts.length;
         const run = await ctx.launch({
           HOME: otherHome, SPLICE_HEAD: undefined, SPLICE_CONTROL_PORT: port,
-          LAUNCHER_UNIT_STATE_DIR: unitState,
+          LAUNCHER_UNIT_STATE_DIR: config ? undefined : unitState,
+          LAUNCHER_UNIT_CONFIG: config, LAUNCHER_SELECTED_STATE: config ? unitState : undefined,
           SYNTHETIC_KEEP: "unchanged", CLAUDE_CONFIG_DIR: join(otherHome, "synthetic-config"),
         }, words, wrapped);
         if (run.code !== 23) return `wrapped Claude must propagate the real binary's exit: ${run.output}`;
         const expected = { argv: words, home: otherHome, marker: "unchanged", config: join(otherHome, "synthetic-config") };
         if (read(capture) !== JSON.stringify(expected)) return "unwrapped argv or caller environment changed";
-        if (ctx.daemon.healthReads !== reads || ctx.daemon.lastLaunch || ctx.daemon.lastShutdown ||
-            existsSync(ctx.captures.unit) || existsSync(ctx.captures.javaArgv)) {
+        const unexpected = javaRuns(ctx).some((args) => !config || !args.includes("target"));
+        if (ctx.daemon.healthPorts.length !== reads || ctx.daemon.lastLaunch || ctx.daemon.lastShutdown || unexpected) {
           return "foreign-HOME wrapped Claude contacted or started splice";
         }
         if (run.stderr.trim().split("\n").length !== 1 || !run.stderr.includes("unwrapped")) {
@@ -125,9 +122,9 @@ export const homeArms: readonly Arm[] = [
         }
       }
       ctx.cold();
-      const reads = ctx.daemon.healthReads;
-      const named = await ctx.launch({ HOME: otherHome, SPLICE_HEAD: "synthetic-named" });
-      if (named.code !== 1 || ctx.daemon.healthReads !== reads) return "a foreign-HOME named head must still refuse";
+      const reads = ctx.daemon.healthPorts.length;
+      const named = await ctx.launch({ HOME: otherHome, SPLICE_HEAD: "synthetic-named", LAUNCHER_REFUSAL: "foreign HOME" });
+      if (named.code !== 1 || ctx.daemon.healthPorts.length !== reads) return "a foreign-HOME named head must still refuse";
       rmSync(capture, { force: true });
       const same = await ctx.launch({ SPLICE_HEAD: undefined }, [], wrapped);
       if (same.code !== 0 || ctx.daemon.lastLaunch?.url !== `http://127.0.0.1:${ctx.daemon.toml}/launch/claude` ||
@@ -168,7 +165,7 @@ export const homeArms: readonly Arm[] = [
       if (named.stderr.includes(binary)) return `a named head has no way to run without splice to be told: ${named.stderr}`;
 
       ctx.cold();
-      const down = await ctx.launch({ SPLICE_HEAD: undefined, LAUNCHER_UNIT_BOOTS: "0", SPLICE_UNIT_WAIT_SECONDS: "1" }, [], wrapped);
+      const down = await ctx.launch({ SPLICE_HEAD: undefined, LAUNCHER_REFUSAL: "splice.service did not answer /health" }, [], wrapped);
       if (existsSync(ran)) return "a plain claude whose daemon never answered was run without splice";
       if (down.code !== 1 || !down.stderr.includes("did not answer /health")) {
         return `a daemon that never answers must end the launch with its reason, got exit ${down.code}: ${down.output}`;
@@ -215,21 +212,21 @@ export const homeArms: readonly Arm[] = [
       for (const [index, environment] of environments.entries()) {
         ctx.cold();
         rmSync(capture, { force: true });
-        const reads = ctx.daemon.healthReads;
+        const reads = ctx.daemon.healthPorts.length;
         const run = await ctx.launch({
           ...environment, HOME: otherHome, SPLICE_HEAD: undefined, SPLICE_CONTROL_PORT: String(ctx.daemon.toml),
         }, argv, wrapped);
         const expected = { argv, home: otherHome, runtime: environment.XDG_RUNTIME_DIR, bus: environment.DBUS_SESSION_BUS_ADDRESS };
         if (run.code !== 23 || read(capture) !== JSON.stringify(expected)) problems.push(`bus case ${index}: unwrapped launch failed: ${run.output}`);
-        if (ctx.daemon.healthReads !== reads || ctx.daemon.lastLaunch || existsSync(ctx.captures.javaArgv)) {
+        if (ctx.daemon.healthPorts.length !== reads || ctx.daemon.lastLaunch || existsSync(ctx.captures.javaArgv)) {
           problems.push(`bus case ${index}: foreign HOME contacted or started splice`);
         }
         ctx.cold();
-        const namedReads = ctx.daemon.healthReads;
+        const namedReads = ctx.daemon.healthPorts.length;
         const named = await ctx.launch({
           ...environment, HOME: otherHome, SPLICE_HEAD: "synthetic-named", SPLICE_CONTROL_PORT: String(ctx.daemon.toml),
         }, ["--version"], installed);
-        if (named.code !== 1 || !named.stderr.includes("no daemon was contacted") || ctx.daemon.healthReads !== namedReads) {
+        if (named.code !== 1 || !named.stderr.includes("no daemon was contacted") || ctx.daemon.healthPorts.length !== namedReads) {
           problems.push(`bus case ${index}: a foreign locator must not authorize an unowned named head: ${named.output}`);
         }
       }
@@ -241,11 +238,13 @@ export const homeArms: readonly Arm[] = [
       writeFileSync(join(ownState, "mgmt-key"), "test-key\n");
       writeFileSync(join(ownState, "config.json"), JSON.stringify({ controlPort: ctx.daemon.state }));
       ctx.cold();
-      const conflictReads = ctx.daemon.healthReads;
+      const conflictReads = ctx.daemon.healthPorts.length;
       const conflict = await ctx.launch({
         HOME: ownHome, SPLICE_HEAD: "synthetic-named", XDG_RUNTIME_DIR: join(ownHome, "isolated-runtime"),
+        LAUNCHER_PORT: String(ctx.daemon.state), LAUNCHER_OWNER_CONFIG: customConfig, LAUNCHER_OWNER_PORT: String(ctx.daemon.state),
       }, ["--version"], installed);
-      if (conflict.code !== 1 || ctx.daemon.healthReads !== conflictReads) {
+      if (conflict.code !== 1 || !conflict.stderr.includes("SPLICE_CONTROL_PORT") ||
+          ctx.daemon.healthPorts.length !== conflictReads || ctx.daemon.launches) {
         problems.push(`the owner's selected topology port must refuse a named-head collision: ${conflict.output}`);
       }
       ctx.cold();
@@ -260,6 +259,7 @@ export const homeArms: readonly Arm[] = [
       ctx.cold();
       const own = await ctx.launch({
         HOME: ownHome, SPLICE_HEAD: "synthetic-named", XDG_RUNTIME_DIR: join(ownHome, "isolated-runtime"),
+        LAUNCHER_OWNER_CONFIG: customConfig, LAUNCHER_OWNER_PORT: String(ctx.daemon.state),
       }, ["--version"], installed);
       if (own.code !== 0 || ctx.daemon.lastLaunch?.url !== `http://127.0.0.1:${ctx.daemon.toml}/launch/synthetic-named`) {
         problems.push(`a named head with its own state must launch despite a foreign locator: ${own.output}`);
@@ -281,10 +281,10 @@ export const homeArms: readonly Arm[] = [
       for (const environment of environments) {
         for (const head of ["claude", "synthetic-named"]) {
           ctx.cold();
-          const reads = ctx.daemon.healthReads;
+          const reads = ctx.daemon.healthPorts.length;
           const run = await ctx.launch({ ...environment, HOME: otherHome, SPLICE_HEAD: head }, ["--version"]);
           if (run.code !== 1 || !run.stderr.includes("no daemon was contacted")) problems.push(`${head}: missing owner must refuse: ${run.output}`);
-          if (ctx.daemon.healthReads !== reads || ctx.daemon.lastLaunch || existsSync(ctx.captures.javaArgv)) {
+          if (ctx.daemon.healthPorts.length !== reads || ctx.daemon.lastLaunch || existsSync(ctx.captures.javaArgv)) {
             problems.push(`${head}: an unowned HOME contacted or started splice`);
           }
         }
@@ -299,21 +299,21 @@ export const homeArms: readonly Arm[] = [
     name: "a launcher installed inside the HOME starts the first launch before any key or owner record exists",
     run: async (ctx) => {
       const home = join(ctx.dir, "first-launch-home");
-      const installed = join(home, ".local", "share", "splice", "splice-launch");
-      mkdirSync(join(home, ".local", "share", "splice"), { recursive: true });
+      const share = join(home, ".local", "share", "splice");
+      const installed = join(share, "splice-launch");
+      mkdirSync(share, { recursive: true });
+      writeFileSync(join(share, "splice.jar"), "");
+      mkdirSync(join(home, ".splice", "state"), { recursive: true });
       mkdirSync(join(home, ".config", "splice"), { recursive: true });
       writeFileSync(join(home, ".config", "splice", "splice.toml"), `[daemon]\ncontrol_port = ${ctx.daemon.toml}\n`);
       copyFileSync(ctx.shim, installed);
       chmodSync(installed, 0o755);
       ctx.cold();
-      const reads = ctx.daemon.healthReads;
-      const run = await ctx.launch(
-        { HOME: home, SPLICE_HEAD: "test", LAUNCHER_UNIT_PRESENT: "0", XDG_RUNTIME_DIR: join(home, "no-bus"), DBUS_SESSION_BUS_ADDRESS: undefined },
-        ["--version"],
-        installed,
-      );
-      if (run.stderr.includes("cannot establish")) return `a launcher inside its HOME must not be refused: ${run.output}`;
-      return ctx.daemon.healthReads > reads || existsSync(ctx.captures.javaArgv) ? null : `the first launch never reached for the daemon: ${run.output}`;
+      const run = await ctx.launch({
+        HOME: home, SPLICE_HEAD: "test", LAUNCHER_UNIT_PRESENT: "0", LAUNCHER_FIRST_BOOT: "1",
+        XDG_RUNTIME_DIR: join(home, "no-bus"), DBUS_SESSION_BUS_ADDRESS: undefined,
+      }, ["--version"], installed);
+      return delegated(ctx, run, ctx.daemon.toml);
     },
   },
   {
@@ -352,11 +352,11 @@ export const homeArms: readonly Arm[] = [
         if (body === null) rmSync(state, { force: true });
         else writeFileSync(state, body);
         ctx.cold();
-        const reads = ctx.daemon.healthReads;
+        const reads = ctx.daemon.healthPorts.length;
         const run = await ctx.launch({ HOME: otherHome, SPLICE_HEAD: "claude" });
         if (run.code !== 1 || !run.stderr.includes(reason)) return `invalid wrap state must name ${reason}: ${run.output}`;
-        if (ctx.daemon.healthReads !== reads || ctx.daemon.lastLaunch || ctx.daemon.lastShutdown ||
-            existsSync(ctx.captures.unit) || existsSync(ctx.captures.javaArgv)) {
+        if (ctx.daemon.healthPorts.length !== reads || ctx.daemon.lastLaunch || ctx.daemon.lastShutdown ||
+            existsSync(ctx.captures.javaArgv)) {
           return "a missing or recursive binary contacted or started splice";
         }
       }
@@ -381,7 +381,7 @@ export const homeArms: readonly Arm[] = [
       for (const home of [undefined, "", "  "]) {
         rmSync(ctx.captures.javaArgv, { force: true });
         await ctx.launch({ ...ctx.harness, SPLICE_HEAD: "splice", HOME: home }, ["status"]);
-        const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
+        const runs = javaRuns(ctx);
         if (runs.length !== 1 || !runs[0]?.includes(expected)) {
           return `HOME=${JSON.stringify(home)} must use ${expected}, got ${JSON.stringify(runs)}`;
         }

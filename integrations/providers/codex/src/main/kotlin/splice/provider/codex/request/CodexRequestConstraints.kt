@@ -5,6 +5,7 @@ import splice.core.failure.Decline
 import splice.core.failure.FailureCause
 import splice.core.failure.RequestFeature
 import splice.core.wire.AnthropicRequest
+import splice.dialect.responses.request.ResponsesSchemaTool
 import splice.upstream.RequestRefusal
 
 private const val SCHEMA_TOOL = "StructuredOutput"
@@ -17,18 +18,12 @@ internal object CodexRequestConstraints {
         val choice = body.toolChoice ?: return null
         val schemaTool = body.tools.any { it.name == SCHEMA_TOOL && it.inputSchema != null }
         if (choice.type == "auto") return null
-        return if (schemaTool && schemaChoice(body)) {
+        return if (schemaTool && ResponsesSchemaTool().forced(body)) {
             null
         } else {
             // The backend's support for the choice is unverified on this path: splice cannot guarantee it, and
             // will not replace it with auto.
             RequestRefusal(FailureCause.Splice.Declined(Decline.Untranslatable(RequestFeature.TOOL_CHOICE)))
         }
-    }
-
-    private fun schemaChoice(body: AnthropicRequest): Boolean = when (body.toolChoice?.type) {
-        "tool" -> body.toolChoice?.name == SCHEMA_TOOL
-        "any", "required" -> body.tools.size == 1 && body.tools.first().name == SCHEMA_TOOL
-        else -> false
     }
 }

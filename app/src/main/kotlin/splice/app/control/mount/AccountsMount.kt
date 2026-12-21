@@ -28,18 +28,18 @@ import splice.accounts.signin.LoginRoutes
 import splice.accounts.status.AuthStatusRoutes
 import splice.app.control.AccountHeadAdapter
 import splice.app.control.AccountMountPorts
-import splice.app.control.AccountRoster
 import splice.app.control.ManagedHead
 import splice.app.control.RosterAccountNames
 import splice.app.control.api.AccountsAvailabilityBuilder
 import splice.app.control.api.HeadResolver
-import splice.app.observability.PerfAccountNames
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.usage.QuotaReadFailureSource
 import splice.core.util.LogSink
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.oauth.OAuthPrimaryAccount
 import splice.onboarding.AddDaemonRestart
+import splice.usage.observability.PerfAccountNames
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NamedAccount
 import java.nio.file.Path
@@ -162,6 +162,9 @@ internal class AccountsMount(
     /** A command's first OAuth account, as the OAuth file layer keeps it: its name, and whether its file is shared. */
     private class OAuthFirstAccounts(private val first: OAuthPrimaryAccount = OAuthPrimaryAccount()) : FirstAccounts {
         override fun name(kind: String, path: String): String? = oauth(kind)?.let { first.name(it, Path.of(path)) }
+
+        override fun addedName(kind: String, path: String, label: String): String? =
+            oauth(kind)?.let { first.name(it, Path.of(path), label) }
 
         override fun shared(kind: String, path: String): Boolean =
             oauth(kind)?.let { first.shared(it, Path.of(path)) } ?: true

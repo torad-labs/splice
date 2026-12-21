@@ -29,13 +29,15 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.desktop.setup.DesktopManagedPolicy
+import splice.app.control.engine.ControlRouteClaims
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.launch.recipe.LaunchRecipeArgs
+import splice.modeshost.ModeBoot
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -261,7 +263,7 @@ class McpModeDoorLaunchTest {
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         UserHome.within(home) {
-            DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+            DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                 runBlocking {
                     val statePaths =
                         StatePaths(baseOverride = tmp.resolve("state"), envReader = EnvReader { fixture[it] })
@@ -272,7 +274,9 @@ class McpModeDoorLaunchTest {
                         log = {},
                         refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                         topologyPath = config,
-                        startup = DaemonStartup(modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)),
+                        startup = DaemonStartup(
+                            modeBoot = ModeBoot(Thread.currentThread().contextClassLoader, ::ControlRouteClaims),
+                        ),
                     )
                     daemon.start()
                     try {

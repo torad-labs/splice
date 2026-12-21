@@ -8,26 +8,27 @@ import splice.app.daemon.BootedTopology
 import splice.app.head.SESSION_FALLBACKS_FILE
 import splice.app.head.SessionFallbackStore
 import splice.app.modes.PersonMcpNames
-import splice.app.mods.ReservedProjectNames
-import splice.app.mods.events.ModEventText
-import splice.app.mods.events.ModSecretSources
-import splice.app.mods.events.ModTurns
-import splice.app.mods.run.ModRunner
-import splice.app.mods.sessions.ModLaunches
-import splice.app.mods.sessions.ModSessionLedger
-import splice.app.mods.sessions.ModSessionTracker
-import splice.app.probe.PlaygroundProviders
-import splice.app.probe.UpstreamPlaygroundProbe
-import splice.app.sources.PerfSourceFiles
-import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.topology.ProviderConfig
+import splice.diagnostics.doctor.accounts.LOGIN_ALERTS_FILE
+import splice.diagnostics.doctor.accounts.LoginAlerting
+import splice.diagnostics.probe.PlaygroundProviders
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.mods.ReservedProjectNames
+import splice.mods.events.ModEventText
+import splice.mods.events.ModSecretSources
+import splice.mods.events.ModTurns
+import splice.mods.run.ModRunner
+import splice.mods.sessions.ModLaunches
+import splice.mods.sessions.ModSessionLedger
+import splice.mods.sessions.ModSessionTracker
 import splice.sessions.prompt.TeamSlotInstructions
 import splice.sessions.registry.ForegroundTools
 import splice.upstream.LifecycleScope
 import splice.usage.alerts.AlertCommand
 import splice.usage.alerts.AlertDelivery
 import splice.usage.alerts.WebhookClient
+import splice.usage.sources.PerfSourceFiles
 
 /** The JAR modes' MCP server names, held so a project package yields them. */
 internal fun interface ModeServerNames {
@@ -54,11 +55,12 @@ internal class ControlStores(
     // restart: this one reader is what every head's perf, archive and economics store asks.
     val perfRows = PerfSourceFiles(daemon.statePaths, KeptHistory { daemon.config.getConfig().historyWindow })
     val foregroundTools = ForegroundTools()
-    val mods = splice.app.mods.install.InstalledMods(daemon.statePaths)
-    val personMcpNames = PersonMcpNames(UserHome.dir(daemon.statePaths.envReader), daemon.statePaths)
-    val modProjects = splice.app.mods.ModProjects(
+    val mods = splice.mods.install.InstalledMods(daemon.statePaths)
+    val personMcpNames = PersonMcpNames(daemon.statePaths.homeDir, daemon.statePaths)
+    val modProjects = splice.mods.ModProjects(
         daemon.statePaths,
         daemon.log,
+        registration = splice.desktop.ProjectRegistration(daemon.statePaths.homeDir),
         reserved = ReservedProjectNames { mods.globalNames() + modeServers() + personMcpNames.names() },
     )
     val modRunner = ModRunner(daemon.statePaths, mods, daemon.log, projects = modProjects)

@@ -24,11 +24,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
@@ -161,7 +161,7 @@ class DoorCommandDaemonTest {
     /** [block] over the fixture home [home], with Claude Desktop's managed configuration looked for under [tmp], never
      *  the machine's. */
     private fun fixtureHome(home: Path, tmp: Path, block: () -> Unit) =
-        UserHome.within(home) { DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json"), block) }
+        UserHome.within(home) { DesktopFixtures.within(tmp.resolve("etc/managed-settings.json"), block) }
 
     private fun toml(tmp: Path, anthropicBase: String, xaiBase: String): String {
         val claudeKey = tmp.resolve("claude.json").also { Files.writeString(it, """{"api_key":"sk-fixture"}""") }

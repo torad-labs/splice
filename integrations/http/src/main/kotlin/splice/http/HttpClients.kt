@@ -24,8 +24,18 @@ public class HttpClients {
         redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
         proxy: ProxySelector? = null,
         sslContext: SSLContext? = null,
+    ): HttpClient = jdk(null, connectTimeout, redirects, proxy, sslContext)
+
+    /** A null version retains the JDK's negotiated protocol. */
+    public fun jdk(
+        version: HttpClient.Version?,
+        connectTimeout: Duration? = null,
+        redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
+        proxy: ProxySelector? = null,
+        sslContext: SSLContext? = null,
     ): HttpClient {
         val builder = HttpClient.newBuilder().followRedirects(redirects)
+        if (version != null) builder.version(version)
         if (connectTimeout != null) builder.connectTimeout(connectTimeout)
         if (proxy != null) builder.proxy(proxy)
         if (sslContext != null) builder.sslContext(sslContext)
@@ -40,6 +50,14 @@ public class HttpClients {
         followRedirects: Boolean = true,
     ): io.ktor.client.HttpClient = javaEngine(followRedirects, timeoutMs, connectTimeoutMs, socketTimeoutMs)
 
+    /** Login exchanges keep their original protocol pin and independent connection and response deadlines. */
+    public fun ktorJava(
+        version: HttpClient.Version,
+        timeoutMs: Long,
+        connectTimeoutMs: Long,
+        socketTimeoutMs: Long,
+    ): io.ktor.client.HttpClient = javaEngine(true, timeoutMs, connectTimeoutMs, socketTimeoutMs, version)
+
     /** For transports whose coroutine owns the entire deadline, including body processing. */
     public fun javaEngine(followRedirects: Boolean): io.ktor.client.HttpClient =
         javaEngine(followRedirects, null, null, null)
@@ -49,8 +67,10 @@ public class HttpClients {
         request: Long?,
         connect: Long?,
         socket: Long?,
+        version: HttpClient.Version? = null,
     ): io.ktor.client.HttpClient = io.ktor.client.HttpClient(Java) {
         this.followRedirects = followRedirects
+        if (version != null) engine { protocolVersion = version }
         if (request != null) {
             install(HttpTimeout) {
                 connectTimeoutMillis = connect

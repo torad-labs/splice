@@ -22,6 +22,9 @@ import splice.app.control.fixture
 import splice.core.mode.ModeSetting
 import splice.modes.api.ModeCatalogReader
 import splice.modes.api.ModeRequest
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModeRows
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

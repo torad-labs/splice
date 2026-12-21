@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
-import splice.app.probe.LocalRuntimeReach
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
@@ -16,6 +15,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
+import splice.diagnostics.probe.LocalRuntimeReach
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.net.InetAddress

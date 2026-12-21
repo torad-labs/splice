@@ -1,22 +1,19 @@
 // NEW: compose `splice doctor` with the terminal and the two facts only the executable holds
 // (LAYOUT-01). The doctor moved to features/diagnostics; where the running jar is comes from
-// AdminSupport, and how a turn reaches a local runtime comes from the provider wiring's headers and
+// LifecycleWiring, and how a turn reaches a local runtime comes from the provider wiring's headers and
 // bearer (LocalProbeInputs), the same transport the boot refusal probes with.
 package splice.app
 
 import splice.app.capability.CapabilityLook
 import splice.app.capability.CapabilityTools
-import splice.app.cli.AdminSupport
-import splice.app.desktop.lane.ClaudeLaneLook
-import splice.app.desktop.setup.DesktopLook
-import splice.app.provider.local.JdkLocalHttp
-import splice.app.provider.local.LocalProbeInputs
 import splice.client.wrap.WrappedHead
 import splice.codemode.nativehost.NativeHostArtifact
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.lane.ClaudeLaneLook
+import splice.desktop.setup.DesktopLook
 import splice.diagnostics.doctor.ClaudeLaneRead
 import splice.diagnostics.doctor.DaemonAnswers
 import splice.diagnostics.doctor.DoctorCommand
@@ -27,9 +24,10 @@ import splice.diagnostics.doctor.ToolsRead
 import splice.diagnostics.doctor.codemode.CodeModeHostRead
 import splice.diagnostics.doctor.codemode.CodeModeHostReading
 import splice.diagnostics.doctor.codemode.CodeModePreflight
-import splice.storage.config.RunningJar
+import splice.diagnostics.probe.LocalProbeInputs
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.availability.CodeModeAvailability
+import splice.upstream.transport.JdkLocalHttp
 
 internal object DoctorWiring {
     private val probeInputs = LocalProbeInputs()
@@ -50,7 +48,7 @@ internal object DoctorWiring {
     fun command(): DoctorCommand = DoctorCommand(
         output = TerminalOutput(::println),
         errors = TerminalOutput(System.err::println),
-        jar = RunningJar(AdminSupport::selfJar),
+        jar = LifecycleWiring.jar,
         local = LocalRuntimeTransport { key, provider, env ->
             JdkLocalHttp(probeInputs.headers(provider, probeInputs.bearer(key, provider, env)))
         },

@@ -11,10 +11,10 @@
 // window no longer keeps, and the save that shortens the window deletes it in the same cut.
 package splice.sessions.registry
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
@@ -76,7 +76,7 @@ public class SeenSessions(
     private val heap: HeapReservations? = null,
     private val clock: WallClock = WallClock { System.currentTimeMillis() },
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // Bounded metadata and ended projections, by session id. Only this class writes the files and the history
     // window deletes them. A listing reads the folder once and reuses held facts; eviction rereads a record rather

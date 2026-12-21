@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    inputs:
+      staged:
+        description: Accepted release checksums for the packaged workers
+        required: true
+        type: string
+
+env:
+  SPLICE_CI_STAGED: ${{ inputs.staged }}
 
 permissions:
   contents: read
@@ -128,7 +136,8 @@ jobs:
           fetch-depth: ${{ (matrix.worker == 'source' || matrix.worker == 'rehearsal') && '0' || '1' }}
       - uses: ./.github/actions/ci-setup
         with:
-          browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' }}
+          browser: ${{ matrix.worker == 'browser' || matrix.worker == 'rehearsal' || matrix.browser }}
+          sandbox: ${{ matrix.worker == 'packaged' || matrix.worker == 'rehearsal' }}
           cache-write: ${{ github.ref == 'refs/heads/main' && matrix.worker == 'source' }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.worker == 'native'
@@ -145,6 +154,21 @@ jobs:
         env:
           SPLICE_CI_ADAPTER_TEST: '1'
         run: bun test tools/gate/test/ci-adapter.test.ts
+      - name: Download the accepted Linux package
+        if: inputs.staged != '' && matrix.worker == 'packaged'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: accepted-release
+          path: .ci/staged
+      - name: Prepare the published predecessor for H6a
+        if: matrix.previous
+        run: |
+          set -euo pipefail
+          source tools/e2e/docker/release-assets.sh
+          prior=$(mktemp -d)
+          tag=$(previous_stable app/src/main/dist/bin/splice-launch)
+          fetch_release "$tag" "$prior"
+          echo "SPLICE_E2E_PREVIOUS_STABLE_DIR=$prior" >> "$GITHUB_ENV"
       - name: Run owned verification
         env:
           WORKER: ${{ matrix.worker }}
@@ -176,7 +200,7 @@ jobs:
     uses: ./.github/workflows/platforms.yml
 
   macos:
-    needs: platforms
+    needs: [plan, platforms]
     if: needs.platforms.outputs.macos != '[]'
     strategy:
       fail-fast: false
@@ -219,18 +243,38 @@ jobs:
           # The MCP host stops its child processes with signals and a shared grace period, and a Mac has no systemd unit to
           # hold them: these tests start real child processes and check each one is signalled and gone.
           ./gradlew :integrations-mcp:test --tests splice.control.mcp.McpHostLifecycleTest
-      - name: build packaged daemon
-        if: matrix.lane != 'portable'
+      - name: build daemon for the convention matrix and packaged journeys
         run: ./gradlew :app:shadowJar
       - name: launcher ownership across exec
         if: matrix.lane != 'portable'
         run: bun test tools/e2e/test/launch-owner.test.ts
-      - name: environment E2E matrix
+      - name: pairwise convention and drift matrix
+        run: bun test tools/e2e/test/pict-generator.test.ts tools/e2e/test/convention-matrix.test.ts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ci-plan-${{ needs.plan.outputs.attempt }}
+          path: .ci
+      - name: Download the accepted macOS package
+        if: inputs.staged != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: accepted-release
+          path: .ci/staged
+      - name: Run selected packaged and disposable macOS journeys
         if: matrix.lane != 'portable'
-        run: bun test tools/e2e/test/env-e2e.test.ts
-      - name: fresh-user E2E journeys
-        if: matrix.lane != 'portable'
-        run: bun test tools/e2e/test/fresh-user-e2e.test.ts
+        env:
+          SPLICE_E2E_DISPOSABLE_MACOS: '1'
+        run: bun tools/gate ci worker macos
+      - name: Keep macOS journey results
+        if: ${{ !cancelled() && matrix.lane != 'portable' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-receipt-${{ needs.plan.outputs.attempt }}-macos
+          overwrite: ${{ github.run_attempt != needs.plan.outputs.attempt }}
+          path: .ci/out/macos/
+          include-hidden-files: true
+          retention-days: 1
+          if-no-files-found: error
       - name: packaged daemon conformance
         if: matrix.lane != 'portable'
         run: |
@@ -245,7 +289,10 @@ jobs:
           work="$(mktemp -d)"
           mkdir "$work/home"
           cp install.sh "$work/install.sh"
+          # The candidate isn't published yet. Fetch its exact seatd release; the jar verifies the pinned archive.
+          seatd_base="$(jq -er '.repository + "/releases/download/v" + .version' tools/release/seatd.json)"
           env -i HOME="$work/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$RUNNER_TEMP" \
+            SPLICE_RELEASE_BASE_URL="$seatd_base" \
             SPLICE_JAR="$PWD/app/build/libs/app-all.jar" SPLICE_SHIM="$PWD/app/src/main/dist/bin/splice-launch" \
             /bin/bash "$work/install.sh"
           ls -la "$work/home/.local/share/splice/java"

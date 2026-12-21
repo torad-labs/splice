@@ -23,8 +23,6 @@ import splice.app.control.ManagedHead
 import splice.app.control.healthFor
 import splice.app.control.readinessFor
 import splice.app.probe.PlaygroundHeadFixture
-import splice.app.probe.PlaygroundProviders
-import splice.app.probe.UpstreamPlaygroundProbe
 import splice.core.head.Head
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
@@ -34,6 +32,8 @@ import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.playground.PlaygroundHead
+import splice.diagnostics.probe.PlaygroundProviders
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path

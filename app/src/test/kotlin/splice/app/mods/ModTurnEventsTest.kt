@@ -11,8 +11,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.events.ModEventText
-import splice.app.mods.events.ModSecretSources
 import splice.core.turn.ObservedRequest
 import splice.core.turn.ObservedResponse
 import splice.core.turn.ObservedStreamFrame
@@ -23,6 +21,8 @@ import splice.core.util.EnvReader
 import splice.head.observe.ObservedTurnFacts
 import splice.launch.LaunchModSettings
 import splice.launch.ModsOff
+import splice.mods.events.ModEventText
+import splice.mods.events.ModSecretSources
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch

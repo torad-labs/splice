@@ -14,12 +14,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.Command
 import splice.app.cli.CommandParser
-import splice.app.desktop.catalog.CatalogFile
-import splice.app.desktop.catalog.DesktopProviders
-import splice.app.desktop.catalog.PublishedCatalog
-import splice.app.desktop.catalog.SelectorAliases
-import splice.app.desktop.lane.TerminalDoor
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
 import splice.client.resume.AuthHeaderFile
@@ -32,6 +26,12 @@ import splice.core.topology.Topology
 import splice.core.usage.QuotaFull
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
+import splice.desktop.lane.TerminalDoor
 import splice.head.GatewayTurn
 import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource

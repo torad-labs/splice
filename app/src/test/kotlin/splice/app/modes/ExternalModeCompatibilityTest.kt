@@ -17,6 +17,10 @@ import splice.core.server.ModCaller
 import splice.core.server.ModRequest
 import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentToolAnswer
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModeServerRoutes
+import splice.modeshost.ModeTools
 import java.nio.file.Path
 
 class ExternalModeCompatibilityTest {

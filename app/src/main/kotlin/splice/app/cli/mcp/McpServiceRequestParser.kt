@@ -66,7 +66,7 @@ internal class McpServiceRequestParser {
     /** An endpoint stands alone: a launch or its command beside it is refused, never mixed in. */
     private fun endpointRequest(name: String, flags: Map<String, String>): Request? {
         val endpoint = flags[ENDPOINT_FLAG]?.takeIf { validUrl(it) && process.validValue(it) }
-        val codexHome = flags[CODEX_HOME_FLAG]?.let(::path)
+        val codexHome = flags[CODEX_HOME_FLAG]?.takeIf(String::isNotBlank)?.let(::path)
         val alone = (flags.keys - setOf(ENDPOINT_FLAG, CODEX_HOME_FLAG)).isEmpty()
         val homeNamed = CODEX_HOME_FLAG !in flags || codexHome != null
         return endpoint?.takeIf { alone && homeNamed }?.let { Request.Endpoint(name, it, codexHome) }
@@ -75,7 +75,7 @@ internal class McpServiceRequestParser {
     private fun requested(name: String, flags: Map<String, String>): ParseResult {
         val scriptMode = "--script" in flags
         val launchMode = "--launch-file" in flags
-        val codexHome = flags[CODEX_HOME_FLAG]?.let(::path)
+        val codexHome = flags[CODEX_HOME_FLAG]?.takeIf(String::isNotBlank)?.let(::path)
         val validShape = scriptMode != launchMode &&
             !(launchMode && "--command" in flags) &&
             !(CODEX_HOME_FLAG in flags && codexHome == null)

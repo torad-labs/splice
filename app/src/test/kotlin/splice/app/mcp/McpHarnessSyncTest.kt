@@ -2,14 +2,10 @@ package splice.app.mcp
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -19,10 +15,16 @@ import splice.core.mcp.McpImportSource
 import splice.core.mcp.McpServerSpec
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessCliArgs
+import splice.mcp.harness.McpHarnessDiscovery
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.sessions.peercontrol.CodexPeerHooks
 import splice.storage.config.StatePaths
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpUserRegistry
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -51,6 +53,30 @@ class McpHarnessSyncTest {
     }
 
     @Test
+    fun `status finds the Codex profile where hooks install under the injected HOME`() = runBlocking {
+        val home = tmp.resolve("local home")
+        val vars = mutableMapOf(
+            "HOME" to home.toString(),
+            "SPLICE_STATE_DIR" to tmp.resolve("state").toString(),
+            "CODEX_HOME" to "  ",
+        )
+        val env = EnvReader { vars[it] }
+        val hooks = CodexPeerHooks()
+        for ((name, profile) in listOf("first" to home.resolve(".codex"), "second" to tmp.resolve("other home"))) {
+            if (name == "second") vars["CODEX_HOME"] = profile.toString()
+            Files.createDirectories(profile)
+            Files.writeString(profile.resolve("config.toml"), "[mcp_servers.$name]\ncommand = \"node\"\n")
+            hooks.installOrMigrate(hooks.hooksFile(home, env))
+            assertTrue("splice peer codex attach" in Files.readString(profile.resolve("hooks.json")))
+            val lines = mutableListOf<String>()
+            val cli = McpHarnessCli(out = TerminalOutput { lines += it }, env = env)
+            assertEquals(0, cli.run(listOf("status", "--json")))
+            assertTrue("\"$name\"" in lines.single())
+            if (name == "second") assertFalse("\"first\"" in lines.single())
+        }
+    }
+
+    @Test
     fun `a Gemini CLI home is not agy, and agy on PATH or its own folder is`() {
         val home = tmp.resolve("gemini-cli-home")
         val gemini = Files.createDirectories(home.resolve(".gemini").resolve("config")).parent
@@ -67,78 +93,6 @@ class McpHarnessSyncTest {
 
         Files.createDirectories(gemini.resolve("antigravity"))
         assertTrue(McpHarness.AGY in bare.detectedHarnesses())
-    }
-
-    @Test
-    fun `codex toml codec preserves multiline restrictions, array tables, and non-transport subtables`() {
-        val codec = CodexMcpTomlCodec()
-        val original = """
-            model = "gpt-5.4"
-
-            [mcp_servers.ast-grep]
-            command = "old-cmd"
-            tool_timeout_sec = 45
-            enabled_tools = [
-              "find_code",
-              "dump_syntax_tree",
-            ]
-
-            [mcp_servers.ast-grep.oauth]
-            client_id = "keep-oauth"
-
-            [[profiles]]
-            name = "work"
-
-            [mcp_servers.keep_me]
-            url = "https://keep.example/mcp"
-        """.trimIndent() + "\n"
-
-        val updated = codec.upsert(
-            original,
-            mapOf(
-                "ast-grep" to buildJsonObject {
-                    put("url", "http://127.0.0.1:3096/mcp/ast-grep")
-                    putJsonObject("http_headers") {
-                        put("Authorization", "Bearer TOKEN")
-                        put("X-Splice-Head", "codex")
-                    }
-                },
-            ),
-        )
-        assertTrue("""model = "gpt-5.4"""" in updated, updated)
-        assertTrue("[mcp_servers.keep_me]" in updated, updated)
-        assertTrue("[mcp_servers.ast-grep.oauth]" in updated, updated)
-        assertTrue("[[profiles]]" in updated, updated)
-        assertTrue("tool_timeout_sec = 45" in updated, updated)
-        assertTrue("""enabled_tools = [ "find_code", "dump_syntax_tree", ]""" in updated, updated)
-        assertTrue("""url = "http://127.0.0.1:3096/mcp/ast-grep"""" in updated, updated)
-        assertFalse("old-cmd" in updated, updated)
-    }
-
-    @Test
-    fun `agy writer fails closed on malformed json and preserves cwd on stdio servers`() {
-        val state = tmp.resolve("state")
-        val writer = AgyMcpConfigWriter(StatePaths(baseOverride = state, homeDir = tmp))
-        val bad = tmp.resolve("bad.json")
-        Files.writeString(bad, "{malformed-user-file")
-        assertThrows(IOException::class.java) {
-            writer.sync(bad, mapOf("srv" to buildJsonObject { put("command", "node") }))
-        }
-        assertEquals("{malformed-user-file", Files.readString(bad))
-
-        val good = tmp.resolve("good.json")
-        writer.sync(
-            good,
-            mapOf(
-                "local" to buildJsonObject {
-                    put("command", "node")
-                    put("cwd", "/opt/local")
-                },
-            ),
-        )
-        val parsed = Json.parseToJsonElement(Files.readString(good)).jsonObject
-            .getValue("mcpServers").jsonObject.getValue("local").jsonObject
-        assertEquals("/opt/local", parsed.getValue("cwd").jsonPrimitive.content)
     }
 
     @Test
@@ -159,7 +113,7 @@ class McpHarnessSyncTest {
         val seams = McpHarnessSyncSeams(
             osName = "Linux",
             frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
             bearerOverride = { "TEST-BEARER" },
         )
         val report = McpHarnessSync(home, StatePaths(baseOverride = state, homeDir = home), env, {}, seams)
@@ -181,7 +135,7 @@ class McpHarnessSyncTest {
             val seams = McpHarnessSyncSeams(
                 osName = "Linux",
                 frontLive = McpFrontCheck { _, _ -> false },
-                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable in test") },
+                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
                 bearerOverride = { "TEST-MCP-BEARER" },
             )
 
@@ -202,102 +156,6 @@ class McpHarnessSyncTest {
         }
 
     @Test
-    fun `codex toml codec handles dotted transport keys, quoted bracketed headers, nested arrays, and env auth`() {
-        val codec = CodexMcpTomlCodec()
-        val original = """
-            [mcp_servers.api]
-            url = "https://old.example/mcp"
-            http_headers.Authorization = "Bearer old"
-            bearer_token_env_var = "API_TOKEN"
-            env_http_headers = { "X-Api-Key" = "API_KEY_ENV" }
-            matrix = [
-              ["a", "b"],
-            ]
-
-            [mcp_servers.api.env_http_headers]
-            "X-Extra" = "EXTRA_ENV"
-
-            [projects."/home/user/[work]"]
-            trust_level = "trusted"
-        """.trimIndent() + "\n"
-
-        val keptAuth = codec.upsert(
-            original,
-            mapOf(
-                "api" to buildJsonObject {
-                    put("url", "https://old.example/mcp")
-                    putJsonObject("http_headers") { put("X-Custom", "1") }
-                },
-            ),
-        )
-        assertTrue("""[projects."/home/user/[work]"]""" in keptAuth, keptAuth)
-        assertTrue("""trust_level = "trusted"""" in keptAuth, keptAuth)
-        assertTrue("""bearer_token_env_var = "API_TOKEN"""" in keptAuth, keptAuth)
-        assertTrue("""[mcp_servers.api.env_http_headers]""" in keptAuth, keptAuth)
-        assertFalse("http_headers.Authorization" in keptAuth, keptAuth)
-
-        val replacedAuth = codec.upsert(
-            original,
-            mapOf(
-                "api" to buildJsonObject {
-                    put("url", "http://127.0.0.1:3096/mcp/api")
-                    putJsonObject("http_headers") { put("Authorization", "Bearer SPLICE") }
-                },
-            ),
-        )
-        assertTrue("""[projects."/home/user/[work]"]""" in replacedAuth, replacedAuth)
-        assertFalse("bearer_token_env_var" in replacedAuth, replacedAuth)
-        assertFalse("env_http_headers" in replacedAuth, replacedAuth)
-    }
-
-    @Test
-    fun `native codex config preserves env auth and env_vars unless replaced`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("codex-cfg-state"), homeDir = tmp)
-        val cfg = NativeCodexMcpConfig(paths)
-        val existing = buildJsonObject {
-            putJsonObject("mcp_servers") {
-                putJsonObject("http-srv") {
-                    put("url", "https://old.example/mcp")
-                    put("bearer_token_env_var", "MY_TOKEN")
-                    putJsonObject("env_http_headers") { put("X-Key", "MY_KEY") }
-                    put("tool_timeout_sec", 30)
-                }
-                putJsonObject("stdio-srv") {
-                    put("command", "old")
-                    put("env_vars", Json.parseToJsonElement("""["KEEP_ME"]"""))
-                }
-            }
-        }
-        val kept = cfg.pendingUpdates(
-            existing,
-            mapOf(
-                "http-srv" to buildJsonObject {
-                    put("url", "https://old.example/mcp")
-                    putJsonObject("http_headers") { put("X-Custom", "1") }
-                },
-                "stdio-srv" to buildJsonObject { put("command", "new") },
-            ),
-        )
-        assertEquals("MY_TOKEN", kept.getValue("http-srv").getValue("bearer_token_env_var").jsonPrimitive.content)
-        assertTrue("env_http_headers" in kept.getValue("http-srv"))
-        assertTrue("env_vars" in kept.getValue("stdio-srv"))
-
-        val replaced = cfg.pendingUpdates(
-            existing,
-            mapOf(
-                "http-srv" to buildJsonObject {
-                    put("url", "http://127.0.0.1:3096/mcp/http-srv")
-                    putJsonObject("http_headers") { put("Authorization", "Bearer NEW") }
-                },
-                "stdio-srv" to buildJsonObject { put("url", "http://127.0.0.1:3096/mcp/stdio-srv") },
-            ),
-        )
-        assertFalse("bearer_token_env_var" in replaced.getValue("http-srv"))
-        assertFalse("env_http_headers" in replaced.getValue("http-srv"))
-        assertFalse("env_vars" in replaced.getValue("stdio-srv"))
-    }
-
-    @Test
     fun `sync honors mcp-roots-bound, propagates rpc changed flag, and cli fails closed on bad registry`() =
         runBlocking {
             val home = seedSyncFixtures(tmp.resolve("home-roots"))
@@ -310,7 +168,7 @@ class McpHarnessSyncTest {
             val seams = McpHarnessSyncSeams(
                 osName = "Linux",
                 frontLive = McpFrontCheck { _, _ -> false },
-                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = true, changed = false) },
+                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Synced() },
                 bearerOverride = { "TEST-BEARER" },
             )
             val report = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY, McpHarness.CODEX))

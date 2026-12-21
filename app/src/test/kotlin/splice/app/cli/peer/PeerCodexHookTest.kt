@@ -69,6 +69,25 @@ class PeerCodexHookTest {
         assertEquals("purge=false", deleted.query)
     }
 
+    @Test
+    fun `blank CODEX_HOME attaches to the injected home and never the working directory`(@TempDir dir: Path) {
+        val codex = Files.createDirectories(dir.resolve("my home/.codex"))
+        val attached = mutableListOf<String?>()
+        withDaemon(dir, handler = { exchange ->
+            attached += field(exchange.requestBody.readBytes().decodeToString(), "home")
+            ATTACHED.encodeToByteArray()
+        }) { env ->
+            val own = env + ("HOME" to codex.parent.toString())
+            assertQuiet(run(verb(ATTACH), hook(SESSION_START), own))
+            for (blank in listOf("", "  ")) {
+                assertQuiet(run(verb(ATTACH), hook(SESSION_START), own + (CODEX_HOME_VAR to blank)))
+            }
+            val invalid = run(verb(ATTACH, "--codex-home", ""), hook(SESSION_START), own)
+            assertEquals(PeerExit.REFUSED, invalid.code)
+        }
+        assertEquals(listOf(codex, codex, codex).map { it.toString() }, attached)
+    }
+
     // A hook line with no --codex-home attaches the thread to the home its own Codex process runs in, $CODEX_HOME, so
     // two homes that share one hooks.json each reach their own app-server.
     @Test

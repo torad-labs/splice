@@ -3,7 +3,6 @@
 // cold successor a restart hands the bound control port to.
 package splice.app
 
-import splice.app.cli.AdminSupport
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.app.daemon.BootedTopology
@@ -54,7 +53,7 @@ internal class ControlServerParts(
      *  mints a second management key and strands the daemon's prior history after restart. */
     fun successorStateDir(): Path = daemon.statePaths.stateDir
 
-    fun peers(guard: ControlGuard, scope: LifecycleScope): splice.app.control.peer.PeerServices {
+    fun peers(guard: ControlGuard, scope: LifecycleScope): splice.sessions.peercontrol.PeerServices {
         // A blank knob would hand systemd `--slice=`, which it rejects, so it falls back to the declared default.
         val slice = config.getConfig().mcpSlice.ifBlank { APP_MCP_SLICE }
         // The helpers and the journal read the same settings folder the store the guard admits from reads, so both
@@ -67,7 +66,7 @@ internal class ControlServerParts(
 
     /** The cold successor reuses this daemon's jar, home, config, state, and bound control port. */
     fun successor(controlPort: Int) = DetachedDaemonSuccessor(
-        AdminSupport.selfJar(),
+        LifecycleWiring.jar.path(),
         SuccessorInstall(UserHome.dir(), topology.path, successorStateDir(), controlPort),
         daemon.statePaths.logsDir,
         log,

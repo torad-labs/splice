@@ -13,6 +13,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
+import splice.core.install.HostSystem
 import splice.core.util.EnvReader
 import splice.lifecycle.upgrade.UpgradeFetch
 import splice.lifecycle.upgrade.UpgradeFetchFailed
@@ -301,9 +302,9 @@ class SeatdInstallerTest(@TempDir scratch: Path) {
     @Test
     fun `an unsupported platform gets a clear refusal without creating an install folder`() = inHome {
         failed(
-            installer.install(pin, SeatdPlatform("Windows", "amd64"), retry),
+            installer.install(pin, SeatdPlatform(HostSystem("Windows 11", "AMD64")), retry),
             SeatdInstaller.Failure.UNSUPPORTED_PLATFORM,
-            "Windows",
+            "Windows 11 (AMD64)",
             seatdPipeRepository,
         )
         assertFalse(Files.exists(share))

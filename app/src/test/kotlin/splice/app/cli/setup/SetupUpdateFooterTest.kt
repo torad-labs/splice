@@ -14,7 +14,6 @@ import splice.app.capability.DesktopFacts
 import splice.app.capability.HarnessFacts
 import splice.app.capability.HubFacts
 import splice.app.capability.WrapperSettings
-import splice.app.desktop.setup.DesktopMode
 import splice.client.ManagedFile
 import splice.client.ManagedReading
 import splice.core.config.UserHome
@@ -23,6 +22,7 @@ import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.YELLOW
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
@@ -61,7 +61,7 @@ class SetupUpdateFooterTest {
             val runner = SetupUpdate(
                 prompts,
                 env,
-                SetupEffects(env, add = noOpAdd()),
+                SetupEffects(env, add = noOpAdd(), seatd = installedSeatd(env)),
                 detect = { SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps) },
                 desktopOn = { error("unattended never asks") },
                 modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
@@ -99,7 +99,7 @@ class SetupUpdateFooterTest {
             val runner = SetupUpdate(
                 prompts,
                 env,
-                SetupEffects(env, add = noOpAdd()),
+                SetupEffects(env, add = noOpAdd(), seatd = installedSeatd(env)),
                 detect = { SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps) },
                 desktopOn = { error("unattended never asks") },
                 modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
@@ -279,11 +279,11 @@ class SetupUpdateFooterTest {
                 desktopOn = { error("desktop not installed") },
                 modes = SetupModes(prompts, env, rows = ModeRows { emptyList() }),
             )
-            runBlocking { runner.run() }
+            runBlocking { assertFalse(runner.run()) }
         }
         assertTrue("seatd" in said && "splice setup --update" in said, said.toString())
         assertFalse("Up to date." in said, said.toString())
-        assertTrue("${YELLOW}1 open item listed above.$RESET" in said, said.toString())
+        assertTrue("Splice requires seatd" in said, said.toString())
     }
 
     /** [confirmDesktop] is the person's answer at the Desktop question; null is Enter, which takes its default. */

@@ -3,8 +3,11 @@ package splice.app.models
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
 import splice.core.model.HeadDiscoveredModels
+import splice.core.pool.PoolModelCoverage
+import splice.desktop.DoorPoolRosters
 import splice.models.list.ListedModel
 import splice.models.list.ModelList
+import splice.server.pool.UpstreamModelSnapshot
 import java.util.concurrent.ConcurrentHashMap
 
 internal fun interface PoolModelSnapshots {
@@ -15,15 +18,15 @@ internal fun interface PoolModelSnapshots {
 internal class PoolCatalogRosters(
     private val keys: Map<String, String>,
     private val snapshots: PoolModelSnapshots,
-) : HeadDiscoveredModels {
+) : HeadDiscoveredModels, DoorPoolRosters {
     private val decoded = ConcurrentHashMap<String, Projection>()
     private val empty = DiscoveredRoster(emptyList(), emptyList())
     private val pending = empty.copy(authoritative = true)
 
-    fun owns(key: String): Boolean = key in keys
+    override fun owns(key: String): Boolean = key in keys
 
     /** Null means this is not an authoritative live pool, including explicit discovery opt-out. */
-    fun coverage(key: String): PoolModelCoverage? =
+    override fun coverage(key: String): PoolModelCoverage? =
         keys[key]?.let { snapshots.of(it)?.coverage ?: PoolModelCoverage.INCOMPLETE }
 
     override fun forHead(key: String): List<DiscoveredModel> = rosterFor(key).models

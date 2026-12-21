@@ -246,8 +246,13 @@ class AccountPoolPinTest {
         )
 
         assertEquals("primary", pool.savedPins.head)
+        pool.view(null)
+        pool.nextTargetLabel()
         pool.effectiveOrder()
-        assertNull(pool.savedPins.head, "reading candidate order releases the saved pin on a new limit")
+        assertEquals("primary", pool.pinned())
+        assertEquals("primary", pool.savedPins.head, "previews do not change saved account policy")
+        pool.reconcilePins()
+        assertNull(pool.savedPins.head, "explicit reconciliation releases the saved pin on a new limit")
         assertNull(pool.pinned(), "Use now lets go on the first provider limit reading")
         assertSame(healthy, pool.chosen("new-session").account)
     }
@@ -267,6 +272,7 @@ class AccountPoolPinTest {
         account.cooldown.observeLimit()
         account.cooldown.limitLeft(refusal, RetryNotice {})
 
+        pool.reconcilePins()
         assertNull(pool.pinned(), "the same reply read again is new evidence")
     }
 

@@ -33,10 +33,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.app.DaemonBoundary
-import splice.app.auth.HeadModelsSource
 import splice.app.logStamp
-import splice.app.models.EndpointMisses
-import splice.app.models.RosterRefreshSchedule
+import splice.auth.HeadModelsSource
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
 import splice.core.model.HeadDiscoveredModels
@@ -51,6 +49,8 @@ import splice.models.discovery.KeptRoster
 import splice.models.discovery.RosterCache
 import splice.models.list.AskRound
 import splice.models.list.RosterMiss
+import splice.models.pool.EndpointMisses
+import splice.models.pool.RosterRefreshSchedule
 import splice.storage.config.StatePaths
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers

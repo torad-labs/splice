@@ -6,10 +6,13 @@
 package splice.app.desktop.pipe
 
 import splice.app.desktop.acp.DesktopPeerIdentity
-import splice.app.peer.PeerMcpLaunch
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.pipe.ClaudeLine
+import splice.desktop.pipe.PipeLeg
+import splice.sessions.peerhost.PeerMcpLaunch
+import splice.storage.process.ProcessRunner
 import java.nio.file.Path
 
 /** Sets up the environment a session's program starts with: the side-by-side variables taken out, and for Claude Code
@@ -30,10 +33,7 @@ internal class PipeLegs(
     fun start(line: ClaudeLine): PipeLeg {
         val native = peers.takeUnless { line.antigravity }
         val command = argv(line, native)
-        val builder = ProcessBuilder(command)
-            .redirectInput(ProcessBuilder.Redirect.PIPE)
-            .redirectOutput(ProcessBuilder.Redirect.INHERIT)
-            .redirectError(ProcessBuilder.Redirect.INHERIT)
+        val builder = ProcessRunner().interactive(command).redirectInput(ProcessBuilder.Redirect.PIPE)
         environment.apply(builder.environment(), claudeCode = !line.antigravity)
         val child = builder.start()
         native?.registered(child)

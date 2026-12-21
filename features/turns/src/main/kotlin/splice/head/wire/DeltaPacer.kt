@@ -31,8 +31,8 @@ package splice.head.wire
 import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import splice.core.json.SpliceJson
 import splice.core.perf.PerfKeys
 import splice.core.perf.TurnPerf
 import splice.core.util.HandledFailures
@@ -252,7 +252,7 @@ private data class DeltaRead(
 @Serializable
 private data class DeltaFrame(val delta: DeltaRead? = null)
 
-private val DELTA_JSON = Json { ignoreUnknownKeys = true }
+private val DELTA_JSON = SpliceJson.ignoreUnknown
 
 /** Reads an opaque frame's `delta` object once for pacing, splitting and delivery observation. */
 private object DeltaFields {

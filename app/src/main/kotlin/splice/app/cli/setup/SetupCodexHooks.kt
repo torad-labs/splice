@@ -3,11 +3,11 @@
 // blocks setup on failure.
 package splice.app.cli.setup
 
-import splice.app.capability.CodexHooksOutcome
-import splice.app.capability.CodexHooksReading
-import splice.app.capability.CodexHooksState
-import splice.app.capability.CodexPeerHooks
 import splice.core.util.Cancellables
+import splice.sessions.peercontrol.CodexHooksOutcome
+import splice.sessions.peercontrol.CodexHooksReading
+import splice.sessions.peercontrol.CodexHooksState
+import splice.sessions.peercontrol.CodexPeerHooks
 
 /** What the operator chose for `~/.codex/hooks.json` during setup. */
 internal data class CodexHooksChoice(

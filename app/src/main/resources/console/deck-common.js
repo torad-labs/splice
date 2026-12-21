@@ -40,7 +40,7 @@ window.SPLICE = (() => {
       taken.add(id);
       const heads = linked.filter(([, h]) => h && h.provider === g.key).map(([k]) => k);
       providers.push({
-        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, color: 'var(--p-' + base + ')',
+        id, key: g.key, name: g.label || g.key, family: g.family || null, auth: g.auth_kind || null, accountLogin: g.account_login || null, color: 'var(--p-' + base + ')',
         status: g.account_status || null, detail: g.account_detail || why.get(g.key) || null, unbuilt: why.get(g.key) || null, served: g.served_count || 0, total: g.total_count || 0,
         desktopOnly: g.desktop_only === true, mode: g.mode || null,
         heads, route: g.desktop_only === true || why.has(g.key) ? null : g.books_key || g.key, launch: heads[0] || null,

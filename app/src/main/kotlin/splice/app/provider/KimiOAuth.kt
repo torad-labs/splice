@@ -4,6 +4,7 @@ package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
 import splice.app.provider.assembly.OAuthAccountWiring
+import splice.auth.WiredAccount
 import splice.core.topology.AuthKind
 import splice.core.util.LogSink
 import splice.oauth.kimi.KimiRefresh

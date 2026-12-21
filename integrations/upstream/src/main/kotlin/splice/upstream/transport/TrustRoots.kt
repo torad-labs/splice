@@ -20,7 +20,7 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /** The roots every provider is trusted by: Java's own and the operating system's, read once per process. */
-public class TrustRoots(private val log: LogSink, private val env: EnvReader = EnvReader(System::getenv)) {
+internal class TrustRoots(private val log: LogSink, private val env: EnvReader = EnvReader(System::getenv)) {
     /** The trust a provider's client checks certificates with: the shared roots and [extra], its `ca_file`. */
     public fun manager(extra: List<X509Certificate> = emptyList()): X509TrustManager {
         val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }

@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ModuleGraph, parseModuleGraph } from "../../lib/selector.ts";
-import { modeFolders } from "../../lib/modes.ts";
+import { gradleModules, type GradleModule } from "../../lib/modes.ts";
 import { confineTo, type ImpactInput, testImpact, type TestImpact } from "../../lib/test-impact.ts";
 import { type CatalogText } from "../../lib/catalog-scope.ts";
 import { ZERO_SHA, git, type PushedRef, judgedBase } from "./refs.ts";
@@ -17,23 +17,7 @@ const BUILD_LOGIC_TEST = /^build-logic\/src\/test\//;
 const BUILD_LOGIC_SCRIPT = /^build-logic\/[^/]+\.gradle\.kts$/;
 const ROOT_SCRIPT_TASKS = ["help"];
 
-export interface GradleModule {
-  readonly path: string;
-  readonly dir: string;
-}
-
-/** The gradle projects of settings.gradle.kts, each with its directory, the modes its folder listing includes among them. */
-export function gradleModules(root: string): GradleModule[] {
-  const settings = join(root, "settings.gradle.kts");
-  if (!existsSync(settings)) return [];
-  const re = /project\("([^"]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g;
-  const modules: GradleModule[] = [];
-  for (const m of readFileSync(settings, "utf8").matchAll(re)) {
-    modules.push({ path: m[1] ?? "", dir: (m[2] ?? "").replace(/\/$/, "") });
-  }
-  for (const folder of modeFolders(root)) modules.push({ path: `:modes-${folder}`, dir: `modes/${folder}` });
-  return modules;
-}
+export { gradleModules, type GradleModule };
 
 /** The gradle project a repo-relative file belongs to: the module with the longest directory prefix. */
 export function moduleOf(modules: readonly GradleModule[], file: string): string | undefined {

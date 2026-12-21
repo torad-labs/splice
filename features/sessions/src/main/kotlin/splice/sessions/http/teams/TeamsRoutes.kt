@@ -15,7 +15,7 @@
 //   GET  /api/teams/{id}/economics               lifetime turns, tokens and dollars per slot
 //   and TeamReads' chat and activity, each for ?day= (a UTC date) or ?from=&to= (the caller's day).
 //
-// ECONOMICS joins perf rows on the 8-character session tag the row stores (TurnDrive.SESSION_TAG_CHARS
+// ECONOMICS joins perf rows on the 8-character session tag the row stores (SESSION_TAG_CHARS
 // in the gateway module, which this module cannot import), over EVERY session a slot ever held
 // (TeamSlot.sessionsHistory): a rebind must not erase a slot's past cost, which is the "never on the
 // live registry" rule of 4.13. Rows on the team's heads that carry no session tag cannot belong to

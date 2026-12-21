@@ -17,17 +17,17 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mcp.McpFrontCheck
-import splice.app.mcp.McpHarnessSyncSeams
 import splice.app.mcp.stdio.McpStdioResolution
 import splice.app.mcp.stdio.McpStdioTargets
-import splice.app.modes.DaemonModes
-import splice.app.modes.ModeMcp
-import splice.app.modes.ModeRows
 import splice.app.modes.PersonMcpNames
 import splice.core.mode.ModeSetting
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.setup.DesktopOwnMcp
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.SpliceDesktopMcp
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
 import splice.modes.api.FoundMode
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
@@ -38,6 +38,9 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeTool
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeMcp
+import splice.modeshost.ModeRows
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -70,7 +73,7 @@ class DesktopModeServersTest {
                 name,
                 "A $name.",
                 name,
-                "splice.app.desktop.setup.Answers",
+                "splice.desktop.setup.Answers",
                 listOf("look"),
                 kind,
                 ModeOffer(on = on, only = emptyList(), off = emptyList(), callersOff = callersOff),

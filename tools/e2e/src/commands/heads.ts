@@ -55,11 +55,9 @@
  *       (128+signum, tools/gate/src/lib/status.ts).
  */
 
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { layout } from "../../../gate/src/lib/repo.ts";
-import { liveStateDir as sharedLiveStateDir, readMgmtKey } from "../../../lib/state.ts";
-import { HARNESS_EXIT, FatalError, note, Report, authed, reachable, sleep, type Context } from "./heads/context.ts";
+import { readMgmtKey } from "../../../lib/state.ts";
+import { HARNESS_EXIT, FatalError, note, Report, authed, reachable, type Context } from "./heads/context.ts";
 import { receiptDir, parseHeads, tier1 } from "./heads/wire.ts";
 import { perfGate } from "./heads/perf.ts";
 import { plantOverlongMcp, mcpSurfaceGate } from "./heads/mcp.ts";
@@ -81,19 +79,6 @@ export const usage =
   "heads [--tier 1|2|all|perf-oracle|mcp-oracle|plant-oracle] [--head KEY] [--list] [--probe reasoning-cache]   " +
   "full-stack e2e over every configured head; `heads reasoning-cache` is the gateway-held reasoning-cache wire probe";
 
-// ── the state root ───────────────────────────────────────────────────────────
-/** V4-177: the same state-root rule as StatePaths.kt and app/src/main/dist/bin/splice-launch —
- *  SPLICE_STATE_DIR, then the pre-0.4 CLAUDEX_STATE_DIR, then ~/.splice/state, adopting
- *  ~/.claude-codex/state in place when that is the only root on the box.
- *
- *  Exported under this name because StateLayoutDoctorTest drives EVERY copy of the rule through
- *  production and pins this file by path: a copy that picks the other root reports "mgmt-key not
- *  found" on a healthy install, or cold-starts a second daemon against an empty state dir while
- *  the real one is serving. */
-export function liveStateDir(home: string = homedir(), env: Record<string, string | undefined> = process.env): string {
-  return sharedLiveStateDir(home, env);
-}
-
 // ── the heads run ────────────────────────────────────────────────────────────
 function required(name: string, what: string): string {
   const v = process.env[name];
@@ -101,27 +86,40 @@ function required(name: string, what: string): string {
   return v;
 }
 
+/** The installed CLI resolves both fields together. This probe owns no live daemon. */
+function liveTarget(): { stateDir: string; controlPort: number } {
+  const command = Bun.which("splice");
+  if (!command) throw new FatalError("splice is not installed on PATH; cannot read the live target");
+  const result = Bun.spawnSync([command, "target", "--json"], {
+    env: { ...process.env, SPLICE_HEAD: "splice" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.exitCode !== 0) throw new FatalError("splice target --json failed; check the installed CLI and config");
+  let target: unknown;
+  try {
+    target = JSON.parse(result.stdout.toString());
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new FatalError("splice target --json did not return JSON");
+  }
+  if (!target || typeof target !== "object" || !("stateDir" in target) || !("controlPort" in target) ||
+      typeof target.stateDir !== "string" || !target.stateDir.startsWith("/") ||
+      typeof target.controlPort !== "number" || !Number.isInteger(target.controlPort) ||
+      target.controlPort < 1 || target.controlPort > 65535) {
+    throw new FatalError("splice target --json did not return an absolute stateDir and a controlPort");
+  }
+  return { stateDir: target.stateDir, controlPort: target.controlPort };
+}
+
 async function runHeads(tier: string, onlyHead: string, list: boolean): Promise<number> {
   const root = layout().repoRoot;
-  const stateDir = liveStateDir();
-  const controlPort = process.env.SPLICE_CONTROL_PORT || "3096";
+  const { stateDir, controlPort } = liveTarget();
   const control = `http://127.0.0.1:${controlPort}`;
   const report = new Report();
 
   // ── preflight ──────────────────────────────────────────────────────────────
   if (!(await reachable(`${control}/health`, 3000))) {
-    note("daemon down — cold-starting (same recipe as the CLI)");
-    const opts = (process.env.SPLICE_JVM_OPTS || "-Xmx1024m").split(/\s+/).filter(Boolean);
-    Bun.spawn(["java", ...opts, "-jar", join(homedir(), ".local/share/splice/splice.jar"), "daemon"], {
-      stdio: ["ignore", "ignore", "ignore"],
-    }).unref();
-    for (let i = 0; i < 60; i++) {
-      if (await reachable(`${control}/health`, 2000)) break;
-      await sleep(250);
-    }
-  }
-  if (!(await reachable(`${control}/health`, 3000))) {
-    throw new FatalError(`control plane not answering on :${controlPort}`);
+    throw new FatalError(`control plane not answering on :${controlPort}; start splice before probing live heads`);
   }
   let mgmt: string;
   try {

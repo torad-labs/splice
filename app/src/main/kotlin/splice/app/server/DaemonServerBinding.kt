@@ -11,6 +11,8 @@ import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
+import splice.server.pool.UpstreamPools
+import splice.server.pool.UpstreamStatePoll
 import splice.server.profile.ServerMode
 import splice.server.profile.ServerReach
 import splice.server.profile.ServerRelay
@@ -30,8 +32,8 @@ internal data class ServerAttachments(
     val served: ServedTurnBoard,
     val gateway: TeamGateway?,
     val mods: ServerModRoutes?,
-    val policyResolver: splice.app.modes.ModePolicyResolver?,
-    val lifecycleSource: splice.app.modes.ModeLifecycleSource?,
+    val policyResolver: splice.modeshost.ModePolicyResolver?,
+    val lifecycleSource: splice.modeshost.ModeLifecycleSource?,
 )
 
 /** Assembles one listener against its current topology; the daemon still owns its lifetime and pollers. */

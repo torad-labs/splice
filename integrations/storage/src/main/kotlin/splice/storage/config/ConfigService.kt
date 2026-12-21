@@ -3,7 +3,6 @@
 // the winning value and source together. PATCH persists to the state file best-effort; env wins again at boot.
 package splice.storage.config
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -24,6 +23,7 @@ import splice.core.config.headOnlyKnobKeys
 import splice.core.config.knobsByKey
 import splice.core.config.restartRequiredKnobKeys
 import splice.core.config.retiredKnobsByKey
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapReservations
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
@@ -61,7 +61,7 @@ public class ConfigService(
     // headKey -> what that head inherits from its provider ([providers.<p>.overrides]), beneath its own overrides.
     inheritedOverrides: Map<String, Map<String, String>> = emptyMap(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     private val envReader: EnvReader = envReader ?: EnvReader(System::getenv)
 

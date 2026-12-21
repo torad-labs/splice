@@ -5,6 +5,7 @@ package splice.accounts.pool
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.auth.AccountDisplayName
 import splice.core.auth.AccountRef
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
@@ -14,9 +15,6 @@ import java.nio.file.Path
 
 /** The names file, kept beside the other daemon state. */
 public const val ACCOUNT_NAMES_FILE: String = "account-names.json"
-
-// why: the longest name a card's name slot holds whole, the same bound a stored pool label has (MAX_LABEL_CHARS).
-private const val MAX_NAME_CHARS = 48
 
 @Serializable
 private data class NamesDocument(
@@ -42,13 +40,8 @@ public class AccountNameStore(private val file: Path) {
     @Synchronized
     public fun set(ref: String, name: String) {
         val trimmed = name.trim()
-        val refused = when {
-            !refShape.matches(ref) -> "Not an account"
-            trimmed.length > MAX_NAME_CHARS -> "Too long"
-            trimmed.any(Char::isISOControl) -> "Not a name"
-            else -> null
-        }
-        refused?.let { throw AccountNameRefused(it) }
+        if (!refShape.matches(ref)) throw AccountNameRefused("Not an account")
+        AccountDisplayName().refusal(trimmed)?.let { throw AccountNameRefused(it) }
         val document = read()
         write(document.copy(names = if (trimmed.isEmpty()) document.names - ref else document.names + (ref to trimmed)))
     }

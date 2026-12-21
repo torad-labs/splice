@@ -7,11 +7,11 @@
 // never reach the link: until Nov 29, 2026 both were said in a clause after "claude is on the door now", with exit 0.
 package splice.app.control
 
-import splice.app.desktop.setup.DesktopAct
 import splice.client.wrap.CallerPath
 import splice.client.wrap.WrapResult
 import splice.client.wrap.WrappedHead
 import splice.core.wire.HttpStatus
+import splice.desktop.setup.DesktopAct
 import java.nio.file.Path
 
 /** The daemon's wrap of `claude`, read at each use; null on a control plane that launches nothing. */

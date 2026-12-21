@@ -10,8 +10,8 @@ package splice.app.cli.desktop
 import splice.app.cli.hook.STDOUT_FD
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
-import splice.app.desktop.record.DesktopKey
 import splice.core.terminal.TerminalOutput
+import splice.desktop.record.DesktopKey
 import java.nio.file.Path
 
 internal class DesktopCredential(

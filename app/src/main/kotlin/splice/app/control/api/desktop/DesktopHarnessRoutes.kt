@@ -27,10 +27,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.desktop.harness.HarnessFileRead
-import splice.app.desktop.harness.HarnessTarget
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.desktop.harness.HarnessFileRead
+import splice.desktop.harness.HarnessTarget
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 

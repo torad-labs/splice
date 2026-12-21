@@ -11,9 +11,8 @@
 package splice.app
 
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.app.process.LinuxProc
-import splice.app.process.linuxProcRoot
 import splice.client.mcp.McpLaunchPlanner
+import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.McpHandshakeBudget
 import splice.control.mcp.hub.McpHub
@@ -25,7 +24,6 @@ import splice.control.mcp.hub.McpLaunchEnv
 import splice.control.mcp.hub.McpLaunchPlace
 import splice.control.mcp.hub.McpLaunchPlaces
 import splice.control.mcp.hub.McpLaunchServers
-import splice.core.config.UserHome
 import splice.core.mcp.McpBearer
 import splice.core.mcp.McpServerInput
 import splice.core.mcp.McpSharing
@@ -37,32 +35,37 @@ import splice.core.util.SafeFailureText
 import splice.launch.install.InstallLayout
 import splice.sessions.registry.DarwinPs
 import splice.sessions.registry.ProcessEnvironment
+import splice.storage.config.StatePaths
+import splice.storage.mcp.McpUserRegistry
 import splice.storage.process.LaunchOwners
-import java.io.File
+import splice.storage.process.LinuxProc
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStdin
+import splice.storage.process.linuxProcRoot
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.concurrent.TimeUnit
 
 // why: the byte that ends each NAME=value entry in /proc/<pid>/environ.
 private const val NUL_SEPARATOR = '\u0000'
 
 internal class McpHubWiring(
     private val global: GlobalMcpServers,
-    private val stateDir: Path,
+    statePaths: StatePaths,
     procRoot: Path = linuxProcRoot,
 ) {
+    private val stateDir = statePaths.stateDir
+    private val home = statePaths.homeDir
+    private val vanilla = statePaths.claudeDir
     private val proc = LinuxProc(procRoot)
     private val owners = LaunchOwners(stateDir)
     private val environment = ProcessEnvironment(procRoot, owners)
     private val planner = McpLaunchPlanner(
-        UserHome.dir(),
-        services = splice.client.mcp.McpServiceRegistry(
-            UserHome.dir(),
-            paths = splice.storage.config.StatePaths(baseOverride = stateDir),
-        ),
-        registry = splice.storage.mcp.McpUserRegistry(splice.storage.config.StatePaths(baseOverride = stateDir)),
+        home,
+        services = McpServiceRegistry(home, statePaths.envReader, statePaths),
+        registry = McpUserRegistry(statePaths),
     )
     private val darwin = DarwinPs()
 
@@ -80,7 +83,7 @@ internal class McpHubWiring(
     /** The servers a launch loads: step 1's plan for its home and folder, or the user-scope servers. */
     val servers: McpLaunchServers = McpLaunchServers { launch, place ->
         val pid = launch.toLongOrNull()
-        val home = place?.let { pid?.let { environment.configHome(it, UserHome.claudeDir()) } }
+        val home = place?.let { pid?.let { environment.configHome(it, vanilla) } }
         if (place == null || home == null) {
             global.inputs()
         } else {
@@ -108,7 +111,7 @@ internal class McpHubWiring(
             return McpHubOff(refusal)
         }
         log("[mcp-hub] on: holders run from ${LogSafe.str(bin.toString())}\n")
-        val paths = McpHubPaths(stateDir, bin.resolve("splice-mcp-holder"), UserHome.dir())
+        val paths = McpHubPaths(stateDir, bin.resolve("splice-mcp-holder"), home)
         return McpHub(sharing, servers, places, paths, startBound, io, log)
     }
 
@@ -155,14 +158,13 @@ internal class McpHubWiring(
  *  prints it on the line starting n. Null when lsof cannot say. */
 private class DarwinCwd {
     fun of(pid: Long): Path? = try {
-        val process = ProcessBuilder("/usr/sbin/lsof", "-a", "-p", pid.toString(), "-d", "cwd", "-Fn")
-            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        val out = process.inputStream.bufferedReader().use { it.readText() }
-        val exited = process.waitFor(LSOF_WAIT_MS, TimeUnit.MILLISECONDS)
-        if (!exited) process.destroyForcibly()
-        out.takeIf { exited }?.lineSequence()?.firstOrNull { it.startsWith("n/") }?.let { Paths.get(it.substring(1)) }
+        val request = ProcessRequest(
+            listOf("/usr/sbin/lsof", "-a", "-p", pid.toString(), "-d", "cwd", "-Fn"),
+            LSOF_WAIT_MS,
+            stdin = ProcessStdin.CLOSE,
+        )
+        val out = ProcessRunner().run(request).exitOrThrow()?.stdout
+        out?.lineSequence()?.firstOrNull { it.startsWith("n/") }?.let { Paths.get(it.substring(1)) }
     } catch (failure: IOException) {
         HandledFailures.record("mcp_hub_wiring.darwin_lsof_cwd", failure)
         null

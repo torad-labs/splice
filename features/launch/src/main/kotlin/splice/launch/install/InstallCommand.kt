@@ -21,6 +21,9 @@ public class InstallCommand(private val output: TerminalOutput, errors: Terminal
     private val sideBySide = SideBySideCliLink()
     private val uninstaller = UninstallCommand(output, errors, heads = heads)
 
+    /** Refuse a broken installation before fetching any companion runtime. */
+    public fun missingShim(env: EnvReader): String? = linker.missingShim(env)
+
     /** The wrappers [headArg] names; for the whole install (`--all` or none) also the Antigravity shim install.sh lays
      *  (GeminiShim), so an install from before it, or one whose bin folder moved, gets it. A shim that cannot be laid
      *  is said, as install.sh says it, and fails nothing. */

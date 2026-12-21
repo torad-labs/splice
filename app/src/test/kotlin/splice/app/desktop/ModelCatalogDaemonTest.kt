@@ -25,9 +25,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.record.DesktopKey
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
+import splice.desktop.record.DesktopKey
 import splice.head.awaitListening
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey

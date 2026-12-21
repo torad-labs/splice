@@ -9,18 +9,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.LoginFiles
 import splice.app.cli.Command
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.AuthConfig
-import splice.core.topology.Dialect
-import splice.core.topology.ProviderConfig
 import splice.core.wire.HttpStatus
 import splice.topology.TopologyLoader
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 
 class LoginCommandTest {
 
@@ -54,45 +49,6 @@ class LoginCommandTest {
             parser.parse(arrayOf("login", "--no-browser")),
         )
         assertEquals(null, parser.parse(arrayOf("login", "codex", "--no-browser")))
-    }
-
-    @Test
-    fun `oauth login writes to the provider configured auth file`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.OPENAI_RESPONSES,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig("chatgpt-oauth", file = "/tmp/splice-custom-auth.json"),
-        )
-        assertEquals(
-            Paths.get("/tmp/splice-custom-auth.json"),
-            LoginFiles.oauthAuthPath(provider),
-        )
-    }
-
-    // 2026-09-05: a head with no auth.file signs in to SPLICE's own file for its kind — never the
-    // native app's (~/.grok/auth.json here), whose refresh rotation would invalidate splice's session.
-    @Test
-    fun `oauth login defaults to the splice-owned file for the kind, never the native app's`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.OPENAI_RESPONSES,
-            baseUrl = "https://example.invalid",
-            auth = AuthConfig("grok-oauth"),
-        )
-        val path = LoginFiles.oauthAuthPath(provider)
-        assertEquals(Paths.get(TopologyLoader.expandHome("~/.config/splice/auth/grok.json")), path)
-        assertFalse(path.endsWith(Paths.get(".grok", "auth.json")))
-    }
-
-    @Test
-    fun `muse oauth login defaults to the splice-owned file, never the Muse Code CLI's`() {
-        val provider = ProviderConfig(
-            dialect = Dialect.ANTHROPIC_PASSTHROUGH,
-            baseUrl = "https://api.meta.ai",
-            auth = AuthConfig("muse-oauth"),
-        )
-        val path = LoginFiles.oauthAuthPath(provider)
-        assertEquals(Paths.get(TopologyLoader.expandHome("~/.config/splice/auth/muse.json")), path)
-        assertFalse(path.endsWith(Paths.get("muse", "auth.json")))
     }
 
     @Test
@@ -170,7 +126,7 @@ class LoginCommandTest {
             put("label", "Max")
         }
         val daemon = object : ClaudeCliSignInClient {
-            override fun mgmtKey(): String = "mgmt-key"
+            override fun mgmtKey(file: Path): String = "mgmt-key"
             override fun getJson(url: String, key: String): JsonObject = signedIn
             override fun postJson(url: String, key: String, body: String): JsonObject = signedIn.also { posted += url }
             override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, signedIn)
@@ -191,11 +147,28 @@ class LoginCommandTest {
     }
 
     /** What `splice login <word>` prints over the config [toml], with the home redirected to [tmp]. */
+    @Test
+    fun `with no name, the choice lists the providers of an install with no heads`(@TempDir tmp: Path) {
+        val printed = loginOn(tmp, PROVIDERS_ONLY_TOML, null, label = "work")
+
+        assertTrue(printed.contains("splice login openrouter, splice login codex"), printed)
+    }
+
+    /** A head and a provider both named alpha: the head is what `alpha login` has always reached, so it wins. */
+    @Test
+    fun `a head wins over a provider of the same name`(@TempDir tmp: Path) {
+        val printed = loginOn(tmp, HEAD_AND_PROVIDER_TOML, "alpha")
+
+        assertTrue(printed.contains("splice key set BETA_KEY"), printed)
+        assertFalse(printed.contains("ALPHA_API_KEY"), printed)
+    }
+
     private fun loginOn(
         tmp: Path,
         toml: String,
-        word: String,
+        word: String?,
         discard: Boolean = false,
+        label: String? = "work".takeIf { discard },
     ): String {
         val config = tmp.resolve(".config").resolve("splice").resolve("splice.toml")
         Files.createDirectories(config.parent)
@@ -206,7 +179,6 @@ class LoginCommandTest {
         try {
             UserHome.within(tmp) {
                 assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
-                val label = "work".takeIf { discard }
                 val status = runBlocking { Command.Login(word, label = label, discard = discard).run() }
                 assertEquals(1, status, "an unsuccessful provider login must exit nonzero")
             }
@@ -286,4 +258,40 @@ auth = { kind = "client" }
 id = "claude-opus-5-5"
 label = "Claude Opus 5.5"
 context_window = 1000000
+"""
+
+private const val PROVIDERS_ONLY_TOML = """
+[providers.openrouter]
+dialect = "openai-chat"
+base_url = "https://example.invalid"
+auth = { kind = "api-key" }
+
+[providers.codex]
+dialect = "openai-responses"
+base_url = "https://example.invalid"
+auth = { kind = "chatgpt-oauth" }
+"""
+
+/** A provider named alpha, and a head named alpha on another provider, beta, whose key lives in BETA_KEY. */
+private const val HEAD_AND_PROVIDER_TOML = """
+[providers.alpha]
+dialect = "openai-chat"
+base_url = "https://example.invalid"
+auth = { kind = "api-key" }
+
+[providers.beta]
+dialect = "openai-chat"
+base_url = "https://example.invalid"
+auth = { kind = "api-key", env = "BETA_KEY" }
+
+[[providers.beta.models]]
+id = "m"
+label = "M"
+context_window = 200000
+
+[heads.alpha]
+provider = "beta"
+port = 3101
+discovery_prefix = "claude-alpha--"
+pinned_model = "m"
 """

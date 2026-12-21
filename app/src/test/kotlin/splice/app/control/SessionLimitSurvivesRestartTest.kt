@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.sources.PerfStatsSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
@@ -38,6 +37,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
+import splice.usage.sources.PerfStatsSource
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path

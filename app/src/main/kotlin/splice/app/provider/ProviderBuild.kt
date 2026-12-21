@@ -3,7 +3,6 @@
 // qualifying through Daemon; read by HeadBuildInputs, the provider arms and LaunchSpecFactory.
 package splice.app.provider
 
-import splice.app.provider.local.LocalRowsCheck
 import splice.core.config.SpliceConfig
 import splice.core.model.HeadDiscoveredModels
 import splice.core.model.ModelCatalog
@@ -12,6 +11,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.turn.WatchdogBudget
+import splice.diagnostics.probe.LocalRowsCheck
 import splice.upstream.retry.CLIENT_WALL_GRACE_MS
 import splice.upstream.retry.MAX_HOLD_MS
 

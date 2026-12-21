@@ -8,16 +8,17 @@
 package splice.app.modes
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.McpGlobalRead
-import splice.app.desktop.setup.DesktopMcpEntries
-import splice.app.desktop.setup.DesktopProfileSync
-import splice.app.desktop.setup.DesktopPrograms
-import splice.app.mcp.McpDesktopSync
 import splice.client.mcp.McpServiceRegistry
 import splice.core.mcp.CLAUDE_JSON_FILE
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.desktop.mcp.McpDesktopSync
+import splice.desktop.setup.DesktopMcpEntries
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.DesktopPrograms
+import splice.mcp.harness.McpGlobalRead
+import splice.modeshost.McpNames
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
@@ -33,7 +34,7 @@ internal class PersonMcpNames(
     paths: StatePaths,
     env: EnvReader = paths.envReader,
     osName: String = System.getProperty("os.name").orEmpty(),
-) {
+) : McpNames {
     private val services = McpServiceRegistry(home, env, paths)
     private val registry = McpUserRegistry(paths)
     private val read = McpGlobalRead(home, LogSink {}, services, registry)
@@ -46,7 +47,7 @@ internal class PersonMcpNames(
     @Volatile
     private var last: Reading? = null
 
-    fun names(): Set<String> {
+    override fun names(): Set<String> {
         val profiles = gatewayProfiles()
         val watched = files + services.files() + (listOf(usualDesktop) + profiles).map(desktop::configIn)
         val stamps = watched.associateWith(::stamp)

@@ -16,7 +16,7 @@ import java.nio.file.Path
 private const val SEATD_RETRY = "splice setup --update"
 private const val SEATD_INSTALL_LOCK = ".install.lock"
 
-/** Local availability and consented installation of the optional seatd bundle. */
+/** Local availability and verified installation of the required seatd bundle. */
 public interface SeatdCompanion {
     /** The seatd this machine runs, wherever it came from: the person's own install, or a copy of splice's
      *  (SeatdOnMachine). [installed] is only about this release's own copy. */

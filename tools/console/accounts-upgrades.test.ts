@@ -3,7 +3,7 @@
 // ordering, and zero-Claude support), and first-run starter + filter-empty onboarding views.
 import { afterAll, beforeAll, beforeEach, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, provider, served, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (head: string, provider: string, kind: string, label: string, name: string, over: Record<string, unknown> = {}) => ({
@@ -98,7 +98,7 @@ test("Add account lives prominently in the top-right header and offers a provide
     await glass(page).locator('.add-pill[data-key="openai"]').click();
     await expect(glass(page)).toContainText("A ChatGPT login");
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{ intent: "add" }]);
     await expect(glass(page).locator("a", { hasText: "Open the sign-in page" })).toBeVisible();
   } finally {
     await page.close();
@@ -230,8 +230,75 @@ test("first-run with zero accounts renders the starter onboarding view with live
     await starter.locator('[data-start-add="openai"]').click();
     await expect(glass(page)).toContainText("A ChatGPT login");
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{ intent: "add" }]);
   } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("an unknown integration declares its own login and independent edit capabilities", async () => {
+  const svc = stub({
+    ...served(
+      provider("river", "River", null, [], { auth_kind: "rental-keychain", account_login: "add" }),
+      provider("lake", "Lake", null, [], { auth_kind: "opaque", account_login: null }),
+    ),
+    "/api/accounts": { accounts: [
+      login("lake", "lake", "opaque", "fixed", "Read only", { can_rename: false, can_remove: false, edit_target: null }),
+      login("river", "river", "rental-keychain", "alias", "Shared file", { can_remove: false }),
+    ] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(svc.url + "/accounts.html");
+    await expect(page.locator(".lane")).toHaveCount(2);
+    await expect(page.locator('[data-add="river"]')).toBeVisible();
+    await expect(page.locator('[data-add="lake"]')).toHaveCount(0);
+    for (const [name, rename] of [["Read only", false], ["Shared file", true]] as const) {
+      const row = page.locator(".lane", { hasText: name });
+      await row.locator('[data-act="menu"]').click();
+      await expect(page.getByRole("menuitem", { name: "Rename" })).toHaveCount(rename ? 1 : 0);
+      await expect(page.getByRole("menuitem", { name: "Sign out" })).toHaveCount(0);
+      await page.getByRole("menuitem", { name: "Inspect" }).click();
+      await expect(glass(page).locator('[data-act="rename"]')).toHaveCount(rename ? 1 : 0);
+      await expect(glass(page).locator('[data-act="signout"]')).toHaveCount(0);
+      await glass(page).locator('[data-act="close"]').click();
+    }
+  } finally {
+    await page.close();
+    svc.stop();
+  }
+}, 30_000);
+
+test("only selectable accounts participate in the saved order, even beside an empty native place", async () => {
+  const first = login("acme", "openai", "opaque", "north", "First");
+  const second = login("acme", "openai", "opaque", "south", "Second");
+  const place = login("acme", "openai", "client", "empty", "Empty", { selector_key: "native:empty", credential_present: false, login_place: { route: "places", id: "empty" } });
+  currentRows = [first, second, place];
+  const get = "/api/auth/acme/order", put = "PUT " + get;
+  const original = [s.answers[get], s.answers[put]];
+  let saved = ["north", "south"];
+  s.answers[get] = () => ({ order: saved, effective_order: [...saved, "other-slot"] });
+  s.answers[put] = (_: URL, body: { order: string[] }) => {
+    if (body.order.some(key => !saved.includes(key))) return Response.json({ error: "unknown slot" }, { status: 400 });
+    saved = body.order;
+    return { order: saved };
+  };
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(s.url + "/accounts.html");
+    await page.locator(".lane", { hasText: "Second" }).locator('[data-act="menu"]').click();
+    await page.getByRole("menuitem", { name: "Move to the top" }).click();
+    await expect.poll(() => saved).toEqual(["south", "north"]);
+    await page.reload();
+    await expect(page.locator(".lane .nm")).toHaveText(["Second", "First", "Empty"]);
+    const empty = page.locator(".lane", { hasText: "Empty" });
+    await expect(empty.locator('[data-act="grip"]')).toHaveCount(0);
+    s.answers["POST /api/places/empty/login"] = { id: "place-login", state: "waiting", user_code: "PLACE-LOGIN" };
+    await empty.locator('[data-act="signin"]').click();
+    await expect(glass(page)).toContainText("PLACE-LOGIN");
+  } finally {
+    delete s.answers["POST /api/places/empty/login"];
+    [s.answers[get], s.answers[put]] = original;
     await page.close();
   }
 }, 30_000);

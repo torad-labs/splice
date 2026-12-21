@@ -24,13 +24,13 @@ package splice.head.wire
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.config.Knob
 import splice.core.config.KnobSource
 import splice.core.config.PROVIDER_LAYER_PREFIX
+import splice.core.json.SpliceJson
 import splice.core.topology.TRACE_FOLLOW_HISTORY
 import splice.core.topology.Topology
 import splice.core.topology.TopologyKnobLayer
@@ -135,7 +135,7 @@ public class CaptureRoutes(
     private val config: ConfigService,
     private val topology: TopologyWriterSource,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** GET reports the live switch and effective retention of the named route. */
     public fun read(head: String): JsonReply {

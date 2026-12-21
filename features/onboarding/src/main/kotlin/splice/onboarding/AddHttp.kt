@@ -7,6 +7,7 @@
 package splice.onboarding
 
 import splice.core.util.HandledFailures
+import splice.http.HttpClients
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -23,7 +24,7 @@ internal fun interface AddHttp {
     operator fun invoke(method: String, url: String, headers: Map<String, String>, body: String?): AddHttpReply?
 }
 
-internal class JdkAddHttp(private val client: HttpClient = HttpClient.newHttpClient()) : AddHttp {
+internal class JdkAddHttp(private val client: HttpClient = HttpClients().jdk()) : AddHttp {
     // The one network seam of `splice add`: 'nothing answers' (a refused connection, a timeout, a URL or
     // method the JDK rejects) is the probe's normal negative, and each caller turns the null into its own
     // printed check row.

@@ -19,7 +19,7 @@ const login = (label: string, name: string, email: string, over: Record<string, 
 });
 const ROWS = [
   login("harbor", "Harbor work", "harbor@made-up.invalid", { selected: true }),
-  login("dock", "Dock home", "dock@made-up.invalid", { ref: "d0c4" }),
+  login("dock", "Dock home", "dock@made-up.invalid", { ref: "d0c4fe01" }),
   login("pier", "Pier spare", "pier@made-up.invalid", { seven_day_used_percent: 100 }),
   login("quay", "Quay old", "quay@made-up.invalid", { credential_present: false, last_read_failure: { reason: "signed_out", at_epoch_seconds: sec(NOW - HOUR) } }),
 ];
@@ -113,10 +113,38 @@ test("Rename names a login by its ref where it has one, and where it is kept whe
       await page.keyboard.type(to);
       await page.keyboard.press("Enter");
     }
-    await expect.poll(() => sent("PUT", "/api/accounts/names/d0c4").map((c) => c.body)).toEqual([{ name: "Dock away" }]);
+    await expect.poll(() => sent("PUT", "/api/accounts/names/d0c4fe01").map((c) => c.body)).toEqual([{ name: "Dock away" }]);
     await expect.poll(() => sent("PATCH", "/api/auth/claude/accounts/harbor").map((c) => [c.body, c.query.get("target_kind")]))
-      .toEqual([[{ label: "Harbor day" }, "pool"]]);
+      .toEqual([[{ name: "Harbor day" }, "pool"]]);
   } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("background roster reads do not submit or discard a draft; an intentional save survives reload", async () => {
+  const route = "PUT /api/accounts/names/d0c4fe01";
+  let name = "Dock home";
+  const original = s.answers["/api/accounts"];
+  s.answers["/api/accounts"] = () => ({ accounts: ROWS.map(r => r.ref ? { ...r, display_name: name } : r) });
+  s.answers[route] = (_: URL, body: { name: string }) => { name = body.name; return {}; };
+  const page = await at();
+  try {
+    await lane(page, name).locator('[data-act="menu"]').click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.keyboard.type("Work");
+    const refresh = page.waitForResponse(r => r.url().endsWith("/api/accounts"));
+    await page.evaluate(() => dispatchEvent(new Event("splice:signed-in")));
+    await (await refresh).finished();
+    await page.keyboard.type(" Team");
+    await expect(page.locator('[contenteditable="true"]')).toHaveText("Work Team");
+    bunExpect(name).toBe("Dock home");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => name).toBe("Work Team");
+    await page.reload();
+    await expect(lane(page, "Work Team")).toBeVisible();
+  } finally {
+    s.answers["/api/accounts"] = original;
+    delete s.answers[route];
     await page.close();
   }
 }, 30_000);

@@ -2,6 +2,9 @@
 package splice.app.cli.session
 
 import splice.core.util.SafeFailureText
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
@@ -36,10 +39,14 @@ internal class ProcessSeatdRunner(
 
     override fun run(invocation: SeatdInvocation): SeatdCommandResult {
         val command = listOf(invocation.binary.toString()) + invocation.args
-        val builder = ProcessBuilder(command)
-        invocation.workDir?.let { builder.directory(it.toFile()) }
-        if (invocation.env.isNotEmpty()) builder.environment().putAll(invocation.env)
-        if (invocation.inheritIo) builder.inheritIO()
+        val context = ProcessContext(invocation.workDir, invocation.env)
+        val builder = if (invocation.inheritIo) {
+            ProcessRunner().interactive(command, context)
+        } else {
+            ProcessRunner().prepare(
+                SpawnRequest(command, context, ProcessBuilder.Redirect.PIPE, ProcessBuilder.Redirect.PIPE),
+            )
+        }
         return execute(builder, invocation.inheritIo)
     }
 

@@ -30,6 +30,7 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
 import splice.core.head.HeadHealth
+import splice.core.util.EnvReader
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
@@ -48,7 +49,10 @@ class RuntimeNotAnsweringControlPlaneTest {
     fun `the readings the watch holds reach the heads route, and a change to them reaches it`(
         @TempDir dir: Path,
     ) = runTest {
-        val paths = StatePaths(baseOverride = dir.resolve("state"))
+        val paths = StatePaths(
+            baseOverride = dir.resolve("state"),
+            envReader = EnvReader { name -> dir.toString().takeIf { name == "HOME" } },
+        )
         val probes = ScriptedProbes()
         val plane = ControlPlane(DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }), { })
         val server = plane.start(

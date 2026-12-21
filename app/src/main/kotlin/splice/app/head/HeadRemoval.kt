@@ -6,7 +6,6 @@
 package splice.app.head
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -18,6 +17,7 @@ import splice.accounts.order.ACCOUNT_PINS_FILE
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.order.AccountPinStore
 import splice.core.auth.SavedPins
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
@@ -41,7 +41,7 @@ internal class HeadRemoval(
     private val facts: HeadRemovalFacts,
     private val log: LogSink,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val retired = RetiredHeads(statePaths.stateDir)
     private val links = WrapperLinks(wrapperBin, log)
 

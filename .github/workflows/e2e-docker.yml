@@ -69,24 +69,8 @@ jobs:
         run: |
           set -euo pipefail
           shim=app/src/main/dist/bin/splice-launch
-          candidate=$(sed -nE 's/^SPLICE_GATEWAY_VERSION="([^"]+)"$/\1/p' "$shim")
-          [[ $candidate =~ ^([0-9]+\.[0-9]+\.[0-9]+)([-+][0-9A-Za-z.+-]+)?$ ]] ||
-            { echo "::error::invalid candidate gateway version ($candidate)"; exit 1; }
-          core=${BASH_REMATCH[1]}
-          from=$(curl -fsSL https://splice.torad.ai/download/releases.json |
-            jq -er --arg core "$core" '
-              def triplet: split(".") | map(tonumber);
-              ($core | triplet) as $candidate
-              | [ .[]
-                  | select(.draft == false and .prerelease == false)
-                  | .tag_name
-                  | select(type == "string" and
-                      test("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))
-                  | {tag: ., v: (ltrimstr("v") | triplet)}
-                  | select(.v < $candidate) ]
-              | max_by(.v) | .tag // error("no stable release older than candidate")
-            ')
-          echo "upgrade rehearsal: $from -> $candidate"
+          source tools/e2e/docker/release-assets.sh
+          from=$(previous_stable "$shim")
           tools/e2e/docker/run.sh --no-build --upgrade-from "$from" \
             --jar app/build/libs/app-all.jar --shim "$shim"
       - name: legacy installer upgrade from v0.3.2
@@ -98,6 +82,9 @@ jobs:
       - name: plan limit
         if: ${{ !cancelled() && matrix.lane != 'upgrade' }}
         run: tools/e2e/docker/run.sh --no-build --scenario plan-limit --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
+      - name: convention drift and Mod UI with real Claude Code
+        if: ${{ !cancelled() }}
+        run: tools/e2e/docker/run.sh --no-build --scenario drift-matrix --jar app/build/libs/app-all.jar --shim app/src/main/dist/bin/splice-launch
       - name: keep the receipts
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

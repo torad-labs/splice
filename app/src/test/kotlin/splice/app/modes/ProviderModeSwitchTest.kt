@@ -23,6 +23,11 @@ import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.harness.agent.AgentSession
 import splice.modes.api.ModeCatalogReader
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeRows
+import splice.modeshost.ModeSwitch
+import splice.modeshost.ModeTools
+import splice.modeshost.Switched
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader

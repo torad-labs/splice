@@ -1,18 +1,6 @@
 ---
 name: splice
-description: >-
-  Operate, inspect, configure, and troubleshoot a Splice gateway installation
-  (`splice` CLI, `splice.toml`, `keys.toml`, and loopback control plane `/api/*`).
-  Make sure to use this skill whenever checking Splice status or health
-  (`splice status`, `splice doctor`), checking provider/account quota availability
-  (`splice accounts --available`, `splice usage`), inspecting logs, wire traffic,
-  or traces (`splice logs`, `splice wire`, `splice trace`), adding providers or
-  API keys, running `splice setup [--update]`, putting `claude` on the
-  door, editing `splice.toml` or runtime knobs, restarting the daemon, or
-  operating Team Server Mode — even if the user only asks why a turn failed, which
-  models have quota, or how to configure Splice. For multi-agent peer messaging
-  and session lifecycle use `splice-peer`; for authoring Splice Mods and Modes use
-  `splice-mods`; for Claude Code Desktop Policy use `splice-desktop-policy`.
+description: "Operate the Splice gateway, providers, accounts, quota, logs and runtime configuration."
 ---
 <!-- splice-managed: splice-plugin -->
 

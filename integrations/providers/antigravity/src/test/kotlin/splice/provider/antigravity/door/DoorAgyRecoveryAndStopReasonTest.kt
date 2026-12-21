@@ -70,7 +70,7 @@ class DoorAgyRecoveryAndStopReasonTest {
                 prompts[0][0].contains("Be concise.") && prompts[0][0].contains("[Tool lookup_price:"),
                 "${prompts[0]}",
             )
-            assertEquals("[Tool result (toolu_1): $142.50]", prompts[0][1])
+            assertEquals("[Tool result for lookup_price (toolu_1): $142.50]", prompts[0][1])
 
             assertTrue(prompts[1][0].contains("User: check AMD price"), "${prompts[1]}")
             assertEquals("[Tool error (toolu_2): quota exceeded]", prompts[1][1])

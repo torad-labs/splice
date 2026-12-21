@@ -7,6 +7,7 @@ package splice.onboarding
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.oauth.StoredCredential
@@ -15,7 +16,7 @@ import java.nio.file.Path
 
 private const val SIGN_IN = "sign in again"
 
-internal class AddCredentialFile(private val json: Json = Json { ignoreUnknownKeys = true }) {
+internal class AddCredentialFile(private val json: Json = SpliceJson.ignoreUnknown) {
 
     /** WHICH reader judges a kind's file is [StoredCredential]'s (2026-09-22) — this check and
      *  `splice models`' bearer lookup must not disagree about where a kind keeps its token. */

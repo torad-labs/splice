@@ -1,10 +1,10 @@
 // NEW: detect-then-preselect facts for splice setup (cli-wizard CW-6).
 package splice.app.cli.setup
 
-import splice.app.auth.claude.ClaudeLoginFactsReader
 import splice.app.capability.Capabilities
 import splice.app.capability.CapabilityLook
 import splice.app.cli.AdminSupport
+import splice.auth.claude.ClaudeLoginFactsReader
 import splice.core.config.UserHome
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry

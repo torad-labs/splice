@@ -25,6 +25,8 @@ const KEEPS: Readonly<Record<string, string | undefined>> = {
   "integrations/codemode/src/test/kotlin/splice/codemode/AnyRuntimeTest.kt": undefined,
   "core/src/main/kotlin/splice/core/AnyCoreFile.kt": undefined,
   "integrations/upstream/src/main/resources/splice/upstream/codemode/any.js": undefined,
+  // The worker now consumes the shared HTTP factory through upstream.
+  "integrations/http/src/main/java/splice/http/AnyJavaFile.java": "package splice.http;\n",
   "integrations/providers/codex/src/main/kotlin/splice/provider/codex/AnyCodexFile.kt": undefined,
   "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/AnyBridgeFile.kt": undefined,
   "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/AnyDialectFile.kt": undefined,
@@ -66,7 +68,7 @@ const SKIPS: Readonly<Record<string, string | undefined>> = {
   "app/src/main/kotlin/splice/app/AnyAppFile.kt": "// the daemon\n@file:JvmName(\"AnyAppFile\")\n\npackage splice.app\n",
   "app/src/test/kotlin/splice/app/AnyDaemonTest.kt": "package splice.app\n\nclass AnyDaemonTest\n",
   "features/turns/src/test/kotlin/splice/head/AnyHeadTest.kt": "package splice.codemode\n",
-  "integrations/http/src/main/java/splice/http/AnyJavaFile.java": "package splice.http;\n",
+  "features/turns/src/main/java/splice/head/AnyJavaFile.java": "package splice.head;\n",
 };
 
 /** None of the example paths is in the tree: each is judged by the text it held before the push, as a deleted file is. */

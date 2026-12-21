@@ -8,8 +8,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.sources.observability.PerfAggregateStore
-import splice.app.sources.observability.PerfEvidenceFileSource
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfCoverage
@@ -29,6 +27,8 @@ import splice.head.perf.RequestEvidenceFiles
 import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.SecureFile
+import splice.usage.sources.observability.PerfAggregateStore
+import splice.usage.sources.observability.PerfEvidenceFileSource
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path

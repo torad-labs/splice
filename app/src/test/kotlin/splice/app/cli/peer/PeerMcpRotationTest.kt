@@ -5,11 +5,11 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.peer.PEER_MCP_ENDPOINT
 import splice.core.util.EnvReader
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
 import java.net.InetSocketAddress
 import java.nio.file.Path
 

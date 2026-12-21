@@ -9,11 +9,17 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ServedProvider
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.usage.QuotaFull
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.DesktopLineup
+import splice.desktop.catalog.DoorCatalog
+import splice.desktop.catalog.DoorModel
+import splice.desktop.catalog.GatewayModelPolicyStore
+import splice.desktop.catalog.ModelDiscovery
+import splice.desktop.catalog.SelectorAliases
 import splice.head.GatewayTurn
 import splice.models.catalog.CatalogModel
 import splice.models.catalog.GatewayModelPolicy
@@ -48,7 +54,7 @@ internal class GatewayModelPolicyTest {
                 )
                 .withProvider("kimi", ProviderModelPolicy(ModelServeMode.NONE))
         }
-        val file = stateDir.resolve(GATEWAY_MODELS_FILE)
+        val file = stateDir.resolve("gateway-models.json")
         assertTrue(Files.isRegularFile(file))
         assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
 

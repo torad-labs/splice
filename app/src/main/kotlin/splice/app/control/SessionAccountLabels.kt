@@ -4,13 +4,13 @@ package splice.app.control
 import splice.accounts.pool.HeadAccountSessionChoice
 import splice.accounts.pool.HeadAccountSessionSource
 import splice.accounts.pool.HeadAccountSessions
-import splice.app.sources.PerfRowsFileSource
-import splice.app.sources.PerfSessionAccountIndex
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.topology.AuthKindRegistry
 import splice.sessions.http.SessionAccountOf
 import splice.sessions.http.SessionAccountSwitch
 import splice.sessions.registry.SessionRecord
+import splice.usage.sources.PerfRowsFileSource
+import splice.usage.sources.PerfSessionAccountIndex
 
 /** The label a single-login head's one login is filed under: its requests' perf rows (TurnDriveFactory's fallback
  *  account label) and its quota (HeadQuotaPolling) both use it, and the Accounts roster shows that login as the head's

@@ -2,6 +2,7 @@ package splice.app.cli.mcp
 
 import splice.app.cli.AdminSupport
 import splice.client.mcp.McpServiceRegistry
+import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
@@ -45,7 +46,7 @@ internal class McpServiceCommand(
         }
         val label = "${wanted.name} MCP"
         return try {
-            val home = AdminSupport.home()
+            val home = UserHome.dir(env)
             val source = McpServiceRegistry(home, env, TopologyStatePaths(env, home).current())
             registration.persist(source, wanted)
             refresh(label)

@@ -1,6 +1,5 @@
 package splice.app.mods.mcp
 
-import splice.app.mods.sessions.ModLaunches
 import splice.client.mcp.OwnMcpLaunch
 import splice.client.mcp.OwnMcpServers
 import splice.core.client.FOREGROUND_OWNER_ENV
@@ -8,6 +7,7 @@ import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 import splice.launch.LaunchRecipe
 import splice.launch.recipe.LaunchService
+import splice.mods.sessions.ModLaunches
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -28,9 +28,10 @@ internal class ModMcpLaunch(
 
     fun added(recipe: LaunchRecipe): LaunchRecipe {
         val owner = recipe.env[FOREGROUND_OWNER_ENV]
-        val off = owner?.let(launches::stored)?.launch?.settings?.modsOff
+        val stored = owner?.let(launches::stored)
+        val off = stored?.launch?.settings?.modsOff
         if (off == null || off.all) return recipe
-        val names = servers.modNames("model").filterNot(off::suppresses)
+        val names = servers.modNames("model", stored.launch.cwd).filterNot(off::suppresses)
         if (names.isEmpty()) return recipe
         val launch = OwnMcpLaunch(OwnMcpServers { _, _ -> names }, sharing, directory(names), log)
         val args = recipe.argv.drop(1)

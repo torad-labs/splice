@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.LoginFailure
-import splice.app.auth.SignInResult
+import splice.auth.SignInResult
 import splice.client.login.LoginOutcomeFile
 import splice.core.config.UserHome
 import splice.oauth.SignInPersistence

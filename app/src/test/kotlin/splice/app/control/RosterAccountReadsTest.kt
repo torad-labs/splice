@@ -19,6 +19,7 @@ import splice.accounts.claude.ClaudeLoginPlaceView
 import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.LoginStatus
 import splice.core.util.WallClock
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup
 import splice.usage.UsageHeadSinks

@@ -195,6 +195,24 @@ class AccountLabelsTest {
     }
 
     @Test
+    fun `the ref name route accepts 48 trimmed characters and never coerces a non-string`(
+        @TempDir dir: Path,
+    ) = testApplication {
+        val file = dir.resolve(ACCOUNT_NAMES_FILE)
+        val route = AccountNameRoute(AccountNameStore(file))
+        routing { put("/api/accounts/names/{ref}") { route.set(call) } }
+        suspend fun rename(body: String) = client.put("/api/accounts/names/$stored") { setBody(body) }.status
+        val name = "Work Team 東京".padEnd(48, 'x')
+        assertEquals(HttpStatusCode.OK, rename("""{"name":"  $name  "}"""))
+        for (bad in listOf("""{"name":"${name}x"}""", """{"name":"a\nb"}""", """{"name":42}""")) {
+            assertEquals(HttpStatusCode.BadRequest, rename(bad))
+            assertEquals(name, AccountNameStore(file).names()[stored])
+        }
+        assertEquals(HttpStatusCode.OK, rename("""{"name":"  "}"""))
+        assertFalse(stored in AccountNameStore(file).names())
+    }
+
+    @Test
     fun `chosen labels and custom email names win, and blank restores the default`(
         @TempDir dir: Path,
     ) = testApplication {

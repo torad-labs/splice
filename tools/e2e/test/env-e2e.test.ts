@@ -19,12 +19,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { RIGS } from "../src/commands/conformance.ts";
+import { waitForDaemonHealth } from "../src/lib/private-daemon.ts";
+import { stopChild } from "../fixtures/owned-nohup.ts";
+import { consoleKey } from "../src/lib/console-key.ts";
+import { journey } from "../src/matrix/journey-results.ts";
 import {
   createEnvSandbox,
   currentSeatdPlatform,
   packagedArtifacts,
   runPty,
   runQuiet,
+  stripAnsi,
   startLoopbackR2,
   type EnvSandbox,
   type LoopbackR2,
@@ -129,8 +135,193 @@ afterAll(() => {
 });
 
 describe("Tier 1 Environment E2E Matrix", () => {
+  test("H1a. file, XDG and home roots each win by selector order, and CLI and Console keys stay beside the winner", () =>
+    journey("H1a", "packaged", keyLocation), 300_000);
+
+  /** Every file under a root with its bytes, so "nothing changed" is a comparison of what a person could see. */
+  function snapshot(dir: string): Record<string, string> {
+    const seen: Record<string, string> = {};
+    const walk = (at: string, prefix: string) => {
+      if (!existsSync(at)) return;
+      for (const entry of readdirSync(at, { withFileTypes: true })) {
+        const rel = join(prefix, entry.name);
+        if (entry.isDirectory()) {
+          seen[rel + "/"] = "";
+          walk(join(at, entry.name), rel);
+        } else {
+          seen[rel] = Bun.hash(readFileSync(join(at, entry.name))).toString();
+        }
+      }
+    };
+    walk(dir, "");
+    return seen;
+  }
+
+  async function keyLocation() {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    // The harness exports E2E_MOCK_KEY. Use a different name so the head must read the store.
+    const name = "H1A_API_KEY";
+    const chat = RIGS["openai-chat"]!;
+    const splice = join(sb.box.bin, "splice");
+    type Root = "explicit" | "xdg" | "home";
+    const roots: Root[] = ["explicit", "xdg", "home"];
+    // Who owns each synthetic credential, and which upstream each root's provider points at.
+    const owner = new Map<string, string>();
+    const observed: string[] = [];
+    const servers: ReturnType<typeof Bun.serve>[] = [];
+    const base = sb.seedMinimalProviderTopology();
+    const files: Record<Root, string> = {
+      explicit: join(sb.box.dir, "explicit-root", "custom.toml"),
+      xdg: sb.configFile,
+      home: join(sb.box.home, ".config", "splice", "splice.toml"),
+    };
+    const keysOf = (root: Root) => join(dirname(files[root]), "keys.toml");
+    try {
+      for (const root of roots) {
+        const upstream = Bun.serve({
+          hostname: "127.0.0.1", port: 0,
+          fetch(req) {
+            if (req.method !== "POST" || !new URL(req.url).pathname.endsWith(chat.suffix)) {
+              return new Response(null, { status: 404 });
+            }
+            const token = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+            observed.push(`${root}|${owner.get(token) ?? "unexpected"}`);
+            return new Response(chat.stream, { headers: { "content-type": "text/event-stream" } });
+          },
+        });
+        servers.push(upstream);
+        mkdirSync(dirname(files[root]), { recursive: true });
+        writeFileSync(
+          files[root],
+          base.replace("E2E_MOCK_KEY", name)
+            .replace("http://127.0.0.1:1", upstream.url.origin)
+            .replace('label = "Mock Chat"', `label = "Mock Chat ${root}"`),
+        );
+        chmodSync(files[root], 0o600);
+      }
+
+      const other = mkdtempSync(join(sb.box.dir, "other-"));
+      const launch = mkdtempSync(join(sb.box.dir, "launch-"));
+      const cli = async (args: string[], env: Record<string, string>, stdin?: string) => {
+        const proc = Bun.spawn([splice, ...args], {
+          cwd: other, env, stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
+          stdout: "pipe", stderr: "pipe",
+        });
+        const [out, err, code] = await Promise.all([
+          new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+        ]);
+        return { code, text: stripAnsi(out + err) };
+      };
+
+      // Each root first holds a credential of its own, written through the file that names it.
+      for (const root of roots) {
+        const decoy = crypto.randomUUID();
+        owner.set(decoy, `decoy-${root}`);
+        const seeded = await cli(["key", "set", name, "--stdin"], sb.env({ SPLICE_CONFIG: files[root] }), decoy);
+        expect(seeded.code, seeded.text).toBe(0);
+        expect(seeded.text).toContain(keysOf(root));
+        expect(readFileSync(keysOf(root), "utf8").includes(decoy)).toBe(true);
+      }
+
+      // Winners are removed in order: the explicit file, then the XDG root; empty and unset selectors read alike.
+      const stages: { label: string; config: string | null; xdg: string | null; winner: Root }[] = [
+        { label: "explicit file", config: files.explicit, xdg: sb.configHome, winner: "explicit" },
+        { label: "empty file selector", config: "", xdg: sb.configHome, winner: "xdg" },
+        { label: "unset file selector", config: null, xdg: sb.configHome, winner: "xdg" },
+        { label: "empty file and XDG selectors", config: "", xdg: "", winner: "home" },
+        { label: "unset file and XDG selectors", config: null, xdg: null, winner: "home" },
+      ];
+      for (const [index, stage] of stages.entries()) {
+        const where = `stage ${index + 1} (${stage.label})`;
+        const env = sb.env();
+        for (const [selector, value] of [["SPLICE_CONFIG", stage.config], ["XDG_CONFIG_HOME", stage.xdg]] as const) {
+          if (value === null) delete env[selector];
+          else env[selector] = value;
+        }
+        const first = crypto.randomUUID();
+        const next = crypto.randomUUID();
+        owner.set(first, `${index}:cli`);
+        owner.set(next, `${index}:console`);
+        const losers = roots.filter((root) => root !== stage.winner);
+        const heldBefore = Object.fromEntries(losers.map((root) => [root, snapshot(dirname(files[root]))]));
+        const workBefore = snapshot(sb.box.work);
+        const credentials = [first, next, ...owner.keys()];
+
+        const set = await cli(["key", "set", name, "--stdin"], env, first);
+        expect(set.code, `${where}\n${set.text}`).toBe(0);
+        expect(set.text, where).toContain(keysOf(stage.winner));
+        const stored = readFileSync(keysOf(stage.winner), "utf8");
+        expect(stored.includes(first), where).toBe(true);
+        for (const loser of losers) expect(set.text, where).not.toContain(keysOf(loser));
+
+        const daemon = Bun.spawn([splice, "daemon"], { cwd: launch, env, stdout: "ignore", stderr: "ignore" });
+        try {
+          await waitForDaemonHealth(daemon, sb.controlPort);
+          const url = `http://127.0.0.1:${sb.controlPort}`;
+          const management = readFileSync(join(sb.state, "mgmt-key"), "utf8").trim();
+          const turn = async (label: string) => {
+            observed.length = 0;
+            const res = await fetch(`http://127.0.0.1:${sb.headPort}/v1/messages`, {
+              method: "POST",
+              headers: { authorization: `Bearer ${management}`, "content-type": "application/json" },
+              body: JSON.stringify({
+                model: "mock-chat", max_tokens: 64, stream: false,
+                messages: [{ role: "user", content: `Check the ${label} key` }],
+              }),
+            });
+            expect(res.status, where).toBe(200);
+            const reply = await res.json() as { content: { text?: string }[] };
+            expect(reply.content.some((block) => block.text === "ok"), where).toBe(true);
+            // Only the winner's provider is reached, and with the credential that was just written.
+            expect(observed, where).toEqual([`${stage.winner}|${index}:${label}`]);
+          };
+          await turn("cli");
+          const key = await consoleKey(url, management);
+          const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
+          const list = await fetch(url + "/api/keys", { headers });
+          expect(list.status, where).toBe(200);
+          type Entry = { name: string; heads: { head: string; source: string }[]; fingerprint: string };
+          const { keys: rows } = await list.json() as { keys: Entry[] };
+          const before = rows.find((row) => row.name === name);
+          expect(before?.heads, where).toContainEqual({ head: "mockchat", source: "store" });
+          expect(before?.fingerprint, where).toBeTruthy();
+
+          const put = await fetch(url + "/api/keys/" + name, {
+            method: "PUT", headers, body: JSON.stringify({ value: next }),
+          });
+          expect(put.status, where).toBe(200);
+          const after = await put.json() as Entry;
+          expect(after.heads, where).toContainEqual({ head: "mockchat", source: "store" });
+          expect(after.fingerprint, where).not.toBe(before?.fingerprint);
+          await turn("console");
+        } finally {
+          await stopChild(daemon);
+        }
+
+        const written = readFileSync(keysOf(stage.winner), "utf8");
+        expect(written.includes(next), where).toBe(true);
+        expect(written.includes(first), where).toBe(false);
+        expect(statSync(keysOf(stage.winner)).mode & 0o777, where).toBe(0o600);
+        const readBack = await cli(["key", "list"], env);
+        expect(readBack.code, `${where}\n${readBack.text}`).toBe(0);
+        expect(readBack.text, where).toContain(name);
+        // Nothing the other roots held moved, and no key, lock or ledger landed in a working directory.
+        for (const loser of losers) expect(snapshot(dirname(files[loser])), `${where}: ${loser}`).toEqual(heldBefore[loser]!);
+        expect(snapshot(other), where).toEqual({});
+        expect(snapshot(launch), where).toEqual({});
+        expect(snapshot(sb.box.work), where).toEqual(workBefore);
+        for (const output of [set.text, readBack.text]) {
+          for (const credential of credentials) expect(output.includes(credential), where).toBe(false);
+        }
+      }
+    } finally {
+      for (const server of servers) server.stop(true);
+    }
+  }
+
   // ── 1a. Clean piped install against Cloudflare-only R2 (/latest/) ─────────────────────────────
-  test("1a. piped install.sh stays non-blocking (--show), verifies R2 SHA-256 without calling gh, directs to splice setup", async () => {
+  test("1a. piped install.sh stays non-blocking and installs the verified runtime, verifies R2 SHA-256 without calling gh, directs to splice setup", async () => {
     const sb = newSandbox();
 
     const run = await runPty(
@@ -147,11 +338,12 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(r2.requests).toContain("/latest/sha256sums.txt");
     expect(r2.requests).toContain("/latest/splice.jar");
     expect(r2.requests).toContain("/latest/splice-launch");
-    expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
+    expect(seatdRequests()).toBe(1);
+    assertSeatdBundleInstalled(sb);
 
     expect(run.text).not.toContain("attestation");
     expect(run.text).not.toContain("Install seatd? [y/N]");
-    expect(run.text).toContain("To add seatd later, run: splice setup --update");
+    expect(run.text).not.toContain("To add seatd later");
     expect(run.text).toContain("Next:  splice setup");
     expect(run.text).not.toContain("Next:  splice setup --update");
     expect(run.text).not.toContain("Everything checks out.");
@@ -204,9 +396,6 @@ describe("Tier 1 Environment E2E Matrix", () => {
     const run = await runPty(["bash", r2.installerCopy], {
       cwd: sb.box.work,
       env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
-      steps: [
-        { match: "Install seatd? [y/N] ", reply: "y\n" },
-      ],
       timeoutMs: 45_000,
     });
 
@@ -216,6 +405,25 @@ describe("Tier 1 Environment E2E Matrix", () => {
     assertSeatdBundleInstalled(sb);
     const consent = readFileSync(join(sb.state, "seatd.json"), "utf8");
     expect(consent).toContain("opted_in");
+  }, 60_000);
+
+  test("a reinstall recognizes a home-relative SPLICE_CONFIG before offering a restart", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    const selected = join(sb.box.home, "chosen.toml");
+    const original = "[daemon]\ncontrol_port = 42413\n";
+    writeFileSync(selected, original);
+    const prompt = "restart the running splice daemon onto the new build now?";
+    const run = await runPty(["bash", r2.installerCopy], {
+      cwd: sb.box.work,
+      env: sb.env({ SPLICE_CONFIG: "~/chosen.toml", SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
+      steps: [{ match: prompt, reply: "n\n" }],
+      timeoutMs: 45_000,
+    });
+    expect(run.code, run.text).toBe(0);
+    expect(run.text).toContain(prompt);
+    expect(readFileSync(selected, "utf8")).toBe(original);
+    expect(existsSync(sb.configFile)).toBe(false);
   }, 60_000);
 
   // ── 2. splice desktop on: missing seatd -> prompted -> installed -> Desktop enabled -> managed policy ─
@@ -343,51 +551,41 @@ describe("Tier 1 Environment E2E Matrix", () => {
     const run = await runPty([join(sb.box.bin, "splice"), "launch", "claude-desktop"], {
       cwd: sb.box.work,
       env: sb.env(),
-      steps: [{ match: "Choose [1-3] (default 1): ", reply: "3\n" }],
+      steps: [{ match: "Choose [1-2] (default 1): ", reply: "2\n" }],
       timeoutMs: 30_000,
     });
 
-    expect(run.code, run.text).toBe(0);
-    expect(run.text).toContain("seatd is not installed");
+    expect(run.code, run.text).toBe(1);
+    expect(run.text).toContain("Splice requires seatd");
     expect(run.text).toContain("[1] Install seatd now");
-    expect(run.text).toContain("[2] Launch basic side-by-side without seatd");
-    expect(run.text).toContain("[3] Cancel");
+    expect(run.text).toContain("[2] Cancel");
     expect(existsSync(sb.desktopLaunchLog)).toBe(false);
     expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
   }, 45_000);
 
   // ── 6. Upgrade declining Claude Desktop and seatd leaves terminal heads/config intact ─────────
-  test("6. splice setup --update declining seatd and Claude Desktop exits 0, downloads no seatd, keeps heads/config intact", async () => {
+  test("6. splice setup --update declining seatd exits 1, downloads no seatd, keeps heads/config intact", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     const beforeToml = sb.seedMultiHead064Topology();
     sb.installStubDesktopBinary();
 
-    // Link existing multi-head wrappers before running `splice setup --update`.
-    const linkRun = await runQuiet([join(sb.box.bin, "splice"), "install", "--all"], {
-      cwd: sb.box.work,
-      env: sb.env(),
-    });
-    expect(linkRun.code, linkRun.text).toBe(0);
+    // Reproduce the existing wrappers without invoking the new installer's runtime step.
+    for (const head of ["claudex", "claude-grok"]) {
+      symlinkSync(join(sb.box.share, "splice-launch"), join(sb.box.bin, head));
+    }
 
     const run = await runPty([join(sb.box.bin, "splice"), "setup", "--update"], {
       cwd: sb.box.work,
       env: sb.env(),
       steps: [
         { match: "Install seatd? [y/N] ", reply: "n\n" },
-        { match: "space ticks a row · enter continues", reply: "\r" },
-        { match: "Install seatd and enable Claude (Splice) gateway mode? [Y/n] ", reply: "n\n" },
-      ],
-      trailingReplies: [
-        { match: "space ticks a row · enter continues", reply: "\r" },
-        { match: " [y/N] ", reply: "n\n" },
-        { match: " [Y/n] ", reply: "n\n" },
       ],
       timeoutMs: 45_000,
     });
 
-    expect(run.code, run.text).toBe(0);
-    expect(run.text).toContain("Claude (Splice) gateway mode needs seatd");
+    expect(run.code, run.text).toBe(1);
+    expect(run.text).toContain("Splice requires seatd");
     expect(r2.requests.some((p) => p.includes("seatd-"))).toBe(false);
     expect(existsSync(join(sb.box.share, "seatd"))).toBe(false);
     expect(readFileSync(sb.configFile, "utf8")).toBe(beforeToml);
@@ -396,7 +594,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
   }, 60_000);
 
   // ── 7a. Corrupt seatd SHA-256 on loopback R2 -> clean rejection, recovery menu, retry heals ───
-  test("7a. corrupt seatd SHA-256 rejects cleanly with [1] Retry / [2] Continue / [3] Cancel, no partial files, and heals on Retry", async () => {
+  test("7a. corrupt seatd SHA-256 rejects cleanly with [1] Retry / [2] Cancel, no partial files, and heals on Retry", async () => {
     const sb = newSandbox();
     sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
     sb.seedMinimalProviderTopology();
@@ -409,7 +607,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       env: sb.env({ E2E_MOCK_KEY: "test-key-value" }),
       steps: [
         { match: "Install seatd? [y/N] ", reply: "y\n" },
-        { match: "Choose [1-3] (default 1): ", reply: "3\n" },
+        { match: "Choose [1-2] (default 1): ", reply: "2\n" },
       ],
       timeoutMs: 45_000,
     });
@@ -417,8 +615,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(cancelled.code, cancelled.text).toBe(1);
     expect(cancelled.text.toLowerCase()).toContain("checksum");
     expect(cancelled.text).toContain("[1] Retry");
-    expect(cancelled.text).toContain("[2] Continue without seatd");
-    expect(cancelled.text).toContain("[3] Cancel");
+    expect(cancelled.text).toContain("[2] Cancel");
     expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion))).toBe(false);
     const seatdRoot = join(sb.box.share, "seatd");
     if (existsSync(seatdRoot)) {
@@ -434,7 +631,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
       steps: [
         { match: "Install seatd? [y/N] ", reply: "y\n" },
         {
-          match: "Choose [1-3] (default 1): ",
+          match: "Choose [1-2] (default 1): ",
           onMatch: () => {
             r2.corruptSeatd = false;
           },
@@ -507,11 +704,11 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(seatdRequests()).toBe(0);
     expect(seatdOutput(program)).toBe("published");
 
-    // Re-running the installer with a seatd archive that fails its checksum: the install lands, the failure is said
-    // with the command to retry, and the launchable seatd is exactly what it was.
+    // Checksum failure leaves both the active Splice release and the old runtime intact.
     r2.corruptSeatd = true;
     const failed = await pipedInstall(sb);
-    expect(failed.code, failed.text).toBe(0);
+    expect(failed.code, failed.text).toBe(1);
+    expect(failed.text).toContain("Splice was not activated");
     expect(failed.text.toLowerCase()).toContain("checksum");
     expect(failed.text).toContain("splice setup --update");
     expect(seatdRequests()).toBe(1);
@@ -519,7 +716,7 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(existsSync(join(sb.box.share, "seatd", r2.seatdVersion, pinnedReceipt()))).toBe(false);
     expect(readdirSync(join(sb.box.share, "seatd")).filter((n) => n.startsWith(".staging-"))).toEqual([]);
 
-    // The same command with a good archive: the jar is verified and landed first, then seatd is replaced with no
+    // The same command with a good archive: the candidate jar is verified first, then seatd is replaced with no
     // question, the old bundle kept for rollback.
     r2.corruptSeatd = false;
     r2.resetRequests();
@@ -557,7 +754,8 @@ describe("Tier 1 Environment E2E Matrix", () => {
     writeFileSync(join(sb.state, "seatd.json"), '{"choice":"declined"}\n');
 
     const run = await pipedInstall(sb);
-    expect(run.code, run.text).toBe(0);
+    expect(run.code, run.text).toBe(1);
+    expect(run.text).toContain("Splice was not activated");
     expect(seatdRequests()).toBe(0);
     expect(seatdOutput(program)).toBe("published");
     expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("declined");

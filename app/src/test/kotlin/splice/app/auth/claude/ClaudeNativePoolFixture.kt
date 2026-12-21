@@ -26,15 +26,19 @@ import splice.app.control.SilentHeadProbes
 import splice.app.control.providerBooks
 import splice.app.daemon.BootedModelSources
 import splice.app.daemon.BootedTopology
+import splice.app.daemon.LaunchTopology
 import splice.app.head.HeadServerFactory
 import splice.app.head.HeadServing
 import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
 import splice.app.head.books.QuotaPollSeams
 import splice.app.head.books.StartQuotaPoller
-import splice.app.observability.PerfTelemetry
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountLanding
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeLoginLocations
 import splice.core.auth.CredentialKey
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
@@ -42,6 +46,7 @@ import splice.core.topology.Topology
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
+import splice.core.util.EnvReader
 import splice.core.util.WallClock
 import splice.head.usage.CredentialQuotaFiles
 import splice.head.usage.QuotaTracker
@@ -52,6 +57,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
+import splice.usage.observability.PerfTelemetry
 import splice.usage.quota.ClientUserAgent
 import splice.usage.quota.QuotaCadence
 import splice.usage.quota.QuotaPoller
@@ -69,7 +75,10 @@ private const val MESSAGE_DELTA =
     """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"""
 
 internal class ClaudeNativePoolFixture(private val home: Path) {
-    val paths = StatePaths(baseOverride = home.resolve(".splice/state"))
+    val paths = StatePaths(
+        baseOverride = home.resolve(".splice/state"),
+        envReader = EnvReader { name -> home.toString().takeIf { name == "HOME" } },
+    )
 
     fun seed(place: String, expiresAt: Long = NATIVE_ACCESS_EXPIRY, quota: QuotaSnapshot? = null) {
         val directory = home.resolve(".claude")
@@ -170,11 +179,18 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         headOverrides = mapOf("quotaPoll" to if (probes == null) "off" else "auto"),
     )
 
-    private fun plane(file: Path, config: ConfigService, key: MgmtKey, perf: PerfTelemetry?) = ControlPlane(
+    private fun plane(
+        file: Path,
+        topology: Topology,
+        config: ConfigService,
+        key: MgmtKey,
+        perf: PerfTelemetry?,
+    ) = ControlPlane(
         DaemonEnvironment(paths, config, key, {}),
         {},
         BootedTopology(
             path = file,
+            launches = LaunchTopology(logins = ClaudeLoginLocations(paths).read(topology)),
             models = BootedModelSources(DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) }),
         ),
         TokenUrlRefreshCall { _, _ -> error("native credentials must never be refreshed") },
@@ -230,10 +246,10 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         performance: PerfTelemetry? = null,
     ): Rig {
         val file = topologyFile(upstreamUrl)
-        val topology = TopologyLoader.parse(Files.readString(file))
+        val topology = TopologyLoader.read(file)
         val config = configuration(probes)
         val key = MgmtKey(paths)
-        val plane = plane(file, config, key, performance)
+        val plane = plane(file, topology, config, key, performance)
         val model = ModelEntry("synthetic-model", contextWindow = 4_000)
         // A second model, as a session's helpers ask for: no login has a week of its own for it.
         val helper = ModelEntry("small-helper", contextWindow = 4_000)

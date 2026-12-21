@@ -13,11 +13,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.TokenUrlRefreshCall
-import splice.app.head.HeadAccountPools
 import splice.app.provider.CodexResponsesArm
 import splice.app.provider.ProviderBuild
 import splice.app.provider.UpstreamFaultPlan
-import splice.app.provider.Wired
+import splice.auth.HeadAccountPools
+import splice.auth.Wired
 import splice.core.auth.RefreshAttempt
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry

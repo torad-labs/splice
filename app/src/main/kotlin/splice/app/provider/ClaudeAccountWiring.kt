@@ -12,27 +12,28 @@
 // account's row tells the truth about which login needs signing in again.
 package splice.app.provider
 
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.claude.ClaudeLoginPlacesSource
-import splice.app.auth.claude.ClaudeAccountFolders
-import splice.app.auth.claude.ClaudeFolderAuth
-import splice.app.auth.claude.ClaudeOAuthRefresh
-import splice.app.auth.claude.ClaudeRouteAccounts
-import splice.app.auth.claude.ClaudeTokenRefresh
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
-import splice.core.auth.Credentials
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountCredential
+import splice.auth.WiredAccountQuota
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeFolderAuth
+import splice.auth.claude.ClaudeLoginHeaders
+import splice.auth.claude.ClaudeOAuthRefresh
+import splice.auth.claude.ClaudeRouteAccounts
+import splice.auth.claude.ClaudeTokenRefresh
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.LogSink
 import splice.models.roster.DeclaredHeads
 import splice.storage.config.StatePaths
-import splice.upstream.CredentialHeaders
-import splice.usage.quota.CLAUDE_OAUTH_BETA
 
 internal class ClaudeAccountWiring(
     private val statePaths: StatePaths,
     private val log: LogSink,
     private val folders: ClaudeAccountFolders = ClaudeAccountFolders(statePaths.stateDir, log = log),
     private val refresh: ClaudeTokenRefresh = ClaudeTokenRefresh(ClaudeOAuthRefresh(log)::rotate),
-    private val identities: splice.app.auth.claude.ClaudeIdentityRefresh? = null,
+    private val identities: splice.auth.claude.ClaudeIdentityRefresh? = null,
     nativePlaces: ClaudeLoginPlacesSource = ClaudeLoginPlacesSource { null },
     declared: DeclaredHeads = DeclaredHeads { emptyMap() },
 ) {
@@ -71,7 +72,7 @@ internal class ClaudeAccountWiring(
                         account.directory,
                         refresh = refresh,
                         log = log,
-                        profiles = splice.app.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
+                        profiles = splice.auth.claude.ClaudeCredentialProfiles(statePaths.stateDir, log),
                         identities = identities,
                     )
                 },
@@ -81,15 +82,6 @@ internal class ClaudeAccountWiring(
             )
         }
     }
-}
-
-/** The headers a login splice holds for a Claude head adds to each turn it carries (LAN share,
- *  docs/specs/lan-share.md). A held login is an OAuth login, and Anthropic serves one only on a request that names the
- *  OAuth beta. A caller signed in with OAuth names it itself; a node's Claude Code, launched on a word that is no
- *  login, names none. So the held login names it, beside the caller's own flags (ListValuedHeaders joins the lists). */
-internal object ClaudeLoginHeaders : CredentialHeaders {
-    override suspend fun invoke(credentials: Credentials): Map<String, String> =
-        mapOf("anthropic-beta" to CLAUDE_OAUTH_BETA)
 }
 
 // why: each added account's quota snapshot lives beside its own credential, so no two logins share a window and

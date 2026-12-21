@@ -25,10 +25,8 @@
 package splice.app.console
 
 import splice.core.util.EnvReader
+import splice.core.util.INVOCATION_ID
 import splice.lifecycle.restart.DaemonSupervised
-
-/** The environment variable systemd sets on every process it starts. */
-internal const val INVOCATION_ID = "INVOCATION_ID"
 
 /** Answers whether this process was started by systemd, and therefore whether the host unit's
  *  Restart=always will bring it back after a drain.

@@ -11,14 +11,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.desktop.setup.DesktopPolicyLayers
-import splice.app.desktop.setup.PolicyOverridesRead
 import splice.client.desktop.AUTO_MODE_RULES_MAX_CHARS
 import splice.client.desktop.DesktopPolicyCatalog
 import splice.client.desktop.DesktopPolicyField
 import splice.client.desktop.DesktopPolicyGroup
 import splice.client.desktop.DesktopPolicyKind
 import splice.client.desktop.GatewayModel
+import splice.desktop.setup.DesktopPolicyLayers
+import splice.desktop.setup.PolicyOverridesRead
 
 /** A PATCH body read: the values to keep and the keys to put back to the default, or why it is refused. */
 internal sealed class PolicyPatch {

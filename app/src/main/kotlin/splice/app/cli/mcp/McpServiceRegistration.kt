@@ -50,7 +50,8 @@ internal class McpServiceRegistration(private val env: EnvReader) {
     }
 
     private fun nativeHome(previous: JsonObject, wanted: McpServiceRequestParser.Request): String? =
-        wanted.codexHome?.toString() ?: JsonScalars.str(previous, "codex_home") ?: env("CODEX_HOME")
+        wanted.codexHome?.toString() ?: JsonScalars.str(previous, "codex_home")?.takeIf(String::isNotBlank)
+            ?: env("CODEX_HOME")?.takeIf(String::isNotBlank)
 
     /** An endpoint keeps nothing of a launch it replaces, and a launch keeps nothing of an endpoint. */
     private fun server(previous: JsonObject?, wanted: McpServiceRequestParser.Request): JsonObject = when (wanted) {

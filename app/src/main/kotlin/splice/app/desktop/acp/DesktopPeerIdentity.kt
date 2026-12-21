@@ -6,8 +6,6 @@ import splice.app.cli.peer.PEER_KEY_FILE_ENV
 import splice.app.cli.peer.PEER_NAME_ENV
 import splice.app.cli.peer.PeerAnswer
 import splice.app.cli.peer.PeerCall
-import splice.app.peer.PeerAttachNames
-import splice.app.peer.PeerRegistrationBody
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -15,6 +13,8 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.daemonclient.MgmtKeyRead
 import splice.sessions.peer.store.PeerOwnerProcesses
+import splice.sessions.peerhost.PeerAttachNames
+import splice.sessions.peerhost.PeerRegistrationBody
 import java.nio.file.Path
 
 // why: nativeInbox registration spawns no peer-host helper, so loopback registration finishes in milliseconds; 1.5 s

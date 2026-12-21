@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.HeadAccountPinSource
-import splice.app.probe.UpstreamPlaygroundProbe
 import splice.core.auth.ClientAuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.client.LAUNCH_PROOF_HEADER
@@ -44,6 +43,7 @@ import splice.core.util.EnvReader
 import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.playground.PlaygroundHead
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.head.usage.CredentialQuotaFiles
 import splice.upstream.RetryNotice
 import splice.usage.quota.QuotaProbes
@@ -84,7 +84,7 @@ class ClaudeNativePoolWiringTest {
                     respond("{}", HttpStatusCode.OK)
                 },
             ).use { client ->
-                splice.app.probe.UpstreamPlaygroundProbe(rig.plane.playgroundProviders, client)
+                splice.diagnostics.probe.UpstreamPlaygroundProbe(rig.plane.playgroundProviders, client)
                     .run(PlaygroundHead(NATIVE_HEAD, rig.head.auth), "synthetic native selection", null)
             }
             assertEquals("Bearer synthetic-native", authorization)

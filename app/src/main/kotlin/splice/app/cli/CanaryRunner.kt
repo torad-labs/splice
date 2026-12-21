@@ -10,6 +10,9 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.HealthView
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -63,13 +66,14 @@ internal class CanaryRunner(
     }
 
     private fun start(command: List<String>, scratch: CanaryScratch): Process? = try {
-        val builder = ProcessBuilder(command)
-        builder.directory(scratch.root.toFile())
-        builder.environment().clear()
-        builder.environment().putAll(childEnvironment(scratch))
-        builder.redirectErrorStream(true)
-        builder.redirectOutput(scratch.log.toFile())
-        builder.start()
+        ProcessRunner().spawn(
+            SpawnRequest(
+                command,
+                ProcessContext(scratch.root, childEnvironment(scratch), inherit = false),
+                output = ProcessBuilder.Redirect.to(scratch.log.toFile()),
+                error = null,
+            ),
+        )
     } catch (failure: IOException) {
         HandledFailures.record("cli.boot_canary.start", failure)
         said.line(

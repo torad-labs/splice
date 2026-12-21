@@ -25,8 +25,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.sessions.InstalledModNames
-import splice.app.mods.sessions.ModLaunches
 import splice.core.turn.DisallowedToolCallMode
 import splice.core.turn.NativePrincipal
 import splice.core.turn.ObservedUsage
@@ -72,6 +70,16 @@ import splice.modes.api.ModeTurnObserver
 import splice.modes.api.ModeTurnRequest
 import splice.modes.api.ModeTurnSettle
 import splice.modes.api.ModeUpstreamAttempt
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeHostServices
+import splice.modeshost.ModeLaunchClaimer
+import splice.modeshost.ModeLaunchLookup
+import splice.modeshost.ModeLifecycleSource
+import splice.modeshost.ModePolicyResolver
+import splice.modeshost.ModeRawRouteCall
+import splice.modeshost.ModesNow
+import splice.mods.sessions.InstalledModNames
+import splice.mods.sessions.ModLaunches
 import java.nio.file.Path
 
 class GenericModeApisTest {

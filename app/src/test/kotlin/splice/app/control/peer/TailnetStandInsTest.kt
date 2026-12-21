@@ -44,6 +44,13 @@ import splice.sessions.peer.store.PeerOutbox
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.StandInPlaces
+import splice.sessions.peercontrol.TailnetPeerRows
+import splice.sessions.peercontrol.TailnetPeerSends
+import splice.sessions.peercontrol.TailnetStandIns
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry

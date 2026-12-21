@@ -7,6 +7,9 @@ public interface FirstAccounts {
     /** The name a person gave it, or null when it has none. */
     public fun name(kind: String, path: String): String?
 
+    /** An added slot's display metadata is independent of its stable selector. */
+    public fun addedName(kind: String, path: String, label: String): String? = null
+
     /** Whether its file is shared with the vendor's own CLI, which keeps it from being removed here. */
     public fun shared(kind: String, path: String): Boolean
 }

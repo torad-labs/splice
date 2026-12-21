@@ -15,8 +15,8 @@ import splice.accounts.pool.HeadAccountAskSource
 import splice.accounts.pool.HeadAccountLoginSource
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginRestart
-import splice.app.auth.PRIMARY_LABEL
 import splice.app.control.api.HeadResolver
+import splice.auth.PRIMARY_LABEL
 import splice.onboarding.AddDaemonRestart
 import splice.onboarding.AddRestartTaken
 

@@ -3,14 +3,14 @@
 package splice.app.cli.plugin
 
 import splice.app.cli.peer.PeerExit
-import splice.app.plugin.PluginLayResult
-import splice.app.plugin.PluginRetireResult
-import splice.app.plugin.PluginTargetState
-import splice.app.plugin.SplicePlugin
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.launch.plugin.PluginLayResult
+import splice.launch.plugin.PluginRetireResult
+import splice.launch.plugin.PluginTargetState
+import splice.launch.plugin.SplicePlugin
 import java.nio.file.Path
 
 internal const val PLUGIN_USAGE = "install [--dir <path>] | uninstall [--dir <path>] | status | show [skill]"

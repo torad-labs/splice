@@ -2,17 +2,15 @@
 // published into the live pool, its quota tracker, its holds and its poller, without restarting anything.
 package splice.app.head.books
 
-import splice.app.head.HeadQuotaPolling
-import splice.app.head.ProviderHoldFiles
-import splice.app.provider.ProviderAccounts
 import splice.app.provider.ProviderBuild
-import splice.app.provider.WiredAccount
+import splice.auth.ProviderAccounts
+import splice.auth.ProviderHoldFiles
+import splice.auth.WiredAccount
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.head.usage.QuotaTracker
 import splice.head.usage.TrackedAccountQuota
 import splice.oauth.OAuthAccountFiles
 import splice.topology.TopologyLoader
@@ -40,7 +38,7 @@ internal class ProviderAccountMembership(
     private val ctx: ProviderBuild,
     private val source: ProviderAccounts,
     private val pool: AccountPool,
-    private val trackers: MutableMap<String, QuotaTracker>,
+    quota: BooksQuota,
     private val stores: ProviderStores,
     private val holds: ProviderHoldFiles,
     private val log: LogSink,
@@ -54,21 +52,14 @@ internal class ProviderAccountMembership(
     private val primaryFile: Path? = kind?.let {
         Path.of(TopologyLoader.expandHome(ctx.providerCfg.auth.loginFile ?: it.authFile))
     }
-    private var poller: HeadQuotaPolling? = null
+    private val trackers = quota.accounts
+    private val poller = quota.polling
     private var signature: List<String>? = null
     private var live: List<WiredAccount> = source.current()
 
     init {
         watch(source)
         signature = fingerprint()
-    }
-
-    /** Binds the quota polling that starts and stops each login's poller. */
-    fun bind(polling: HeadQuotaPolling) {
-        lock.withLock {
-            poller = polling
-            pool.membershipRefresh = this
-        }
     }
 
     /** Another route over these same logins reads the membership as it is now and follows each change. */
@@ -126,7 +117,7 @@ internal class ProviderAccountMembership(
         }
         pool.members = members
         publish(accounts)
-        poller?.update(accounts, trackers)
+        poller.update(accounts, trackers)
     }
 
     private fun newMember(account: WiredAccount): PoolAccount {

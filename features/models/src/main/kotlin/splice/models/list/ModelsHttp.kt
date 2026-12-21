@@ -25,6 +25,7 @@ package splice.models.list
 import splice.core.topology.Dialect
 import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
+import splice.http.HttpClients
 import java.io.IOException
 import java.net.ConnectException
 import java.net.URI
@@ -67,7 +68,7 @@ internal fun interface ModelsHttp {
     operator fun invoke(url: String, headers: Map<String, String>): ModelsAnswer
 }
 
-internal class JdkModelsHttp(private val client: HttpClient = HttpClient.newHttpClient()) : ModelsHttp {
+internal class JdkModelsHttp(private val client: HttpClient = HttpClients().jdk()) : ModelsHttp {
 
     override fun invoke(url: String, headers: Map<String, String>): ModelsAnswer = Cancellables
         .runCatchingCancellable {

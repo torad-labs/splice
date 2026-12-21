@@ -88,11 +88,14 @@ class ConfigFixSessionTest : ConfigFixRig() {
             backups = root.resolve("backups"),
         )
 
+        val before = Files.readString(file)
         val refusal = offer.refusalOf(IllegalArgumentException("any verb failure"))
 
         val said = refusal?.message.orEmpty()
         assertTrue(said.contains("heads.one.provider") && said.contains("heads.two.port"), said)
         assertFalse(offer.offer(), "no terminal, no session: the verb exits non-zero and nothing changed")
+        assertEquals(before, Files.readString(file))
+        assertFalse(Files.exists(root.resolve("backups")))
     }
 
     @Test

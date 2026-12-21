@@ -23,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.client.speed.SpeedCommand
 import splice.client.speed.SpeedCommands
+import splice.core.json.SpliceJson
 import splice.core.speed.Speed
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -45,7 +46,7 @@ public class SpeedHookRoute(
     private val speeds: LaunchSpeeds,
     private val log: LogSink,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val doorResolve = DoorSpeedResolve(heads, speeds)
 
     public suspend fun speed(call: ApplicationCall) {

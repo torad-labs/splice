@@ -14,7 +14,6 @@ import splice.storage.DayFileStores
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import java.io.IOException
-import java.nio.file.Files
 
 internal object TraceWiring {
     fun run(args: List<String>): Boolean = TraceCommand(
@@ -32,7 +31,7 @@ internal class TopologyTraceHeads : TraceHeadSource {
     override fun load(env: EnvReader): TraceHeads {
         val path = TopologyLoader.configPath(env)
         return try {
-            val topology = TopologyLoader.parse(Files.readString(path))
+            val topology = TopologyLoader.read(path)
             val keys = BooksKeys(topology)
             val retained = DayFileStores(TopologyStatePaths(env).of(topology).traceDir).owners(keys.traceKeys())
             val providers = topology.providers.keys.associateBy(keys::forProvider) +

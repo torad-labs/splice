@@ -9,6 +9,8 @@
 package splice.usage.alerts
 
 import splice.core.util.Cancellables
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.util.concurrent.TimeUnit
 
 // why: the bound a webhook alert has: one round trip, never longer.
@@ -27,10 +29,7 @@ public class AlertCommand(private val argv: List<String>) {
         .getOrElse { "${it::class.simpleName ?: "an unnamed failure"} running it" }
 
     private fun run(text: String): String? {
-        val process = ProcessBuilder(argv)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
+        val process = ProcessRunner().spawn(SpawnRequest(argv))
         process.outputStream.use { it.write(text.toByteArray()) }
         if (!process.waitFor(RUN_TIMEOUT_S, TimeUnit.SECONDS)) {
             process.destroyForcibly()

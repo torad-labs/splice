@@ -13,15 +13,16 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountQuota
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountQuota
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.diagnostics.playground.PlaygroundHead
-import splice.diagnostics.playground.PlaygroundResult
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.upstream.CredentialHeaders
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountQuotaSource
@@ -82,7 +83,7 @@ class PlaygroundPooledLoginTest {
             assertEquals(value, request.headers[name], "the provider's own header $name for that login")
         }
         assertEquals("two", request.headers["x-synthetic-login"], "the login's own headers ride on top")
-        val echoed = (outcome as PlaygroundResult).request.jsonObject
+        val echoed = PlaygroundFixture.reply(outcome).request.jsonObject
         assertEquals("two", echoed["account"]?.jsonPrimitive?.content)
     }
 }

@@ -28,7 +28,6 @@
 // days long was priced from the last rows of the head's log alone. A corrupt file still starts over.
 package splice.head.perf
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -41,6 +40,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.core.json.SpliceJson
 import splice.core.model.TurnBill
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfModelGaps
@@ -95,7 +95,7 @@ public class SessionTotals(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val log: LogSink = LogSink(DaemonLog::write),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val bornAt = clock()
     private val lock = Any()
     private val ioLock = Any()

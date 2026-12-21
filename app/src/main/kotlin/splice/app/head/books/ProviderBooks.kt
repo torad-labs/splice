@@ -10,7 +10,7 @@ import splice.app.control.HeadSources
 import splice.app.head.HeadQuotaPolling
 import splice.app.head.HeadStores
 import splice.app.head.PreparedProvider
-import splice.app.provider.Wired
+import splice.auth.Wired
 import splice.head.ProviderRuntime
 import splice.head.compact.FileCompactionRecordings
 import splice.head.usage.QuotaTracker
@@ -30,10 +30,11 @@ internal data class ProviderBooks(
  *  polling that started them (which also answers when a limit resets). */
 internal data class BooksQuota(
     val primary: QuotaTracker,
-    val accounts: Map<String, QuotaTracker>,
-    val pollers: List<QuotaPoller>,
+    val accounts: MutableMap<String, QuotaTracker>,
     val polling: HeadQuotaPolling,
-)
+) {
+    val pollers: List<QuotaPoller> get() = polling.pollers
+}
 
 /** One provider as the gateway serves it: [wired] (the provider and its credential), the [books] it accounts into, and
  *  the [runtime] a gateway turn runs through. */

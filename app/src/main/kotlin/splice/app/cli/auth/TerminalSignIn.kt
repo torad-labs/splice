@@ -1,10 +1,12 @@
 package splice.app.cli.auth
 
 import splice.accounts.signin.LoginFailure
-import splice.app.auth.LoginAttempt
-import splice.app.auth.SignInChannel
-import splice.app.auth.SignInResult
-import splice.app.auth.SignInService
+import splice.app.provider.ProviderLoginSpecs
+import splice.auth.LoginAttempt
+import splice.auth.OAuthLoginSpecs
+import splice.auth.SignInChannel
+import splice.auth.SignInResult
+import splice.auth.SignInService
 import splice.core.terminal.TerminalOutput
 import splice.oauth.LoginObserver
 import splice.upstream.codemode.ProcessDispatchers
@@ -15,6 +17,7 @@ internal class TerminalSignIn(
 ) : SignInChannel {
     private val cli = CliSignIn()
     override val observer: LoginObserver? = null
+    override val specs: OAuthLoginSpecs = ProviderLoginSpecs()
 
     suspend fun login(attempt: LoginAttempt): Boolean {
         val result = run(attempt)

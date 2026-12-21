@@ -9,21 +9,21 @@ import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.head.books.AssembledRoute
 import splice.app.provider.ProviderBuild
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServedTarget
-import splice.app.provider.WiredAccounts
-import splice.app.sources.UsageStoreSource
+import splice.auth.WiredAccounts
 import splice.core.auth.ClientAuthProvider
 import splice.core.model.ModelCatalog
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.topology.DialectWires
 import splice.core.topology.ProviderFamilyRule
 import splice.core.usage.QuotaFull
+import splice.desktop.ProviderLogin
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
 import splice.usage.quota.HeadUsageSource
+import splice.usage.sources.UsageStoreSource
 
 internal class ServedProviderRoute(
     override val key: String,

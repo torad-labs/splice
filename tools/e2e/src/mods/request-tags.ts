@@ -4,6 +4,7 @@ import { closeSync, constants, cpSync, existsSync, openSync, readFileSync, readS
 import { join } from "node:path";
 import { freePort } from "../../../console-own/splice.ts";
 import type { RequestTagged } from "../../../../mods/contract/index.ts";
+import { consoleKey } from "../lib/console-key.ts";
 import { ModRun, SECRET_HEADERS, until } from "./run.ts";
 
 const source = join(import.meta.dir, "../../../../mods/requesttags");
@@ -33,18 +34,6 @@ function reader(name: string) {
     return rows;
   }
   return { read, close: () => closeSync(fd) };
-}
-
-async function consoleKey() {
-  const code = await api("/api/console/code", { method: "POST", body: "{}" });
-  assert.equal(code.status, 200);
-  const exchange = await fetch(run.daemon.url + "/api/console/key", {
-    method: "POST", headers: { "content-type": "application/json" }, body: await code.text(),
-  });
-  assert.equal(exchange.status, 200);
-  const { key } = await exchange.json() as { key: string };
-  assert.ok(key);
-  return key;
 }
 
 async function launch(modsOff?: string, browserKey?: string) {
@@ -200,7 +189,7 @@ async function exercise() {
     }
     await run.command("mod", "tags", "requesttags", String(process.pid), "on",
       session, episode, tags.task, tags.phase, tags.role);
-    const browser = await consoleKey();
+    const browser = await consoleKey(run.daemon.url, run.daemon.key());
     assert.ok(!(await launch(undefined, browser)).headers.has(proof));
     const active = await launch();
     const token = active.headers.get(proof);

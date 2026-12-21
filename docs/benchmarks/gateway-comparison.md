@@ -86,7 +86,7 @@ clients issue the same 1,024-byte request again after each completion. The
 fixture waits 100 ms to first text and 50 ms between four text chunks. Cache
 usage is scripted. **Concurrency**, not request count, is fixed. After each
 measured drain, the harness allows six seconds outside the interval for the
-[five-second evidence checkpoint](../../app/src/main/kotlin/splice/app/observability/PerfTelemetrySchedule.kt)
+[five-second evidence checkpoint](../../features/usage/src/main/kotlin/splice/usage/observability/PerfTelemetrySchedule.kt)
 to publish. It reads the summary once, for the original interval. It rejects
 incomplete evidence, missing identities, losses and unstable runs. For an order
 check, repeat in reverse with the candidate SHA first and a fresh directory;
@@ -99,7 +99,7 @@ is unchanged. At its 25 ms scripted wait, ten clients could offer about 32,000
 requests in the first 80 s. The first baseline attempt completed 18,308 measured
 requests but failed the summary query. Reproduction on the frozen baseline
 identified **HTTP 409, `memory_busy`**: the [4 MiB query reservation](../../features/usage/src/main/kotlin/splice/usage/perf/query/PerfQueryWork.kt)
-could not fit in the [16 MiB shared work budget](../../core/src/main/kotlin/splice/core/util/PerfWorkBudget.kt).
+could not fit in the [16 MiB shared work budget](../../integrations/storage/src/main/kotlin/splice/storage/io/PerfWorkBudget.kt).
 During that attempt the aggregate sink recorded 16,194,334 bytes already
 leased at a refused checkpoint. Of 233,540 evidence events including warmup,
 155,444 were dropped. Neither attempt supplied a usable latency comparison.

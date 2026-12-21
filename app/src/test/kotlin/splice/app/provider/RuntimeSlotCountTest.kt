@@ -11,10 +11,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
-import splice.app.provider.local.RuntimeSlotCount
-import splice.app.provider.local.SlotTables
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
+import splice.diagnostics.probe.RuntimeSlotCount
+import splice.diagnostics.probe.SlotTables
 import splice.upstream.local.LlamaServerSlots
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply

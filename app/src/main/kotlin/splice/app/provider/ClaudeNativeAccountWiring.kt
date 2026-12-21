@@ -3,10 +3,14 @@ package splice.app.provider
 
 import splice.accounts.claude.ClaudeLoginPlaceView
 import splice.accounts.claude.ClaudeLoginPlacesSource
-import splice.app.auth.claude.ClaudeCredentialProfiles
-import splice.app.auth.claude.ClaudeIdentityRefresh
-import splice.app.auth.claude.ClaudeNativeAuth
-import splice.app.auth.claude.ClaudeNativeQuota
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountCredential
+import splice.auth.WiredAccountQuota
+import splice.auth.claude.ClaudeCredentialProfiles
+import splice.auth.claude.ClaudeIdentityRefresh
+import splice.auth.claude.ClaudeLoginHeaders
+import splice.auth.claude.ClaudeNativeAuth
+import splice.auth.claude.ClaudeNativeQuota
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.LogSink
 import splice.head.usage.CredentialQuotaFiles

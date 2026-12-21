@@ -5,11 +5,11 @@ package splice.head.perf
 import splice.core.model.TurnBill
 import splice.core.perf.OutcomeTag
 import splice.core.perf.PerfKeys
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.core.turn.noRequestUsage
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
-import splice.head.turn.SESSION_TAG_CHARS
 
 internal class LocalAnswerRows(
     private val headKey: String,

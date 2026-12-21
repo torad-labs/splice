@@ -1,7 +1,6 @@
 package splice.app.head.books
 
 import kotlinx.coroutines.CoroutineScope
-import splice.accounts.order.AccountOrderStore
 import splice.app.head.HeadQuotaPolling
 import splice.app.provider.ProviderBuild
 import splice.core.usage.QuotaReadFailures
@@ -77,11 +76,6 @@ internal class QuotaPollSeams(
         }
     }
 
-    fun pollingFor(
-        ctx: ProviderBuild,
-        probes: QuotaProbes,
-        orders: AccountOrderStore,
-        sharedPools: SharedPools? = null,
-    ): HeadQuotaPolling =
-        HeadQuotaPolling(ctx, probes, startQuotaPoller, clientUserAgent, orders, readFailures, sharedPools)
+    fun pollingFor(ctx: ProviderBuild, probes: QuotaProbes): HeadQuotaPolling =
+        HeadQuotaPolling(ctx, probes, startQuotaPoller, clientUserAgent, readFailures)
 }

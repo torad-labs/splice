@@ -7,8 +7,8 @@
 // what it is (`seatd version --json`), and only for the doctor, which says the answer.
 package splice.app.capability
 
-import splice.app.mcp.McpHarnessDiscovery
 import splice.core.config.UserHome
+import splice.core.install.HostSystem
 import splice.core.mcp.McpHarness
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
@@ -19,7 +19,10 @@ import splice.lifecycle.seatd.SeatdAsk
 import splice.lifecycle.seatd.SeatdAsking
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.mcp.harness.McpHarnessDiscovery
+import splice.sessions.peercontrol.CodexPeerHooks
 import splice.storage.config.InstallPaths
+import splice.storage.process.ExecutablePath
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import java.nio.file.Files
@@ -32,7 +35,10 @@ internal class CapabilityLook(
     private val desktop: DesktopFactsRead = DesktopFactsRead(env, osName),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
     private val asking: SeatdAsking = SeatdAsk(),
+    arch: String = System.getProperty("os.arch").orEmpty(),
 ) {
+    private val host = HostSystem(osName, arch)
+
     /** What [topology] (splice.toml as parsed; by default read from disk, null where it is missing or broken) and
      *  this machine say. Its `[daemon] state_dir` decides where Desktop's record is read, as the daemon reads it. */
     fun read(topology: Topology? = topology(), askSeatd: Boolean = false): Capabilities {
@@ -68,10 +74,10 @@ internal class CapabilityLook(
     }
 
     private fun hub(topology: Topology?): HubFacts {
-        val linux = osName.startsWith(LINUX_OS)
         val front = Files.isRegularFile(InstallPaths(envReader = env).shareDir.resolve(HUB_FRONT_BIN))
-        val on = linux && front && topology?.daemon?.mcpShare != false
-        return HubFacts(linux, on, onPath(SYSTEMCTL_BIN) != null && onPath(SYSTEMD_RUN_BIN) != null)
+        val on = host.supportsMcpHub && front && topology?.daemon?.mcpShare != false
+        val tools = onPath(SYSTEMCTL_BIN) != null && onPath(SYSTEMD_RUN_BIN) != null
+        return HubFacts(host.os == HostSystem.Os.LINUX, on, tools)
     }
 
     /** Whether [file] holds an MCP server on splice's loopback `/mcp/` route, as harness sync writes it. */
@@ -84,23 +90,13 @@ internal class CapabilityLook(
         if (Files.isRegularFile(path)) TopologySnapshot(path).read() else null
     }.onFailure { HandledFailures.record("capability.look.read_topology", it) }.getOrNull()
 
-    /** [name]'s first executable on [env]'s PATH, or null. */
-    private fun onPath(name: String): Path? = env(PATH_ENV).orEmpty().split(':').asSequence()
-        .filter { it.isNotBlank() }
-        .mapNotNull { dir ->
-            Cancellables.runCatchingBestEffort { Path.of(dir, name) }
-                .onFailure { HandledFailures.record("capability.look.path_entry", it) }
-                .getOrNull()
-        }
-        .firstOrNull { Files.isExecutable(it) && !Files.isDirectory(it) }
+    private fun onPath(name: String): Path? = ExecutablePath().find(name, env)
 }
 
-private const val PATH_ENV = "PATH"
 private const val AGY_BIN = "agy"
 private const val CODEX_BIN = "codex"
 private const val SYSTEMCTL_BIN = "systemctl"
 private const val SYSTEMD_RUN_BIN = "systemd-run"
-private const val LINUX_OS = "Linux"
 private const val HUB_FRONT_BIN = "splice-mcp-front"
 
 // What harness sync writes for a Splice MCP server: the hub front's or the control plane's loopback `/mcp/` route.

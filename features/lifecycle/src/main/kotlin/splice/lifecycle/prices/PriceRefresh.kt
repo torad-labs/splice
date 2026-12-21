@@ -23,6 +23,7 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.http.HttpClients
 import splice.lifecycle.SafeOverrideUrl
 import splice.storage.io.SecureFile
 import java.io.IOException
@@ -146,10 +147,7 @@ internal class HttpPriceFetch(
     private val env: EnvReader = EnvReader(System::getenv),
 ) : PriceFetch {
     private val client: HttpClient by lazy {
-        HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(CONNECT_SECONDS))
-            .build()
+        HttpClients().jdk(connectTimeout = Duration.ofSeconds(CONNECT_SECONDS))
     }
 
     internal fun resolvedUri(): URI =

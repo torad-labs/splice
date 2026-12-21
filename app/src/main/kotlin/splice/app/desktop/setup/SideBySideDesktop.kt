@@ -6,12 +6,9 @@ package splice.app.desktop.setup
 import splice.app.LifecycleWiring
 import splice.app.cli.AdminSupport
 import splice.app.cli.desktop.DaemonUp
-import splice.app.desktop.DOOR_PATH
-import splice.app.desktop.REMOTE_DOOR_PATH
-import splice.app.desktop.record.DesktopKey
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.DesktopConfigId
+import splice.client.desktop.DesktopProfiles
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
@@ -22,6 +19,26 @@ import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
+import splice.desktop.DOOR_PATH
+import splice.desktop.REMOTE_DOOR_PATH
+import splice.desktop.record.DesktopKey
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.AppLauncherInstall
+import splice.desktop.setup.AppLauncherRefresh
+import splice.desktop.setup.CLAUDE_SPLICE_DESKTOP_ENV
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopLibraryFiles
+import splice.desktop.setup.DesktopPolicyOverrides
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.LegacyBesideRepair
+import splice.desktop.setup.MAC_APPS_DIR_ENV
+import splice.desktop.setup.MAC_APPS_DIR_PROPERTY
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.setup.SIDE_BY_SIDE_DESKTOP_FILE
+import splice.desktop.setup.SIDE_BY_SIDE_DIR_NAME
+import splice.desktop.setup.SIDE_BY_SIDE_WM_CLASS
+import splice.desktop.setup.SideBySideLaunchers
 import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,19 +58,12 @@ internal class SideBySideDesktop(
     private val ui: SideBySideUi = DefaultSideBySideUi.create(env, out),
 ) {
     private val paths = TopologyStatePaths(env).current()
-    private val mac: Boolean get() = osName.startsWith("Mac", ignoreCase = true)
+    private val profiles = DesktopProfiles(env, osName)
+    private val mac: Boolean get() = profiles.mac
 
     /** The isolated config root (`~/.config/claude-splice` on Linux, `~/Library/Application Support/claude-splice` on
      *  macOS) that `DesktopAppConfig.beside()` discovers automatically. */
-    fun profileDir(): Path {
-        val base = if (mac) {
-            UserHome.dir(env).resolve("Library/Application Support")
-        } else {
-            env(SIDE_BY_SIDE_XDG_CONFIG_HOME)?.takeIf { it.isNotBlank() }?.let(Path::of)
-                ?: UserHome.dir(env).resolve(".config")
-        }
-        return base.resolve(SIDE_BY_SIDE_DIR_NAME)
-    }
+    fun profileDir(): Path = profiles.base.resolve(SIDE_BY_SIDE_DIR_NAME)
 
     /** Prepares the side-by-side Desktop library pointing at [door] without modifying default Claude Desktop. */
     fun prepareProfile(door: String): Path {
@@ -115,7 +125,7 @@ internal class SideBySideDesktop(
             )
             return 1
         }
-        if (!ui.ensureSeatdBeforeLaunch(env, out)) return 0
+        if (!ui.ensureSeatdBeforeLaunch(env, out)) return 1
         val port = AdminSupport.controlPort(env)
         return when (val resolved = resolveDesktopBinary()) {
             is BinaryResolution.Stop -> resolved.exitCode
@@ -135,7 +145,8 @@ internal class SideBySideDesktop(
         publishBestEffort(port)
         ui.ensureManagedPolicy(DesktopPrograms(paths.stateDir, env).launch)
         val command = if (mac) {
-            listOf(executable.toString(), "--user-data-dir=${profile.resolve("Claude-3p")}") + extraArgs
+            val data = DesktopProfiles(env, osName, baseDir = profile).gateway
+            listOf(executable.toString(), "--user-data-dir=$data") + extraArgs
         } else {
             listOf(executable.toString(), "--class=$SIDE_BY_SIDE_WM_CLASS") + extraArgs
         }
@@ -220,15 +231,6 @@ internal class SideBySideDesktop(
         data class Stop(val exitCode: Int) : BinaryResolution()
     }
 }
-
-internal const val SIDE_BY_SIDE_DIR_NAME: String = "claude-splice"
-internal const val SIDE_BY_SIDE_WM_CLASS: String = "ai.torad.claude-splice"
-internal const val SIDE_BY_SIDE_DESKTOP_FILE: String = "ai.torad.claude-splice.desktop"
-internal const val SIDE_BY_SIDE_APP_NAME: String = "Claude (Splice)"
-internal const val CLAUDE_SPLICE_DESKTOP_ENV: String = "CLAUDE_SPLICE_DESKTOP"
-
-// The side-by-side configuration's id: one fixed id per profile, in the shape Desktop reads.
-internal const val SIDE_BY_SIDE_CONFIG_ID: String = "7148b1a4-cf16-4acb-8147-275ca39063b2"
 
 private const val SIDE_BY_SIDE_XDG_CONFIG_HOME = "XDG_CONFIG_HOME"
 

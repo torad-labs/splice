@@ -8,15 +8,13 @@
 // On macOS, which has no /proc, both facts come from ps as Claude Code spells them there (DarwinPs).
 package splice.sessions.registry
 
+import splice.core.process.LinuxProcStat
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-
-/** Start-time index in the fields after the `(comm)` of /proc/<pid>/stat: field 22 overall. */
-private const val START_TIME_FIELD_AFTER_COMM = 19
 
 /** When the process started (epoch ms), or null when unknown. Seam so tests decide without spawning. */
 internal fun interface PidStartedAt {
@@ -47,9 +45,14 @@ internal class ProcPidIdentity(
 
     override fun procStart(pid: Long): String? {
         if (darwin.here) return darwin.lstart(pid)
-        val stat = read(procRoot.resolve(pid.toString()).resolve("stat")) ?: return null
-        val afterComm = stat.substringAfterLast(')').trim().split(' ')
-        return afterComm.getOrNull(START_TIME_FIELD_AFTER_COMM)
+        val stat = procRoot.resolve(pid.toString()).resolve("stat")
+        if (!Files.exists(stat)) return null
+        return try {
+            LinuxProcStat(Files.readAllBytes(stat)).startTicks?.toString()
+        } catch (failure: IOException) {
+            HandledFailures.record("proc_pid_identity.read_stat", failure, LogSink {})
+            null
+        }
     }
 
     override fun startedAt(pid: Long): Long? = startedAtOf(pid)

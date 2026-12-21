@@ -2,7 +2,7 @@
 // Split from SetupCommand.kt (Nov 23, 2026, concentration).
 package splice.app.cli.setup
 
-import splice.app.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdChoice
 import splice.terminal.WizardFrame
 import java.nio.file.Path
 

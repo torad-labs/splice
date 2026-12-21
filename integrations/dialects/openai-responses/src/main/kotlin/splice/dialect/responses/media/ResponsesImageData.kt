@@ -13,13 +13,8 @@ internal object ResponsesImageData {
     private val inline = Regex("""^data:image/[\w.+-]++;base64,""", RegexOption.IGNORE_CASE)
 
     fun complete(url: String): Boolean {
-        if (!inline.containsMatchIn(url)) return false
-        val data = try {
-            Base64.getDecoder().decode(url.substringAfter(','))
-        } catch (failure: IllegalArgumentException) {
-            HandledFailures.record("responses.image.decode_base64", failure)
-            return false
-        }
+        val start = inline.find(url)?.value?.length ?: return false
+        val data = decodeImage(url, start) ?: return false
         return when (headers.probe(data)?.format) {
             "png" -> completePng(data)
             "jpeg" -> hasJpegEnd(data)
@@ -27,6 +22,25 @@ internal object ResponsesImageData {
             "webp" -> !shortWebp(data)
             else -> false
         }
+    }
+
+    // The longest signature, RIFF plus its size and WEBP type, spans 12 bytes (16 base64 characters).
+    private const val SIGNATURE_CHARS = 16
+
+    // Reject a non-image before copying its entire encoded string and allocating a decoded payload.
+    // Matching the signature never suffices: every recognized file still undergoes full validation.
+    private fun decodeImage(url: String, start: Int): ByteArray? = try {
+        val decoder = Base64.getDecoder()
+        val end = start + minOf(SIGNATURE_CHARS, url.length - start)
+        val prefix = decoder.decode(url.substring(start, end))
+        when {
+            end == url.length -> prefix
+            !headers.recognizes(prefix) -> null
+            else -> decoder.decode(url.substring(start))
+        }
+    } catch (failure: IllegalArgumentException) {
+        HandledFailures.record("responses.image.decode_base64", failure)
+        null
     }
 
     // An EOI may be followed by padding or additional pictures.

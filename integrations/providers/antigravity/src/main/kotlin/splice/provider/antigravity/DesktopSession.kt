@@ -323,6 +323,7 @@ internal class DesktopSession(
         val close = when {
             error != null -> TurnClose.FAILED
             state.stop == STOP_CANCELLED -> TurnClose.CANCELLED
+            state.stop == STOP_MAX_TURN_REQUESTS -> TurnClose.FAILED
             else -> TurnClose.NORMAL
         }
         state.turn?.end(state.stop.takeUnless { it == STOP_CANCELLED || it == STOP_MAX_TURN_REQUESTS }, close)

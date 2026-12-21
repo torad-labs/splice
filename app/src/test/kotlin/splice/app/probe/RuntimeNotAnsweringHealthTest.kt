@@ -30,6 +30,8 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.diagnostics.logs.HeadLogSource
+import splice.diagnostics.probe.LocalRuntimeWatch
+import splice.diagnostics.testing.checkNow
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.usage.quota.HeadUsageSource
@@ -123,7 +125,7 @@ class RuntimeNotAnsweringHealthTest {
                 heads = linkedMapOf("boreal" to head("rt-down", 3108), "glml53" to head("rt-up", 3111)),
             )
             val watch = LocalRuntimeWatch(topology, LogSink {})
-            watch.tick()
+            watch.checkNow()
             val silent = RuntimeNotAnswering(watch::notAnswering)
             val bound = Duration.ofMillis(READ_BOUND_MS)
             val statuses = assertTimeoutPreemptively(

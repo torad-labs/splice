@@ -9,10 +9,10 @@ import splice.core.GATEWAY_VERSION
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.WallClock
+import splice.http.HttpClients
 import splice.sessions.peer.store.PeerWebhook
 import java.io.IOException
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -84,10 +84,7 @@ internal class WebhookSender(
     }
 
     private suspend fun exchange(plan: Plan.Ready): WebhookPusher.Attempt {
-        val client = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(PEER_WEBHOOK_TIMEOUT_SECONDS))
-            .build()
+        val client = HttpClients().jdk(connectTimeout = Duration.ofSeconds(PEER_WEBHOOK_TIMEOUT_SECONDS))
         val handler = BoundedBody(PEER_WEBHOOK_BODY_BYTES)
         val patience = TimeUnit.SECONDS.toMillis(PEER_WEBHOOK_TIMEOUT_SECONDS)
         return client.use { open ->

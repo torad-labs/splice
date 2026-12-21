@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.EndpointModels
 import splice.app.provider.ModelRosters
+import splice.auth.EndpointModels
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ModelDiscoveryConfig

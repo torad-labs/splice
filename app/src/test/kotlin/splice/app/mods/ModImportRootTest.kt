@@ -8,7 +8,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.install.ModInstall
+import splice.mods.install.ModInstall
+import splice.mods.testing.installBunPath
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -34,7 +35,7 @@ class ModImportRootTest {
                 export function register(on) { on("mod.start", $ => $.log(String(value))); }
                 """.trimIndent(),
             )
-            rig.mods.install(ModInstall(source, false, rig.mods.bun.atInstall()?.toString()))
+            rig.mods.install(ModInstall(source, false, rig.mods.installBunPath()?.toString()))
             rig.runner.start()
             try {
                 val row = rig.eventually { rig.rows(client).single().takeIf { it.field("state") == "failed" } }

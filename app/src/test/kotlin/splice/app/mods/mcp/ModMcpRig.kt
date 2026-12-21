@@ -17,13 +17,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import splice.app.control.ControlAuth
 import splice.app.control.McpLaunchFolders
 import splice.app.control.mount.McpMount
-import splice.app.modes.DaemonModes
 import splice.app.modes.PersonMcpNames
 import splice.app.mods.RunnerTestRig
 import splice.control.mcp.McpHost
 import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.MCP_CALLER_HEADER
 import splice.core.mcp.McpSharing
+import splice.modeshost.DaemonModes
 import splice.storage.config.MgmtKey
 import java.nio.file.Files
 import java.nio.file.Path

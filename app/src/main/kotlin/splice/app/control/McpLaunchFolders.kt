@@ -11,7 +11,6 @@ import splice.client.mcp.McpLaunchPlan
 import splice.client.mcp.McpLaunchPlanner
 import splice.client.mcp.McpPlanScope
 import splice.client.mcp.McpServiceRegistry
-import splice.core.config.UserHome
 import splice.core.mcp.McpPlan
 import splice.core.mcp.McpServerInput
 import splice.core.util.JsonScalars
@@ -50,14 +49,16 @@ internal class McpLaunchFolders(
     private val sessions: SessionSource?,
     /** Classes every planned server, whatever its source, beside its scope; null leaves the plans unclassed. */
     private val classes: McpServerClasses? = null,
-    statePaths: StatePaths = StatePaths(),
+    statePaths: StatePaths,
     private val planner: McpLaunchPlanner = McpLaunchPlanner(
-        UserHome.dir(),
-        services = McpServiceRegistry(UserHome.dir(), statePaths.envReader, statePaths),
+        statePaths.homeDir,
+        services = McpServiceRegistry(statePaths.homeDir, statePaths.envReader, statePaths),
         registry = McpUserRegistry(statePaths),
     ),
     private val environment: ProcessEnvironment = ProcessEnvironment(),
 ) {
+    private val vanilla = statePaths.claudeDir
+
     /** The plan scope each census row kind is declared under: Claude Code calls a project record's servers local and
      *  a repo .mcp.json's project. */
     private val plannedAs = mapOf(
@@ -119,7 +120,6 @@ internal class McpLaunchFolders(
 
     /** Every launch with the number of sessions it covers, ordered by folder then config home. */
     fun read(): List<CountedPlan> {
-        val vanilla = UserHome.claudeDir()
         val launches = sessions?.read().orEmpty()
             .filter { it.availability != SessionAvailability.GONE }
             .mapNotNull { record ->

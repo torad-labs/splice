@@ -1,13 +1,13 @@
 // Signing in on Accounts (Night Deck), in the login's glass: a login whose provider refused its credential reads that it
 // needs signing in; Sign in starts splice's sign-in for that login, the page splice opens is a link, the code it shows is
 // pasted back to splice; Cancel ends the sign-in on splice; a failed one says what failed in splice's words with Try
-// again; Add account starts a sign-in with no label, so it adds a login beside the others. Through the real page against
+// again; Add account requests a new login beside the others. Through the real page against
 // a stub daemon in the routes' shapes (LoginRoutes.kt), made-up rows. (Rewritten from accounts-sign-in-paste,
 // accounts-sign-in-cancel, accounts-try-again, accounts-signed-out-read, accounts-sign-in-adds and accounts-add-joins,
 // which pinned the old page's cards.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
 
 const HOUR = 3_600_000, NOW = Date.now(), sec = (ms: number) => Math.floor(ms / 1000);
 const login = (label: string, name: string, over: Record<string, unknown> = {}) => ({
@@ -26,6 +26,7 @@ let s: Stub;
 let browser: Browser;
 beforeAll(async () => {
   s = stub({
+    ...servedFamilies([{ key: "claude", provider: "claude", family: "anthropic", authKind: "client" }]),
     "/api/heads": { heads: [{ key: "claude", label: "claude-splice", gate: {} }] },
     "/api/status": { registry: [{ key: "claude", label: "claude-splice", family: "anthropic" }] },
     "/api/models": { heads: [] },
@@ -92,13 +93,13 @@ test("a failed sign-in says what failed in splice's words, and Try again starts 
   }
 }, 30_000);
 
-test("Add account starts a sign-in with no label, so splice adds a login beside the others", async () => {
+test("Add requests a new slot rather than signing the primary back in", async () => {
   const page = await at();
   try {
     const before = sent("POST", "/api/auth/claude/login").length;
     await page.getByRole("button", { name: "Add account" }).click();
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/claude/login").slice(before).map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/claude/login").slice(before).map((c) => c.body)).toEqual([{ intent: "add" }]);
     bunExpect(await glass(page).locator("h3").innerText()).toBe("Add account");
   } finally {
     await page.close();

@@ -9,16 +9,7 @@ package splice.app.peer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import splice.app.control.mount.ControlGuard
-import splice.app.control.peer.PeerParts
-import splice.app.control.peer.PeerServiceSource
-import splice.app.control.peer.PeerServices
 import splice.app.control.peer.PeersMount
-import splice.app.control.peer.ProcessSeatdCommandRunner
-import splice.app.control.peer.ProcessSeatdSubscribe
-import splice.app.control.peer.SeatdPeerBridge
-import splice.app.control.peer.SeatdSeatEvents
-import splice.app.control.peer.StandInPlaces
-import splice.app.process.LinuxProc
 import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
@@ -30,7 +21,19 @@ import splice.sessions.note.PeerNoteSocket
 import splice.sessions.peer.helper.HelperLog
 import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.ProcessSeatdCommandRunner
+import splice.sessions.peercontrol.ProcessSeatdSubscribe
+import splice.sessions.peercontrol.SeatdPeerBridge
+import splice.sessions.peercontrol.SeatdSeatEvents
+import splice.sessions.peercontrol.StandInPlaces
+import splice.sessions.peerhost.PeerMailbox
+import splice.sessions.peerhost.PeerPlaces
+import splice.sessions.peerhost.PeerSupervisor
 import splice.sessions.registry.SessionSource
+import splice.storage.process.LinuxProc
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
@@ -38,7 +41,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 
 internal class PeersWiring(
-    private val env: EnvReader = EnvReader(System::getenv),
+    private val env: EnvReader,
     private val policies: splice.control.mcp.McpPolicyLookup? = null,
 ) {
 

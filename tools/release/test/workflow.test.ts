@@ -74,6 +74,9 @@ describe("release.yml, parsed", () => {
     const wrongReusable = text.replace(`uses: ${REUSABLE_CI_WORKFLOW}`, "uses: ./.github/workflows/workflow-lint.yml");
     expect(releaseGateProblem(parsed(wrongReusable))).toContain("expected");
 
+    const withoutBytes = text.replace("staged: ${{ needs.build.outputs.assets }}", "staged: ''");
+    expect(releaseGateProblem(parsed(withoutBytes))).toContain("accepted asset hashes");
+
     const ungatedPublish = text.replace("    needs: [build, gate]", "    needs: build");
     expect(releaseGateProblem(parsed(ungatedPublish))).toContain("must include both build and gate");
 

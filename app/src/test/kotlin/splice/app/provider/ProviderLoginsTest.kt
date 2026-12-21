@@ -7,10 +7,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
+import splice.desktop.ProviderLogin
 import java.io.IOException
 
 class ProviderLoginsTest {

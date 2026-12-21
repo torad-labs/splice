@@ -6,7 +6,7 @@ package splice.storage.retired
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
@@ -23,7 +23,7 @@ public data class RetiredHead(val key: String, val command: String, val configDi
 /** The retired heads, one JSON file in the state dir. Every call reads the file, so a daemon and the CLI agree. */
 public class RetiredHeads(stateDir: Path) {
     private val file: Path = stateDir.resolve(RETIRED_HEADS_FILE)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public fun all(): List<RetiredHead> {
         if (!Files.isRegularFile(file)) return emptyList()

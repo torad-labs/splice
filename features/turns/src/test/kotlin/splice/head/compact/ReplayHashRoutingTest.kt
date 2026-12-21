@@ -29,6 +29,7 @@ import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.seconds
+
 private class RoutingTestAuth : RefreshableAuthProvider {
     override suspend fun credentials(): Credentials = Credentials.Bearer("token", "account")
     override suspend fun refresh(): Credentials = credentials()
@@ -66,11 +67,28 @@ class ReplayHashRoutingTest {
         assertNotEquals(hashes[0], hashes[1])
     }
 
+    @Test
+    fun `a rebuilt request sends the edited messages on the original slot`(@TempDir tmp: Path) {
+        val build = ProviderTurnBuild(Routed(base(), declared = true), headDeps(tmp), CompactionReplay())
+        val parsed = AnthropicBodyParse().parse(REQUEST).getOrThrow()
+        val turn = build.Turn(parsed, compact = true, sessionId = "session-v4166", TurnPerf(), client = null)
+        val first = turn.initial(build.admit(parsed).build)
+        val edited = AnthropicBodyParse().parse(REQUEST.replace("summarize", "review")).getOrThrow()
+        val rebuilt = turn.built(edited.raw, first)
+
+        val sent = rebuilt.requestBody.getValue("messages")
+        assertNotEquals(first.requestBody.getValue("messages"), sent)
+        assertEquals(edited.raw.getValue("messages"), sent)
+        assertEquals(first.requestBody.getValue("id_slot"), rebuilt.requestBody.getValue("id_slot"))
+    }
+
     private fun hashesOfTwoTries(tmp: Path, provider: Provider): List<String?> {
         val build = ProviderTurnBuild(provider, headDeps(tmp), CompactionReplay())
         val parsed = AnthropicBodyParse().parse(REQUEST).getOrThrow()
-        return List(2) { build.build(parsed, compact = true, sessionId = "session-v4166", TurnPerf(), client = null) }
-            .map { it.meta.compaction.requestHash }
+        return List(2) {
+            val turn = build.Turn(parsed, compact = true, sessionId = "session-v4166", TurnPerf(), client = null)
+            turn.initial(build.admit(parsed).build).meta.compaction.requestHash
+        }
     }
 
     private fun base() = PassthroughProvider(

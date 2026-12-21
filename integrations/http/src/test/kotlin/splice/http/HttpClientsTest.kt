@@ -22,7 +22,8 @@ class HttpClientsTest {
         assertEquals(HttpClient.Redirect.NEVER, defaultClient.followRedirects())
         assertEquals(true, defaultClient.connectTimeout().isEmpty)
 
-        val configured = clients.jdk(connectTimeout = Duration.ofSeconds(3), redirects = HttpClient.Redirect.NORMAL)
+        val configured = clients.jdk(HttpClient.Version.HTTP_1_1, Duration.ofSeconds(3), HttpClient.Redirect.NORMAL)
+        assertEquals(HttpClient.Version.HTTP_1_1, configured.version())
         assertEquals(HttpClient.Redirect.NORMAL, configured.followRedirects())
         assertEquals(Duration.ofSeconds(3), configured.connectTimeout().orElseThrow())
     }

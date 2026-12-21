@@ -11,6 +11,10 @@ package splice.accounts.signin
  *  reads as "no accounts". */
 public interface ConsoleAccounts {
     public suspend fun startLogin(headKey: String, label: String?, restart: HeadRestart): LoginStart
+
+    /** Add a distinct login. Owners that allocate a fresh slot on an untargeted sign-in use it directly. */
+    public suspend fun addLogin(headKey: String, restart: HeadRestart): LoginStart = startLogin(headKey, null, restart)
+
     public fun pollLogin(id: String): LoginStatus?
 
     /** Ends the sign-in [id] where it stands: whatever ran for it is stopped, and what it held (a label, a callback
@@ -29,6 +33,15 @@ public interface ConsoleAccounts {
      *  head that only finds its logins when it starts: once the login is gone or renamed on disk, the head starts
      *  again so the running command lets go of it too. */
     public suspend fun removeAccount(headKey: String, label: String, restart: HeadRestart): AccountMutation
+
+    /** Change display metadata, not a selector, credential path, saved order or pin. */
+    public suspend fun nameAccount(
+        headKey: String,
+        label: String,
+        name: String,
+        restart: HeadRestart,
+    ): AccountMutation = AccountMutation.Refused("this login does not support a display name")
+
     public suspend fun relabelAccount(
         headKey: String,
         label: String,

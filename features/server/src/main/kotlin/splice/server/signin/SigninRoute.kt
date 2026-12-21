@@ -29,6 +29,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.core.json.SpliceJson
 import splice.core.server.RemoteAnswer
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerSignin
@@ -74,7 +75,7 @@ internal class SigninRoute(
     private val log: LogSink,
 ) {
     private val jsonBody = JsonBody()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val deviceShape = Regex("""^[^\p{Cntrl}]{1,$DEVICE_MAX}$""")
 
     /** Whether [path] is one of the sign-in routes, which answer without a key. */

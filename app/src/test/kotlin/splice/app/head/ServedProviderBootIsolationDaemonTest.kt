@@ -30,7 +30,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.auth.SignInPlanner
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
 import splice.app.desktop.gatewayTraceStores
@@ -38,6 +37,7 @@ import splice.app.head.books.QuotaPollSeams
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderAssembly
+import splice.auth.SignInPlanner
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
 import splice.core.topology.TopologyFinding

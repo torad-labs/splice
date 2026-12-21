@@ -22,13 +22,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.core.auth.RefreshAttempt
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.SESSION_HEADER
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -123,7 +123,7 @@ class HeadlessDoorLaunchDaemonTest {
         val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
         try {
             UserHome.within(home) {
-                DesktopManagedPolicy.within(tmp.resolve("etc/managed-settings.json")) {
+                DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     runBlocking {
                         val statePaths = StatePaths(
                             baseOverride = home.resolve(".splice").resolve("state"),

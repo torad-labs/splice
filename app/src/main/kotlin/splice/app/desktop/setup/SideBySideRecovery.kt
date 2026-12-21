@@ -7,13 +7,15 @@ import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.RecoveryOption
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
-import splice.app.seatd.SeatdAdvice
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
 import java.nio.file.Path
 
 /** Fallback action when the user chooses to open terminal `splice launch claude` instead of Desktop. */
@@ -29,29 +31,15 @@ internal data class SideBySideUi(
     val terminalFallback: TerminalClaudeFallback,
     val seatd: SeatdCompanion,
 ) {
-    /** Ensures `seatd` is installed or the user explicitly chose to continue without it; false cancels launch. */
+    /** A missing runtime must never silently change the launch path. */
     fun ensureSeatdBeforeLaunch(env: EnvReader, out: TerminalOutput): Boolean {
         if (seatd.ready()) return true
         if (!stdin.isTerminal()) {
-            out.line(
-                "splice: seatd is not installed; launching basic side-by-side without Code-tab Gemini/live-switch " +
-                    "(run `splice setup --update` to install seatd).",
-            )
-            return true
+            out.line("splice: seatd is required. " + SeatdAdvice.how)
+            return false
         }
-        val picked = recovery.choose(
-            "seatd is not installed. Claude Desktop needs seatd for Code-tab Gemini and live model switching:",
-            SIDE_BY_SIDE_SEATD_OPTIONS,
-            defaultIndex = 0,
-        )
-        return when (picked) {
-            0 -> installSeatdWithRecovery(env, out)
-            1 -> {
-                SeatdConsent(env).save(SeatdChoice.DECLINED)?.let(out::line)
-                true
-            }
-            else -> false
-        }
+        val picked = recovery.choose("Splice requires seatd.", SIDE_BY_SIDE_SEATD_OPTIONS)
+        return picked == 0 && installSeatdWithRecovery(env, out)
     }
 
     /** Ensures the daemon is running on [port], offering retry or terminal fallback instead of a dead-end exit. */
@@ -113,7 +101,6 @@ internal data class SideBySideUi(
             )
             when (next) {
                 0 -> continue
-                1 -> return true
                 else -> return false
             }
         }
@@ -137,9 +124,7 @@ internal object DefaultSideBySideUi {
     }
 
     fun startProcess(command: List<String>, env: Map<String, String>): Int {
-        val builder = ProcessBuilder(command).inheritIO()
-        builder.environment().putAll(env)
-        builder.start()
+        ProcessRunner().interactive(command, ProcessContext(environment = env)).start()
         return 0
     }
 }
@@ -148,13 +133,11 @@ private const val OPTION_CANCEL = "Cancel"
 
 private val SIDE_BY_SIDE_SEATD_OPTIONS = listOf(
     RecoveryOption("Install seatd now"),
-    RecoveryOption("Launch basic side-by-side without seatd (no Gemini/live-switch)"),
     RecoveryOption(OPTION_CANCEL),
 )
 
 private val SIDE_BY_SIDE_SEATD_RETRY_OPTIONS = listOf(
     RecoveryOption("Retry download"),
-    RecoveryOption("Launch basic side-by-side without seatd"),
     RecoveryOption(OPTION_CANCEL),
 )
 

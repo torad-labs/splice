@@ -30,8 +30,10 @@ package splice.sessions.registry
 
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 
 /** Claude Code's pidDomain on every host but Linux, WSL and Windows. */
 private const val DARWIN_PID_DOMAIN = "darwin"
@@ -98,16 +100,14 @@ public class DarwinPs(
     }
 
     /** ps's output, or null when it could not run, failed, or took longer than Claude Code allows its own read. Its
-     *  output is read to the end before the wait, so an environment longer than the pipe holds cannot stall it. */
+     *  output is drained concurrently with the wait, so an environment longer than the pipe holds cannot stall it. */
     private fun ps(arguments: List<String>): String? = try {
-        val builder = ProcessBuilder(listOf(PS) + arguments).redirectError(ProcessBuilder.Redirect.DISCARD)
-        builder.environment()["LC_ALL"] = "C"
-        builder.environment()["TZ"] = "UTC"
-        val process = builder.start()
-        val out = process.inputStream.use { it.readBytes() }
-        val exited = process.waitFor(PS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        if (!exited) process.destroyForcibly()
-        out.decodeToString().takeIf { exited && process.exitValue() == 0 }
+        val request = ProcessRequest(
+            listOf(PS) + arguments,
+            PS_TIMEOUT_MS,
+            context = ProcessContext(environment = mapOf("LC_ALL" to "C", "TZ" to "UTC")),
+        )
+        ProcessRunner().run(request).exitOrThrow()?.takeIf { it.code == 0 }?.stdout
     } catch (failure: IOException) {
         HandledFailures.record("darwin_ps.exec", failure, LogSink {})
         null

@@ -9,7 +9,7 @@
 // start time moved since the registration, is GONE.
 package splice.sessions.registry
 
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -196,7 +196,7 @@ public class SessionRegistry(
     private val heard: SessionsHeard = SessionsHeard { emptyMap() },
     private val foreground: ForegroundTools? = null,
 ) : SessionSource {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Every readable registration, newest activity first. */
     override fun read(): List<SessionRecord> = list().sessions
@@ -314,3 +314,6 @@ public class SessionRegistry(
         else -> SessionAvailability.LIVE
     }
 }
+
+// The activity and prompt histories both retain one daemon-sized working set of recent sessions.
+internal const val REMEMBERED_SESSIONS = 4096

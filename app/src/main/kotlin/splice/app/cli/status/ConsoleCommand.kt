@@ -12,9 +12,9 @@
 // writes the page and prints its file address for a session's browser tool, so no desktop browser spends the code.
 package splice.app.cli.status
 
-import kotlinx.serialization.json.Json
 import splice.app.LifecycleWiring
 import splice.app.cli.AdminSupport
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
@@ -25,8 +25,8 @@ import splice.oauth.BrowserOpener
 import splice.oauth.SystemBrowserOpener
 import splice.storage.config.CONSOLE_LAUNCH_PAGE
 import splice.storage.config.DASHBOARD_PAGE
-import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -42,7 +42,7 @@ internal class ConsoleCommand(
     browserOut: TerminalOutput = out,
 ) {
     private val browser: BrowserOpener = browser ?: SystemBrowserOpener(browserOut)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** What a code may be made of before it goes into the page: URL-safe characters only, so no answer, whoever sent
      *  it, can write markup into a page the browser opens. */
@@ -54,7 +54,7 @@ internal class ConsoleCommand(
             out.line("splice: the daemon isn't running and couldn't be started.")
             return false
         }
-        return openOn(port, AdminSupport.readMgmtKey(), StatePaths().stateDir, openBrowser)
+        return openOn(port, AdminSupport.readMgmtKey(), TopologyStatePaths().current().stateDir, openBrowser)
     }
 
     internal fun openOn(port: Int, key: MgmtKeyRead, stateDir: Path, openBrowser: Boolean): Boolean {

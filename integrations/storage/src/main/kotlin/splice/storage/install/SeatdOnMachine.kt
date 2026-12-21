@@ -8,11 +8,11 @@ import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.config.InstallPaths
-import java.io.File
+import splice.storage.io.PathProbe
+import splice.storage.process.ExecutablePath
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files
-import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -52,30 +52,26 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
      *  bin folders follow PATH so daemons under systemd/launchd minimal PATH resolve the same seatd as a login shell.
      *  System folders (/opt/homebrew/bin, /usr/local/bin) are scanned only when SPLICE_SYSTEM_ROOT is set or PATH
      *  includes /usr/bin outside temp sandboxes (a real OS environment rather than a sandboxed test PATH). */
-    private fun onPath(): List<Path> = (
-        env("PATH").orEmpty().split(File.pathSeparator)
-            .filter(String::isNotBlank)
-            .mapNotNull(::folder)
-            .filter(Path::isAbsolute) +
-            listOf(paths.binDir) +
-            canonicalBinDirs()
-        ).distinct()
-        .map { it.resolve(SEATD) }
+    private fun onPath(): List<Path> {
+        val entries = ExecutablePath("seatd_on_machine.path_entry").directories(env)
+            .filter(Path::isAbsolute).toList()
+        return (entries + listOf(paths.binDir) + canonicalBinDirs(entries)).distinct().map { it.resolve(SEATD) }
+    }
 
-    private fun canonicalBinDirs(): List<Path> {
+    private fun canonicalBinDirs(entries: List<Path>): List<Path> {
         val home = UserHome.dir(env)
         val userDirs = listOf(
             home.resolve(".local/bin"),
             home.resolve(".bun/bin"),
             home.resolve(".cargo/bin"),
         )
-        val explicitRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(::folder)
+        val explicitRoot = env(SEATD_SYSTEM_ROOT_ENV)?.takeIf(String::isNotBlank)?.let(PathProbe::spelled)
         val systemDirs = when {
             explicitRoot != null -> listOf(
                 explicitRoot.resolve("opt/homebrew/bin"),
                 explicitRoot.resolve("usr/local/bin"),
             )
-            probesRealSystemDirs(home) -> listOf(Path.of("/opt/homebrew/bin"), Path.of("/usr/local/bin"))
+            probesRealSystemDirs(home, entries) -> listOf(Path.of("/opt/homebrew/bin"), Path.of("/usr/local/bin"))
             else -> emptyList()
         }
         return userDirs + systemDirs
@@ -83,15 +79,14 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
 
     /** Probes host `/opt/homebrew/bin` and `/usr/local/bin` only in real OS environments (PATH includes `/usr/bin`
      *  and home/share are not sandboxed under temp directories), keeping synthetic unit tests hermetic. */
-    private fun probesRealSystemDirs(home: Path): Boolean {
-        val pathEntries = env("PATH").orEmpty().split(File.pathSeparator)
-        if ("/usr/bin" !in pathEntries) return false
+    private fun probesRealSystemDirs(home: Path, entries: List<Path>): Boolean {
+        if (Path.of("/usr/bin") !in entries) return false
         return !underTemp(home) && !underTemp(paths.shareDir)
     }
 
     private fun underTemp(path: Path): Boolean {
         val normalized = path.toAbsolutePath().normalize()
-        val tmpProp = System.getProperty("java.io.tmpdir")?.takeIf(String::isNotBlank)?.let(::folder)
+        val tmpProp = System.getProperty("java.io.tmpdir")?.takeIf(String::isNotBlank)?.let(PathProbe::spelled)
         val roots = buildList {
             add(Path.of("/tmp"))
             tmpProp?.let { add(it) }
@@ -137,8 +132,10 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
     /** The pipe beside the program itself comes first: a `seatd-pipe` left in the bin folder by another install is
      *  not this seatd's. */
     private fun read(seatd: Path): Found? {
-        val real = seatd.takeIf(::program)?.let(::real)
-        val pipe = real?.let { listOf(it.resolveSibling(PIPE), seatd.resolveSibling(PIPE)).firstOrNull(::program) }
+        val real = seatd.takeIf(ExecutablePath()::isProgram)?.let(::real)
+        val pipe = real?.let {
+            listOf(it.resolveSibling(PIPE), seatd.resolveSibling(PIPE)).firstOrNull(ExecutablePath()::isProgram)
+        }
         if (real == null || pipe == null) return null
         val store = paths.seatdRoot.takeIf { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }?.let(::real)
         val inStore = store?.takeIf(real::startsWith)?.relativize(real)
@@ -149,8 +146,6 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
             version = inStore?.takeIf { it.nameCount >= 2 }?.getName(0)?.toString(),
         )
     }
-
-    private fun program(file: Path): Boolean = Files.isRegularFile(file) && Files.isExecutable(file)
 
     /** [path] resolved, or null when it is absent. Probes of optional PATH and temp roots routinely name missing
      *  folders, so absence is quiet; any other filesystem failure is still a handled failure. */
@@ -177,13 +172,6 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
         data class Absent(val failure: NoSuchFileException) : Resolution()
 
         data class Failed(val failure: IOException) : Resolution()
-    }
-
-    private fun folder(entry: String): Path? = try {
-        Path.of(entry)
-    } catch (failure: InvalidPathException) {
-        HandledFailures.record("seatd_on_machine.path_entry", failure)
-        null
     }
 }
 

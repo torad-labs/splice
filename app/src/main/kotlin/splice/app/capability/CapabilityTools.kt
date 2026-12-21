@@ -3,11 +3,12 @@
 // program earns, so `splice doctor` stays green on a machine that runs none of them.
 package splice.app.capability
 
-import splice.app.desktop.setup.DesktopMode
-import splice.app.seatd.SeatdAdvice
 import splice.core.mcp.McpHarness
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
+import splice.sessions.peercontrol.CodexHooksState
 import splice.storage.install.SeatdOnMachine
 
 internal class CapabilityTools(private val facts: Capabilities) {
@@ -19,12 +20,8 @@ internal class CapabilityTools(private val facts: Capabilities) {
     private fun seatd(): ToolReading {
         val found = facts.seatd
         if (found != null && facts.seatdReady) return seatdHere(found)
-        // A warning only where splice runs Desktop: under another configuration it does not, as when off (Dec 9, 2026;
-        // until then someone whose regular app applied their own gateway was warned for a Desktop splice never ran).
-        val unused = facts.desktop.mode == DesktopMode.OFF || facts.desktop.mode == DesktopMode.OTHER
-        val level = if (unused) ToolLevel.INFO else ToolLevel.WARN
         val older = found?.let { "an older copy of splice's (${it.version ?: it.seatd}) is here, not this release's. " }
-        return ToolReading("seatd", level, (older ?: "not installed. ") + SeatdAdvice.about, SeatdAdvice.how)
+        return ToolReading("seatd", ToolLevel.WARN, (older ?: "not installed. ") + SeatdAdvice.about, SeatdAdvice.how)
     }
 
     /** What the seatd said of itself. One that lacks something splice uses is a warning that names it, and whose it

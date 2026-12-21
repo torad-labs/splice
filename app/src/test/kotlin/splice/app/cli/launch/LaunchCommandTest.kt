@@ -205,7 +205,7 @@ class LaunchCommandTest {
     }
 
     @Test
-    fun `missing seatd fails cleanly for seat flags and falls back directly for plain launch`(@TempDir tmp: Path) {
+    fun `missing seatd refuses plain, direct and detached launch`(@TempDir tmp: Path) {
         val directCalls = mutableListOf<SeatdInvocation>()
         val rig = createRig(
             tmp,
@@ -223,15 +223,14 @@ class LaunchCommandTest {
         assertTrue(directCalls.isEmpty())
 
         rig.stderr.clear()
-        assertEquals(0, rig.command.run(listOf("claude", "--model", "gpt-5.6", "-p", "hi")))
-        assertEquals(1, directCalls.size)
-        assertEquals("claude-splice", directCalls[0].env["SPLICE_HEAD"])
-        assertEquals(listOf("--model", "gpt-5.6", "-p", "hi"), directCalls[0].args)
-        assertTrue(rig.stderr.single().contains("launching claude directly"))
+        assertEquals(1, rig.command.run(listOf("claude", "--model", "gpt-5.6", "-p", "hi")))
+        assertTrue(rig.stderr.single().contains("splice setup --update"))
+        assertEquals(1, rig.command.run(listOf("claude", "--direct", "-p", "hi")))
+        assertTrue(directCalls.isEmpty())
     }
 
     @Test
-    fun `seatd daemon unavailable exit 4 falls back directly for plain launch and fails for seat flags`(
+    fun `seatd daemon unavailable exit 4 is preserved for plain launch and seat flags`(
         @TempDir tmp: Path,
     ) {
         val directCalls = mutableListOf<SeatdInvocation>()
@@ -250,11 +249,9 @@ class LaunchCommandTest {
         assertTrue(directCalls.isEmpty())
 
         rig.stderr.clear()
-        assertEquals(0, rig.command.run(listOf("claude", "--model", "m1", "-p", "hi")))
-        assertEquals(1, directCalls.size)
-        assertEquals("claude-splice", directCalls[0].env["SPLICE_HEAD"])
-        assertEquals(listOf("--model", "m1", "-p", "hi"), directCalls[0].args)
-        assertTrue(rig.stderr.single().contains("seatd daemon is not running; launching claude directly"))
+        assertEquals(4, rig.command.run(listOf("claude", "--model", "m1", "-p", "hi")))
+        assertTrue(directCalls.isEmpty())
+        assertTrue(rig.stderr.single().contains("NO_TOKEN"))
     }
 
     @Test
@@ -276,20 +273,20 @@ class LaunchCommandTest {
     }
 
     @Test
-    fun `print-mode launch without seatd forwards output-format flags cleanly via claude-splice`(@TempDir tmp: Path) {
+    fun `explicit direct print mode forwards output-format flags cleanly via claude-splice`(@TempDir tmp: Path) {
         val directCalls = mutableListOf<SeatdInvocation>()
         val rig = createRig(
             tmp,
             RigOptions(
-                seatdPresent = false,
+                seatdPresent = true,
                 directRunner = SeatdRunner { invocation ->
                     directCalls += invocation
                     SeatdCommandResult(0, "", "")
                 },
             ),
-        ) { error("seatd is missing") }
+        ) { error("direct launch starts no seat") }
 
-        val code = rig.command.run(listOf("claude", "-p", "hi", "--output-format", "text"))
+        val code = rig.command.run(listOf("claude", "--direct", "-p", "hi", "--output-format", "text"))
         assertEquals(0, code)
         assertEquals(1, directCalls.size)
         assertEquals("claude-splice", directCalls[0].env["SPLICE_HEAD"])

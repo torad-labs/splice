@@ -8,7 +8,6 @@ package splice.app.cli.claude
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.app.desktop.lane.DOOR_LANE
 import splice.app.head.WrapperBinSource
 import splice.app.head.WrapperLinks
 import splice.client.ClaudeModelLists
@@ -17,6 +16,7 @@ import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.desktop.lane.DOOR_LANE
 import splice.storage.config.CLAUDE_FOLDER_SETTINGS
 import java.nio.file.Path
 import java.nio.file.Paths

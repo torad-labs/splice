@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.topology.AuthKindRegistry
 import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
@@ -39,7 +40,7 @@ import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap
 
 public class StoredCredential(
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val json: Json = SpliceJson.ignoreUnknown,
     /** Where splice's key store says it cannot be read: the daemon log, unless a caller names its own. */
     private val log: LogSink = LogSink(DaemonLog::write),
     private val shapes: CredentialShapeSource = OAuthCredentialShapes(),

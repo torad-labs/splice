@@ -31,7 +31,7 @@ internal class SetupAutoUpdate(private val prompts: SetupPrompts, private val en
     fun save(path: Path, on: Boolean): Boolean {
         if (!on) return true
         val result = Cancellables.runCatchingBestEffort {
-            val current = TopologyLoader.parse(Files.readString(path))
+            val current = TopologyLoader.read(path)
             val backups = TopologyStatePaths(env).of(current).configBackupsDir
             val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
             writer.write(current.copy(daemon = current.daemon.copy(autoUpdate = true)), writer.tree(current))
@@ -46,7 +46,7 @@ internal class SetupAutoUpdate(private val prompts: SetupPrompts, private val en
     }
 
     private fun held(path: Path): Boolean? = Cancellables.runCatchingBestEffort {
-        if (Files.exists(path)) TopologyLoader.parse(Files.readString(path)).daemon.autoUpdate else null
+        if (Files.exists(path)) TopologyLoader.read(path).daemon.autoUpdate else null
     }.onFailure { HandledFailures.record("setup.auto_update.read_topology", it) }.getOrNull()
 }
 

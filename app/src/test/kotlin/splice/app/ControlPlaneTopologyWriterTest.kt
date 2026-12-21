@@ -9,6 +9,7 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.SilentHeadProbes
 import splice.app.daemon.BootedTopology
+import splice.core.util.EnvReader
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -25,7 +26,10 @@ class ControlPlaneTopologyWriterTest {
     @Test
     fun `the control plane wires a writer over the booted file`() {
         val file = tmp.resolve("splice.toml").also { Files.writeString(it, FILE) }
-        val paths = StatePaths(baseOverride = tmp.resolve("state"))
+        val paths = StatePaths(
+            baseOverride = tmp.resolve("state"),
+            envReader = EnvReader { name -> tmp.toString().takeIf { name == "HOME" } },
+        )
         val plane = ControlPlane(
             DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }),
             { },

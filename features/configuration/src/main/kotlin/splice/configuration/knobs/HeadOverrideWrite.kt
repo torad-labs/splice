@@ -24,7 +24,6 @@
 package splice.configuration.knobs
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,6 +36,7 @@ import splice.core.config.Knob
 import splice.core.config.KnobScope
 import splice.core.config.knobsByKey
 import splice.core.config.restartRequiredKnobKeys
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyKnobLayer
@@ -67,7 +67,7 @@ internal class HeadOverrideWrite(
     private val config: ConfigService,
     private val topology: TopologyWriterSource,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** What the request asks of one command: the values to set (null clears) and the keys refused before any write. */
     private data class Ask(val wanted: Map<String, String?>, val rejected: Map<String, String>)

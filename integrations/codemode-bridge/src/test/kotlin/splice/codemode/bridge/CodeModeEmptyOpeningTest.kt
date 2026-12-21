@@ -1,6 +1,8 @@
 package splice.codemode.bridge
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -38,6 +40,31 @@ class CodeModeEmptyOpeningTest : CodeModeBridgeTestSupport() {
         checkOpening("\"\"")
     }
 
+    @Test
+    fun `a forced schema is text only even when any would normally enable the runner`() {
+        val provider = provider(bridge(ScriptedRuntime(ArrayDeque())))
+        try {
+            val request = AnthropicParse.parseAnthropicBody(
+                """
+                {"model":"gpt-6-sol","max_tokens":100,"tool_choice":{"type":"any"},
+                 "tools":[{"name":"StructuredOutput","input_schema":{"type":"object","properties":{}}}],
+                 "messages":[{"role":"user","content":"Answer."}]}
+                """.trimIndent(),
+            )
+            val admission = provider.admitRequest(request)
+            assertNull(admission.refusal)
+            val turn = admission.build(request, false, "schema")
+            val format = turn.requestBody.getValue("text").jsonObject.getValue("format").jsonObject
+            assertEquals("json_schema", format.getValue("type").jsonPrimitive.content)
+            assertNull(turn.requestBody["tools"])
+            assertNull(turn.roundInterceptor)
+            val input = turn.requestBody.getValue("input").jsonArray
+            assertTrue(input.none { it.jsonObject["type"]?.jsonPrimitive?.content == "additional_tools" })
+        } finally {
+            provider.onHeadStop()
+        }
+    }
+
     private suspend fun checkOpening(content: String) {
         val scripts = List(3) {
             ArrayDeque<CodeModeStep>(listOf(CodeModeStep.Calls(listOf(call("native-call", "Read")))))
@@ -50,7 +77,9 @@ class CodeModeEmptyOpeningTest : CodeModeBridgeTestSupport() {
                 """"messages":[{"role":"user","content":$content}]}""",
         )
         val callbacks = listOf("agent-a", "agent-b", null).map { agent ->
-            val built = provider.buildTurn(body.copy(agentId = agent), compact = false, sessionId = "session")
+            val admission = provider.admitRequest(body)
+            assertNull(admission.refusal)
+            val built = admission.build(body.copy(agentId = agent), false, "session")
             assertNull(built.meta.scope.conversationKey, "the real request builder has no text opening to hash")
             assertTrue(built.meta.tools.codeMode)
             val sink = RecordingSink()

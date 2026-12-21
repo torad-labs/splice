@@ -29,6 +29,8 @@ import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.desktop.acp.DesktopPeerSocketConfig
+import splice.desktop.acp.DesktopPeerSocketFactory
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
 import splice.sessions.note.PeerNoteSocket

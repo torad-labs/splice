@@ -15,10 +15,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.install.ModInstall
-import splice.app.mods.install.ModRefusal
-import splice.app.mods.install.ModSwitch
-import splice.app.mods.run.ModSurface
+import splice.mods.install.ModInstall
+import splice.mods.install.ModRefusal
+import splice.mods.install.ModSwitch
+import splice.mods.run.ModSurface
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission.GROUP_WRITE
@@ -223,7 +223,7 @@ class ModFolderWatchTest {
         )
         Files.writeString(folder.resolve(VALUE), ORIGINAL)
         Files.writeString(
-            folder.resolve(MOD_MANIFEST_PATH),
+            folder.resolve(".splice-mod/mod.json"),
             """{"name":"$name","version":"1.0.0","description":"Read an asset.",
                 "commands":[{"name":"read","description":"Read."}]}""",
         )

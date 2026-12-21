@@ -8,8 +8,6 @@ import splice.app.control.ControlRuntime
 import splice.app.control.DaemonWrap
 import splice.app.control.ManagedHead
 import splice.app.control.ServerMountPorts
-import splice.app.desktop.lane.ClaudeLane
-import splice.app.desktop.setup.DesktopAct
 import splice.app.head.HeadRemovalFacts
 import splice.app.head.RegisteredSessions
 import splice.app.head.WrapperBinSource
@@ -17,6 +15,8 @@ import splice.app.head.WrapperLinks
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.LogSink
+import splice.desktop.lane.ClaudeLane
+import splice.desktop.setup.DesktopAct
 import splice.storage.config.ConfigService
 
 internal class HeadRetirementAssembly(

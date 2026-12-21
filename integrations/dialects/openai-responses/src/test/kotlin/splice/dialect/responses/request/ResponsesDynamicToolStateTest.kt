@@ -157,8 +157,9 @@ class ResponsesDynamicToolStateTest {
             ),
         )
 
-        assertNull(liteProvider.requestRefusal(body))
-        val request = liteProvider.buildTurn(body, false, "lite-withdrawn").requestBody
+        val admission = liteProvider.admitRequest(body)
+        assertNull(admission.refusal)
+        val request = admission.build(body.copy(agentId = "subagent"), false, "lite-withdrawn").requestBody
 
         assertFalse("tools" in request)
         val choice = request.getValue("tool_choice").jsonObject
@@ -301,78 +302,6 @@ class ResponsesDynamicToolStateTest {
     }
 
     @Test
-    fun `a removal restricts automatic choice without rewriting initial declarations`() {
-        val body = AnthropicParse.parseAnthropicBody(
-            requestJson(
-                tools = listOf(
-                    tool("withdrawn", "withdrawn_schema"),
-                    tool("retained", "retained_schema"),
-                ),
-                messages = listOf(
-                    user("Start."),
-                    system(removal("withdrawn")),
-                ),
-                toolChoice = """{"type":"auto"}""",
-            ),
-        )
-
-        assertNull(provider.requestRefusal(body))
-        val request = provider.buildTurn(body, compact = false, sessionId = "withdrawn").requestBody
-        val choice = request.getValue("tool_choice").jsonObject
-
-        assertEquals(listOf("withdrawn", "retained"), topLevelToolNames(request))
-        assertEquals("allowed_tools", choice.getValue("type").jsonPrimitive.content)
-        assertEquals("auto", choice.getValue("mode").jsonPrimitive.content)
-        assertEquals(listOf("retained"), allowedToolNames(choice))
-        assertFalse(input(request).any { type(it) == "remove_tools" })
-    }
-
-    @Test
-    fun `source availability preserves required named and none choice semantics`() {
-        val tools = listOf(
-            tool("withdrawn", "withdrawn_schema"),
-            tool("retained", "retained_schema"),
-        )
-        val messages = listOf(user("Start."), system(removal("withdrawn")))
-
-        val required = AnthropicParse.parseAnthropicBody(
-            requestJson(tools, messages, toolChoice = """{"type":"required"}"""),
-        )
-        assertNull(provider.requestRefusal(required))
-        val requiredChoice = provider.buildTurn(required, false, "required").requestBody
-            .getValue("tool_choice").jsonObject
-        assertEquals("allowed_tools", requiredChoice.getValue("type").jsonPrimitive.content)
-        assertEquals("required", requiredChoice.getValue("mode").jsonPrimitive.content)
-        assertEquals(listOf("retained"), allowedToolNames(requiredChoice))
-
-        val named = AnthropicParse.parseAnthropicBody(
-            requestJson(tools, messages, toolChoice = """{"type":"tool","name":"retained"}"""),
-        )
-        assertNull(provider.requestRefusal(named))
-        val namedChoice = provider.buildTurn(named, false, "named").requestBody
-            .getValue("tool_choice").jsonObject
-        assertEquals("function", namedChoice.getValue("type").jsonPrimitive.content)
-        assertEquals("retained", namedChoice.getValue("name").jsonPrimitive.content)
-
-        val none = AnthropicParse.parseAnthropicBody(
-            requestJson(tools, messages, toolChoice = """{"type":"none"}"""),
-        )
-        assertNull(provider.requestRefusal(none))
-        assertEquals(
-            "none",
-            provider.buildTurn(none, false, "none").requestBody.getValue("tool_choice").jsonPrimitive.content,
-        )
-
-        val removedNamed = AnthropicParse.parseAnthropicBody(
-            requestJson(tools, messages, toolChoice = """{"type":"tool","name":"withdrawn"}"""),
-        )
-        assertEquals(
-            FailureCause.Splice.Declined(Decline.Untranslatable(RequestFeature.TOOL_CHOICE)),
-            provider.requestRefusal(removedNamed)?.cause,
-        )
-    }
-
-    @Test
     fun `a bare loaded reference in a tool result declares a deferred schema at its result boundary`() {
         val request = build(
             tools = listOf(
@@ -429,35 +358,6 @@ class ResponsesDynamicToolStateTest {
 
         assertEquals(listOf("old_schema", "old_schema"), declarationTools(oldRequest).map(::schemaKey))
         assertEquals(listOf("revised_schema", "revised_schema"), declarationTools(revisedRequest).map(::schemaKey))
-    }
-
-    @Test
-    fun `a re-offered tool restores its default choice after a withdrawal`() {
-        val body = AnthropicParse.parseAnthropicBody(
-            requestJson(
-                tools = listOf(tool("historical", "original_schema")),
-                messages = listOf(
-                    user("Start."),
-                    system(reference("historical")),
-                    assistantToolUse("before_removal", "historical"),
-                    toolResult("before_removal"),
-                    system(removal("historical")),
-                    assistant("It is unavailable."),
-                    user("Offer it again."),
-                    system(reference("historical")),
-                    assistantToolUse("after_reoffer", "historical"),
-                    toolResult("after_reoffer"),
-                ),
-                toolChoice = """{"type":"auto"}""",
-            ),
-        )
-
-        assertNull(provider.requestRefusal(body))
-        val request = provider.buildTurn(body, false, "reoffered").requestBody
-
-        assertEquals("auto", request.getValue("tool_choice").jsonPrimitive.content)
-        assertEquals(listOf("original_schema", "original_schema"), declarationTools(request).map(::schemaKey))
-        assertEquals(listOf("historical", "historical"), functionCallNames(request))
     }
 
     @Test
@@ -523,6 +423,139 @@ class ResponsesDynamicToolStateTest {
             compact = false,
             sessionId = "dynamic-tools",
         ).requestBody
+}
+
+class ResponsesDynamicToolChoiceTest {
+    private val provider = DynamicToolTestProvider()
+
+    @Test
+    fun `interleaved admissions and edited requests use only their own tools and withdrawals`() {
+        val tools = listOf(tool("first", "old"), tool("second", "other"))
+        fun source(removed: String) = AnthropicParse.parseAnthropicBody(
+            requestJson(tools, listOf(user("Start."), system(removal(removed)))),
+        )
+        val first = source("second")
+        val second = source("first")
+        val admission = provider.admitRequest(first)
+        val other = provider.admitRequest(second)
+        assertNull(admission.refusal)
+        assertNull(other.refusal)
+
+        val firstWire = admission.build(first.copy(agentId = "one"), false, "shared").requestBody
+        val secondWire = other.build(second, false, "shared").requestBody
+        assertEquals(listOf("first"), allowedToolNames(firstWire.getValue("tool_choice").jsonObject))
+        assertEquals(listOf("second"), allowedToolNames(secondWire.getValue("tool_choice").jsonObject))
+
+        val historyEdit = second.copy(typed = second.typed.copy(tools = first.typed.tools))
+        val revised = admission.build(historyEdit, false, "shared").requestBody
+        assertEquals(listOf("second"), allowedToolNames(revised.getValue("tool_choice").jsonObject))
+        val replacement = AnthropicParse.parseAnthropicBody(
+            requestJson(listOf(tool("first", "new"), tools.last()), listOf(user("Start."), system(removal("second")))),
+        )
+        val toolsEdit = replacement.copy(typed = replacement.typed.copy(messages = first.typed.messages))
+        val edited = admission.build(toolsEdit, false, "shared").requestBody
+        assertEquals("new", schemaKey(topLevelTool(edited, "first")))
+    }
+
+    @Test
+    fun `a removal restricts automatic choice without rewriting initial declarations`() {
+        val body = AnthropicParse.parseAnthropicBody(
+            requestJson(
+                tools = listOf(
+                    tool("withdrawn", "withdrawn_schema"),
+                    tool("retained", "retained_schema"),
+                ),
+                messages = listOf(
+                    user("Start."),
+                    system(removal("withdrawn")),
+                ),
+                toolChoice = """{"type":"auto"}""",
+            ),
+        )
+
+        assertNull(provider.requestRefusal(body))
+        val request = provider.buildTurn(body, compact = false, sessionId = "withdrawn").requestBody
+        val choice = request.getValue("tool_choice").jsonObject
+
+        assertEquals(listOf("withdrawn", "retained"), topLevelToolNames(request))
+        assertEquals("allowed_tools", choice.getValue("type").jsonPrimitive.content)
+        assertEquals("auto", choice.getValue("mode").jsonPrimitive.content)
+        assertEquals(listOf("retained"), allowedToolNames(choice))
+        assertFalse(input(request).any { type(it) == "remove_tools" })
+    }
+
+    @Test
+    fun `source availability preserves required named and none choice semantics`() {
+        val tools = listOf(
+            tool("withdrawn", "withdrawn_schema"),
+            tool("retained", "retained_schema"),
+        )
+        val messages = listOf(user("Start."), system(removal("withdrawn")))
+
+        val required = AnthropicParse.parseAnthropicBody(
+            requestJson(tools, messages, toolChoice = """{"type":"required"}"""),
+        )
+        assertNull(provider.requestRefusal(required))
+        val requiredChoice = provider.buildTurn(required, false, "required").requestBody
+            .getValue("tool_choice").jsonObject
+        assertEquals("allowed_tools", requiredChoice.getValue("type").jsonPrimitive.content)
+        assertEquals("required", requiredChoice.getValue("mode").jsonPrimitive.content)
+        assertEquals(listOf("retained"), allowedToolNames(requiredChoice))
+
+        val named = AnthropicParse.parseAnthropicBody(
+            requestJson(tools, messages, toolChoice = """{"type":"tool","name":"retained"}"""),
+        )
+        assertNull(provider.requestRefusal(named))
+        val namedChoice = provider.buildTurn(named, false, "named").requestBody
+            .getValue("tool_choice").jsonObject
+        assertEquals("function", namedChoice.getValue("type").jsonPrimitive.content)
+        assertEquals("retained", namedChoice.getValue("name").jsonPrimitive.content)
+
+        val none = AnthropicParse.parseAnthropicBody(
+            requestJson(tools, messages, toolChoice = """{"type":"none"}"""),
+        )
+        assertNull(provider.requestRefusal(none))
+        assertEquals(
+            "none",
+            provider.buildTurn(none, false, "none").requestBody.getValue("tool_choice").jsonPrimitive.content,
+        )
+
+        val removedNamed = AnthropicParse.parseAnthropicBody(
+            requestJson(tools, messages, toolChoice = """{"type":"tool","name":"withdrawn"}"""),
+        )
+        val declined = FailureCause.Splice.Declined(Decline.Untranslatable(RequestFeature.TOOL_CHOICE))
+        assertEquals(declined, provider.requestRefusal(removedNamed)?.cause)
+        assertEquals(declined, provider.admitRequest(removedNamed).refusal?.cause)
+    }
+
+    @Test
+    fun `a re-offered tool restores its default choice after a withdrawal`() {
+        val body = AnthropicParse.parseAnthropicBody(
+            requestJson(
+                tools = listOf(tool("historical", "original_schema")),
+                messages = listOf(
+                    user("Start."),
+                    system(reference("historical")),
+                    assistantToolUse("before_removal", "historical"),
+                    toolResult("before_removal"),
+                    system(removal("historical")),
+                    assistant("It is unavailable."),
+                    user("Offer it again."),
+                    system(reference("historical")),
+                    assistantToolUse("after_reoffer", "historical"),
+                    toolResult("after_reoffer"),
+                ),
+                toolChoice = """{"type":"auto"}""",
+            ),
+        )
+
+        assertNull(provider.requestRefusal(body))
+        val request = provider.buildTurn(body, false, "reoffered").requestBody
+
+        assertEquals("auto", request.getValue("tool_choice").jsonPrimitive.content)
+        assertEquals(listOf("original_schema", "original_schema"), declarationTools(request).map(::schemaKey))
+        assertEquals(listOf("historical", "historical"), functionCallNames(request))
+    }
 }
 
 private fun sourceTimeline(

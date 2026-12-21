@@ -22,6 +22,20 @@ export const FLOWS: Record<string, "loopback" | "device" | "paste"> = {
   client: "paste",
 };
 
+/** What the Console says when a sign-in is refused, by flow: splice's own authored sentence, never the provider's response
+ *  (LoginIo.failed: "only an authored diagnosis crosses into the console"; OAuthLoginFlow never prints the provider's body). */
+const REFUSED: Record<"loopback" | "device" | "paste", string> = {
+  loopback: "token exchange failed (HTTP 400)",
+  device: "login was declined.",
+  paste: "Claude Code's sign-in ended without signing in an account",
+};
+
+/** The provider stand-in's own refusal and expiry words. They reach splice, and must not reach the Console. */
+const PROVIDER_WORDS = ["synthetic provider refused authorization", "The authorization code expired", "access_denied", "expired_token"];
+
+/** The word the Console puts on a sign-in that did not complete. */
+const NOT_COMPLETED = "Not completed";
+
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 
 /** The auth kinds splice signs in: AuthKindRegistry's KNOWN list in AuthKind.kt, each by its wire spelling. */
@@ -91,6 +105,10 @@ export function judge(k: KindReport): void {
   expect(k.ok, `${k.kind}: the kind passed`).toBe(true);
   if (FLOWS[k.kind]) expect(k.flow, `${k.kind}: signs in by its own flow`).toBe(FLOWS[k.kind]!);
   const [one, two, three, four] = k.steps.map((s) => s.seen);
+  // The report holds public text and role names only: no credential the stand-in minted, no code or key of the run.
+  expect(JSON.stringify(k), `${k.kind}: the report carries a credential`).not.toMatch(
+    /\b(?:tok|ref|muse-key)-[\w-]+-\d+-[0-9a-f]{8}\b|eyJ[\w-]{10,}\.|synthetic-(?:auth|paste)-code|splice-terminal-[0-9a-f]{16}/,
+  );
 
   // 1. The page opens: the tab the press opened is on the provider's own page, and splice login opens the same page.
   const tab = str(one!.console_tab);
@@ -108,13 +126,14 @@ export function judge(k: KindReport): void {
   }
 
   // 2. The login completes: the card says so by the login's label, without a reload, and again after a removal.
-  const label = str(two!.label);
-  const again = str(two!.again_label);
-  expect(label, at(2, "names the login's label")).not.toBe("");
-  expect(str(two!.card), at(2, "the card says the login landed")).toContain(`Signed in as ${label}`);
+  // A head's first login carries no label and the card says just "Signed in" (LoginSessions: landed); any other names it.
+  const landed = (card: unknown, label: unknown, what: string) => {
+    expect(label === null || (typeof label === "string" && label !== ""), at(2, `${what}: the label is a name or none, not "${String(label)}"`)).toBe(true);
+    expect(card, at(2, `${what}: the card says exactly that the login landed`)).toBe(label === null ? "Signed in" : `Signed in as ${label}`);
+  };
+  landed(two!.card, two!.label, "the login");
   expect(two!.reloaded, at(2, "the page was not reloaded")).toBe(false);
-  expect(again, at(2, "names the label of the login signed in after the removal")).not.toBe("");
-  expect(str(two!.again_card), at(2, "the card says the login that replaced the removed one landed")).toContain(`Signed in as ${again}`);
+  landed(two!.again_card, two!.again_label, "the login that replaced the removed one");
 
   // 3. The gateway serves a turn on the login just made, with its credential and no other.
   expect(str(three!.reply), at(3, "the turn is answered")).not.toBe("");
@@ -126,14 +145,28 @@ export function judge(k: KindReport): void {
   expect(three!.others, at(3, "the turn carries no other credential")).toEqual([]);
 
   // 4. A failure says so on the card, and a tab that never got a page is closed.
-  const refused = obj(four!.refused);
-  expect(str(refused.provider_said), at(4, "the provider's refusal is named")).not.toBe("");
-  expect(str(refused.card), at(4, "the card names the refusal in the provider's words")).toContain(str(refused.provider_said));
-  expect(str(obj(four!.page_closed).card), at(4, "the card says the page was closed")).toContain(PAGE_CLOSED);
-  expect(str(obj(four!.expired).card), at(4, "the card says the code expired")).toMatch(/expired/i);
+  // A refusal and an expiry each end on the card with the Console's word and splice's own sentence for them, exact, and
+  // with nothing of the provider's response or of any credential in them.
+  const flow = k.flow as keyof typeof REFUSED;
+  const outcome = (name: string, said: Record<string, unknown>, reason: string) => {
+    expect(str(said.word), at(4, `${name}: the card's word`)).toBe(NOT_COMPLETED);
+    expect(str(said.reason), at(4, `${name}: the card says why, in splice's words`)).toBe(reason);
+    for (const theirs of PROVIDER_WORDS) expect(str(said.reason), at(4, `${name}: the card repeats the provider's response`)).not.toContain(theirs);
+  };
+  expect(REFUSED[flow], `${k.kind}: the check knows what a refusal says on a ${k.flow} sign-in`).toBeDefined();
+  outcome("refused", obj(four!.refused), REFUSED[flow]);
+  const closed = obj(four!.page_closed);
+  expect(str(closed.card), at(4, "the card says the page was closed")).toBe(PAGE_CLOSED);
+  expect(closed.cancelled, at(4, "Cancel ended the pending sign-in on the daemon")).toBe(true);
+  // Only a device sign-in knows its code expired: it asks for a fresh one, and says so when the fresh ones expire too.
+  // A loopback or paste sign-in learns only that the exchange or Claude Code's sign-in did not complete.
+  outcome("expired", obj(four!.expired), flow === "device" ? `login for '${k.head}' expired too many times; try again.` : REFUSED[flow]);
   const unnamed = obj(four!.unnamed);
   expect(unnamed.tab_closed, at(4, "the tab of a sign-in that never named a page is closed")).toBe(true);
-  expect(str(unnamed.card), at(4, "the card says why a sign-in with no page ended")).not.toBe("");
+  expect(str(unnamed.word), at(4, "the card says a sign-in with no page did not land")).not.toMatch(/^Signed in/i);
+  expect(str(unnamed.word), at(4, "the card has a word for a sign-in with no page")).not.toBe("");
+  expect(str(unnamed.reason), at(4, "the card says why a sign-in with no page ended")).not.toBe("");
+  for (const theirs of PROVIDER_WORDS) expect(str(unnamed.reason), at(4, "the card repeats the provider's response")).not.toContain(theirs);
 }
 
 /** One kind's run, judged: it exits 0 and its report holds the kind, passed. */

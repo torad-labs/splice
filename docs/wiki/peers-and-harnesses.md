@@ -203,6 +203,34 @@ splice peer prune --stale-days 30 --purge     # revoke them and delete their jou
 
 The text output is `no stale peers`, `pruned 2: gary, cc-7788` or `would prune 2: …`.
 
+## Current work
+
+When launching a dedicated Fleet worker, opt in with `SPLICE_CURRENT_WORK=1` in its environment. Its
+`splice peer mcp` stdio server can advertise the read-only **current_work** tool to any model using that
+connection. This requires a seatd build with `fleet current` support and a live assignment. The local
+CLI uses the seat credential inherited by the worker. Never copy that credential into MCP configuration.
+The shared HTTP server does not offer this tool. Do not use a shared stdio process across workers.
+
+For a Desktop Code session, the managed launcher must actually start a seat through `seatd-pipe`
+and include the peer MCP server. The host can use `seatd resolve --desktop <local_id> --json` to
+locate the live seat, confirm the intended run and explicitly assign it in Fleet. A Desktop ID is
+only a route. Neither the wrapper nor the peer reads Desktop's plan or infers a task from a title,
+working directory or transcript. An unassigned session gets no extra tool. Wait for peer discovery
+before relying on the tool; the first request can race startup.
+
+There are no arguments. The answer shows the current goal, its unmet criterion, and whether the worker
+is assigned, working or blocked by prerequisites, budget or a reported blocker. Failed or cancelled
+prerequisites are counted separately. The revision tracks changes to this claim, not elapsed time.
+A temporary socket outage withholds the view but preserves the identity pin. A working assignment
+does not establish a completion subscription. A claim is not a verified outcome. Fleet goal and criterion
+labels become model-visible: use short, display-safe labels only, without credentials, prompts or paths.
+
+Discovery reads the current claim. If the worker is assigned later, refresh the client's tool list.
+After discovery, reads are pinned to one run, task and attempt. If that binding disappears or changes,
+reconnect the worker's MCP server for a new assignment. A failed read never falls back to another
+seat or to a manager lookup. Unmanaged sessions and older seatd installations keep the usual peer tools.
+No prompt, wake, subscription or task mutation is added. Remove the opt-in and reconnect to turn it off.
+
 ## Teams
 
 A team gives each session a role, a goal and instructions, and tells it where to reach the lead. Create one with `PUT /api/teams` on the control plane: give it a repo, a goal and role slots, each with a role, a head, its own instructions and a session.

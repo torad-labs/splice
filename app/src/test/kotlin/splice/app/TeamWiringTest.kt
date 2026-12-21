@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.SilentHeadProbes
+import splice.core.util.EnvReader
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.storage.config.ConfigService
@@ -32,8 +33,8 @@ class TeamWiringTest {
     }
 
     @Test
-    fun `a session's address comes from the registry under the home the state dir lives in`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("home/.splice/state"))
+    fun `a session's address comes from the client home even when state is on another volume`() {
+        val paths = StatePaths(baseOverride = tmp.resolve("volume/splice/state"), homeDir = tmp.resolve("home"))
         val sessions = Files.createDirectories(tmp.resolve("home/.claude/sessions"))
         val pid = ProcessHandle.current().pid()
         Files.writeString(
@@ -47,7 +48,10 @@ class TeamWiringTest {
 
     @Test
     fun `the routes and the heads share one team store`() {
-        val paths = StatePaths(baseOverride = tmp.resolve("plane-state"))
+        val paths = StatePaths(
+            baseOverride = tmp.resolve("plane-state"),
+            envReader = EnvReader { name -> tmp.toString().takeIf { name == "HOME" } },
+        )
         val plane = ControlPlane(
             DaemonEnvironment(paths, ConfigService(paths), MgmtKey(paths), { }),
             { },

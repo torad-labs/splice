@@ -1,15 +1,14 @@
 package splice.app.head.books
 
 import splice.accounts.pool.HeadAccountPoolSource
-import splice.app.head.HeadAccountPools
 import splice.app.head.HeadAccountStores
 import splice.app.head.HeadStores
 import splice.app.head.HeadTelemetryStores
 import splice.app.head.HeadTraceStores
 import splice.app.provider.ProviderBuild
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
-import splice.app.sources.PerfSourceFiles
+import splice.auth.HeadAccountPools
+import splice.auth.Wired
+import splice.auth.WiredAccount
 import splice.core.model.TurnPrice
 import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
@@ -34,6 +33,7 @@ import splice.storage.model.ClientWindows
 import splice.usage.AccountPlanLookup
 import splice.usage.HeadQuotaPlan
 import splice.usage.UsageBilling
+import splice.usage.sources.PerfSourceFiles
 
 // why: the name a head's own sign-in goes by wherever a reading names its login (QuotaAccount.label), for the
 // history line of a head that wired no account of its own.
@@ -91,14 +91,14 @@ internal class ProviderStores(
                 statePaths.economicsFile(ctx.key),
                 TurnPrice(ctx.catalog),
                 kept = perfSources.kept,
-                plans = planLookup(ctx, accountPools.source(shared.pool), shared.primaryQuota)
+                plans = planLookup(ctx, accountPools.source(shared.pool), shared.quota.primary)
                     .let { lookup -> AccountOnPlan { lookup.covers(it) } },
             ),
         ),
-        quota = shared.primaryQuota,
+        quota = shared.quota.primary,
         accounts = HeadAccountStores(
             pool = shared.pool,
-            quotas = shared.accountQuotas,
+            quotas = shared.quota.accounts,
             fallbacks = sessionFallbacks,
             upstreamCooldowns = shared.cooldowns,
         ),

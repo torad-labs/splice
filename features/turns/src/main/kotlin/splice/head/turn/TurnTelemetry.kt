@@ -13,7 +13,10 @@ import splice.core.model.TurnBill
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
 import splice.core.perf.PerfTurnIds
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
+import splice.core.session.HeadEvents
+import splice.core.session.NoHeadEvents
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
@@ -22,8 +25,6 @@ import splice.core.util.Cancellables
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.head.HeadEvents
-import splice.head.NoHeadEvents
 import splice.head.admission.LocalRefusal
 import splice.head.hold.resources.HeldCauseTimes
 import splice.head.perf.HeldRows

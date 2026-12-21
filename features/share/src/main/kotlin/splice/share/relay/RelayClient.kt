@@ -6,6 +6,7 @@
 package splice.share.relay
 
 import kotlinx.coroutines.suspendCancellableCoroutine
+import splice.http.HttpClients
 import splice.share.server.AnswerBody
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -38,10 +39,10 @@ internal class HeldAnswer {
 }
 
 internal class RelayClient {
-    private val http: HttpClient = HttpClient.newBuilder()
-        .version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(java.time.Duration.ofMillis(RELAY_CONNECT_TIMEOUT_MS))
-        .build()
+    private val http: HttpClient = HttpClients().jdk(
+        version = HttpClient.Version.HTTP_1_1,
+        connectTimeout = java.time.Duration.ofMillis(RELAY_CONNECT_TIMEOUT_MS),
+    )
 
     // The response is handed over when its headers have come, with its body still to be asked for.
     private val answering = HttpResponse.BodyHandler { _ ->

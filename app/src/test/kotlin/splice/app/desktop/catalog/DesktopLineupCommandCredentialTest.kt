@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.ProviderLogin
 import splice.app.provider.ProviderLogins
 import splice.app.provider.ServedProvider
 import splice.app.provider.ServingProviders
@@ -23,6 +22,11 @@ import splice.core.model.ModelEntry
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.desktop.ProviderLogin
+import splice.desktop.catalog.CatalogFile
+import splice.desktop.catalog.DesktopProviders
+import splice.desktop.catalog.PublishedCatalog
+import splice.desktop.catalog.SelectorAliases
 import splice.head.GatewayTurn
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView

@@ -34,10 +34,6 @@ import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.app.control.fixture
-import splice.app.observability.PerfTelemetry
-import splice.app.sources.PerfRowsFileSource
-import splice.app.sources.PerfSessionAccountIndex
-import splice.app.sources.PerfSourceFiles
 import splice.core.auth.CredentialKey
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.usage.QuotaSnapshot
@@ -55,6 +51,10 @@ import splice.storage.config.ConfigService
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.JsonlSink
 import splice.usage.alerts.AlertStore
+import splice.usage.observability.PerfTelemetry
+import splice.usage.sources.PerfSessionAccountIndex
+import splice.usage.sources.PerfSourceFiles
+import splice.usage.testing.PerfRowsFixture
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -236,7 +236,7 @@ class ClaudeCarryingPoolUsageTest {
         JsonlSink.appendLine(file, """{"ts":10,"outcome":"ok","account":"account-native","session_id":"staying"}""")
         Files.move(file, file.resolveSibling("bounded-perf.jsonl.1"))
         JsonlSink.appendLine(file, """{"ts":20,"outcome":"ok","account":"added-account","session_id":"moving"}""")
-        val source = PerfRowsFileSource(
+        val source = PerfRowsFixture.open(
             file,
             sessionAccounts = PerfSessionAccountIndex(scanBytes = Files.size(file), scanGenerations = 1),
         )
@@ -258,9 +258,13 @@ class ClaudeCarryingPoolUsageTest {
                 val rows = Json.parseToJsonElement(response.bodyAsText()).jsonObject.getValue("sessions").jsonArray
                     .associate { it.jsonObject.getValue("session_id").jsonPrimitive.content to it.jsonObject }
                 assertEquals("added", rows.getValue("moving").getValue("account").jsonPrimitive.content)
-                val before = source.parsedLines
+                val before = PerfRowsFixture.parsedLines(source)
                 sessionAccounts(client, control, rig)
-                assertEquals(before, source.parsedLines, "an identical listing never decodes the same history again")
+                assertEquals(
+                    before,
+                    PerfRowsFixture.parsedLines(source),
+                    "an identical listing never decodes the same history again",
+                )
             }
         } finally {
             control.stop()

@@ -4,8 +4,8 @@ name: release
 #
 # The push to prod fires this workflow, which derives the version from the promoted code
 # (`app/src/main/dist/bin/splice-launch`'s SPLICE_GATEWAY_VERSION — the same marker
-# `bun tools/release accept` pins against the jar), runs the full sharded gate in parallel with
-# bundle assembly, attests build provenance + SBOM, publishes every verified file directly to
+# `bun tools/release accept` pins against the jar), assembles the bundle, runs the sharded
+# gate against its accepted packages, attests build provenance + SBOM, publishes every verified file directly to
 # Cloudflare R2 (`splice.torad.ai/download/v<version>/` and `releases.json`) using the `prod`-only
 # GitHub Environment's bucket-scoped R2 secrets, and creates the `v<version>` git tag at the exact
 # gated commit. No GitHub Release is created; `install.sh` and `splice upgrade` read directly from
@@ -90,14 +90,14 @@ jobs:
         run: bun tools/release notes "$RESOLVED_VERSION" --out "$RUNNER_TEMP/release-notes.md"
 
   gate:
-    # Runs the full sharded repository gate (`ci.yml`: source, tooling, browser, architecture, native,
-    # packaged, 6 JVM shards, release rehearsal, macOS, and exact-candidate receipt collection) in
-    # parallel with `build` (~10 min wall clock instead of 39+ min serially on one runner).
-    needs: preflight
+    # Bind the planned Linux and macOS cases to what the installer will download.
+    needs: [preflight, build]
     if: needs.preflight.outputs.skip != 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
+    with:
+      staged: ${{ needs.build.outputs.assets }}
 
   build:
     needs: preflight
@@ -108,6 +108,8 @@ jobs:
       contents: read
     outputs:
       version: ${{ needs.preflight.outputs.version }}
+      assets: ${{ steps.accept.outputs.assets }}
+      manifest: ${{ steps.accept.outputs.manifest }}
     steps:
       - name: checkout without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,7 +167,9 @@ jobs:
         run: SPLICE_RELEASE_TAG="v$RESOLVED_VERSION" ./gradlew :app:stageRelease --no-daemon --no-parallel -x :integrations-mcp-hub:linkHolderReleaseExecutableLinuxX64 -x :integrations-mcp-hub:linkFrontReleaseExecutableLinuxX64
 
       - name: accept exact release bundle
+        id: accept
         env:
+          SPLICE_RELEASE_EVIDENCE: '1'
           RESOLVED_VERSION: ${{ needs.preflight.outputs.version }}
         run: SPLICE_EXPECTED_VERSION="$RESOLVED_VERSION" bun tools/release accept --with-seatd
 
@@ -229,6 +233,11 @@ jobs:
         with:
           name: accepted-release
           path: dist
+
+      - name: Require the manifest accepted before the gate
+        env:
+          MANIFEST: ${{ needs.build.outputs.manifest }}
+        run: printf '%s  dist/sha256sums.txt\n' "$MANIFEST" | sha256sum -c -
 
       - name: verify transferred checksums
         working-directory: dist

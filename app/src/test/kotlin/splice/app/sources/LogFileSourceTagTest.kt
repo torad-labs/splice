@@ -6,7 +6,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.AuthProbeLoop
+import splice.auth.AuthProbeLoop
+import splice.auth.testing.runProbe
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -28,7 +29,7 @@ class LogFileSourceTagTest {
         val captured = mutableListOf<String>()
 
         // 1. The REAL auth-probe producer (pre-fix: "[auth-probe:claudex] ..." — invisible).
-        AuthProbeLoop("claudex", DeadAuth, log = captured::add).probeOnce()
+        AuthProbeLoop("claudex", DeadAuth, log = captured::add).runProbe()
 
         // 2. A provider refresh line through the JW-03 injection wrapper (pre-fix: bare
         //    "[codex-auth] ..." — invisible).

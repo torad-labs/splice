@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.terminal.BOLD
 import splice.core.terminal.DIM
 import splice.core.terminal.RESET
@@ -17,9 +18,6 @@ import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import java.nio.file.Path
 import java.time.Instant
-
-// why: the same 8-character session tag the perf rows and log lines print (SESSION_TAG_CHARS)
-private const val SESSION_COLUMN_CHARS = 8
 
 internal class TraceView(private val output: TerminalOutput) {
 
@@ -98,7 +96,7 @@ internal class TraceView(private val output: TerminalOutput) {
 
     private fun line(turn: TracedTurn): String {
         val ts = Instant.ofEpochMilli(turn.ts)
-        val session = turn.session?.take(SESSION_COLUMN_CHARS) ?: "-"
+        val session = turn.session?.take(SESSION_TAG_CHARS) ?: "-"
         val compact = if (turn.compact) " compact" else ""
         return "$ts  ${turn.id}  session=$session  model=${turn.model}$compact  ${ending(turn)}"
     }

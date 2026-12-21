@@ -16,6 +16,7 @@ import splice.observability.runtime.PERF_PROFILE_READ_BUFFER_BYTES
 import splice.observability.runtime.PerfProfileArtifact
 import splice.observability.runtime.PerfProfileRead
 import splice.storage.io.PerfWorkBudget
+import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 
 class PerfProfileContentTest {

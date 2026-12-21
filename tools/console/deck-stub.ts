@@ -25,7 +25,9 @@ type Provider = ReturnType<typeof provider>;
  *  the legacy heads splice.toml links to it, which /api/topology tells the console so it can reach a head-keyed route. */
 export function provider(key: string, label: string, family: string | null, models: [string, string][], more: Record<string, unknown> = {}, heads: string[] = []) {
   return {
-    key, label, family, auth_kind: "api-key", account_status: "ready", account_detail: null, desktop_only: false, mode: "gateway",
+    key, label, family, auth_kind: "api-key",
+    account_login: more.auth_kind === "client" || String(more.auth_kind).endsWith("-oauth") ? "add" : null,
+    account_status: "ready", account_detail: null, desktop_only: false, mode: "gateway",
     total_count: models.length, served_count: models.length, latest_ids: [],
     models: models.map(([id, l]) => ({ id, label: l, selector: `claude-${key}--${id}`, gateway_id: null, served: true, is_latest: false, context_window: null })),
     ...more, heads,

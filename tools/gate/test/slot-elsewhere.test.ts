@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir, type } from "node:os";
 import { dirname, join } from "node:path";
 import { CONSOLE_JVM, CONSOLE_BROWSER } from "../src/lib/console-assets.ts";
-import { gradleElsewhere, keptOffThisMachine, noMachineFor, parseRunnerCommand } from "../src/lib/elsewhere.ts";
+import { gradleElsewhere, keptOffThisMachine, noMachineFor, parseRunnerCommand, portableGradleRun } from "../src/lib/elsewhere.ts";
 import { runUnderSlot } from "../src/lib/slot.ts";
 
 const folders: string[] = [];
@@ -47,13 +47,19 @@ function worktree(runners = [matching, other], named = runners) {
   `);
   const wrong = join(dir, "wrong-system");
   mkdirSync(wrong);
-  writeFileSync(join(wrong, "uname"), "#!/bin/sh\necho Wrong wrong\n", { mode: 0o755 });
+  writeFileSync(join(wrong, "uname"), "#!/bin/sh\necho \"$FAKE_UNAME\"\n", { mode: 0o755 });
   for (const name of runners) {
     writeFileSync(join(bin, name), [
       "#!/bin/sh",
       'if [ "${UNAVAILABLE_RUNNER:-}" = "${0##*/}" ]; then exit 75; fi',
       'if [ -n "${RUNNER_STATUS:-}" ]; then exit "$RUNNER_STATUS"; fi',
-      `if [ -n "\${WRONG_SYSTEM:-}" ]; then PATH="${wrong}:$PATH"; export PATH; fi`,
+      `if [ -n "\${WRONG_SYSTEM:-}" ]; then export FAKE_UNAME="Wrong wrong"; PATH="${wrong}:$PATH"; export PATH; fi`,
+      // Substitute the caller and worker architectures while keeping the real remote slot command.
+      'if [ -n "$LINUX_ARM_WORKER" ]; then',
+      '  shell=$1 flag=$2 body=$3 label=$4; shift 5',
+      '  set -- "$shell" "$flag" "$body" "$label" "Linux arm64" "$@"',
+      `  export FAKE_UNAME="Linux $LINUX_ARM_WORKER" PATH="${wrong}:$PATH"`,
+      'fi',
       `cd "${remote}" || exit`,
       'exec "$@"',
     ].join("\n"), { mode: 0o755 });
@@ -78,6 +84,7 @@ function worktree(runners = [matching, other], named = runners) {
 }
 
 const checks = [":app:test", "--tests", "splice.Test with spaces"];
+const nativeChecks = [":integrations-mcp-hub:check"];
 
 describe("Gradle on another machine", () => {
   test("passes tasks and arguments to the matching runner and returns the check's own status", async () => {
@@ -88,17 +95,25 @@ describe("Gradle on another machine", () => {
     }
   });
 
-  test("does not run a check on a different platform, even if the runner answers", async () => {
+  test("native Linux ARM slots accept uname aarch64 and refuse x86_64", async () => {
     const tree = worktree([matching]);
-    expect(await tree.run(checks, { WRONG_SYSTEM: "1" })).toBe(75);
+    expect(await tree.run(nativeChecks, { LINUX_ARM_WORKER: "aarch64" })).toBe(0);
+    expect(await tree.run(nativeChecks, { LINUX_ARM_WORKER: "x86_64" })).toBe(75);
     expect(tree.builtHere()).toBe(false);
-    expect(noMachineFor(tree.location())).toBeUndefined();
   });
 
-  test("only an absent platform runner leaves the tier unrun; a transport failure is not a pass", async () => {
+  test("does not run a native check on a different platform, even if the runner answers", async () => {
+    const tree = worktree([matching]);
+    expect(await tree.run(nativeChecks, { WRONG_SYSTEM: "1" })).toBe(75);
+    expect(tree.builtHere()).toBe(false);
+    expect(noMachineFor(tree.location(), nativeChecks)).toBeUndefined();
+  });
+
+  test("only an absent platform runner leaves a native tier unrun; a transport failure is not a pass", async () => {
     const missing = worktree([other]);
     expect(noMachineFor(missing.location())).toContain(`git config ${keyOf(matching)}`);
-    expect(await missing.run(checks)).toBe(75);
+    expect(noMachineFor(missing.location(), nativeChecks)).toContain(`git config ${keyOf(matching)}`);
+    expect(await missing.run(nativeChecks)).toBe(75);
     expect(missing.builtHere()).toBe(false);
 
     const installed = worktree([matching]);
@@ -107,11 +122,31 @@ describe("Gradle on another machine", () => {
     expect(installed.builtHere()).toBe(false);
   });
 
-  test("the console verdict runs across platforms; adding a native task still requires a matching host", async () => {
+  test("portable JVM checks run across platforms; adding a native task still requires a matching host", async () => {
+    expect(portableGradleRun(checks)).toBe(true);
+    expect(portableGradleRun([":core:check", "lawSuites"])).toBe(true);
+    expect(portableGradleRun(nativeChecks)).toBe(false);
+    expect(portableGradleRun([":integrations-mcp-hub:linuxX64Test"])).toBe(false);
+    expect(portableGradleRun([":envE2eMatrix"])).toBe(false);
+    expect(portableGradleRun([":codeModePackagedMock"])).toBe(false);
+    expect(portableGradleRun([":launchOwnerPackagedProof"])).toBe(false);
+    expect(portableGradleRun([":app:codeModePackagedTest"])).toBe(false);
+    expect(portableGradleRun(["app:codeModePackagedTest"])).toBe(false);
+    expect(portableGradleRun(["codeModeReferenceTest"])).toBe(false);
+    expect(portableGradleRun([":app:shadowJar", "-Psplice.allPlatforms=false"])).toBe(false);
+    expect(portableGradleRun([])).toBe(false);
+    expect(portableGradleRun(["--info"])).toBe(false);
+    expect(portableGradleRun([":app:shadowJar", "-Psplice.allPlatforms"])).toBe(false);
+    expect(portableGradleRun([":app:test", ":app:stageRelease"])).toBe(false);
+    expect(portableGradleRun([":core:test", ":e2eFullMatrix"])).toBe(false);
+    expect(portableGradleRun([":core:test", "unrecognizedTask"])).toBe(false);
+
     const tree = worktree([other]);
     const args = [...CONSOLE_JVM, "lawSuites", CONSOLE_BROWSER];
     expect(noMachineFor(tree.location(), args)).toBeUndefined();
+    expect(noMachineFor(tree.location(), checks)).toBeUndefined();
     expect(await tree.run(args, { WRONG_SYSTEM: "1", GRADLE_STATUS: "3" })).toBe(3);
+    expect(await tree.run(checks, { WRONG_SYSTEM: "1", GRADLE_STATUS: "0" })).toBe(0);
     expect(await tree.run([...args, ":integrations-mcp-hub:check"])).toBe(75);
     expect(tree.builtHere()).toBe(false);
   });
@@ -127,6 +162,13 @@ describe("Gradle on another machine", () => {
   test("a portable jar can return from the other platform, with no build logs in its bytes", async () => {
     const tree = worktree([other]);
     expect(await tree.run([":app:shadowJar"], { WRONG_SYSTEM: "1" })).toBe(0);
+    expect(tree.localJar()).toEqual(bytes);
+    expect(tree.builtHere()).toBe(false);
+  });
+
+  test("a portable jar built alongside a JVM check includes the caller's platform", async () => {
+    const tree = worktree([other]);
+    expect(await tree.run([":core:test", ":app:shadowJar"], { WRONG_SYSTEM: "1" })).toBe(0);
     expect(tree.localJar()).toEqual(bytes);
     expect(tree.builtHere()).toBe(false);
   });
@@ -232,8 +274,8 @@ describe("Gradle on another machine", () => {
     expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: checks, env })).toBe(0);
     expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: [":app:shadowJar"], env })).toBe(0);
     expect(new Uint8Array(readFileSync(join(dir, jar)))).toEqual(bytes);
-    expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: checks, env: { ...env, GRADLE_STATUS: "4" } })).toBe(4);
-    expect(readFileSync(kindsLog, "utf8").trim().split("\n")).toEqual([matchingKind, "portable", matchingKind]);
+    expect(await runUnderSlot({ layout: { repoRoot: dir, buildRoot: dir }, label: "elsewhere-test", args: nativeChecks, env: { ...env, GRADLE_STATUS: "4" } })).toBe(4);
+    expect(readFileSync(kindsLog, "utf8").trim().split("\n")).toEqual(["portable", "portable", matchingKind]);
   });
 
   test("cancelling via AbortSignal kills a stdin-forwarding remote slot on EOF even if the runner ignores SIGTERM", async () => {
@@ -257,7 +299,8 @@ describe("Gradle on another machine", () => {
         process.exit(143);
       });
       writeFileSync(${JSON.stringify(started)}, "ready");
-      await new Promise(() => {});
+      // Keep a referenced handle until cancellation. Bun exits 13 on an unsettled top-level await.
+      setInterval(() => {}, 60_000);
     `);
     // Runner ignores SIGTERM like raw SSH without -t, so only stdin EOF can stop the remote slot.
     writeFileSync(join(bin, "ssh-stub"), [

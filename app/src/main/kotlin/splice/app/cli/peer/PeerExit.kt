@@ -7,9 +7,9 @@
 package splice.app.cli.peer
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.peer.CALL_TIMEOUT_MS
 import splice.core.terminal.TerminalOutput
 import splice.core.wire.HttpStatus
+import splice.sessions.peerhost.CALL_TIMEOUT_MS
 import java.net.URLEncoder
 
 /** The exit codes of `splice peer` (docs/specs/peer-messaging.md 5); 0, 1 and 2 keep their meaning across the CLI. */

@@ -8,13 +8,13 @@ package splice.app.control
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.probe.MS_PER_SECOND
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
+import splice.diagnostics.probe.MS_PER_SECOND
 import splice.http.JsonReply
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -70,7 +70,7 @@ internal class ConsolePilot {
     private data class Awaited(val answer: CompletableDeferred<String>, val tab: Tab)
 
     private val answers = ConcurrentHashMap<String, Awaited>()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The CLI's side: one order for the tab the person looked at last, answered with what the page said. */
     suspend fun order(body: String): JsonReply {

@@ -18,7 +18,6 @@ import splice.client.transcript.MovedTranscripts
 import splice.client.transcript.TranscriptHistoryIndex
 import splice.client.transcript.TranscriptReader
 import splice.client.transcript.capture.CapturedTranscripts
-import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.core.util.LogSink
@@ -43,7 +42,6 @@ import splice.sessions.registry.SeenSessions
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
 import splice.storage.config.ConfigService
-import splice.storage.config.StatePaths
 import splice.storage.process.LaunchOwners
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -57,6 +55,8 @@ internal class SessionsWiring(
     private val ports: SessionMountPorts,
     log: LogSink,
 ) {
+    val home = config.statePaths.homeDir
+    private val vanilla = config.statePaths.claudeDir
     val sessionHeads = SessionHeadAdapter.adapt(heads)
     val historyIndex = TranscriptHistoryIndex(heap = JvmHeap.budget)
     val historyRoots = SessionHeadAdapter.historyRoots(sessionHeads, config.statePaths.stateDir)
@@ -70,7 +70,7 @@ internal class SessionsWiring(
     private val perfFacts = SessionPerfFacts(heads, ports)
 
     /** The launch records splice-launch writes: a session started from the person's own tmux names its pane there. */
-    private val launchOwners = LaunchOwners(StatePaths().stateDir)
+    private val launchOwners = LaunchOwners(config.statePaths.stateDir)
 
     /** One session's terminal, by its id: say, answer, stop and its screen (Sessions). Read per call, the [ports] rule.
      *  A session splice did not open is reached through the pane its own launch recorded, while its process runs. */
@@ -87,7 +87,7 @@ internal class SessionsWiring(
         },
         // the config folder its client runs in, read from its process as a relaunch reads the command it was started on
         feedback = FeedbackDrafts { record ->
-            record.process.pid?.let { pid -> ports.processes?.current()?.configHome(pid, UserHome.claudeDir()) }
+            record.process.pid?.let { pid -> ports.processes?.current()?.configHome(pid, vanilla) }
         },
     )
 

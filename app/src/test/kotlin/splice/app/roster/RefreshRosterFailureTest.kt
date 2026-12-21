@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.HeadModelsSource
 import splice.app.provider.ModelRosters
+import splice.auth.HeadModelsSource
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelRates
 import splice.core.topology.AuthConfig

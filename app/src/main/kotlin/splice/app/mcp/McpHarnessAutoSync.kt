@@ -10,7 +10,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.client.mcp.McpServiceRegistry
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpServerInput
@@ -19,6 +18,12 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.mcp.AgyAutoSyncEligibility
+import splice.mcp.harness.McpHarnessDiscovery
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpStrictSyncSnapshot
+import splice.mcp.harness.McpSyncReport
+import splice.mcp.harness.McpSyncSnapshot
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Ticker

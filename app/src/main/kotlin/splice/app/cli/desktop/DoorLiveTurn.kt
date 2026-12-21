@@ -4,23 +4,23 @@
 // take. Until then the check ran the head's linked command, which setup had just retired.
 package splice.app.cli.desktop
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.cli.AdminSupport
-import splice.app.desktop.lane.CLAUDE_ERROR_PREFIX
-import splice.app.desktop.lane.TerminalKey
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading
+import splice.desktop.lane.CLAUDE_ERROR_PREFIX
+import splice.desktop.lane.TerminalKey
 import splice.onboarding.AddLiveResult
 import splice.onboarding.AddLiveTurn
-import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
 
 /** [daemon] answers whether a daemon serves the control port, starting one when none does. The provider's own words
  *  stay out of the result, which may carry account details; a refusal the gateway words itself is said whole. */
@@ -28,12 +28,12 @@ internal class DoorLiveTurn(
     private val daemon: DaemonUp,
     private val timeoutMs: Int = LIVE_TIMEOUT_MS,
 ) : AddLiveTurn {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     override fun invoke(provider: String, model: String, env: EnvReader): AddLiveResult {
         val port = AdminSupport.controlPort(env)
         if (!daemon.ensure(port)) return AddLiveResult(false, "the daemon isn't running and couldn't be started")
-        val key = TerminalKey(StatePaths(envReader = env)) { line -> System.err.print(line) }.held.get()
+        val key = TerminalKey(TopologyStatePaths(env).current()) { line -> System.err.print(line) }.held.get()
         val url = "http://127.0.0.1:$port$DOOR_MESSAGES"
         return when (val read = ControlPlaneClient.post(url, key, body(model), timeoutMs)) {
             PostReading.NotConnected -> AddLiveResult(false, "the gateway didn't answer on port $port")

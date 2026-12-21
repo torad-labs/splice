@@ -18,7 +18,6 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.accounts.signin.ConsoleAccounts
-import splice.app.auth.claude.ClaudeAccountMigration
 import splice.app.control.FailedHeads
 import splice.app.control.HandOver
 import splice.app.control.ManagedHead
@@ -29,12 +28,6 @@ import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.LaunchTopology
 import splice.app.daemon.TopologyWindows
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.DesktopRosterRefresh
-import splice.app.desktop.setup.DesktopAppLibrary
-import splice.app.desktop.setup.DesktopOwnMcp
-import splice.app.desktop.setup.DesktopPolicyOverrides
-import splice.app.desktop.setup.DesktopProfileSync
-import splice.app.desktop.setup.SpliceDesktopMcp
 import splice.app.head.FollowedWindows
 import splice.app.head.HEAD_STOP_BUDGET_MS
 import splice.app.head.HeadAgentTools
@@ -54,22 +47,18 @@ import splice.app.head.LaunchSpecFactory
 import splice.app.head.ManagedHeadFactory
 import splice.app.head.ServedProviderAssembly
 import splice.app.head.books.QuotaPollSeams
-import splice.app.modes.DaemonModes
-import splice.app.modes.ModeBoot
-import splice.app.modes.ModeHooks
-import splice.app.modes.ModeServerRoutes
-import splice.app.modes.ModeTools
-import splice.app.modes.ProjectTools
-import splice.app.probe.LocalWindowRefresh
 import splice.app.provider.AntigravityJoin
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
+import splice.auth.claude.ClaudeAccountMigration
+import splice.auth.claude.ClaudeLoginLocations
 import splice.client.desktop.DesktopAppConfig
 import splice.client.resume.originals.TranscriptOriginals
 import splice.codemode.WorkerArtifacts
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.mcp.McpShareChoice
+import splice.core.model.DesktopRosterRefresh
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
@@ -77,20 +66,32 @@ import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopOwnMcp
+import splice.desktop.setup.DesktopPolicyOverrides
+import splice.desktop.setup.DesktopProfileSync
+import splice.desktop.setup.SpliceDesktopMcp
+import splice.diagnostics.probe.LocalWindowRefresh
 import splice.head.compact.CompactionTail
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modes.api.ModeCaller
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeBoot
+import splice.modeshost.ModeHooks
+import splice.modeshost.ModeServerRoutes
+import splice.modeshost.ModeTools
+import splice.modeshost.ProjectTools
 import splice.oauth.codex.CodexRefresh
 import splice.share.client.RemoteTrees
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.compaction.SessionProject
-import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.retired.RetiredHeads
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
+import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
@@ -148,13 +149,8 @@ public class Daemon internal constructor(
     // [heads.<key>.overrides] rides the per-head layer: heads share ONE ConfigService (one JVM,
     // unlike the Node lineage's process-per-head), so without this a knob tuned for one upstream
     // hit all of them — e.g. kimi's 40-min upstreamTimeoutMs also gave codex a 40-min ceiling.
-    private val overrideLayers = TopologyKnobLayer(topology).layers()
-    private val config = ConfigService(
-        statePaths,
-        headOverrides = TopologyKnobLayer(topology).configOverrides(),
-        perHeadOverrides = overrideLayers.own,
-        inheritedOverrides = overrideLayers.inherited,
-    ).also { it.observeSnapshots(splice.upstream.memory.JvmHeap.budget) }
+    private val config = TopologyStatePaths(statePaths.envReader).settings(topology, statePaths)
+        .also { it.observeSnapshots(splice.upstream.memory.JvmHeap.budget) }
     private val mgmtKey = MgmtKey(statePaths)
     private val clientVersions = ClientVersionTracker()
 
@@ -169,7 +165,7 @@ public class Daemon internal constructor(
     /** The topology's directory: a relative `system_prompt_file` or `[compaction] file =` resolves
      *  against it. Hoisted above [controlPlane] (V4-136) because the shared compaction resolver
      *  below needs it, and that resolver is handed to the control plane. */
-    private val topologyDir = topologyPath?.parent ?: TopologyLoader.configPath().parent
+    private val topologyDir = (topologyPath ?: TopologyLoader.configPath(statePaths.envReader)).toAbsolutePath().parent
 
     /** V4-136: ONE compaction resolver, SHARED. The console route reports the resolver the daemon
      *  actually compacts with — including its live file cache — rather than a rebuilt copy that
@@ -220,7 +216,11 @@ public class Daemon internal constructor(
             running = topologyWindows,
             alertCommand = topology.daemon.alertCommand.orEmpty(),
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
-            launches = LaunchTopology(topology.remote, topology.harnessCatalog),
+            launches = LaunchTopology(
+                topology.remote,
+                topology.harnessCatalog,
+                ClaudeLoginLocations(statePaths).read(topology),
+            ),
             sharePort = topology.share.port,
             shareEnabled = topology.share.enabled,
         ),

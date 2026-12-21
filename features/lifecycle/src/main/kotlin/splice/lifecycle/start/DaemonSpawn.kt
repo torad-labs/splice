@@ -7,12 +7,13 @@ package splice.lifecycle.start
 
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
+import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonHealth
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.SpawnRequest
 import splice.storage.config.RunningJar
-import splice.storage.config.StatePaths
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -20,10 +21,11 @@ internal open class DaemonSpawn(
     private val output: TerminalOutput,
     private val health: DaemonHealth,
     private val runningJar: RunningJar,
+    private val env: EnvReader = EnvReader(System::getenv),
     private val runner: ProcessRunner = ProcessRunner(),
 ) {
 
-    internal open fun logsDir(): Path = StatePaths().logsDir
+    internal open fun logsDir(): Path = TopologyStatePaths(env).current().logsDir
 
     /** The jar to (re)launch from, or null (with a printed reason) when cold-start must be REFUSED.
      *  Waits a short bounded window for the control port to free first: spawning while a prior daemon

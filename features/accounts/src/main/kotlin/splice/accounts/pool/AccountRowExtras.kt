@@ -2,7 +2,9 @@
 package splice.accounts.pool
 
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.accounts.AccountHead
 
@@ -12,7 +14,14 @@ internal class AccountRowExtras(private val accounts: Map<String, AccountHead>) 
         into.putJsonObject("head_pools") {
             accounts.values.forEach { head ->
                 head.activePool?.let { pool ->
-                    putJsonObject(head.key) { AccountPoolJson().write(this, pool.view(null)) }
+                    putJsonObject(head.key) {
+                        AccountPoolJson().write(this, pool.view(null))
+                        if (pool is HeadAccountResetSource) {
+                            putJsonArray("reset_labels") {
+                                pool.resetLabels().forEach { add(JsonPrimitive(it)) }
+                            }
+                        }
+                    }
                 }
             }
         }

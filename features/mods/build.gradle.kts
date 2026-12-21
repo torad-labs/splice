@@ -1,0 +1,28 @@
+plugins {
+    id("splice.kotlin-common")
+    id("splice.module-law")
+    `java-test-fixtures`
+}
+
+// Fixtures exercise this module's internals without publishing those types to application code.
+kotlin.target.compilations.named("testFixtures") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+
+dependencies {
+    testFixturesImplementation(libs.kotlinx.coroutines.core)
+    api(project(":core"))
+    api(project(":integrations-storage"))
+    implementation(project(":integrations-http"))
+    api(project(":integrations-upstream"))
+    implementation(project(":integrations-claude-code"))
+    implementation(project(":integrations-oauth"))
+    api(project(":features-launch"))
+    api(project(":features-sessions"))
+    api(project(":features-turns"))
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.commons.compress)
+    implementation(libs.ktor.client.core)
+    implementation(libs.ktor.server.core)
+}

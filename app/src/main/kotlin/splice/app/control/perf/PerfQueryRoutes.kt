@@ -2,7 +2,7 @@ package splice.app.control.perf
 
 import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
-import splice.app.observability.PerfTelemetry
+import splice.usage.observability.PerfTelemetry
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryHttp
 import splice.usage.perf.query.PerfQueryParser

@@ -6,7 +6,7 @@
       "integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseOAuth.kt"
     ],
     "COLLISION CONNECT_TIMEOUT_MS": [
-      "app/src/main/kotlin/splice/app/probe/UpstreamPlaygroundProbe.kt",
+      "features/diagnostics/src/main/kotlin/splice/diagnostics/probe/UpstreamPlaygroundProbe.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/WsUpstream.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/transport/UpstreamTransport.kt"
@@ -96,14 +96,14 @@
     ],
     "COLLISION PROBE_TIMEOUT_MS": [
       "integrations/daemon-client/src/main/kotlin/splice/daemonclient/DaemonProbe.kt",
-      "app/src/main/kotlin/splice/app/probe/TurnPathProbeLoop.kt",
+      "features/diagnostics/src/main/kotlin/splice/diagnostics/probe/TurnPathProbeLoop.kt",
       "integrations/daemon-client/src/main/kotlin/splice/daemonclient/ControlPlaneClient.kt",
       "integrations/daemon-client/src/main/kotlin/splice/daemonclient/DaemonHealth.kt"
     ],
     "COLLISION PROBE_TIMEOUT_S": [
       "features/onboarding/src/main/kotlin/splice/onboarding/AddHttp.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt",
-      "app/src/main/kotlin/splice/app/provider/local/JdkLocalHttp.kt"
+      "integrations/upstream/src/main/kotlin/splice/upstream/transport/JdkLocalHttp.kt"
     ],
     "COLLISION REDIRECT_PORT": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexOAuthEndpoints.kt",
@@ -135,12 +135,12 @@
       "features/turns/src/main/kotlin/splice/head/HeadEngine.kt"
     ],
     "COLLISION VERSION": [
-      "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexRpc.kt",
       "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorJsonReport.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt"
     ],
     "COPY API_KEY": [
-      "app/src/main/kotlin/splice/app/auth/SignInPlan.kt",
+      "features/auth/src/main/kotlin/splice/auth/SignInPlan.kt",
       "features/onboarding/src/main/kotlin/splice/onboarding/AddProfileCatalog.kt"
     ],
     "COPY BASE64_SEPARATOR": [
@@ -366,12 +366,8 @@
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthDescribe.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/credentials/ApiKeyAuthProvider.kt"
     ],
-    "COPY MAX_LOG_BYTES": [
-      "app/src/main/kotlin/splice/app/DaemonBoundary.kt",
-      "app/src/main/kotlin/splice/app/Main.kt"
-    ],
     "COPY MAX_RESTARTS": [
-      "app/src/main/kotlin/splice/app/auth/AuthProbeLoop.kt",
+      "features/auth/src/main/kotlin/splice/auth/AuthProbeLoop.kt",
       "features/usage/src/main/kotlin/splice/usage/quota/QuotaPoller.kt"
     ],
     "COPY MAX_TOTAL_BYTES": [
@@ -387,7 +383,7 @@
       "integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokEffortVocabulary.kt"
     ],
     "COPY MESSAGE": [
-      "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexRpc.kt",
       "integrations/claude-code/src/main/kotlin/splice/client/transcript/TranscriptTypes.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/ResponsesWsSession.kt",
       "features/turns/src/main/kotlin/splice/head/pipeline/FailureText.kt",
@@ -400,12 +396,12 @@
       "integrations/dialects/openai-chat/src/main/kotlin/splice/dialect/chat/usertext/ChatFirstUserText.kt"
     ],
     "COPY METHOD": [
-      "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexRpc.kt",
       "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt"
     ],
     "COPY METHOD_NOT_FOUND": [
-      "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexRpc.kt",
       "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt"
     ],
     "COPY MILLIS": [
@@ -435,7 +431,7 @@
       "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorReportShape.kt"
     ],
     "COPY MS_PER_MIN": [
-      "app/src/main/kotlin/splice/app/auth/AuthProbeLoop.kt",
+      "features/auth/src/main/kotlin/splice/auth/AuthProbeLoop.kt",
       "features/usage/src/main/kotlin/splice/usage/quota/QuotaPoller.kt"
     ],
     "COPY MS_PER_MINUTE": [
@@ -471,7 +467,7 @@
       "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/SafeNames.kt"
     ],
     "COPY PARAMS": [
-      "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexRpc.kt",
       "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/JsonRpcCodec.kt",
       "integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt"
@@ -506,21 +502,17 @@
       "integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthDescribe.kt",
       "integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiRefreshedTokens.kt"
     ],
-    "COPY REMEMBERED_SESSIONS": [
-      "app/src/main/kotlin/splice/app/ConsoleEventPublisher.kt",
-      "features/sessions/src/main/kotlin/splice/sessions/prompt/TeamSlotInstructions.kt"
-    ],
     "COPY RESET": [
       "core/src/main/kotlin/splice/core/terminal/CliStyle.kt",
       "features/usage/src/main/kotlin/splice/usage/statusline/StatuslineBars.kt",
       "features/usage/src/main/kotlin/splice/usage/statusline/StatuslineRenderer.kt"
     ],
     "COPY RESTART_WINDOW_MS": [
-      "app/src/main/kotlin/splice/app/auth/AuthProbeLoop.kt",
+      "features/auth/src/main/kotlin/splice/auth/AuthProbeLoop.kt",
       "features/usage/src/main/kotlin/splice/usage/quota/QuotaPoller.kt"
     ],
     "COPY RESULT": [
-      "app/src/main/kotlin/splice/app/peer/codex/CodexRpc.kt",
+      "features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexRpc.kt",
       "features/harness/src/main/kotlin/splice/harness/workers/GathererRun.kt",
       "features/harness/src/main/kotlin/splice/harness/workers/McpConversation.kt"
     ],
@@ -548,7 +540,7 @@
       "features/turns/src/main/kotlin/splice/head/MessageEdges.kt"
     ],
     "COPY SMALL_TIER": [
-      "app/src/main/kotlin/splice/app/desktop/DoorRouting.kt",
+      "features/desktop/src/main/kotlin/splice/desktop/DoorRouting.kt",
       "features/harness/src/main/kotlin/splice/harness/workers/ContextGetter.kt"
     ],
     "COPY STALE_FLOOR_MS": [

@@ -27,7 +27,6 @@ import splice.core.util.SafeFailureText
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
 import splice.topology.TopologyLoader
-import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
@@ -239,7 +238,7 @@ public class AddConsole(
 
         /** An unreadable file may already hold the new provider, so keep its placeholder. */
         private fun landed(s: AddSession): Boolean = Cancellables.runCatchingCancellable {
-            s.candidate.key in TopologyLoader.parse(Files.readString(s.candidate.file.path)).providers
+            s.candidate.key in TopologyLoader.read(s.candidate.file.path).providers
         }.fold(
             onSuccess = { it },
             onFailure = { failure ->

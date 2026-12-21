@@ -23,7 +23,7 @@
 # feature edge to either moves it back to feature.
 
 [domain]
-modules = [":core"]
+modules = [":core", ":modes-api"]
 
 [adapter]
 modules = [
@@ -57,12 +57,16 @@ modules = [
 [feature]
 modules = [
     ":features-accounts",
+    ":features-auth",
     ":features-configuration",
+    ":features-desktop",
+    ":features-modes",
     ":features-onboarding",
     ":features-diagnostics",
     ":features-launch",
     ":features-lifecycle",
     ":features-models",
+    ":features-mods",
     ":features-sessions",
     ":features-server",
     ":features-share",
@@ -80,7 +84,7 @@ modules = [":quality-architecture", ":quality-compiler-plugin"]
 # A module that ends in `*` is a pattern: it classifies every module whose path starts with what comes before it, except
 # one this map names exactly. Every mode is classified by it, so a new mode sits in a layer the moment its folder exists.
 [mode]
-modules = [":modes-api", ":modes-*"]
+modules = [":modes-*"]
 
 # THE COMPOSITION ROOT is one named role held to one file. LayerMapLawTest proves the file exists and is the
 # only main-source file that declares a process entry in :app.

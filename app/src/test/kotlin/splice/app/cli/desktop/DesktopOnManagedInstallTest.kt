@@ -14,7 +14,6 @@ import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
-import splice.app.desktop.setup.DesktopManagedPolicy
 import splice.app.desktop.setup.DesktopProcessStarter
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.app.desktop.setup.SideBySideUi
@@ -24,6 +23,7 @@ import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.storage.config.MgmtKey
@@ -156,7 +156,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
                 seatd = seatd,
             ),
         )
-        DesktopManagedPolicy.within(home.resolve("no-managed.json")) {
+        DesktopFixtures.within(home.resolve("no-managed.json")) {
             assertEquals(0, sideBySide.launch(emptyList()), out.toString())
         }
         assertTrue(started)

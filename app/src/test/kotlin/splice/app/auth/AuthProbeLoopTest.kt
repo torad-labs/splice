@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.auth.AuthProbeLoop
+import splice.auth.testing.runProbe
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
@@ -53,7 +55,7 @@ class AuthProbeLoopTest {
         val auth = FakeAuth(credsOk = true)
         val lines = logs()
         val loop = AuthProbeLoop("head1", auth, log = { lines += it })
-        repeat(5) { loop.probeOnce() }
+        repeat(5) { loop.runProbe() }
         assertTrue(lines.isEmpty())
         assertEquals(0, auth.refreshCalls.get())
     }
@@ -63,9 +65,9 @@ class AuthProbeLoopTest {
         val auth = FakeAuth(credsOk = true, refreshOk = false)
         val lines = logs()
         val loop = AuthProbeLoop("head1", auth, log = { lines += it })
-        loop.probeOnce() // tick 1: healthy
+        loop.runProbe() // tick 1: healthy
         auth.credsOk = false
-        loop.probeOnce() // tick 2: unhealthy
+        loop.runProbe() // tick 2: unhealthy
         assertEquals(listOf("[head1][auth-probe] health healthy -> unhealthy\n"), lines)
         assertEquals(1, auth.refreshCalls.get())
     }
@@ -76,7 +78,7 @@ class AuthProbeLoopTest {
             val auth = FakeAuth(credsOk = false, refreshOk = true)
             val lines = logs()
             val loop = AuthProbeLoop("head1", auth, log = { lines += it })
-            loop.probeOnce()
+            loop.runProbe()
             assertEquals(1, auth.credentialsCalls.get())
             assertEquals(1, auth.refreshCalls.get())
             // first tick resolves healthy (via refresh) -> no transition/initial-unhealthy line
@@ -89,7 +91,7 @@ class AuthProbeLoopTest {
             val auth = FakeAuth(credsOk = false, refreshOk = false)
             val lines = logs()
             val loop = AuthProbeLoop("head1", auth, log = { lines += it })
-            loop.probeOnce()
+            loop.runProbe()
             assertEquals(listOf("[head1][auth-probe] initial health check: unhealthy\n"), lines)
             assertEquals(1, auth.refreshCalls.get())
         }
@@ -99,9 +101,9 @@ class AuthProbeLoopTest {
         val auth = FakeAuth(credsOk = false, refreshOk = false)
         val lines = logs()
         val loop = AuthProbeLoop("head1", auth, log = { lines += it })
-        loop.probeOnce() // initial: unhealthy
+        loop.runProbe() // initial: unhealthy
         auth.credsOk = true
-        loop.probeOnce() // recovered
+        loop.runProbe() // recovered
         assertEquals(
             listOf(
                 "[head1][auth-probe] initial health check: unhealthy\n",

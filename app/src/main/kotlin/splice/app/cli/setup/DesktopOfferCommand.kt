@@ -9,12 +9,12 @@ import splice.app.capability.CapabilityLook
 import splice.app.capability.DesktopFacts
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
 import splice.app.cli.desktop.SetupFallback
-import splice.app.desktop.setup.DesktopMode
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
+import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.topology.TopologyLoader
@@ -43,7 +43,7 @@ internal class DesktopOfferCommand(
             if (!Files.exists(path)) {
                 false
             } else {
-                val topology = TopologyLoader.parse(Files.readString(path))
+                val topology = TopologyLoader.read(path)
                 topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
             }
         }
@@ -84,7 +84,10 @@ internal class DesktopOfferCommand(
         }
         val companion = when {
             seatdStep.installed() -> SetupSeatd.Result.READY
-            SeatdConsent(env).choice() == SeatdChoice.DECLINED -> SetupSeatd.Result.BASIC
+            SeatdConsent(env).choice() == SeatdChoice.DECLINED -> {
+                prompts.frame.step("Splice requires seatd. Run `splice setup --update` to install it.")
+                return 1
+            }
             else -> seatdStep.prepare(seatdStep.offer(defaultYes = true))
         }
         val enabled = Cancellables.runCatchingBestEffort { desktopOn.enable(companion) }.getOrElse { failure ->

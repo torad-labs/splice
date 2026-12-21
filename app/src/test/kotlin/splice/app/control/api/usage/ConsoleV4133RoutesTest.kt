@@ -61,9 +61,8 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.diagnostics.logs.HeadLogSource
-import splice.diagnostics.playground.PlaygroundFailure
 import splice.diagnostics.playground.PlaygroundProbe
-import splice.diagnostics.playground.PlaygroundResult
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.storage.config.ConfigService
@@ -376,17 +375,17 @@ class ConsoleV4133RoutesTest {
 
     // ---- shared rig ----------------------------------------------------------------------------
 
-    /** A fake probe: "fail" answers a [PlaygroundFailure], anything else echoes the prompt back. */
+    /** A fake probe: "fail" answers a named failure, anything else echoes the prompt back. */
     private fun echoProbe() = PlaygroundProbe { _, prompt, model ->
         if (prompt == "fail") {
-            PlaygroundFailure("upstream rejected it")
+            PlaygroundFixture.rejected("upstream rejected it")
         } else {
             val request = buildJsonObject {
                 put("prompt", prompt)
                 put("model", model ?: "pinned")
             }
             val response = buildJsonObject { put("text", "echo: $prompt") }
-            PlaygroundResult(request, response)
+            PlaygroundFixture.echoed(request, response)
         }
     }
 

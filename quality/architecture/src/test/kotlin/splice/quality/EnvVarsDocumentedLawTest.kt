@@ -43,6 +43,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 internal object EnvVarsDocumented {
+    const val CONFIG_OWNER = "integrations/storage/src/main/kotlin/splice/storage/config/InstallPaths.kt"
     const val KNOB_IN_CORE = "splice/core/config/Knob.kt"
     const val EXAMPLE_CONFIG = "app/src/main/resources/splice.example.toml"
 
@@ -82,8 +83,8 @@ internal object EnvVarsDocumented {
         var sites = 0
     }
 
-    /** (names, computed sites, problems) from the EnvReader seam in [files], named relative to [root]. */
-    fun scanSeam(files: List<File>, root: File): Denominator {
+    /** Preserve every read until ownership has been checked; documentation needs only the first. */
+    private fun scanSeam(files: List<File>, root: File): Scan {
         val scan = Scan()
         for (file in files) {
             scanFile(file.relativeTo(root).invariantSeparatorsPath, KotlinText.blankComments(file.readText()), scan)
@@ -92,7 +93,7 @@ internal object EnvVarsDocumented {
             scan.problems += "no EnvReader seam call site found in main sources — the scan has lost the seam, and a " +
                 "gateway that reads no environment is not the gateway this wall was written against"
         }
-        return Denominator(scan.names.associateByFirst(), scan.computed, scan.problems)
+        return scan
     }
 
     /** A literal can itself contain something that looks like a seam call (McpSharing's "malformed
@@ -233,13 +234,20 @@ internal object EnvVarsDocumented {
     fun denominator(files: List<File>, root: File, knob: File, knobRel: String): Denominator {
         val seam = scanSeam(files, root)
         val (knobNames, knobProblems) = scanKnobAliases(knob, knobRel)
-        val problems = seam.problems + knobProblems
-        val names = (seam.names.values + knobNames).associateByFirst()
-        val all = problems.toMutableList()
-        if (names.isEmpty() && problems.isEmpty()) {
+        val reads = seam.names + knobNames
+        val all = (seam.problems + knobProblems).toMutableList()
+        if (reads.isEmpty() && all.isEmpty()) {
             all += "parsed 0 environment variable names — refusing to pass vacuously over an empty denominator"
         }
-        return Denominator(names, seam.computed, all)
+        // Selecting the file twice can put credentials in a different directory from the topology.
+        // Forwarding selectors to a child and reading XDG for other applications are not selections.
+        val owner = CONFIG_OWNER
+        val sites = reads.filter { it.name == "SPLICE_CONFIG" }.map { it.where }
+        if (sites.singleOrNull()?.substringBeforeLast(':') != owner) {
+            all += "SPLICE_CONFIG must be read once in $owner; use ConfigPaths().topology(env). " +
+                "Found: ${sites.joinToString().ifEmpty { "no reader" }}"
+        }
+        return Denominator(reads.associateByFirst(), seam.computed, all)
     }
 
     private fun isCommentOrBlank(line: String): Boolean {
@@ -349,7 +357,11 @@ class EnvVarsDocumentedLawTest {
         val computed = File(root, COMPUTED_SOURCE_REL)
         val knob = File(root, KNOB_REL)
         val surface = File(root, EnvVarsDocumented.EXAMPLE_CONFIG)
-        private val synthetic = ProjectMap.parse(root, ":app=app;:core=core", setOf("build"))
+        private val synthetic = ProjectMap.parse(
+            root,
+            ":app=app;:core=core;:integrations-storage=integrations/storage",
+            setOf("build"),
+        )
 
         fun write(
             doc: String,
@@ -429,6 +441,26 @@ class EnvVarsDocumentedLawTest {
     }
 
     @Test
+    fun `config selection has one reader even when the variable is already documented`(@TempDir root: File) {
+        with(Tree(root)) {
+            val other = "app/src/main/kotlin/splice/app/cli/Other.kt"
+            val forward = """fun pass(env: MutableMap<String, String>, path: String) { env["SPLICE_CONFIG"] = path }"""
+            write(COMPLIANT_DOC, extra = other to forward)
+            assertEquals(emptyList<String>(), audit())
+
+            val reader = """
+                private const val CONFIG = "SPLICE_CONFIG"
+                val file = envReader.invoke(CONFIG)
+            """.trimIndent()
+            write(COMPLIANT_DOC, extra = other to reader)
+            assertHit(audit(), "$other:2", "ConfigPaths") { "a second reader must fail by location" }
+
+            write(COMPLIANT_DOC, SEAM_SOURCE.replace("SPLICE_CONFIG", "XDG_CONFIG_HOME"), extra = other to forward)
+            assertHit(audit(), "SPLICE_CONFIG", "ConfigPaths") { "a missing owner must fail" }
+        }
+    }
+
+    @Test
     fun `the law can actually fail - the two mutations - V4-87`(@TempDir root: File) {
         with(Tree(root)) {
             // The mutation this row requires: a synthetic literal read injected into a temp copy.
@@ -500,7 +532,7 @@ class EnvVarsDocumentedLawTest {
     }
 
     private companion object {
-        const val SEAM_SOURCE_REL = "app/src/main/kotlin/splice/app/cli/Fixture.kt"
+        const val SEAM_SOURCE_REL = EnvVarsDocumented.CONFIG_OWNER
         const val COMPUTED_SOURCE_REL = "app/src/main/kotlin/splice/app/cli/Computed.kt"
         const val KNOB_REL = "core/src/main/kotlin/${EnvVarsDocumented.KNOB_IN_CORE}"
 

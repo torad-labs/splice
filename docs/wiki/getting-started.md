@@ -2,7 +2,7 @@
 
 # Getting started
 
-Install Splice, connect a plan or an API key, and launch Claude Code on it. The installer checks your prerequisites, verifies every file it downloads against the release's `sha256sums.txt`, finishes with `splice doctor`, and offers the optional `seatd` runtime. No GitHub account is needed.
+Install Splice, connect a plan or an API key, and launch Claude Code on it. The installer checks your prerequisites, verifies every file it downloads against the release's `sha256sums.txt`, prepares the required `seatd` runtime, and finishes with `splice doctor`. No GitHub account is needed.
 
 ## Requirements
 
@@ -16,7 +16,7 @@ On macOS, Splice identifies sessions from launcher-written process records; sess
 | **Claude Code** | Splice wraps it; `claude` must resolve on PATH | `curl -fsSL https://claude.ai/install.sh \| bash` (the native installer; no Node needed) |
 | **curl** + **bash** | the installer, and the launch shim, which is plain `sh` and `curl` | preinstalled almost everywhere |
 | **perl** | the installer takes the lock `splice upgrade` holds, so an install and an upgrade never write the same files at once, and only perl can take that kind of lock from a shell | preinstalled on macOS, Debian and Ubuntu; elsewhere `sudo dnf install perl`, `sudo pacman -S perl`, `sudo zypper install perl` or your package manager's equivalent (a minimal container or Alpine image often has none). The installer needs a 64-bit Linux (x86-64 or aarch64) or macOS perl; with none it stops before it changes anything, and never installs without the lock |
-| **seatd** (optional) | the runtime behind Claude Desktop on Splice, Gemini through Antigravity, live model switching, and Splice session launching and inspection | the installer, `splice setup` and `splice setup --update` offer it; [The seatd runtime](#the-seatd-runtime) has every way to install it |
+| **seatd** (required) | runs sessions, Claude Desktop on Splice, Gemini through Antigravity and live model switching | the installer checks for an existing copy and includes a [verified runtime](#the-seatd-runtime) for each supported platform |
 | **Bun** (optional) | runs [mods](modes-and-extensions.md) (`splice mod`) | [bun.sh](https://bun.sh); only mods need it |
 
 You don't have to pre-check any of this: `install.sh` verifies every dependency up front and prints the exact fix for your machine's package manager. When you run `./install.sh` with both input and output attached to a terminal, it also offers to run each fix, with consent (the default is no). `splice doctor` re-verifies everything at any time.
@@ -31,7 +31,7 @@ curl -fsSL https://splice.torad.ai/download/install.sh | bash
 
 The installer puts the jar and the `splice-launch` shim in `~/.local/share/splice/`, links `splice` and your launch commands into `~/.local/bin` (make sure that is on your PATH), and runs `splice doctor`. A daemon that was already running stays on its old build until you restart it. When the installer replaces an existing install (a jar and a `splice.toml` were already there) and runs in a terminal, it asks whether to restart the daemon onto the new build now (default yes). The installer reads the configuration before suggesting a next step. A starter still needs `splice setup`, a remote-only machine gets `splice remote`, and an existing local configuration gets `splice setup --update` for optional features. Use `splice status` to check what the running gateway actually serves.
 
-The piped command explains the optional `seatd` runtime bundle and skips its download. When the installer itself runs in a terminal, it asks before downloading `seatd` for Desktop gateway mode, live switching, Gemini through Antigravity, and Splice session launching and inspection. It remembers your answer for future Splice upgrades. You can also choose it later in `splice setup --update` or `splice desktop on`. See [The seatd runtime](#the-seatd-runtime).
+Piped and interactive installs both check for `seatd` before activating Splice. The installer uses an existing `seatd` with its companion `seatd-pipe` or downloads and verifies the platform bundle. If you previously declined installation, run `splice setup --update` in a terminal or install the runtime yourself.
 
 To pin one version instead of following `latest` (prereleases never become `latest`):
 
@@ -53,9 +53,9 @@ curl -fsSL https://splice.torad.ai/download/v0.7.0/install.sh \
 5. **Take the install lock, then replace atomically.** The installer takes `~/.local/share/splice/releases/.upgrade.lock`, the lock `splice upgrade` holds while it works. If an upgrade or another install holds it, the installer says so and stops before it changes anything; run it again when the other one is done. Then the previous jar, shim and hub pair are copied aside and the new files move into place. If any later step fails, or the install is stopped (Ctrl-C, a closed terminal, `kill`), the installer puts back the previous files, the `current` and `previous` links and the release folders, and says `previous installation restored`. When even that fails it keeps the copies and prints the exact `mv` commands that finish the restore by hand.
 6. **Lay the install.** It runs the new jar's `splice init` (writes a starter `splice.toml` under `~/.config/splice/` when there is none, and the splice manager's folder) and `splice install` (links `splice` and every command your `splice.toml` names into `~/.local/bin`, on Linux lays Splice's systemd user units, and lays the bundled Splice plugin files). It then checks that `~/.local/bin/splice` exists and is not dangling, and rolls back otherwise.
 7. **Record the release.** It keeps a pristine copy of this release under `~/.local/share/splice/releases/<version>/`, with `releases/current` pointing at it and the release that was current becoming `releases/previous`. The folder is built whole beside the others and renamed into place, and a failure here puts the install back as above. Once `releases/current` names the new release, it clears displaced copies and writes `~/.local/share/splice/managed-install` (the marker that lets auto-update replace this install). That is what [`splice upgrade --rollback`](upgrading-to-0.7.0.md#roll-back-to-064) goes back to.
-8. **Check and offer.** It runs `splice doctor` (its findings are next steps with their fixes, never an installer failure), offers or refreshes `seatd`, releases the install lock, and then offers the daemon restart.
+8. **Check and offer.** It runs `splice doctor` (its findings are next steps with their fixes, never an installer failure), releases the install lock, and then offers the daemon restart.
 
-The release folder serves these files: `splice.jar` (one jar for every platform, about 205 MB), one jar per platform at about 121-127 MB (`splice-linux-amd64.jar`, `splice-linux-aarch64.jar`, `splice-darwin-aarch64.jar`, `splice-windows-amd64.jar`), `splice-launch`, `install.sh`, `splice-mcp-holder`, `splice-mcp-front`, the four `seatd-0.1.0-<platform>.tar.gz` archives, `bom.cdx.json` (the software bill of materials), `dependency-licenses.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `PROVENANCE.md` and `sha256sums.txt`. The installer takes your platform's own jar when the release lists it, and `splice.jar` otherwise (an Intel Mac, for one). Either way it lands as `~/.local/share/splice/splice.jar`.
+The release folder serves these files: `splice.jar` (one jar for every platform, about 205 MB), one jar per platform at about 121-127 MB (`splice-linux-amd64.jar`, `splice-linux-aarch64.jar`, `splice-darwin-aarch64.jar`, `splice-windows-amd64.jar`), `splice-launch`, `install.sh`, `splice-mcp-holder`, `splice-mcp-front`, the four `seatd-0.2.0-<platform>.tar.gz` archives, `bom.cdx.json` (the software bill of materials), `dependency-licenses.json`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.txt`, `PROVENANCE.md` and `sha256sums.txt`. The installer takes your platform's own jar when the release lists it, and `splice.jar` otherwise (an Intel Mac, for one). Either way it lands as `~/.local/share/splice/splice.jar`.
 
 A download is resumable: a try ends when the connection takes more than 30 seconds or no data arrives for `SPLICE_DOWNLOAD_STALL_S` seconds, and the installer resumes where it stopped. Three tries in a row that get no further end the install with how far it got. A server error (an HTTP 4xx or 5xx) ends it at once.
 
@@ -68,7 +68,7 @@ A download is resumable: a try ends when the connection takes more than 30 secon
 | `SPLICE_NO_JAVA_DOWNLOAD=1` | stop and print the package command instead of downloading a Java runtime |
 | `SPLICE_SHARE_DIR`, `SPLICE_BIN_DIR` | install somewhere other than `~/.local/share/splice` and `~/.local/bin` |
 | `SPLICE_DOWNLOAD_STALL_S` | seconds without progress before a download try counts as stalled (default 60) |
-| `SPLICE_NONINTERACTIVE=1` | never prompt, even in a terminal: fixes are only printed, the seatd question is only explained, and the daemon is not restarted for you |
+| `SPLICE_NONINTERACTIVE=1` | never prompt, even in a terminal: fixes are only printed, a missing runtime still blocks activation if it cannot be installed, and the daemon is not restarted for you |
 | `SPLICE_RELEASE_BASE_URL=<url>` | download from this folder instead of `splice.torad.ai/download` (a mirror; it must hold `sha256sums.txt` and the files it lists). The `seatd` download and `splice upgrade` read the same variable |
 | `SPLICE_JAR=/path/to.jar`, `SPLICE_SHIM=/path/to/splice-launch` | install a jar you already have instead of downloading one; the sibling `splice-launch` is found beside it, or fetched from the release the jar names |
 | `SPLICE_CONFIG=/path/to/splice.toml` | the topology file the installer looks for when it chooses between the `splice setup` and `splice setup --update` hints |
@@ -160,7 +160,7 @@ splice setup
 | 10. seatd | Install `seatd`? Not asked when it is installed. The default answer is yes when you chose Desktop, the Claude (Splice) app launcher or have `agy`, and no otherwise | your answer in `~/.splice/state/seatd.json` and the bundle ([The seatd runtime](#the-seatd-runtime)) |
 | 11. Summary | Everything above in one list, then `Install now?` (default yes). No cancels with nothing written | the install below |
 
-After confirmation, setup links the commands, applies the seatd choice, adds plans and configures the requested extras. It offers pending sign-ins before enabling Desktop. Optional live turns and `splice doctor` follow. Only a gateway serving terminal models gets a launch command as the main next step. A failed step is reported separately from saved changes. An empty selection can be deferred explicitly. A healthy installation alone doesn't prove a model can reply.
+After confirmation, setup checks the required runtime, links the commands, adds plans and configures the requested extras. It offers pending sign-ins before enabling Desktop. Optional live turns and `splice doctor` follow. Only a gateway serving terminal models gets a launch command as the main next step. A failed step is reported separately from saved changes. An empty selection can be deferred explicitly. A healthy installation alone doesn't prove a model can reply.
 
 Your own `claude` and Claude Desktop stay on your personal account. Setup offers `splice desktop on` for an isolated Claude (Splice) gateway app beside your personal Desktop; run `splice desktop on --replace-default` yourself to put all of Claude Desktop on Splice instead. Your personal login is not a gateway account.
 
@@ -172,10 +172,10 @@ splice setup --update
 
 `splice setup --update` is the checkup for an install that already exists. It asks nothing about the plans and heads you have, and offers only what this release can do that your install does not do yet. Run it after every upgrade (the upgrade's "What's new / action needed" list points to it), and again after you install Claude Desktop, `agy` or `codex` on a machine that already runs Splice. It needs an existing `splice.toml`; without one it says `Run splice setup first.` and exits 1. It asks these, skipping any that has nothing to offer:
 
-1. **Upkeep, no question.** The Antigravity shim is laid where it is missing or stale (`Laid the Antigravity shim at <path>`).
-2. **`seatd`**, when it is not installed (default no).
+1. **Runtime.** Checks `seatd` first. If it is missing, approve its installation to proceed. An unavailable runtime stops the update.
+2. **Upkeep.** Installs or refreshes the Antigravity shim where needed.
 3. **Launchers** you do not have yet: `claude-splice` and the `Claude (Splice)` app.
-4. **Claude (Splice) gateway mode** (`splice desktop on`), or a move off the older Code-tab door (default yes). With no `seatd` it offers to install it and turn the mode on together (default yes).
+4. **Claude (Splice) gateway mode** (`splice desktop on`), or a move off the older Code-tab door (default yes).
 5. **Managed `processWrapper` policy**, when Claude Code's managed settings do not name both keys: install or merge it now (what `splice desktop wrapper --install` does, with a backup and `sudo` where needed), show the commands, or skip ([Claude Desktop](claude-desktop.md#managed-code-tab-launcher)).
 6. **MCP import and harness sync.**
 7. **Codex peer hooks**, installed or migrated.
@@ -187,19 +187,19 @@ The one gap it only reports is systemd for the MCP hub, a program splice doesn't
 
 ## The seatd runtime
 
-`seatd` is an open-source program that Splice installs only with your consent. Splice runs `seatd` to hold terminal sessions it can attach to, read and stop, and Claude Desktop's Code tab uses it for Gemini and live model switching. Without it, terminal `claude` and every provider keep working.
+Splice requires `seatd` to manage terminal sessions, Claude Desktop’s Code tab and live model switching. A complete standalone installation works too. Splice leaves it under your control.
 
 | What needs `seatd` | Without it |
 | --- | --- |
-| `splice desktop on` (Claude (Splice) gateway mode, or all of Claude Desktop on Splice with `--replace-default`) | in a terminal, the command asks to install it, then offers `Retry`, `Continue without seatd (no Gemini/live-switch)` or `Cancel`; with no terminal it prints why and leaves Desktop unchanged. `--yes` is not consent to download it |
-| Gemini through Antigravity and live `set_model` switching in the Code tab | both stay off; `splice doctor` and `splice setup --update` say that `seatd` is missing |
-| `splice launch claude` (a named seat with peer registration), and its `--name`, `--detach`, `--brief` and `--json` options; see [Seat and availability options](door-and-launchers.md#seat-and-availability-options) | plain `splice launch claude` prints `seatd is not installed (run 'splice setup --update' or 'splice desktop on'); launching claude directly` and runs Claude Code directly; the four options refuse with `seatd is not installed` and exit 1. `--direct` always skips `seatd` |
+| `splice desktop on` | Asks before installing a missing runtime. Declining or running without a terminal leaves Desktop unchanged and exits 1. `--yes` only applies to Desktop configuration. |
+| Gemini through Antigravity and live switching | The managed Code tab requires `seatd-pipe`. Run `splice setup --update` to repair the runtime. |
+| `splice launch claude` | Exits 1 if the runtime is missing. With the runtime installed, `--direct` runs the shim in the current terminal without creating a seat. |
 | `splice session list`, `read`, `screen`, `stop` and `resume` | each prints `seatd is not installed; run 'splice setup --update' or 'splice desktop on' to install it` and exits 1 |
-| `splice launch claude-desktop` | in a terminal it asks first (`Install seatd now`, `Launch basic side-by-side without seatd`, `Cancel`); without a terminal it launches the basic side-by-side app and says how to install it |
+| `splice launch claude-desktop` | Offers to install the runtime or cancel. Without a terminal, the command exits 1 and leaves Desktop unchanged. |
 
 See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers and harnesses](peers-and-harnesses.md) for the seat-backed peers.
 
-**The version and where it comes from.** This release pins `seatd` 0.1.0 (`tools/release/seatd.json`, also bundled in the jar). The release workflow fetches the four reviewed archives from `https://github.com/torad-labs/seatd`, checks each against its pinned SHA-256, and republishes them beside the jar as `seatd-0.1.0-linux-x86_64.tar.gz`, `seatd-0.1.0-linux-aarch64.tar.gz`, `seatd-0.1.0-darwin-arm64.tar.gz` and `seatd-0.1.0-darwin-x86_64.tar.gz`, attested like every other release file. Installing downloads the archive for your platform from the release folder of the Splice you are running (`https://splice.torad.ai/download/v<version>/`, or `SPLICE_RELEASE_BASE_URL`), and streams it through the SHA-256 pinned in the jar. A mismatch installs nothing. On any other platform the install says `seatd is not available for <os> (<arch>)`.
+**The version and where it comes from.** This release pins `seatd` 0.2.0 (`tools/release/seatd.json`, also bundled in the jar). The release workflow fetches the four reviewed archives from `https://github.com/torad-labs/seatd`, checks each against its pinned SHA-256, and republishes them beside the jar as `seatd-0.2.0-linux-x86_64.tar.gz`, `seatd-0.2.0-linux-aarch64.tar.gz`, `seatd-0.2.0-darwin-arm64.tar.gz` and `seatd-0.2.0-darwin-x86_64.tar.gz`, attested like every other release file. Installing downloads the archive for your platform from the release folder of the Splice you are running (`https://splice.torad.ai/download/v<version>/`, or `SPLICE_RELEASE_BASE_URL`), and streams it through the SHA-256 pinned in the jar. A mismatch installs nothing. On any other platform the install says `seatd is not available for <os> (<arch>)`.
 
 **What the bundle contains.** The archive is checked against a fixed layout before anything is unpacked, and an archive with any other entry is refused (`did not match the expected release bundle layout`). It holds:
 
@@ -211,20 +211,20 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 
 **When a version is rebuilt.** Splice compares the reviewed platform archive checksum with the installed bundle’s receipt, not the executable’s checksum. A missing or different receipt triggers verification during an approved update. A failed verification leaves your launchers on the old bundle. A successful replacement keeps the previous `seatd` and `seatd-pipe` runnable under `seatd/.rollback/<version>-*/`. Normal launches neither download nor hash the bundle.
 
-**How it gets installed.** There is no `splice seatd` command. Every path below asks first and records your answer (`opted_in` or `declined`) in `~/.splice/state/seatd.json`; a noninteractive default writes nothing.
+**Installation and upgrades.** Splice prepares the runtime before activating a new release. Failure leaves the existing Splice installation in place. An explicit refusal in `~/.splice/state/seatd.json` blocks an automatic install.
 
-| Path | When it asks |
+| Path | Runtime check |
 | --- | --- |
-| `install.sh` | only when it runs in a terminal with input and output both attached (`bash install.sh`), not when piped from `curl`. It runs `splice offer-seatd-pipe`, the installer's hand-off to the same offer and record that setup uses, with `--show` to explain only |
+| `install.sh` and `splice install` | Install the verified archive if needed, including in a pipeline. Reuse an existing standalone runtime or a newer managed version. |
 | `splice setup` | step 10 of the guided flow |
-| `splice setup --update` | step 2, and again as part of putting Desktop on Splice |
+| `splice setup --update` | Checks the runtime before any optional steps. Run this in a terminal to approve a previously declined install. |
 | `splice desktop on` | before it changes Desktop (`Install seatd? [y/N]`) |
 | `splice launch claude-desktop` | before the first side-by-side launch, in a terminal |
-| `splice upgrade` | no question: when you opted in earlier and an older `seatd` is installed, the upgrade's aftercare installs the version the new release pins |
+| `splice upgrade` | The candidate checks its runtime before activation. A rollback keeps a newer managed runtime. |
 
-When an install fails, setup and `splice desktop on` offer to retry, to continue without `seatd`, or to cancel. The messages name the cause: the download did not match its checksum (`Nothing was installed`), no published release was found, the folder is not writable, or another install is running. Run `splice setup --update` to try again.
+A failed download can be retried or cancelled. Check the reported checksum, release, permissions or lock error before running `splice setup --update` again.
 
-**Check it.** `splice doctor` has a `seatd` row in its **tools** section: `installed (0.1.0)`, or `not installed` with the command that installs it. A missing `seatd` is INFO while Desktop is off Splice and WARN once Desktop is on it; neither turns the exit code red. `splice session list` runs it directly and prints `seatd is not installed` when it is absent.
+**Check it.** Run `splice doctor` and look for `seatd` under **tools**. A missing runtime produces a warning even when Desktop is off. Run `splice session list` to check that Splice can invoke the runtime.
 
 ## Choose how you pay
 
@@ -323,9 +323,9 @@ Splice repairs what it can on its own and says what it did, so you read a line i
 | Any launcher (`claude`, a head, `splice launch`) | It starts the daemon when none is running (through `splice.service` where that user unit serves this install), and replaces a stale daemon after an upgrade, but only after the new release's `check-config` accepts your `splice.toml`; a refusal leaves the running daemon up and prints every finding. A daemon that fails the version handshake shows the last lines of its boot log | `splice: starting…`; `splice: replacing stale daemon <old> with <new>…`; `the running <head> daemon was not stopped; fix splice.toml, then launch again`; `daemon failed version handshake`. It also warns, without stopping, when the installed launcher is older than the daemon expects or `splice.toml` changed after the daemon booted (`Run: splice restart`) |
 | The supervised daemon (`splice.service`) | The launcher keeps the release rollback copy `install.sh` and `splice upgrade` publish. A daemon that crashes three times within five minutes is rolled back to `releases/previous` when the live jar and launcher still match `releases/current`; the failed release folder stays for diagnosis and `previous` is removed so two bad builds cannot ping-pong. A successor started by a reload that exits before handover leaves the older serving daemon alive. Other starts keep systemd's restart backoff | `release '<failed>' failed its boot 3 times within 300 seconds; rolled back the live install to release '<previous>'`, with `systemctl --user status splice.service`, `journalctl --user -u splice.service -n 50` and `splice upgrade --to v<fixed version>`; `the daemon started beside the serving one exited with status <code>; the serving daemon <pid> was left running` |
 | A verb that hits a refused `splice.toml` | It prints every finding, then on a terminal offers the fix session (`check-config --fix`), backs up the file first, and runs the verb again once the file passes | `a fix session can repair this now; your file is backed up before its first change` |
-| `splice setup`, `splice setup --update`, `splice desktop on`, `splice launch claude-desktop` | A numbered menu in place of a dead end: retry or continue without `seatd`; when your organization's managed configuration blocks Claude Desktop (including side-by-side profiles), use `splice launch claude` or show the blocking path; when no provider is configured, run `splice setup`; when the daemon will not start or the Desktop program is missing, retry, run terminal `claude` instead, or cancel; when `agy` is signed out, run `agy acp --login` and restart. Off a terminal each menu prints its options and takes none, so nothing blocks | `Choose [1-3] (default 1):` menus; a closing `Next steps: …` line |
+| `splice setup`, `splice setup --update`, `splice desktop on`, `splice launch claude-desktop` | A numbered menu in place of a dead end: retry the `seatd` install or cancel; when your organization's managed configuration blocks Claude Desktop (including side-by-side profiles), use `splice launch claude` or show the blocking path; when no provider is configured, run `splice setup`; when the daemon will not start or the Desktop program is missing, retry, run terminal `claude` instead, or cancel; when `agy` is signed out, run `agy acp --login` and restart. Off a terminal each menu prints its options and takes none, so nothing blocks | `Choose` menus; a closing `Next steps: …` line |
 | Managed Claude Code settings | `splice desktop wrapper --install` (also offered by setup and `desktop on`) merges `processWrapper` and `parentSettingsBehavior: "merge"` without touching other keys, backs the file up, and falls back to a `managed-settings.d/99-splice.json` drop-in or to the exact commands to run by hand | `Installed managed settings at <file> (using sudo)`; `Backed up previous managed settings to <file>` |
-| `splice launch claude` | With no `seatd`, it launches Claude Code directly instead of failing (unless you asked for a seat-only option) | `launching claude directly` |
+| `splice launch claude` | The launcher exits 1 if `seatd` is missing | Run `splice setup --update` |
 
 After any of these, `splice doctor` shows what is still open, with the fix under each row.
 
@@ -363,7 +363,7 @@ splice session stop <name>
 trash ~/.local/bin/seatd ~/.local/bin/seat ~/.local/share/splice/seatd
 ```
 
-Only remove `~/.local/bin/seatd` and `~/.local/bin/seat` when `ls -l` shows they point into `~/.local/share/splice/seatd/`. To be asked about `seatd` again on the next install, also remove `~/.splice/state/seatd.json`.
+Only remove `~/.local/bin/seatd` and `~/.local/bin/seat` when `ls -l` shows they point into `~/.local/share/splice/seatd/`.
 
 For a clean reinstall that keeps nothing, run `splice uninstall`, move the three Splice folders to the trash as [Clean uninstall](disk-and-privacy.md#clean-uninstall) lists them, then run the install one-liner and `splice setup`. For a reinstall that keeps your configuration, run only `splice uninstall` and the one-liner; the installer then points you to `splice setup --update`.
 

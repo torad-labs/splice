@@ -89,6 +89,15 @@ public class RateLimitCooldown public constructor(
         limitReading = UUID.randomUUID()
     }
 
+    /** Transport attribution is a write event, unlike a selector preview or a raw reading. */
+    @Volatile
+    internal var onAttributedLimit: Runnable? = null
+
+    internal fun attributeLimit() {
+        observeLimit()
+        onAttributedLimit?.run()
+    }
+
     /** A terminal refusal from this credential, only while its existing cooldown is active. Never persisted. */
     internal val terminalLimit: FailureCause.Provider.Limited?
         get() = synchronized(holds) { terminalCause.takeIf { clock() < terminalUntilMs && remainingMs() > 0L } }

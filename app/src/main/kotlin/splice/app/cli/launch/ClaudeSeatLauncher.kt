@@ -17,7 +17,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import java.nio.file.Path
 
-/** Runs `splice launch claude ...` as a named `seatd` seat with native peer binding, or falls back directly. */
+/** Runs `splice launch claude ...` as a named `seatd` seat with native peer binding, or directly when explicitly requested. */
 internal class ClaudeSeatLauncher(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
@@ -77,19 +77,9 @@ internal class ClaudeSeatLauncher(
         options: ClaudeLaunchOptions,
         warning: LaunchAvailabilityWarning?,
     ): Int = when {
+        deps.seatd.binary() == null -> exitForReply(SeatdReply.MissingBinary)
         options.seat.direct -> launchDirect(shim, workDir, options)
-        deps.seatd.binary() != null -> launchSeat(shim, workDir, options, warning)
-        options.seat.requiresSeatd() -> {
-            err.line("splice launch: $SEATD_MISSING_MESSAGE")
-            1
-        }
-        else -> {
-            err.line(
-                "splice launch: seatd is not installed (run 'splice setup --update' or 'splice desktop on'); " +
-                    "launching claude directly",
-            )
-            launchDirect(shim, workDir, options)
-        }
+        else -> launchSeat(shim, workDir, options, warning)
     }
 
     private fun launchDirect(shim: Path, workDir: Path, options: ClaudeLaunchOptions): Int {
@@ -138,25 +128,9 @@ internal class ClaudeSeatLauncher(
             extraArgs = buildExtraArgs(options, includeModel = !useClaudeProfile, openingPrompt = openingPrompt),
         )
         return if (attachNow) {
-            attachOrFallback(request, shim, workDir, options)
+            exitForReply(deps.seatd.start(request))
         } else {
             launchBackground(request, options, peerBrief, openingPrompt != null, warning)
-        }
-    }
-
-    private fun attachOrFallback(
-        request: SeatStartRequest,
-        shim: Path,
-        workDir: Path,
-        options: ClaudeLaunchOptions,
-    ): Int {
-        val reply = deps.seatd.start(request)
-        val unavailable = reply is SeatdReply.Failed && reply.exitCode == SEATD_DAEMON_UNAVAILABLE_EXIT
-        return if (unavailable && !options.seat.requiresSeatd()) {
-            err.line("splice launch: seatd daemon is not running; launching claude directly")
-            launchDirect(shim, workDir, options)
-        } else {
-            exitForReply(reply)
         }
     }
 
@@ -269,6 +243,3 @@ private const val PEER_BRIEF_MAX_ATTEMPTS = 20
 
 // why: 250ms poll interval keeps peer brief delivery responsive without spinning the control plane.
 private const val PEER_BRIEF_POLL_MS = 250L
-
-// why: seatd exits 4 (NO_TOKEN / transport unreachable) when the seatd daemon is not running on this host.
-private const val SEATD_DAEMON_UNAVAILABLE_EXIT = 4

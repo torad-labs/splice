@@ -7,9 +7,9 @@
 // last-prompt and the other bookkeeping kinds) is passed over; one too long to read is treated as no timestamp.
 package splice.client.transcript
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import splice.core.json.SpliceJson
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -37,7 +37,7 @@ private fun interface RecordStamp {
 }
 
 internal class TranscriptSeek(private val opener: TranscriptOpener) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The byte offset of the first record in [file] written after [atMs], or the file's end when none was. It is
      *  always a line start, so it is a cursor the page before it reads exactly up to. */

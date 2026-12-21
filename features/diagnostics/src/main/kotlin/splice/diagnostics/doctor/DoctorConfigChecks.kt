@@ -7,11 +7,9 @@ import splice.core.head.TraceSetting
 import splice.core.prompt.SystemPromptMode
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
-import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.TopologyMessages
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.topology.TopologyFindings
 import splice.topology.TopologyStatePaths
@@ -171,13 +169,7 @@ internal class DoctorConfigChecks(
      *  boot would actually ignore rather than what a second, differently-configured reader thinks.
      *  WARN, not FAIL: the configuration is legal and the daemon runs; the setting is merely inert. */
     private fun ignoredSettingChecks(topology: Topology, configPath: Path): List<DoctorCheck> =
-        ConfigService(
-            TopologyStatePaths(env).of(topology),
-            headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = TopologyKnobLayer(topology).layers().own,
-            inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
-            envReader = env,
-        ).coerceRejects().map { (where, why) ->
+        TopologyStatePaths(env).settings(topology).coerceRejects().map { (where, why) ->
             DoctorCheck(
                 CHECK_TOPOLOGY,
                 CheckStatus.WARN,

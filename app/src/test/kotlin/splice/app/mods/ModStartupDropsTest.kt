@@ -23,11 +23,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mods.handover.MOD_HANDOVER_BATCH_SIZE
-import splice.app.mods.handover.MOD_HANDOVER_CAPACITY
-import splice.app.mods.handover.ModDelivery
-import splice.app.mods.handover.ModHandoverBatch
-import splice.app.mods.run.ModEvent
+import splice.mods.handover.ModDelivery
+import splice.mods.handover.ModHandoverBatch
+import splice.mods.run.ModEvent
+import splice.mods.testing.BATCH_SIZE
+import splice.mods.testing.HANDOVER_CAPACITY
 import java.nio.file.Path
 
 class ModStartupDropsTest {
@@ -38,7 +38,7 @@ class ModStartupDropsTest {
         ModHandoverTestRig(root).use { rig ->
             openWhileBooting(rig)
             val excess = 17
-            repeat(MOD_HANDOVER_CAPACITY + excess) { rig.successorTurn("staged-$it") }
+            repeat(HANDOVER_CAPACITY + excess) { rig.successorTurn("staged-$it") }
             HttpClient(CIO).use { client ->
                 assertEquals(excess.toLong(), client.catalog(rig)["handoverDropped"]?.jsonPrimitive?.longOrNull ?: 0L)
             }
@@ -51,7 +51,7 @@ class ModStartupDropsTest {
             openWhileBooting(rig)
             val offered = 2400
             HttpClient(CIO).use { client ->
-                (0 until offered).chunked(MOD_HANDOVER_BATCH_SIZE).forEach { ids ->
+                (0 until offered).chunked(BATCH_SIZE).forEach { ids ->
                     val batch = ModHandoverBatch(ids.map(::delivery))
                     val response = client.post(rig.handoverUrl) {
                         bearerAuth(rig.key.get())

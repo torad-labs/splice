@@ -8,6 +8,7 @@ package splice.oauth
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -48,7 +49,7 @@ class OAuthAccountFilesMutationTest {
     }
 
     @Test
-    fun `remove refuses the primary label`(@TempDir tmp: Path) {
+    fun `remove refuses the primary label`(@TempDir tmp: Path): Unit = runBlocking {
         val files = OAuthAccountFiles()
         val primary = tmp.resolve("chatgpt.json")
 
@@ -57,7 +58,7 @@ class OAuthAccountFilesMutationTest {
     }
 
     @Test
-    fun `remove deletes an existing labeled credential and its retained quota, reporting true`(@TempDir tmp: Path) {
+    fun `remove deletes a labeled credential and its quota`(@TempDir tmp: Path): Unit = runBlocking {
         val files = OAuthAccountFiles()
         val primary = tmp.resolve("chatgpt.json")
         val dir = files.poolDir(kind, primary)
@@ -71,7 +72,7 @@ class OAuthAccountFilesMutationTest {
     }
 
     @Test
-    fun `remove of a label with no credential reports false, never throws`(@TempDir tmp: Path) {
+    fun `remove of an unknown slot reports false, never throws`(@TempDir tmp: Path): Unit = runBlocking {
         val files = OAuthAccountFiles()
         val primary = tmp.resolve("chatgpt.json")
 
@@ -117,6 +118,8 @@ class OAuthAccountFilesMutationTest {
         val dir = files.poolDir(kind, primary)
         write(dir, "plus-a", quota = true)
 
+        val names = OAuthPrimaryAccount()
+        names.rename(kind, primary, "Work Team", "plus-a")
         val destination = files.relabel(kind, primary, "plus-a", "plus-b")
 
         assertEquals(dir.resolve("plus-b.json"), destination)
@@ -125,6 +128,52 @@ class OAuthAccountFilesMutationTest {
         assertTrue(Files.exists(dir.resolve("plus-b-quota.json")))
         val discovered = files.discover(kind, primary, LogSink {}).single { it.label == "plus-b" }
         assertTrue(discovered.credentialPresent)
+        assertEquals("Work Team", OAuthPrimaryAccount().name(kind, discovered.credentialFile, discovered.label))
+        assertFalse(Files.exists(dir.resolve("plus-a.name")))
+        assertTrue(files.remove(kind, primary, "plus-b"))
+        assertFalse(Files.exists(dir.resolve("plus-b.name")))
+    }
+
+    @Test
+    fun `an occupied alias or invalid selector refuses the entire move before touching the login`(
+        @TempDir tmp: Path,
+    ): Unit = runBlocking {
+        val files = OAuthAccountFiles()
+        val primary = tmp.resolve("chatgpt.json")
+        val dir = files.poolDir(kind, primary)
+        write(dir, "work", quota = true)
+        val names = OAuthPrimaryAccount()
+        names.rename(kind, primary, "Work Team", "work")
+        val other = Files.writeString(dir.resolve("other.name"), "Keep Me")
+
+        for (target in listOf("other", "primary", "auto", "work-quota", "Work Team", "../away")) {
+            assertThrows<OAuthAccountRefused> { files.relabel(kind, primary, "work", target) }
+        }
+        assertEquals("Keep Me", Files.readString(other))
+        assertFalse(Files.exists(dir.resolve("other.json")))
+        assertTrue(Files.exists(dir.resolve("work-quota.json")))
+        val work = files.discover(kind, primary, LogSink {}).single { it.label == "work" }
+        assertTrue(work.credentialPresent)
+        assertEquals("Work Team", names.name(kind, work.credentialFile, work.label))
+    }
+
+    @Test
+    fun `removing a signed-out slot removes its retained quota and name, not another login`(
+        @TempDir tmp: Path,
+    ): Unit = runBlocking {
+        val files = OAuthAccountFiles()
+        val primary = tmp.resolve("chatgpt.json")
+        val dir = files.poolDir(kind, primary)
+        write(dir, "work", quota = true)
+        write(dir, "other", quota = true)
+        OAuthPrimaryAccount().rename(kind, primary, "Old Team", "work")
+        Files.delete(dir.resolve("work.json"))
+
+        assertTrue(files.remove(kind, primary, "work"))
+        assertFalse(Files.exists(dir.resolve("work.name")))
+        assertFalse(files.remove(kind, primary, "work"))
+        assertEquals(listOf("primary", "other"), files.discover(kind, primary, LogSink {}).map { it.label })
+        assertTrue(Files.exists(dir.resolve("other-quota.json")))
     }
 
     @Test
@@ -151,6 +200,30 @@ class OAuthAccountFilesMutationTest {
         val grok = AuthKind.GrokOAuth
         val files = OAuthAccountFiles()
         val primary = tmp.resolve("grok.json")
+        val work = duringRefresh(primary) { files.relabel(grok, primary, "work", "job") }
+
+        val job = json.parseToJsonElement(Files.readString(files.poolDir(grok, primary).resolve("job.json")))
+        assertEquals(
+            "refresh-rotated",
+            job.jsonObject["tokens"]?.jsonObject?.get("refresh_token")?.jsonPrimitive?.content,
+            "the renamed account must hold the rotated refresh token, not the one the refresh spent",
+        )
+        assertFalse(Files.exists(work), "no credential file may remain under the old label")
+        assertEquals(listOf("primary", "job"), files.discover(grok, primary, LogSink {}).map { it.label })
+    }
+
+    @Test
+    fun `a rotation in flight cannot restore a signed-out login`(@TempDir tmp: Path): Unit = runBlocking {
+        val files = OAuthAccountFiles()
+        val primary = tmp.resolve("grok.json")
+        val work = duringRefresh(primary) { assertTrue(files.remove(AuthKind.GrokOAuth, primary, "work")) }
+
+        assertFalse(Files.exists(work))
+        val found = files.discover(AuthKind.GrokOAuth, primary, LogSink {})
+        assertEquals(listOf("primary"), found.map { it.label })
+    }
+
+    private suspend fun duringRefresh(primary: Path, edit: suspend () -> Unit): Path = coroutineScope {
         val signedIn = buildJsonObject {
             put(
                 "tokens",
@@ -160,7 +233,7 @@ class OAuthAccountFilesMutationTest {
                 },
             )
         }
-        val work = files.writeLabeled(grok, primary, "work", signedIn)
+        val work = OAuthAccountFiles().writeLabeled(AuthKind.GrokOAuth, primary, "work", signedIn)
         val posted = CompletableDeferred<Unit>()
         val answer = CompletableDeferred<Unit>()
         val auth = GrokAuthProvider(
@@ -176,18 +249,10 @@ class OAuthAccountFilesMutationTest {
 
         val refresh = async { auth.refresh() }
         posted.await()
-        val rename = launch(start = CoroutineStart.UNDISPATCHED) { files.relabel(grok, primary, "work", "job") }
+        val mutation = launch(start = CoroutineStart.UNDISPATCHED) { edit() }
         answer.complete(Unit)
         refresh.await()
-        rename.join()
-
-        val job = json.parseToJsonElement(Files.readString(files.poolDir(grok, primary).resolve("job.json")))
-        assertEquals(
-            "refresh-rotated",
-            job.jsonObject["tokens"]?.jsonObject?.get("refresh_token")?.jsonPrimitive?.content,
-            "the renamed account must hold the rotated refresh token, not the one the refresh spent",
-        )
-        assertFalse(Files.exists(work), "no credential file may remain under the old label")
-        assertEquals(listOf("primary", "job"), files.discover(grok, primary, LogSink {}).map { it.label })
+        mutation.join()
+        work
     }
 }

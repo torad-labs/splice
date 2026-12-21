@@ -20,6 +20,7 @@ export interface WorkflowStep {
   readonly with?: Record<string, unknown>;
 }
 export interface WorkflowJob {
+  readonly with?: Record<string, unknown>;
   readonly if?: unknown;
   readonly uses?: unknown;
   readonly needs?: unknown;
@@ -214,6 +215,12 @@ export function releaseGateProblem(workflow: Workflow): string | null {
     if (workflow.jobs[job]?.if !== PREFLIGHT_SKIP_GUARD) {
       return `release verify: release.yml ${job} job must skip when preflight marks the version already published`;
     }
+  }
+  if (!needsOf(workflow, "gate").includes("build") ||
+      gateJob.with?.staged !== "${{ needs.build.outputs.assets }}" ||
+      workflow.jobs.build?.outputs?.assets !== "${{ steps.accept.outputs.assets }}" ||
+      !steps(workflow, "build").some(step => step.id === "accept" && step.env?.SPLICE_RELEASE_EVIDENCE === "1")) {
+    return "release verify: CI must exercise the accepted asset hashes";
   }
   const publishNeeds = needsOf(workflow, "publish");
   if (!publishNeeds.includes("build") || !publishNeeds.includes("gate")) {

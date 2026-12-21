@@ -4,7 +4,6 @@ import splice.accounts.claude.ClaudeLoginPlaces
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.head.SessionFallbackStore
 import splice.app.provider.codex.HeadCodeModeControls
-import splice.app.sources.mcp.McpAttached
 import splice.core.client.ForegroundToolActivity
 import splice.core.mcp.McpInventory
 import splice.core.mcp.McpSharing
@@ -20,6 +19,7 @@ import splice.lifecycle.restart.DaemonSupervised
 import splice.lifecycle.upgrade.UpgradeChecks
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeStatus
+import splice.mcp.sources.McpAttached
 import splice.models.list.LocalRuntimes
 import splice.models.roster.DeclaredHeads
 import splice.onboarding.AddConsole
@@ -39,12 +39,12 @@ import java.nio.file.Path
 internal val ControlServer.fixture: FixturePorts get() = ports as FixturePorts
 
 internal class FixturePorts : ConsolePorts {
-    override var modePolicies: splice.app.modes.ModePolicyResolver? = null
-    override var modeLaunchClaims: splice.app.modes.ModeLaunchClaimer? = null
-    override var performance: splice.app.observability.PerfTelemetry? = null
-    override var mods: splice.app.mods.install.InstalledMods? = null
-    override var modRunner: splice.app.mods.run.ModRunner? = null
-    override var modLaunches: splice.app.mods.sessions.ModLaunches? = null
+    override var modePolicies: splice.modeshost.ModePolicyResolver? = null
+    override var modeLaunchClaims: splice.modeshost.ModeLaunchClaimer? = null
+    override var performance: splice.usage.observability.PerfTelemetry? = null
+    override var mods: splice.mods.install.InstalledMods? = null
+    override var modRunner: splice.mods.run.ModRunner? = null
+    override var modLaunches: splice.mods.sessions.ModLaunches? = null
     override var compaction: CompactionInstructions? = null
     override var activity: ActivityStores? = null
     override var teams: TeamStore? = null
@@ -59,7 +59,7 @@ internal class FixturePorts : ConsolePorts {
     override var serverMode: ServerModeSource? = null
     override var desktop: splice.app.desktop.DaemonDesktop? = null
     override var gatewayBooks: GatewayBooksSource? = null
-    override var modes: splice.app.modes.DaemonModes? = null
+    override var modes: splice.modeshost.DaemonModes? = null
     override var quotaReadFailures: QuotaReadFailureSource? = null
     override var sessionFallbacks: SessionFallbackStore? = null
     override var budgets: BudgetStore? = null

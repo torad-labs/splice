@@ -26,12 +26,12 @@ import splice.app.control.FixturePorts
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.SessionsMount
 import splice.app.control.mount.SessionsWiring
-import splice.app.mods.run.ModCallRows
-import splice.app.mods.sessions.ModLaunches
 import splice.core.util.LogSink
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
 import splice.launch.ModsOff
+import splice.mods.run.ModCallRows
+import splice.mods.sessions.ModLaunches
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.ConfigService
@@ -128,7 +128,7 @@ class ModUiRoutesTest {
         val source = rig.fixture("card", "export function register() {}")
         Files.writeString(source.resolve("card.html"), "<p>Static</p>")
         Files.writeString(
-            source.resolve(MOD_MANIFEST_PATH),
+            source.resolve(".splice-mod/mod.json"),
             """{"name":"card","description":"Card","version":"1.0.0",
                 "views":[{"uri":"ui://card/view","file":"card.html","name":"Card"}]}""",
         )
@@ -142,7 +142,7 @@ class ModUiRoutesTest {
                 on("sessions.list", async () => [{id:"other:one",kind:"job",mod:"other",title:"Job",status:"done"}]);
             }""",
         )
-        val manifest = other.resolve(MOD_MANIFEST_PATH)
+        val manifest = other.resolve(".splice-mod/mod.json")
         Files.writeString(manifest, Files.readString(manifest).replace("console", "desktop"))
         rig.install(client, other)
         assertFalse("other:one" in get(LIST).toString())
@@ -224,7 +224,7 @@ class ModUiRoutesTest {
     private fun board(rig: RunnerTestRig): Path {
         val source = rig.fixture("board", handler)
         Files.writeString(
-            source.resolve(MOD_MANIFEST_PATH),
+            source.resolve(".splice-mod/mod.json"),
             """{"name":"board","description":"Board","version":"1.0.0","surfaces":["console"],
                 "tools":["resolve","model"],"pages":[{"name":"queue","title":"Queue"}],
                 "views":[{"uri":"ui://board/vote","name":"Vote"}],

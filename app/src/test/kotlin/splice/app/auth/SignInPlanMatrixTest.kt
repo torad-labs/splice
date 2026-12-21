@@ -17,6 +17,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.auth.API_KEY
+import splice.auth.SignInPlanner
 import splice.core.topology.ApiKeyProviderRegistry
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig

@@ -27,12 +27,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.pool.AccountsRoute
 import splice.app.control.AccountHeadAdapter
-import splice.app.provider.Wired
+import splice.auth.Wired
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.topology.AuthKind
-import splice.diagnostics.playground.PlaygroundResult
+import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.diagnostics.testing.PlaygroundFixture
 import splice.head.usage.ProviderReplyObserver
 import splice.lifecycle.heads.HeadStatus
 import splice.oauth.OAuthAccountFiles
@@ -53,7 +54,7 @@ class PlaygroundProviderAnswerTest {
         HttpClient(MockEngine { respond("{}", HttpStatusCode.OK) }).use { client ->
             val result = UpstreamPlaygroundProbe(fixture.second, client)
                 .run(playgroundHead("claudex"), "synthetic prompt", null)
-            assertTrue(result is PlaygroundResult)
+            assertTrue(PlaygroundFixture.sent(result))
             assertNotNull(fixture.first.head.providerAnswer(), "a real provider reply is not readiness unknown")
             val answer = requireNotNull(fixture.first.head.providerAnswer())
             assertEquals(200, answer.status)
@@ -234,7 +235,7 @@ class PlaygroundProviderAnswerTest {
                 probe.run(playgroundHead("claudex"), "synthetic prompt", null)
                 assertTrue(fixture.first.head.providerResetForMs() > 0L)
                 release.complete(Unit)
-                assertTrue(older.await() is PlaygroundResult)
+                assertTrue(PlaygroundFixture.sent(older.await()))
                 assertTrue(
                     fixture.first.head.providerResetForMs() > 0L,
                     "late accepted headers cannot erase a refusal learned after this send",
@@ -304,10 +305,10 @@ class PlaygroundProviderAnswerTest {
         }
         HttpClient(engine).use { client ->
             val probe = UpstreamPlaygroundProbe(fixture.second, client)
-            val first = probe.run(playgroundHead("claudex"), "synthetic prompt", null) as PlaygroundResult
+            val first = PlaygroundFixture.reply(probe.run(playgroundHead("claudex"), "synthetic prompt", null))
             assertEquals("primary", first.request.jsonObject["account"]!!.jsonPrimitive.content)
             assertEquals(0L, fixture.first.head.providerResetForMs(), "the backup is not the refused credential")
-            val second = probe.run(playgroundHead("claudex"), "synthetic prompt", null) as PlaygroundResult
+            val second = PlaygroundFixture.reply(probe.run(playgroundHead("claudex"), "synthetic prompt", null))
             assertEquals("backup", second.request.jsonObject["account"]!!.jsonPrimitive.content)
             assertTrue(
                 fixture.first.head.providerResetForMs() in 1L..3_600_000L,

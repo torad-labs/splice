@@ -4,6 +4,7 @@
 // moved to features/lifecycle (LAYOUT-01); app composes them in LifecycleWiring.
 package splice.app.cli
 
+import splice.app.LifecycleWiring
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
@@ -36,29 +37,7 @@ internal object AdminSupport {
     /** True only when the listener answers splice's versioned HTTP health contract. */
     fun daemonUp(port: Int = controlPort()): Boolean = health.daemonUp(port)
 
-    /** Relaunch this very build. The class loader resolves [SELF_CLASS_RESOURCE] in the jar containing
-     *  the executable, or in an exploded classes directory (a dev build) where we use the installed copy.
-     *  HD-18: java.class.path describes the launcher, not this class. Even a single jar can be an IDE or
-     *  JUnit pathing wrapper whose manifest points at the real classes but lacks splice's Main-Class. */
-    fun selfJar(): Path? {
-        val loc = files.runningJar(SELF_CLASS_RESOURCE).onFailure {
-            System.err.println(
-                "splice: the running jar's own location did not parse (${SafeFailureText.render(it)}); " +
-                    "reading the installed copy instead",
-            )
-        }.getOrNull()
-        if (loc != null) return loc
-        // DR-70: an unreadable installed jar is not a dev build. Return it so a launch reports the
-        // actual access error rather than telling the operator that splice isn't installed.
-        val installed = files.installedJar() ?: return null
-        installed.failure?.let {
-            println(
-                "splice: ${installed.path} unreadable (${SafeFailureText.render(it)}); " +
-                    "treating it as the installed jar; commands may fail until access is fixed",
-            )
-        }
-        return installed.path
-    }
+    fun selfJar(): Path? = LifecycleWiring.jar.path()
 
     /** DR-86: reporter-side access probe for [selfJar]'s answer. The spawn consumer rightly gets
      *  the path and fails with the real error at use time — but doctor/status render a TABLE and
@@ -84,6 +63,3 @@ internal object AdminSupport {
         return true
     }
 }
-
-/** [AdminSupport]'s own class file, the resource selfJar() locates this build by. */
-private const val SELF_CLASS_RESOURCE = "splice/app/cli/AdminSupport.class"

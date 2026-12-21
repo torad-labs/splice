@@ -23,6 +23,13 @@ gradle.taskGraph.whenReady { graph ->
         out.text = JsonOutput.toJson(rows)
     }
 }
+// A previous ladder stamp cannot supply this attempt's case receipts.
+String journeyContext = System.getenv('SPLICE_CI_JOURNEYS')
+if (journeyContext) gradle.projectsEvaluated {
+    gradle.rootProject.tasks.withType(Exec).configureEach { task ->
+        task.inputs.property('journeyAttempt', journeyContext)
+    }
+}
 String tracePath = System.getenv('SPLICE_CI_TRACE')
 if (tracePath) gradle.taskGraph.afterTask { task, state ->
     if (gradle.rootProject.projectDir.canonicalPath == System.getenv('SPLICE_CI_ROOT')) {

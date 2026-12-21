@@ -8,7 +8,6 @@
 package splice.lifecycle.start
 
 import splice.core.GATEWAY_VERSION
-import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
 import splice.daemonclient.BoundDaemon
 import splice.daemonclient.DaemonHealth
@@ -21,7 +20,15 @@ internal class DaemonLaunch(
     private val spawn: DaemonSpawn,
     private val supervised: SupervisedStart,
     private val startupPolls: Int = STARTUP_POLLS,
+    unitWaitSeconds: Long? = null,
 ) {
+    private val units = UnitRestart(
+        output,
+        health,
+        supervised,
+        unitWaitSeconds?.let(Duration::ofSeconds) ?: Duration.ofMillis(startupPolls * POLL_INTERVAL_MS),
+        POLL_INTERVAL_MS,
+    )
 
     /** The cold-start command as argv. The jar and logs dir ride as positional $1/$2 DATA, never
      *  interpolated into the script text: an apostrophe in the install path ("/home/o'brien")
@@ -46,10 +53,11 @@ internal class DaemonLaunch(
                 "&& mv -f \"\$B\" \"\$B.1\" 2>/dev/null; " +
                 "S=\"\$(dirname -- \"\$1\")/splice-launch\"; " +
                 "if [ -x \"\$S\" ]; then set -- env SPLICE_HEAD=splice SPLICE_JAR=\"\$1\" \"\$S\" daemon; " +
-                "else set -- java \$SPLICE_JVM_OPTS -jar \"\$1\" daemon; fi; " +
-                "if ( : >>\"\$B\" ) 2>/dev/null; then " +
-                "nohup \"\$@\" $BOOT_LOG_FLAG >>\"\$B\" 2>&1 & " +
-                "else nohup \"\$@\" >/dev/null 2>&1 & fi",
+                "else set -- \"\${SPLICE_JAVA:-java}\" \$SPLICE_JVM_OPTS -jar \"\$1\" daemon; fi; " +
+                "if command -v setsid >/dev/null 2>&1; then set -- setsid \"\$@\"; fi; " +
+                "if (umask 077 && : >>\"\$B\") 2>/dev/null && chmod 600 \"\$B\" 2>/dev/null; then " +
+                "nohup \"\$@\" $BOOT_LOG_FLAG </dev/null >>\"\$B\" 2>&1 & " +
+                "else nohup \"\$@\" </dev/null >/dev/null 2>&1 & fi",
             "sh",
             jar.toString(),
             logsDir.toString(),
@@ -60,17 +68,16 @@ internal class DaemonLaunch(
 
     /** Cold-start the daemon detached (survives this CLI exiting) and wait until it answers with
      *  [expectedVersion] (this CLI's own, or the one an upgrade just activated). */
-    internal fun ensureDaemon(port: Int, expectedVersion: String = GATEWAY_VERSION): Boolean {
-        if (health.daemonUp(port, expectedVersion)) return true
-        // custom-provider (cp-ready): one miss on a BOUND port is not "nothing is listening" — it may be a daemon
-        // up but slow to answer its first /health. Wait it out on the same budget a daemon this CLI starts itself
-        // gets, rather than concluding "still shutting down" or spawning a second one beside it.
-        val bound = if (health.controlPortBound(port)) {
-            health.waitForBoundDaemon(port, expectedVersion, startupPolls, POLL_INTERVAL_MS)
-        } else {
-            BoundDaemon.Free
+    internal fun ensureDaemon(
+        port: Int,
+        expectedVersion: String = GATEWAY_VERSION,
+        selected: ColdStartRoute? = null,
+    ): Boolean {
+        if (selected is ColdStartRoute.Refused) return start(selected, port, expectedVersion)
+        if (selected is ColdStartRoute.Unit && selected.stalePid != null) {
+            return restartUnit(selected.unit, port, expectedVersion, selected.stalePid)
         }
-        return when (bound) {
+        return when (listener(port, expectedVersion)) {
             BoundDaemon.Up -> true
             BoundDaemon.Starting -> {
                 output.line(
@@ -80,11 +87,22 @@ internal class DaemonLaunch(
                 false
             }
             // OtherVersion keeps today's handling: never waited on further, just the normal start/spawn below.
-            BoundDaemon.OtherVersion, BoundDaemon.Free -> when (val route = supervised.route()) {
-                is ColdStartRoute.Unit -> startUnit(route, port, expectedVersion)
-                is ColdStartRoute.Raw -> spawnHere(route.reason, port, expectedVersion)
-            }
+            BoundDaemon.OtherVersion, BoundDaemon.Free ->
+                start(selected ?: supervised.route(port = port), port, expectedVersion)
         }
+    }
+
+    /** A bound listener may be slow to answer its first /health. Give it the same budget as a new daemon. */
+    private fun listener(port: Int, expectedVersion: String): BoundDaemon = when {
+        health.daemonUp(port, expectedVersion) -> BoundDaemon.Up
+        !health.controlPortBound(port) -> BoundDaemon.Free
+        else -> health.waitForBoundDaemon(port, expectedVersion, startupPolls, POLL_INTERVAL_MS)
+    }
+
+    private fun start(route: ColdStartRoute, port: Int, expectedVersion: String): Boolean = when (route) {
+        is ColdStartRoute.Refused -> false.also { output.line(route.reason) }
+        is ColdStartRoute.Unit -> startUnit(route, port, expectedVersion)
+        is ColdStartRoute.Raw -> spawnHere(route.reason, port, expectedVersion)
     }
 
     /** V4-190: the supervisor unit exists and this shell is on its defaults, so the unit is the only
@@ -94,17 +112,17 @@ internal class DaemonLaunch(
         val unit = route.unit
         // V4-409: the unit is only this shell's to start when it runs this home's daemon; `splice dashboard`
         // from a scratch home used to start the everyday daemon here and then wait on its own port.
-        refusalFor(route, port, "starting")?.let { refusal ->
+        route.refusalFor(port, "starting")?.let { refusal ->
             output.line(refusal)
             return false
         }
         output.line("splice: starting $unit…")
-        val up = supervised.start(unit) && waitUntilUp(port, expectedVersion)
+        val up = supervised.start(unit) && units.waitForVersion(port, expectedVersion)
         if (!up) {
-            val budget = Duration.ofMillis(startupPolls * POLL_INTERVAL_MS).toSeconds()
             output.line(
-                "splice: $unit did not answer /health with $expectedVersion within ${budget}s; never starting " +
-                    "a second daemon beside it. See: systemctl --user status $unit; journalctl --user -u $unit -n 50",
+                "splice: $unit did not answer /health with $expectedVersion within ${units.budgetSeconds}s; " +
+                    "never starting a second daemon beside it. " +
+                    "See: systemctl --user status $unit; journalctl --user -u $unit -n 50",
             )
         }
         return up
@@ -119,49 +137,22 @@ internal class DaemonLaunch(
     internal fun activeUnit(unit: String? = supervisorUnit()): String? = unit?.takeIf { supervised.active(it) }
 
     /** Resolve the route once: a second lookup must not authorize a unit we never checked. */
-    internal fun restartRoute(port: Int): RestartRoute {
-        val route = supervised.route() as? ColdStartRoute.Unit ?: return RestartRoute.Standalone
-        val refusal = refusalFor(route, port, "restarting")
-        return when {
-            refusal != null -> RestartRoute.Refused(refusal)
-            activeUnit(route.unit) != null -> RestartRoute.Managed(route.unit)
-            else -> RestartRoute.Standalone
+    internal fun restartRoute(port: Int, route: ColdStartRoute): RestartRoute = when (route) {
+        is ColdStartRoute.Refused -> RestartRoute.Refused(route.reason)
+        is ColdStartRoute.Raw -> RestartRoute.Standalone(route)
+        is ColdStartRoute.Unit -> {
+            val refusal = route.refusalFor(port, "restarting")
+            when {
+                refusal != null -> RestartRoute.Refused(refusal)
+                activeUnit(route.unit) != null -> RestartRoute.Managed(route)
+                else -> RestartRoute.Standalone(route)
+            }
         }
     }
 
-    /** V4-409: one composer for the sentence, so a start and a restart refuse in the same words, each naming
-     *  what it was about to do ([doing]). The clause after the reason is true of both. */
-    private fun refusalFor(route: ColdStartRoute.Unit, port: Int, doing: String): String? {
-        val foreign = route.ownership(port) as? UnitOwnership.Foreign ?: return null
-        return "splice: not $doing ${route.unit}: ${foreign.reason}. Nothing was stopped, started or restarted. " +
-            "To run this home's own daemon apart from the unit, set SPLICE_CONFIG to its splice.toml."
-    }
-
-    /** V4-243: systemd restarts [unit] (stop with SIGTERM, which drains, then start at once, the
-     *  restart counter reset), and the daemon must then answer with [expectedVersion]. Stopping the
-     *  daemon here and starting the unit after is the path that waited out the unit's backoff: the
-     *  start reached a unit still active in its shutdown tail, a no-op, and the exit then waited
-     *  46 s at the sixth automatic restart (2026-09-25). */
-    internal fun restartUnit(unit: String, port: Int, expectedVersion: String): Boolean {
-        // #523: the next daemon starts beside the running one only under a launcher of this build. One from an
-        // earlier build keeps running whatever it was written to run, so the unit is restarted whole and the
-        // installed launcher takes its place.
-        val serving = health.healthView(port)?.process
-        if (serving?.launcher == SHIM_VERSION && rolled(unit, port, expectedVersion, serving.pid)) return true
-        output.line(
-            "splice: restarting $unit; a running turn ends with the restart line, and new requests wait for " +
-                "the next daemon…",
-        )
-        val up = supervised.restart(unit) && waitUntilUp(port, expectedVersion)
-        if (!up) {
-            val budget = Duration.ofMillis(startupPolls * POLL_INTERVAL_MS).toSeconds()
-            output.line(
-                "splice: $unit did not come back answering /health with $expectedVersion within ${budget}s. " +
-                    "See: systemctl --user status $unit; journalctl --user -u $unit -n 50",
-            )
-        }
-        return up
-    }
+    /** V4-243: the unit restart, in [UnitRestart]; [stalePid] qualifies it to that generation. */
+    internal fun restartUnit(unit: String, port: Int, expectedVersion: String, stalePid: Long? = null): Boolean =
+        units.restart(unit, port, expectedVersion, stalePid)
 
     /** The raw spawn: a box with no unit, or a shell a selector points at a daemon of its own. */
     private fun spawnHere(reason: String, port: Int, expectedVersion: String): Boolean {
@@ -181,36 +172,6 @@ internal class DaemonLaunch(
             Thread.sleep(POLL_INTERVAL_MS)
         }
         return health.daemonUp(port, expectedVersion)
-    }
-
-    /** #523: the restart that cuts no answer in the middle. The daemon on [port] runs under the launcher's
-     *  supervisor, so [unit] is signalled to start the next daemon beside it; the running one hands over and
-     *  finishes what it is answering. Done when another process than [from] answers /health with
-     *  [expectedVersion]. False, having said so, when the next daemon did not take over: the caller then restarts
-     *  the unit the way it always has. */
-    private fun rolled(unit: String, port: Int, expectedVersion: String, from: Long?): Boolean {
-        output.line(
-            "splice: starting the next daemon beside the running one; the change applies as soon as it answers. " +
-                "An answer or compaction already arriving finishes on the running one, except on a Muse command " +
-                "or a local runtime that pins conversations to slots. A turn not yet answering ends with the " +
-                "restart line and Claude Code sends it again; new requests go to the next daemon…",
-        )
-        val up = supervised.roll(unit) && waitUntilNext(port, expectedVersion, from)
-        if (!up) output.line("splice: the next daemon did not take over; restarting $unit instead")
-        return up
-    }
-
-    private fun waitUntilNext(port: Int, expectedVersion: String, from: Long?): Boolean {
-        repeat(startupPolls) {
-            if (nextAnswers(port, expectedVersion, from)) return true
-            Thread.sleep(POLL_INTERVAL_MS)
-        }
-        return nextAnswers(port, expectedVersion, from)
-    }
-
-    private fun nextAnswers(port: Int, expectedVersion: String, from: Long?): Boolean {
-        val view = health.healthView(port) ?: return false
-        return view.version == expectedVersion && view.process.pid != null && view.process.pid != from
     }
 }
 

@@ -1,8 +1,6 @@
 ---
 name: splice-mods
-description: >-
-  Build, publish, replace and troubleshoot Splice TypeScript mods and external JAR modes,
-  in a user's home or a trusted project: tools, MCP servers, MCP Apps, rows, routes and hooks.
+description: "Build or troubleshoot Splice mods, hooks and MCP apps."
 ---
 <!-- splice-managed: splice-plugin -->
 

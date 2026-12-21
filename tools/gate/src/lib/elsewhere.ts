@@ -9,7 +9,6 @@
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync } from "node:fs";
 import { machine, type } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { portableConsoleRun } from "./console-assets.ts";
 import { recordHandledError } from "./handled-error.ts";
 import { utf8Env } from "./locale.ts";
 import { exitForSignal, exitStatusOf } from "./status.ts";
@@ -20,8 +19,10 @@ const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const SHADOW_JAR = /^(:app:|:)?shadowJar$/;
 const APP_JAR = "app/build/libs/app-all.jar";
 const ALL_PLATFORMS = "-Psplice.allPlatforms";
+// Only named JVM checks and the console's browser suite have the same meaning on either host.
+const JVM_CHECK = /^(?::?[\w-]+:|:)?(?:check|test|compile(?:Test|TestFixtures)?Kotlin|ktlintCheck|detekt|lawSuites|consoleTests)$/;
 const MADE_HERE = /(^|:)(jar|installDist|assemble|build|dist\w*|link\w*|publish\w*)$/;
-const SYSTEM = `${type()} ${machine()}`;
+const SYSTEM = `${type()} ${type() === "Linux" && machine() === "aarch64" ? "arm64" : machine()}`;
 const LINUX_RUNNER = "splice.gradleRunnerLinux";
 const MACOS_RUNNER = "splice.gradleRunnerMacos";
 const PORTABLE_RUNNER = "splice.gradleRunnerPortable";
@@ -131,11 +132,32 @@ export function keptOffThisMachine(run: Location): boolean {
   return runnersFor(run) !== undefined;
 }
 
+/** Pure JVM and browser Gradle runs are portable across platforms; native modules, packaged host/OS E2E legs,
+ *  and explicit single-platform jars require the matching host OS/arch. An empty arg list is treated as non-portable. */
+export function portableGradleRun(args: readonly string[]): boolean {
+  let sawTask = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--tests") {
+      if (!args[++i] || args[i]!.startsWith("-")) return false;
+      continue;
+    }
+    if (arg === ALL_PLATFORMS || arg.startsWith(`${ALL_PLATFORMS}=`)) {
+      if (arg !== `${ALL_PLATFORMS}=true`) return false;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    if (/^:?integrations-mcp-hub(:|$)/.test(arg) || (!JVM_CHECK.test(arg) && !SHADOW_JAR.test(arg))) return false;
+    sawTask = true;
+  }
+  return sawTask;
+}
+
 /** Only a known missing runner is unrun. A runner's nonzero status might be a failed check, not unavailability. */
 export function noMachineFor(run: Location, args: readonly string[] = []): string | undefined {
   const runners = runnersFor(run);
   if (runners === undefined) return undefined;
-  if (portableConsoleRun(args)) {
+  if (portableGradleRun(args)) {
     return runners.portable === null && runners.matching === null && runners.other === null ? NO_RUNNER : undefined;
   }
   return runners.matching === null ? NO_RUNNER : undefined;
@@ -152,6 +174,8 @@ system=$1 artifact=$2
 shift 2
 if [ -n "$system" ]; then
   actual=$(uname -sm) || exit
+  # Bun reports Linux arm64 for the architecture uname calls aarch64.
+  case "$actual" in "Linux aarch64") actual="Linux arm64" ;; esac
   if [ "$actual" != "$system" ]; then
     printf 'gradle-slot: expected %s, got %s; Gradle did not run.\\n' "$system" "$actual" >&2
     exit 75
@@ -205,10 +229,9 @@ export async function gradleElsewhere(run: GradleRun, output: RunOutput = {}): P
   }
 
   const artifact = run.args.some((arg) => SHADOW_JAR.test(arg)) ? APP_JAR : undefined;
-  const jarOnly = artifact !== undefined && run.args.every((arg) => arg.startsWith("-") || SHADOW_JAR.test(arg));
   const platforms = run.args.find((arg) => arg.startsWith(ALL_PLATFORMS));
-  const portableJar = jarOnly && (platforms === undefined || platforms === `${ALL_PLATFORMS}=true`);
-  const portable = portableJar || portableConsoleRun(run.args);
+  const portable = portableGradleRun(run.args);
+  const portableJar = artifact !== undefined && portable;
   // Use an explicit portable runner when configured; otherwise prefer the native runner so Linux builds don't crowd
   // out Mac-only checks.
   const runner = portable ? (runners.portable ?? runners.matching ?? runners.other) : runners.matching;

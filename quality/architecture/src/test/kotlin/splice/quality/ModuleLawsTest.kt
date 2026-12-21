@@ -48,7 +48,14 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // the Claude Code side: isolated client state plus the concrete reader implementing the
     // sessions-owned transcript port. The sessions feature never points back into this adapter.
     ":integrations-claude-code" to setOf(":core", ":integrations-storage"),
-    ":integrations-mcp" to setOf(":core", ":integrations-http", ":integrations-storage"),
+    ":integrations-mcp" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+    ),
     ":integrations-http" to setOf(":core"),
     // metrics and traces export adapters; implementation dependencies match gradle/module-law.txt.
     ":integrations-observability" to setOf(":core", ":integrations-storage"),
@@ -87,19 +94,21 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
     ":integrations-oauth" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-upstream",
         ":integrations-storage",
     ),
-    // the provider contract. Speaks the domain and nothing else.
+    // Provider transport owns reusable runtime probes, using the shared JDK client.
     ":integrations-upstream" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-storage",
         ":integrations-observability",
         ":integrations-topology",
     ),
     // a dialect adapts the contract to one wire format.
     ":integrations-dialects-anthropic" to ADAPTER_BASE,
-    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage"),
+    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage", ":integrations-http"),
     ":integrations-dialects-openai-chat" to ADAPTER_BASE,
     ":integrations-providers-openai-structured-output" to setOf(":integrations-dialects-openai-responses"),
     // a provider speaks its own dialect(s) — never another provider, never the transport.
@@ -150,8 +159,18 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     ),
     // the session registry and its routes, and `splice sessions`, which names each session's head from
     // splice.toml.
-    ":features-sessions" to setOf(":core", ":integrations-http", ":integrations-topology", ":integrations-storage"),
-    ":features-models" to setOf(":core", ":integrations-storage"),
+    ":features-sessions" to setOf(
+        ":core",
+        ":integrations-daemon-client",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-launch",
+        ":features-share",
+    ),
+    ":features-models" to setOf(":core", ":integrations-http", ":integrations-storage", ":integrations-upstream"),
     // sign-in, refresh, the account pool and their console routes; the pool is a read model every
     // operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
     ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-storage"),
@@ -161,6 +180,8 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":core",
         ":integrations-http",
         ":features-accounts",
+        ":features-turns",
+        ":integrations-daemon-client",
         ":integrations-topology",
         ":integrations-upstream",
         ":integrations-storage",
@@ -170,6 +191,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // asks the local daemon through its client and repoints the files launch's install layout names.
     ":features-lifecycle" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-daemon-client",
         ":integrations-topology",
         ":features-launch",
@@ -185,8 +207,12 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-topology",
         ":integrations-upstream",
         ":integrations-claude-code",
+        ":integrations-dialects-openai-chat",
         ":features-accounts",
+        ":features-auth",
         ":features-launch",
+        ":features-turns",
+        ":features-usage",
         ":integrations-storage",
     ),
     // launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
@@ -228,22 +254,86 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // relay waits a silent head out on the upstream runtime's Waiter.
     ":features-share" to setOf(
         ":core",
+        ":integrations-topology",
         ":integrations-claude-code",
         ":integrations-http",
         ":features-launch",
         ":integrations-upstream",
         ":integrations-storage",
     ),
-    // Server mode (docs/specs/server-mode.md): the listener that answers only keys, on what share already offers a
-    // listener. Its tests stand in for a head, whose contract (SharedHead) names features-launch's LaunchSpec. It
-    // builds the clock its relay's keepalives go by on the upstream runtime's Waiter.
+    // Server pools read model lists. Tests exercise the real chat readiness probe and shared-head relay.
     ":features-server" to setOf(
         ":core",
+        ":features-models",
+        ":integrations-dialects-openai-chat",
         ":integrations-http",
         ":features-share",
         ":features-launch",
         ":integrations-upstream",
         ":integrations-storage",
+    ),
+    ":features-mods" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-oauth",
+        ":integrations-storage",
+        ":integrations-upstream",
+        ":features-launch",
+        ":features-sessions",
+        ":features-turns",
+    ),
+    ":features-desktop" to setOf(
+        ":core",
+        ":modes-api",
+        ":integrations-claude-code",
+        ":integrations-daemon-client",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-providers-antigravity",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-accounts",
+        ":features-diagnostics",
+        ":features-launch",
+        ":features-lifecycle",
+        ":features-models",
+        ":features-mods",
+        ":features-server",
+        ":features-sessions",
+        ":features-share",
+        ":features-turns",
+        ":features-usage",
+    ),
+    ":features-modes" to setOf(
+        ":core",
+        ":modes-api",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-harness",
+        ":features-launch",
+        ":features-mods",
+        ":features-server",
+    ),
+    ":features-auth" to setOf(
+        ":core",
+        ":integrations-claude-code",
+        ":integrations-http",
+        ":integrations-oauth",
+        ":integrations-storage",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-accounts",
+        ":features-launch",
+        ":features-models",
+        ":features-onboarding",
+        ":features-turns",
+        ":features-usage",
     ),
     // the modes (modes/README.md): the contract and catalog speak core only, and every mode, by one pattern line, reaches
     // core and the contract and nothing else. An exact line wins over the pattern, as in gradle/module-law.txt.

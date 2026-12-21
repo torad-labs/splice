@@ -431,7 +431,7 @@ Source: `docs/wiki/architecture-and-troubleshooting.md#layout`; `gradle/module-l
 | bin dir | `~/.local/bin` (`SPLICE_BIN_DIR`): `splice` and one symlink per head command |
 | Claude Code config per head | `~/.claude-<head>/` |
 
-The manager reads nothing in the state dir by hand: it holds `mgmt-key` and `console-open.html`, which carries the management key. Use `splice logs`, `splice status` and `splice doctor` instead. The paths here are for explanation.
+The manager reads nothing in the state dir by hand: it holds `mgmt-key` and `console-open.html`, which carries a single-use sign-in code. Use `splice logs`, `splice status` and `splice doctor` instead. The paths here are for explanation.
 
 The example file's `state_dir` comment (lines 15-17) now says the same default, `~/.splice/state` (`StatePaths.kt` 202); logs sit in the folder beside it. `mcp_share`, `update_channel`, `auto_update` and the `[compaction]` tables are read live; see `docs/wiki/configuration-reference.md#which-changes-take-effect-live`.
 

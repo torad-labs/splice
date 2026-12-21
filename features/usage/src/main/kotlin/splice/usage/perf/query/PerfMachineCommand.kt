@@ -14,7 +14,6 @@ import splice.usage.perf.HeadPerfRows
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQueryJson.queryError
 import java.io.IOException
-import java.nio.file.Files
 
 /** JSON-only command surface. Legacy human output remains in PerfCommand. */
 internal class PerfMachineCommand(
@@ -77,7 +76,7 @@ internal class PerfMachineCommand(
     }
 
     private fun offline(env: EnvReader): PerfQueryService {
-        val keys = BooksKeys(TopologyLoader.parse(Files.readString(TopologyLoader.configPath(env)))).all()
+        val keys = BooksKeys(TopologyLoader.read(TopologyLoader.configPath(env))).all()
         return PerfQueryService(object : PerfQuerySources {
             override fun heads(): Set<String> = keys
             override fun rows(head: String): PerfRowsSource = rows.rows(head, env)

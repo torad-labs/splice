@@ -12,7 +12,7 @@ package splice.app.share
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.auth.claude.OWN_SIGN_IN_LABEL
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.app.control.ManagedHead
 import splice.client.ClaudePolicy
 import splice.core.process.LaunchMarker

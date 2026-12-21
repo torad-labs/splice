@@ -11,9 +11,9 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.DesktopFacts
 import splice.app.cli.desktop.SetupFallback
-import splice.app.desktop.setup.DesktopMode
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.terminal.ConfirmPrompt
 import splice.terminal.Spinner
@@ -59,10 +59,10 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `a declined download leaves basic Desktop available without reinstalling seatd`() = inHome {
+    fun `a declined download leaves Desktop disabled without reinstalling seatd`() = inHome {
         val said = StringBuilder()
         val installer = SeatdRehearsal(env).installer()
-        splice.app.seatd.SeatdConsent(env).save(splice.app.seatd.SeatdChoice.DECLINED)
+        splice.desktop.seatd.SeatdConsent(env).save(splice.desktop.seatd.SeatdChoice.DECLINED)
         val cmd = DesktopOfferCommand(
             env = env,
             prompts = prompts(said, console = true, answer = true),
@@ -71,10 +71,9 @@ class DesktopOfferCommandTest(@param:TempDir private val home: Path) {
             providersProbe = ProvidersConfiguredProbe { true },
             desktopOn = object : DesktopOn {
                 override suspend fun invoke(): Boolean = error("seatd was declined")
-                override suspend fun basic(): Boolean = true
             },
         )
-        assertEquals(0, cmd.run(showOnly = false))
+        assertEquals(1, cmd.run(showOnly = false))
         assertEquals(null, installer.installed())
         assertTrue("Install seatd?" !in said, said.toString())
     }

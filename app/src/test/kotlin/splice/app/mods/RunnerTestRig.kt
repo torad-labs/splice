@@ -19,10 +19,11 @@ import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import splice.app.control.ControlAuth
 import splice.app.control.FixturePorts
-import splice.app.mods.install.InstalledMods
-import splice.app.mods.run.ModRunner
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.mods.install.InstalledMods
+import splice.mods.run.ModRunner
+import splice.mods.testing.installBunPath
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.upstream.Waiter
@@ -71,7 +72,7 @@ internal class RunnerTestRig(
                 buildJsonObject {
                     put("source", source.toString())
                     put("link", linked)
-                    mods.bun.atInstall()?.let { put("bunPath", it.toString()) }
+                    mods.installBunPath()?.let { put("bunPath", it.toString()) }
                 }.toString(),
             )
         }

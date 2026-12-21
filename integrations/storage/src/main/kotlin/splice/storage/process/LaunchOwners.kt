@@ -2,7 +2,7 @@
 package splice.storage.process
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
 import java.io.IOException
@@ -62,7 +62,7 @@ public class LaunchOwners(
     },
 ) {
     private val directory = stateDir.resolve("launch-owners")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Record only a live process with a known birth, never an unverified PID. */
     public fun write(pid: Long, head: String, baseUrl: String, kind: String, origin: String) {

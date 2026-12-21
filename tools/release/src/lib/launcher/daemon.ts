@@ -13,7 +13,6 @@ export interface Daemon {
   readonly toml: number;
   /** the port state/config.json names — the one that must WIN */
   readonly state: number;
-  /** flipped per arm, the way the curl stub read its env */
   topologyStale: boolean;
   injectEnvKey: boolean;
   /** the recipe's lines between the header and the end marker, when an arm wants its own */
@@ -21,7 +20,7 @@ export interface Daemon {
   pwnedFile: string;
   /** what the ingress stand-in holds charged right now */
   charged: number;
-  healthReads: number;
+  readonly healthPorts: number[];
   lastLaunch?: Exchange;
   lastShutdown?: Exchange;
   /** launches the daemon will answer 529 before it answers one */
@@ -54,10 +53,10 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
     const authorization = request.headers.get("authorization") ?? "";
     const state = existsSync(statePath) ? readFileSync(statePath, "utf8").trim() : "down";
     if (url.pathname === "/health") {
-      daemon.healthReads += 1;
+      daemon.healthPorts.push(Number(url.port));
       if (state === "up" || state === "new") {
         return new Response(
-          `{"ok":true,"version":"${gateway}","wantShimVersion":"${shimVersion}","topologyStale":${daemon.topologyStale}}\n`,
+          `{"ok":true,"pid":${process.pid},"version":"${gateway}","wantShimVersion":"${shimVersion}","topologyStale":${daemon.topologyStale}}\n`,
         );
       }
       if (state === "old") return new Response('{"ok":true,"version":"0.0.9","wantShimVersion":"shim-1"}\n');
@@ -118,10 +117,9 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
     charged: 0,
     injectEnvKey: false,
     pwnedFile,
-    healthReads: 0,
+    healthPorts: [],
     forget() {
       daemon.lastLaunch = undefined;
-      daemon.lastShutdown = undefined;
       daemon.refuseLaunches = 0;
       daemon.refusal = undefined;
       daemon.ingressBudget = 0;

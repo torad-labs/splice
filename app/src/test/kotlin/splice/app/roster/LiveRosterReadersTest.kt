@@ -10,8 +10,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.auth.HeadModelsSource
-import splice.app.auth.SignInPlanner
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.TopologyWindows
 import splice.app.head.LaunchSpecFactory
@@ -20,6 +18,8 @@ import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.HeadModelsSource
+import splice.auth.SignInPlanner
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry

@@ -1,21 +1,13 @@
-// THE LAUNCH SHIM'S REHEARSAL — checks/release/launcher-test.sh, arm for arm, against a real
-// loopback daemon, a mocked JVM and a mocked supervisor unit.
-//
-// The mock daemon's "current" version is DERIVED from the shim under test, never hardcoded — a
-// snapshot literal goes stale on the first version bump and flips every "up" daemon to "stale",
-// sending the launcher down the replace path against the mock (found by the v0.2.0 bump: the
-// hardcoded 0.1.1 made this test fail on exactly the commit that mattered). src/lib/shim.ts is the
-// one reader of the markers, so this file and `release accept` cannot disagree about them.
-//
-// The arms run IN ORDER in ONE sandbox, as the script's did — several depend on what the previous
-// one left in the daemon-state file.
-
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Exercise the shipped shell with real curl against two private loopback listeners. This rehearsal runs
+// before release staging, without a jar. The JVM fixture supplies target data, never a second resolver or
+// service policy. The packaged launch and private systemd suites cover the other side of that boundary.
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shimMarkers } from "./shim.ts";
 import { makeSandbox, writeStub } from "./sandbox.ts";
-import { type Arm, launchContext } from "./launcher/environment.ts";
+import { exitStatusOf } from "../../../gate/src/lib/status.ts";
 import { startDaemon } from "./launcher/daemon.ts";
+import { type Arm, type Ctx, SELECTORS, read } from "./launcher/environment.ts";
 import { startupArms } from "./launcher/startup.ts";
 import { homeArms } from "./launcher/home.ts";
 import { launchArms } from "./launcher/launch.ts";
@@ -52,13 +44,9 @@ export async function launcherRehearsal(shim: string, options: RehearsalOptions 
   mkdirSync(stateDir, { recursive: true });
   const daemonState = join(dir, "daemon-state");
   const captures = {
-    java: join(dir, "java-spawns"),
     javaArgv: join(dir, "java-argv"),
-    unit: join(dir, "unit-starts"),
-    unitRestarts: join(dir, "unit-restarts"),
+    mutation: join(dir, "forbidden-mutation"),
     pwned: join(dir, "pwned"),
-    // the shim's LOGS_DIR is <state dir>/../logs
-    bootLog: join(dir, "logs", "daemon-boot.log"),
   };
   const daemon = startDaemon(daemonState, markers.gateway, markers.shim, captures.pwned);
   try {
@@ -76,7 +64,62 @@ export async function launcherRehearsal(shim: string, options: RehearsalOptions 
     writeFileSync(join(dir, "home", ".config", "splice", "splice.toml"), readFileSync(join(dir, "splice.toml")));
     writeFileSync(join(dir, "home", ".local", "share", "splice", "splice.jar"), "");
     writeFileSync(join(dir, "home", ".splice", "state", "mgmt-key"), "test-key\n");
-    const ctx = launchContext(dir, shim, daemon, sandbox.bin, captures, stateDir, daemonState, options.memoryMax);
+
+    // An ambient selector must not aim any probe at a real install.
+    const base: Record<string, string> = {};
+    // A scoped heap rehearsal needs the user's session bus. No application credentials are inherited.
+    if (options.memoryMax) {
+      for (const key of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+        const value = Bun.env[key];
+        if (value) base[key] = value;
+      }
+    }
+    base.HOME = join(dir, "home");
+    base.PATH = `${sandbox.bin}:${Bun.env.PATH ?? ""}`;
+    base.SPLICE_HEAD = "test";
+    base.LAUNCHER_DAEMON_STATE = daemonState;
+    base.LAUNCHER_PORT = String(daemon.toml);
+    base.LAUNCHER_JAVA_ARGV = captures.javaArgv;
+    base.LAUNCHER_MUTATION = captures.mutation;
+    base.LAUNCHER_UNIT_PRESENT = "1";
+    base.LAUNCHER_UNIT_HOME = base.HOME;
+
+    const ctx: Ctx = {
+      dir,
+      shim,
+      daemon,
+      env: base,
+      harness: {
+        SPLICE_CONFIG: join(dir, "splice.toml"),
+        SPLICE_SHARE_DIR: join(dir, "share"),
+        CLAUDEX_STATE_DIR: stateDir,
+        LAUNCHER_PORT: String(daemon.state),
+        LAUNCHER_STATE: stateDir,
+      },
+      captures,
+      stateDir,
+      daemonState,
+      memoryMax: options.memoryMax,
+      async launch(overrides, argv = [], command = shim) {
+        const env: Record<string, string> = { ...base };
+        for (const [key, value] of Object.entries(overrides)) {
+          if (value === undefined) delete env[key];
+          else env[key] = value;
+        }
+        env.LAUNCHER_INTENT = JSON.stringify(
+          Object.fromEntries([...SELECTORS, "SPLICE_SUPERVISOR_UNIT"].map((key) => [key, env[key] ?? ""])),
+        );
+        const proc = Bun.spawn([command, ...argv], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        await proc.exited;
+        return { code: exitStatusOf(proc), stderr, output: `${stdout}${stderr}` };
+      },
+      cold() {
+        writeFileSync(daemonState, "down\n");
+        rmSync(captures.javaArgv, { force: true });
+        daemon.forget();
+      },
+    };
 
     for (const arm of arms) {
       // A throw inside an arm (an unparseable recipe body, a capture that is not there) is that
@@ -87,6 +130,8 @@ export async function launcherRehearsal(shim: string, options: RehearsalOptions 
       } catch (failure) {
         problem = `threw: ${failure instanceof Error ? failure.message : String(failure)}`;
       }
+      if (existsSync(captures.mutation)) return `launcher test: ${arm.name}: shell attempted ${read(captures.mutation)}`;
+      if (daemon.lastShutdown) return `launcher test: ${arm.name}: shell sent a shutdown request`;
       if (problem) return `launcher test: ${arm.name}: ${problem}`;
     }
     return null;
@@ -96,60 +141,62 @@ export async function launcherRehearsal(shim: string, options: RehearsalOptions 
   }
 }
 
-/** The two processes the shim genuinely spawns: the JVM and the supervisor. */
+/** The answers are fixtures, not a reimplementation of config, ownership, or service policy. */
 function writeMocks(bin: string): void {
   writeStub(
     join(bin, "java"),
-    'import { appendFileSync, writeFileSync } from "node:fs";\n' +
-      // The short ownership writer is not a daemon boot or an administrative CLI invocation.
-      'if (process.argv.includes("record-launch")) process.exit(0);\n' +
-      // fail-closed boot: the new jar's findings pass, asked before the stale daemon is stopped.
-      'if (process.argv.includes("check-config")) {\n' +
-      '  if (process.env.LAUNCHER_CONFIG_REFUSES === "1") { process.stdout.write("splice: splice.toml has 1 finding: heads.one.provider (line 9)\\n"); process.exit(3); }\n' +
-      // A jar that cannot give a verdict (an older build's unknown verb exits 2, as does a crash).
-      '  if (process.env.LAUNCHER_CONFIG_UNCHECKABLE === "1") { process.stderr.write("usage: splice <command>\\n"); process.exit(2); }\n' +
-      "  process.exit(0);\n" +
-      "}\n" +
-      'if (process.env.LAUNCHER_JAVA_BOOT_FAILS === "1") {\n' +
-      // JW-01: a boot-dead daemon — the stack trace goes to stderr, which the shim must be
-      // redirecting into daemon-boot.log (pre-fix it went to /dev/null).
-      '  process.stderr.write("Exception in thread main: kaboom-at-boot\\n");\n' +
-      "  process.exit(1);\n" +
-      "}\n" +
-      'if (process.env.LAUNCHER_JAVA_ARGV) appendFileSync(process.env.LAUNCHER_JAVA_ARGV, JSON.stringify(process.argv.slice(2)) + "\\n");\n' +
-      'if (process.env.LAUNCHER_JAVA_CAPTURE) appendFileSync(process.env.LAUNCHER_JAVA_CAPTURE, "spawned\\n");\n' +
-      // The captures are written before the daemon answers, as a real JVM's argv is fixed before it can: the shim
-      // returns at its first good health read, and on Oct 25, under a load of 150, it returned before the mock
-      // that had already answered wrote its argv, so an arm read "java never ran the daemon".
-      'writeFileSync(process.env.LAUNCHER_DAEMON_STATE, "new\\n");\n',
+    String.raw`
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const env = process.env;
+const argv = process.argv.slice(2);
+const jar = argv.indexOf("-jar");
+if (jar < 0) process.exit(2);
+const [verb, ...args] = argv.slice(jar + 2);
+if (verb === "record-launch") process.exit(0);
+appendFileSync(env.LAUNCHER_JAVA_ARGV, JSON.stringify(argv) + "\n");
+if (verb === "daemon" && env.SPLICE_HEAD !== "splice") {
+  appendFileSync(env.LAUNCHER_MUTATION, "raw daemon spawn\n");
+  process.exit(1);
+}
+if (verb === "target" || verb === "ensure-launch") {
+  const fail = (reason) => { console.error(reason); process.exit(1); };
+  if (verb === "target" && args.join(" ") !== "--lines") fail("expected target --lines");
+  if (verb === "ensure-launch") {
+    if (args.length) fail("ensure-launch takes no head arguments");
+    for (const [key, value] of Object.entries(JSON.parse(env.LAUNCHER_INTENT))) {
+      if ((env[key] ?? "") !== value) fail("changed selector: " + key);
+    }
+    if (env.LAUNCHER_REFUSAL) fail(env.LAUNCHER_REFUSAL);
+    if (env.LAUNCHER_FIRST_BOOT) writeFileSync(join(env.HOME, ".splice", "state", "mgmt-key"), "test-key\n", { flag: "wx" });
+    const state = readFileSync(env.LAUNCHER_DAEMON_STATE, "utf8").trim();
+    if (state === "down" || state === "old") writeFileSync(env.LAUNCHER_DAEMON_STATE, "new\n");
+  }
+  const owner = env.LAUNCHER_OWNER_CONFIG && env.HOME === env.LAUNCHER_UNIT_HOME;
+  if (owner && env.SPLICE_CONFIG !== env.LAUNCHER_OWNER_CONFIG) fail("missing recorded owner config");
+  console.log(owner ? env.LAUNCHER_OWNER_PORT : env.LAUNCHER_PORT);
+  const manager = env.LAUNCHER_UNIT_CONFIG && env.SPLICE_CONFIG === env.LAUNCHER_UNIT_CONFIG;
+  const state = env.LAUNCHER_STATE ?? (env.SPLICE_STATE_DIR || join(env.HOME, ".splice", "state"));
+  console.log(manager ? env.LAUNCHER_SELECTED_STATE : state);
+}
+`,
   );
-  // V4-189: the supervisor unit, mocked. `cat <unit>` answers "the unit exists" only when
-  // LAUNCHER_UNIT_PRESENT=1; `start <unit>` records the unit name and, when LAUNCHER_UNIT_BOOTS=1,
-  // brings the mock daemon up the way the real unit would.
+  // Read-only manager discovery for a wrapped HOME is distinct from starting its service.
   writeStub(
     join(bin, "systemctl"),
-    'import { appendFileSync, writeFileSync } from "node:fs";\n' +
-      "const argv = process.argv.slice(2);\n" +
-      'if (argv[0] !== "--user") { process.stderr.write(`unexpected systemctl args: ${argv.join(" ")}\\n`); process.exit(2); }\n' +
-      'if (process.env.XDG_RUNTIME_DIR?.endsWith("isolated-runtime") || process.env.DBUS_SESSION_BUS_ADDRESS?.includes("synthetic-dead-bus")) process.exit(1);\n' +
-      'if (argv[1] === "cat") process.exit(process.env.LAUNCHER_UNIT_PRESENT === "1" ? 0 : 1);\n' +
-      'if (argv[1] === "show-environment") {\n' +
-      '  process.stdout.write(`HOME=${process.env.LAUNCHER_UNIT_HOME}\\n`);\n' +
-      '  if (process.env.LAUNCHER_UNIT_STATE_DIR) process.stdout.write(`SPLICE_STATE_DIR=${process.env.LAUNCHER_UNIT_STATE_DIR}\\n`);\n' +
-      '  process.exit(0);\n' +
-      '}\n' +
-      // `restart <unit>` is recorded apart from a start, and brings the next daemon up as a start does
-      'if (argv[1] === "restart") {\n' +
-      '  appendFileSync(process.env.LAUNCHER_RESTART_CAPTURE, `${argv[2] ?? ""}\\n`);\n' +
-      '  if (process.env.LAUNCHER_UNIT_BOOTS === "1") { writeFileSync(process.env.LAUNCHER_DAEMON_STATE, "new\\n"); process.exit(0); }\n' +
-      "  process.exit(1);\n" +
-      "}\n" +
-      'if (argv[1] === "start") {\n' +
-      '  appendFileSync(process.env.LAUNCHER_START_CAPTURE, `${argv[2] ?? ""}\\n`);\n' +
-      '  if (process.env.LAUNCHER_UNIT_BOOTS === "1") { writeFileSync(process.env.LAUNCHER_DAEMON_STATE, "new\\n"); process.exit(0); }\n' +
-      "  process.exit(1);\n" +
-      "}\n" +
-      'process.stderr.write(`unexpected systemctl verb: ${argv.join(" ")}\\n`);\n' +
-      "process.exit(2);\n",
+    String.raw`
+import { appendFileSync } from "node:fs";
+const env = process.env;
+const [scope, verb] = process.argv.slice(2);
+if (scope !== "--user" || !["cat", "show-environment"].includes(verb)) {
+  appendFileSync(env.LAUNCHER_MUTATION, "systemctl " + process.argv.slice(2).join(" ") + "\n");
+  process.exit(1);
+}
+if (env.XDG_RUNTIME_DIR?.endsWith("isolated-runtime") || env.DBUS_SESSION_BUS_ADDRESS?.includes("synthetic-dead-bus")) process.exit(1);
+if (verb === "cat") process.exit(env.LAUNCHER_UNIT_PRESENT === "1" ? 0 : 1);
+console.log("HOME=" + env.LAUNCHER_UNIT_HOME);
+if (env.LAUNCHER_UNIT_STATE_DIR) console.log("SPLICE_STATE_DIR=" + env.LAUNCHER_UNIT_STATE_DIR);
+if (env.LAUNCHER_UNIT_CONFIG) console.log("SPLICE_CONFIG=" + env.LAUNCHER_UNIT_CONFIG);
+`,
   );
 }

@@ -18,8 +18,8 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.SpawnRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -47,7 +47,8 @@ internal fun interface DetachedSpawn {
     fun spawn(command: List<String>, log: Path): Process
 }
 
-/** The console's launcher: this JVM's java and the install's live jar. */
+/** The console's launcher: this JVM's java and the install's live jar. A daemon started outside a login
+ *  session has no runtime directory, so systemd-run is given the one pam_systemd made for the user. */
 public class SystemdUpgradeLauncher(env: EnvReader) : UpgradeRunLauncher by SystemdScope(
     ProcessHandle.current().info().command().orElse("java"),
     UpgradeLayout(env).liveJar,
@@ -55,6 +56,7 @@ public class SystemdUpgradeLauncher(env: EnvReader) : UpgradeRunLauncher by Syst
         ProcessRunner().spawn(
             SpawnRequest(
                 command = command,
+                userManagerBus = true,
                 output = ProcessBuilder.Redirect.appendTo(log.toFile()),
                 error = null,
                 input = ProcessBuilder.Redirect.from(File("/dev/null")),

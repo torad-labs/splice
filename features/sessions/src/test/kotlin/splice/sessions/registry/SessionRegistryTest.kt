@@ -38,12 +38,23 @@ class SessionRegistryTest {
             Files.deleteIfExists(link)
             Files.createSymbolicLink(link, Paths.get(hostPidNamespace))
         }
-        // Field 22 of /proc/<pid>/stat, the start time, is the 19th field after the parenthesised comm.
+        // Field 22 follows state and 18 numbers. The command itself can look like stat fields.
         for ((pid, start) in procStarts) {
             val stat = Files.createDirectories(proc.resolve(pid.toString())).resolve("stat")
-            Files.writeString(stat, "$pid (claude) S ${List(18) { "0" }.joinToString(" ")} $start\n")
+            Files.writeString(stat, "$pid (claude) R 1) S  ${List(18) { "0" }.joinToString(" ")} $start\n")
         }
         return ProcPidIdentity(proc, machineFile, PidStartedAt { started[it] }, DarwinPs(here = false))
+    }
+
+    @Test
+    fun `a bad stat birth is not evidence of reuse but a changed birth is`(@TempDir dir: Path) {
+        val identity = fakeIdentity(dir, mapOf(11L to "broken", 12L to "123"))
+        for (pid in listOf(11L, 12L)) {
+            write(dir, pid, """{"pid":$pid,"updatedAt":$now,"pidDomain":"$hostDomain","procStart":"100"}""")
+        }
+        val rows = registry(dir, setOf(11L, 12L), identity).read().associateBy { it.process.pid }
+        assertEquals(SessionAvailability.LIVE, rows.getValue(11L).availability)
+        assertEquals(SessionAvailability.GONE, rows.getValue(12L).availability)
     }
 
     private fun registry(

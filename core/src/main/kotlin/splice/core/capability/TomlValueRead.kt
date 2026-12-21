@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.topology.toml.TomlValue
 import splice.core.util.HandledFailures
 
 // why: TOML's `\uXXXX` escape names a code point in four hex digits.
@@ -26,10 +27,10 @@ private const val NOT_A_VALUE = "not a TOML value"
 
 /** Reads [text], one TOML value, to its JSON shape; null when it is not one TOML value this reader knows. Inside, a
  *  malformed value fails a `require`, and [read] turns that into null: the text itself is never repeated. */
-internal class TomlValueRead(private val text: String) {
+public class TomlValueRead(private val text: String) {
     private var at = 0
 
-    fun read(): JsonElement? = try {
+    public fun read(): JsonElement? = try {
         val value = value()
         skip()
         value.takeIf { at == text.length }
@@ -41,12 +42,49 @@ internal class TomlValueRead(private val text: String) {
     private fun value(): JsonElement {
         skip()
         return when (text.getOrNull(at)) {
-            '"' -> JsonPrimitive(basic())
-            '\'' -> JsonPrimitive(literal())
+            '"', '\'' -> JsonPrimitive(string())
             '[' -> array()
             '{' -> table()
             else -> scalar()
         }
+    }
+
+    private fun string(): String {
+        val quote = text[at]
+        val delimiter = "$quote$quote$quote"
+        if (!text.startsWith(delimiter, at)) return if (quote == '"') basic() else literal()
+        return multiline(quote, delimiter)
+    }
+
+    private fun multiline(quote: Char, delimiter: String): String {
+        val end = TomlValue(text).string(at)
+        at += delimiter.length
+        val stop = end - delimiter.length
+        require(stop >= at) { NOT_A_VALUE }
+        require(text.startsWith(delimiter, stop)) { NOT_A_VALUE }
+        if (text.startsWith("\r\n", at)) at++
+        if (text.getOrNull(at) == '\n') at++
+        val result = buildString {
+            while (at < stop) {
+                val ch = text[at++]
+                when {
+                    quote == '"' && ch == '\\' -> append(continuedOrEscaped())
+                    ch == '\r' && text.getOrNull(at) == '\n' -> Unit
+                    else -> append(ch)
+                }
+            }
+        }
+        require(at == stop) { NOT_A_VALUE }
+        at = end
+        return result
+    }
+
+    private fun continuedOrEscaped(): String {
+        if (text.getOrNull(at) !in listOf(' ', '\t', '\r', '\n')) return escape()
+        while (at < text.length && text[at] in " \t") at++
+        require(at < text.length && text[at] in BREAKS) { NOT_A_VALUE }
+        while (at < text.length && text[at] in " \t\r\n") at++
+        return ""
     }
 
     private fun basic(): String {
@@ -61,20 +99,23 @@ internal class TomlValueRead(private val text: String) {
         }
     }
 
-    private fun escape(): String = when (text.getOrNull(at++)) {
+    private fun escape(): String = when (val ch = text.getOrNull(at++)) {
+        'b' -> "\b"
+        'f' -> "\u000c"
         'n' -> "\n"
         't' -> "\t"
         'r' -> "\r"
-        '"' -> "\""
-        '\\' -> "\\"
-        'u' -> code(UNICODE_SHORT)
-        'U' -> code(UNICODE_LONG)
+        '"', '\\' -> ch.toString()
+        'u', 'U' -> code(ch)
         else -> throw IllegalArgumentException(NOT_A_VALUE)
     }
 
-    private fun code(digits: Int): String {
-        val point = text.substring(at, minOf(at + digits, text.length)).toIntOrNull(HEX)
+    private fun code(escape: Char): String {
+        val digits = if (escape == 'u') UNICODE_SHORT else UNICODE_LONG
+        require(at + digits <= text.length) { NOT_A_VALUE }
+        val point = text.substring(at, at + digits).toIntOrNull(HEX)
         require(point != null && Character.isValidCodePoint(point)) { NOT_A_VALUE }
+        require(point !in Char.MIN_SURROGATE.code..Char.MAX_SURROGATE.code) { NOT_A_VALUE }
         at += digits
         return String(Character.toChars(point))
     }

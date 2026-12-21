@@ -5,13 +5,13 @@
 // itself, and an exact list broke the feature at every auto-update.
 package splice.sessions.note
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
@@ -90,7 +90,7 @@ public object PeerWire {
     private val wrapped = Regex("^<$TAG\\b([^>]*)>\\n([\\s\\S]*)\\n</$TAG>$")
     private val attribute = Regex("([A-Za-z][A-Za-z0-9-]*)=\"([^\"]*)\"")
     private val unsafeAttribute = Regex("[\"<>\\r\\n]")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** [text] with each envelope tag's `<` turned into `<\`, the way Claude Code's own sender defuses a closing one. */
     internal fun defuse(text: String): String = tagStart.replace(text) { "<\\" }

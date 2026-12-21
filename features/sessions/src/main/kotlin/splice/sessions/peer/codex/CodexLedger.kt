@@ -24,7 +24,7 @@ internal object CodexOutcome {
 internal data class CodexMessage(val seq: Long, val id: String)
 
 /** One codex peer's records in its [journal]. */
-public class CodexLedger(private val journal: PeerJournal) {
+internal class CodexLedger(private val journal: PeerJournal) {
     /** Converts an existing inbox without replaying acknowledged mail or hiding an interrupted hand-over. */
     public fun inheritAcknowledgedInbox() {
         if (journal.scanner.lastCodex(handOver = true) == null) journal.cursors.inheritReadForCodex()

@@ -36,15 +36,15 @@ import splice.app.control.ControlAuth
 import splice.app.control.McpLaunchFolders
 import splice.app.control.McpServerClasses
 import splice.app.control.mount.McpMount
-import splice.app.mcp.CodexRpcSync
-import splice.app.mcp.CodexRpcSyncResult
-import splice.app.mcp.McpFrontCheck
-import splice.app.mcp.McpHarnessSyncSeams
 import splice.client.mcp.McpAccessKey
 import splice.control.mcp.McpHost
 import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
@@ -84,7 +84,7 @@ class McpHarnessRoutesTest {
         val seams = McpHarnessSyncSeams(
             osName = "Linux",
             frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
             bearerOverride = { "SECRET-MCP-BEARER" },
         )
         val harnessRoutes = McpHarnessRoutes(statePaths, home = homeDir, env = env, seams = seams)

@@ -11,6 +11,7 @@ import splice.core.util.SafeFailureText
 import splice.core.wire.HTTPS_SCHEME
 import splice.core.wire.HTTP_SCHEME
 import splice.core.wire.HttpStatus
+import splice.http.HttpClients
 import java.io.InputStream
 import java.net.URI
 import java.net.http.HttpClient
@@ -56,15 +57,17 @@ internal class DefinitionSource(private val source: String) {
 
     private fun fetched(uri: URI): DefinitionRead = Cancellables.runCatchingCancellable {
         // HTTP/1.1: a plain-http server that does not answer an h2c upgrade would otherwise hold the read to its timeout
-        HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT)
-            .followRedirects(HttpClient.Redirect.NEVER).build().use { client ->
-                val request = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build()
-                val reply = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
-                reply.body().use { body ->
-                    val status = reply.statusCode()
-                    if (status !in OK) DefinitionRead.Refused("$source answered HTTP $status") else capped(body)
-                }
+        HttpClients().jdk(
+            version = HttpClient.Version.HTTP_1_1,
+            connectTimeout = TIMEOUT,
+        ).use { client ->
+            val request = HttpRequest.newBuilder(uri).timeout(TIMEOUT).GET().build()
+            val reply = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+            reply.body().use { body ->
+                val status = reply.statusCode()
+                if (status !in OK) DefinitionRead.Refused("$source answered HTTP $status") else capped(body)
             }
+        }
     }.fold(
         onSuccess = { it },
         onFailure = { DefinitionRead.Refused("$source could not be fetched: ${why(it)}") },

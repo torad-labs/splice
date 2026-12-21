@@ -5,6 +5,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import splice.core.GATEWAY_VERSION
+import splice.core.install.HostSystem
 import splice.core.util.HandledFailures
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.upgrade.ReleaseUrls
@@ -68,23 +69,20 @@ internal object SeatdPins {
     }
 }
 
-internal class SeatdPlatform(
-    val os: String = System.getProperty("os.name").orEmpty(),
-    val arch: String = System.getProperty("os.arch").orEmpty(),
-    val procRoot: Path = Path.of("/proc"),
-) {
-    val linux: Boolean get() = os.startsWith("Linux", ignoreCase = true)
-    private val mac: Boolean get() = os.startsWith("Mac", ignoreCase = true)
+internal class SeatdPlatform(private val host: HostSystem = HostSystem(), val procRoot: Path = Path.of("/proc")) {
+    val os: String get() = host.osName
+    val arch: String get() = host.arch
+    val linux: Boolean get() = host.os == HostSystem.Os.LINUX
 
-    fun key(): String? = when (arch.lowercase()) {
-        "amd64", "x86_64" -> named("linux-x86_64", "darwin-x86_64")
-        "aarch64", "arm64" -> named("linux-aarch64", "darwin-arm64")
-        else -> null
+    fun key(): String? = when (host.cpu) {
+        HostSystem.Cpu.X86_64 -> named("linux-x86_64", "darwin-x86_64")
+        HostSystem.Cpu.ARM64 -> named("linux-aarch64", "darwin-arm64")
+        HostSystem.Cpu.OTHER -> null
     }
 
-    private fun named(linuxKey: String, macKey: String): String? = when {
-        linux -> linuxKey
-        mac -> macKey
-        else -> null
+    private fun named(linuxKey: String, macKey: String): String? = when (host.os) {
+        HostSystem.Os.LINUX -> linuxKey
+        HostSystem.Os.MAC -> macKey
+        HostSystem.Os.WINDOWS, HostSystem.Os.OTHER -> null
     }
 }

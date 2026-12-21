@@ -1,19 +1,6 @@
 ---
 name: splice-desktop-policy
-description: >-
-  Configure, inspect, override, and troubleshoot Claude Code Desktop Policy
-  (Claude Desktop 3P managed policy, `/etc/claude-code/managed-settings.json`,
-  `processWrapper`, model picker, Code-tab context windows, and the `agy` ACP
-  bridge) on Splice. Make sure to use this skill whenever changing Console
-  Settings Claude Code Desktop Policy (`GET/PATCH /api/desktop/policy`,
-  `~/.splice/state/desktop-policy-overrides.json`), enabling 3P gateway mode
-  (`splice desktop on`) or side-by-side Desktop (`splice launch claude-desktop`),
-  installing or checking `processWrapper`
-  (`splice desktop wrapper --install|--check|--print`), fixing
-  `[custom-3p] configuration warning` or `parentSettingsBehavior: "merge"`,
-  debugging `code_window`/`code_window_1m` or `behavesAs`/`maxEffort`, running
-  `agy` in the Code tab via `seatd`, or troubleshooting why Claude Desktop did not
-  apply policy or mode changes.
+description: "Set up or diagnose Splice’s Claude Desktop policy and ACP bridge."
 ---
 <!-- splice-managed: splice-plugin -->
 

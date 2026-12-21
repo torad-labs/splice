@@ -1,16 +1,19 @@
+import type { ArtifactHashes, JourneyResult } from "../../../e2e/src/matrix/journey-results.ts";
+import { inventory, verifyCases, type JourneyCase, type StagedAssets } from "./journeys.ts";
 import observedDurations from "../../config/ci-task-durations.json";
 
 export interface TaskNode { path: string; deps: string[]; kind: string; actions: boolean; }
-export interface Worker { id: string; tasks: string[]; direct: string[]; }
-export interface Plan { workers: Worker[]; obligations: string[]; sharded: string[]; discovery: boolean; }
-export interface Receipt { worker: string; candidate: string; plan: string; ok: boolean; tasks: string[]; direct: string[]; }
+export interface Worker { id: string; tasks: string[]; direct: string[]; cases?: JourneyCase[]; }
+export interface Plan { workers: Worker[]; obligations: string[]; sharded: string[]; discovery: boolean; staged?: StagedAssets; }
+export interface Receipt { worker: string; candidate: string; plan: string; ok: boolean; tasks: string[]; direct: string[]; results?: JourneyResult[]; artifacts?: ArtifactHashes; buildFingerprint?: string; }
 // Suites split by class across every JVM worker. :features-server:test joined on Dec 17, 2026: at 357 s it was
 // larger than a balanced share of a pull request's selection, so whichever worker took it whole finished last.
 export const HEAVY = new Set([":app:test", ":features-turns:test", ":features-server:test"]);
 // Six JVM workers since Dec 17, 2026: with measured weights the summed test time per worker falls from 742 s at four
 // to 494 s at six. Each extra worker repeats its own compile, so more workers stop paying once that dominates.
 export const JVM_SHARDS = 6;
-const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ":envE2eMatrix", ":codeModePackagedMock", ":app:codeModePackagedTest"]);
+const JOURNEYS = [":envE2eMatrix", ":e2eFullMatrix", ":accountJourneys", ":modClientJourney"];
+const PACKAGED = new Set([":oracleReplay", ":conformance", ":launchOwnerPackagedProof", ...JOURNEYS, ":codeModePackagedMock", ":app:codeModePackagedTest"]);
 const TOOLING = new Set([":gateTests", ":releaseTests", ":codeModeQualificationGuards", ":toolsLibTests"]);
 
 /** Partition the REAL selected task closure, retaining new/unrecognized terminal actions. */
@@ -19,6 +22,7 @@ export function partitionGraph(
   direct: string[],
   count: number,
   unsharded: ReadonlySet<string> = new Set(),
+  full = false,
 ): Plan {
   if (!Number.isInteger(count) || count < 1 || count > 8) throw new Error("Invalid JVM worker count");
   const byPath = new Map(tasks.map((task) => [task.path, task]));
@@ -66,6 +70,14 @@ export function partitionGraph(
   // Every selected executable task is either an obligation or an input of one.
   const covered = new Set(obligations.flatMap((task) => [task.path, ...dependencies(task.path)]));
   for (const task of actions) if (!covered.has(task.path)) throw new Error(`Unowned task ${task.path}`);
+  const packaged = owner("packaged");
+  if (full) {
+    const absent = JOURNEYS.filter(task => !packaged.tasks.includes(task));
+    if (absent.length) throw new Error(`Missing required journey legs: ${absent.join(", ")}`);
+  }
+  packaged.cases = inventory(packaged.tasks, "linux");
+  const mac = packaged.tasks.filter(task => task === ":envE2eMatrix" || task === ":e2eFullMatrix");
+  workers.push({ id: "macos", tasks: [], direct: mac.map(task => task.slice(1)), cases: inventory(mac, "darwin") });
   return { workers, obligations: obligations.map((task) => task.path), sharded, discovery: byPath.has(":verifyTestDiscovery") };
 }
 
@@ -76,7 +88,8 @@ export function verifyReceipts(plan: Plan, receipts: Receipt[], candidate: strin
     const worker = plan.workers.find((entry) => entry.id === receipt.worker);
     if (!worker || seen.has(receipt.worker)) throw new Error("Unknown or duplicate worker receipt");
     seen.add(receipt.worker);
-    if (!receipt.ok || receipt.candidate !== candidate || receipt.plan !== digest) throw new Error(`Failed or stale worker ${receipt.worker}`);
+    if (receipt.ok !== true || receipt.candidate !== candidate || receipt.plan !== digest) throw new Error(`Failed or stale worker ${receipt.worker}`);
     if (JSON.stringify(receipt.tasks) !== JSON.stringify(worker.tasks) || JSON.stringify(receipt.direct) !== JSON.stringify(worker.direct)) throw new Error(`Wrong ownership for ${receipt.worker}`);
+    verifyCases(worker, receipt, plan.staged);
   }
 }

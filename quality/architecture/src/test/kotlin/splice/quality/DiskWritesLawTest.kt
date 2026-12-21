@@ -112,12 +112,12 @@ internal object DiskWrites {
                 "a hosted MCP server's stdin: the process's output stream, not a file",
             ),
             NotAFile(
-                "app/src/main/kotlin/splice/app/mcp/NativeCodexMcpRpcSession.kt",
+                "integrations/mcp/src/main/kotlin/splice/mcp/harness/NativeCodexMcpRpcSession.kt",
                 ".bufferedWriter(",
                 "the Codex app-server process stdin: Process.outputStream, not a file",
             ),
             NotAFile(
-                "app/src/main/kotlin/splice/app/desktop/pipe/PipeLeg.kt",
+                "features/desktop/src/main/kotlin/splice/desktop/pipe/PipeLeg.kt",
                 ".bufferedWriter(",
                 "a Code tab session's program stdin (Claude Code or the translator): Process.outputStream, not a file",
             ),
@@ -298,13 +298,13 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/accounts/src/main/kotlin/splice/accounts/keys/KeyLedger.kt" to
         mapOf("Files.move(" to 1, "writeAtomic0600(" to 1),
     // Oct 13: the second move rolls a daemon.log an older release wrote aside before the escaping writer's first line.
-    "app/src/main/kotlin/splice/app/DaemonBoundary.kt" to mapOf(
+    "app/src/main/kotlin/splice/app/DaemonLogFile.kt" to mapOf(
         "Files.move(" to 2,
         "Files.newBufferedWriter(" to 1,
-        "Files.writeString(" to 1,
     ),
+    "app/src/main/kotlin/splice/app/BootFailureReport.kt" to mapOf("Files.writeString(" to 1),
     // The manager's shipped home and owner-only write inventory, in the manager-home disk page row.
-    "app/src/main/kotlin/splice/app/manager/ManagerHome.kt" to mapOf(
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/manager/ManagerHome.kt" to mapOf(
         "FileChannel.open(" to 1,
         "Files.createTempFile(" to 1,
         "Files.move(" to 1,
@@ -315,6 +315,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/McpFrontEnv.kt" to mapOf("writeAtomic0600(" to 1),
     // The install boot canary's sanitized scratch config, in the splice-canary disk page row.
     "app/src/main/kotlin/splice/app/cli/BootCanary.kt" to mapOf("writeAtomic0600(" to 1),
+    "app/src/main/kotlin/splice/app/cli/CanaryRunner.kt" to mapOf("Redirect.to(" to 1),
     // Registration replacement and its content-addressed backup are owned by the extracted registration writer.
     "app/src/main/kotlin/splice/app/cli/mcp/McpServiceRegistration.kt" to mapOf("writeAtomic0600(" to 2),
     "app/src/main/kotlin/splice/app/head/HeadTraceStores.kt" to mapOf("ActivityDays(" to 1),
@@ -325,50 +326,51 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 2,
     ),
     "app/src/main/kotlin/splice/app/head/SessionFallbackStore.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mcp/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 2),
-    "app/src/main/kotlin/splice/app/mcp/AgyMcpManagedState.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mcp/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 2),
-    "app/src/main/kotlin/splice/app/mcp/NativeCodexMcpFiles.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpConfigWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/AgyMcpManagedState.kt" to mapOf("writeAtomic0600(" to 1),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/mcp/src/main/kotlin/splice/mcp/harness/NativeCodexMcpFiles.kt" to mapOf("writeAtomic0600(" to 2),
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
-    "app/src/main/kotlin/splice/app/capability/CodexPeerHooks.kt" to mapOf("writeAtomic0600(" to 2),
-    "app/src/main/kotlin/splice/app/auth/claude/ClaudeAccountFolders.kt" to mapOf("writeAtomic0600(" to 4),
-    "app/src/main/kotlin/splice/app/auth/claude/ClaudeAccountMigration.kt" to mapOf(
+    "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
+        mapOf("writeAtomic0600(" to 2),
+    "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountFolders.kt" to mapOf("writeAtomic0600(" to 4),
+    "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountMigration.kt" to mapOf(
         "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    "app/src/main/kotlin/splice/app/auth/claude/ClaudeCredentialProfiles.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/auth/claude/ClaudeRemovedOwnLogins.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/auth/src/main/kotlin/splice/auth/claude/ClaudeCredentialProfiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/auth/src/main/kotlin/splice/auth/claude/ClaudeRemovedOwnLogins.kt" to mapOf("writeAtomic0600(" to 1),
     // A console Claude sign-in's BROWSER script, and the links it appends, in the splice-claude-signin disk page row.
-    "app/src/main/kotlin/splice/app/auth/claude/NativeClaudeAuth.kt" to
+    "features/auth/src/main/kotlin/splice/auth/claude/NativeClaudeAuth.kt" to
         mapOf("Files.writeString(" to 1, "a shell redirect" to 1),
     // The door's records (Desktop's and the terminal `claude`'s lane), and settings.json with an older splice's door
     // taken out of it: at the file's own mode, or owner-only where the filesystem keeps no modes.
     "integrations/storage/src/main/kotlin/splice/storage/io/FileStateRecords.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopSettingsFile.kt" to
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopSettingsFile.kt" to
         mapOf("writeAtomic0600(" to 1, "writeAtomic(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/LegacyBesideRepair.kt" to mapOf(".writeText(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopLibraryFiles.kt" to
+    "features/desktop/src/main/kotlin/splice/desktop/setup/LegacyBesideRepair.kt" to mapOf(".writeText(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopLibraryFiles.kt" to
         mapOf("writeAtomic(" to 1, "writeAtomic0600(" to 1),
     // The Desktop policy values set in the console, in the desktop-policy-overrides.json disk page row.
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopPolicyOverrides.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPolicyOverrides.kt" to mapOf("writeAtomic0600(" to 1),
     // Which program each Desktop session runs on, in the desktop-harnesses.json disk page row.
-    "app/src/main/kotlin/splice/app/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
+    "features/desktop/src/main/kotlin/splice/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
     "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
     "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsPriorStore.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopHooks.kt" to
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopHooks.kt" to
         mapOf("writeAtomic(" to 1, "writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/peer/PeerHookExports.kt" to mapOf("Files.newBufferedWriter(" to 1),
     // The names of the mcp modes the daemon gives Claude Desktop, in the desktop-own-mcp.json disk page row.
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopOwnMcp.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopOwnMcp.kt" to mapOf("writeAtomic0600(" to 1),
     // An extension or skill copied whole into Desktop's gateway profile: staged beside it, then moved into place.
-    "app/src/main/kotlin/splice/app/desktop/setup/DesktopTreeCopy.kt" to
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopTreeCopy.kt" to
         mapOf("Files.copy(" to 1, "Files.createSymbolicLink(" to 1, "Files.move(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppLock.kt" to mapOf("FileChannel.open(" to 1),
-    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppRetirement.kt" to mapOf("Files.move(" to 2),
-    "app/src/main/kotlin/splice/app/desktop/setup/launcher/MacAppStaging.kt" to mapOf(
+    "features/desktop/src/main/kotlin/splice/desktop/setup/launcher/MacAppLock.kt" to mapOf("FileChannel.open(" to 1),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/launcher/MacAppRetirement.kt" to mapOf("Files.move(" to 2),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/launcher/MacAppStaging.kt" to mapOf(
         "Files.copy(" to 1,
         "Files.createLink(" to 1,
         "Files.createTempFile(" to 3,
@@ -448,37 +450,40 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/ClaudeSessionRecord.kt" to
         mapOf("writeAtomic0600(" to 1),
     // Nov 19, 2026: what a mode keeps per session (modes/README.md), owner-only, in the modes/<mode> disk page row.
-    "app/src/main/kotlin/splice/app/modes/FileModeStore.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/modes/ModArtifacts.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/modes/src/main/kotlin/splice/modeshost/FileModeStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/modes/src/main/kotlin/splice/modeshost/ModArtifacts.kt" to mapOf("writeAtomic0600(" to 1),
     // Remembers served trusted project folders and their last advertised Desktop MCP server names.
-    "app/src/main/kotlin/splice/app/mods/ModProjects.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mods/install/ModFiles.kt" to mapOf("Files.newOutputStream(" to 1),
-    "app/src/main/kotlin/splice/app/mods/install/ModHashes.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mods/install/ModStage.kt" to mapOf("Files.move(" to 1),
-    "app/src/main/kotlin/splice/app/mods/run/ModHostScript.kt" to mapOf("writeAtomic0600(" to 2),
+    "features/mods/src/main/kotlin/splice/mods/ModProjects.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/install/InstalledMods.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/install/ModFiles.kt" to mapOf("Files.newOutputStream(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/install/ModHashes.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/install/ModStage.kt" to mapOf("Files.move(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/run/ModHostScript.kt" to mapOf("writeAtomic0600(" to 2),
     // Bundled Splice Claude Code plugin and standalone agent skills laid into default or custom skill directories.
-    "app/src/main/kotlin/splice/app/plugin/SplicePlugin.kt" to mapOf("writeAtomic(" to 1),
-    "app/src/main/kotlin/splice/app/mods/run/ModRunFiles.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mods/run/ModStartLock.kt" to mapOf("FileChannel.open(" to 1),
-    "app/src/main/kotlin/splice/app/mods/run/ModLog.kt" to
+    "features/launch/src/main/kotlin/splice/launch/plugin/SplicePlugin.kt" to mapOf("writeAtomic(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/run/ModRunFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/run/ModStartLock.kt" to mapOf("FileChannel.open(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/run/ModLog.kt" to
         mapOf("Files.move(" to 1, "Files.write(" to 1, "createNew0600(" to 1),
     // The economics backfill's covered edge kept across restarts, documented in the perf backfill edge disk page row.
-    "app/src/main/kotlin/splice/app/sources/EconomicsBackfill.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/usage/src/main/kotlin/splice/usage/sources/EconomicsBackfill.kt" to mapOf("writeAtomic0600(" to 1),
     // The hourly view's judged hours kept across restarts, documented in the probe judgments disk page row.
-    "app/src/main/kotlin/splice/app/sources/ProbeJudgments.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/usage/src/main/kotlin/splice/usage/sources/ProbeJudgments.kt" to mapOf("writeAtomic0600(" to 1),
     // Nov 12, 2026: which notices about a command's last login were already sent, owner-only, in the login-alerts
     // disk page row.
-    "app/src/main/kotlin/splice/app/LoginAlerting.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/LoginAlerting.kt" to
+        mapOf("writeAtomic0600(" to 1),
     // Nov 12, 2026: the price table as the project's main branch last served it, owner-only, in the
     // published-rates.tsv disk page row.
     "features/lifecycle/src/main/kotlin/splice/lifecycle/prices/PriceRefresh.kt" to mapOf("writeAtomic0600(" to 1),
     // The hourly view's settled repricing kept across restarts, documented in the reprice disk page row.
-    "app/src/main/kotlin/splice/app/sources/RepriceKept.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/usage/src/main/kotlin/splice/usage/sources/RepriceKept.kt" to mapOf("writeAtomic0600(" to 1),
+    // The warm-launch hint holds only the last observed PID, port and configuration digests.
+    "features/lifecycle/src/main/kotlin/splice/lifecycle/start/WarmLaunch.kt" to mapOf("writeAtomic0600(" to 1),
     // The non-secret launcher declaration documented in the launch-owners disk page row.
     "integrations/storage/src/main/kotlin/splice/storage/process/LaunchOwners.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mods/sessions/ModLaunchFiles.kt" to mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/mods/sessions/ModSessionLedger.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/sessions/ModLaunchFiles.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/mods/src/main/kotlin/splice/mods/sessions/ModSessionLedger.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/ConfigFixOffer.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/ConfigFixSession.kt" to mapOf("writeAtomic0600(" to 1),
     // Failure-handling slice 4: the fix session clears a retired knob saved in config.json, after its backup, in the
@@ -576,8 +581,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     // PeerHelper.kt's; helper.json went to HelperFiles.kt and helper.log to HelperLog.kt on Oct 27, 2026, unchanged.
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperFiles.kt" to mapOf("writeAtomic0600(" to 1),
     // Oct 28, 2026: the one peer host's host.lock, host.json and start requests, in the peer-host disk page row.
-    "app/src/main/kotlin/splice/app/peer/PeerHostFiles.kt" to mapOf("writeAtomic0600(" to 2),
-    "app/src/main/kotlin/splice/app/peer/PeerHostRun.kt" to mapOf("FileChannel.open(" to 1),
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostFiles.kt" to mapOf("writeAtomic0600(" to 2),
+    "features/sessions/src/main/kotlin/splice/sessions/peerhost/PeerHostRun.kt" to mapOf("FileChannel.open(" to 1),
     "features/sessions/src/main/kotlin/splice/sessions/peer/helper/HelperLog.kt" to mapOf(
         "JsonlSink.appendLine(" to 1,
         "createNew0600(" to 1,
@@ -778,13 +783,16 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
             "JsonlWhole.replace(" to 1,
         ),
     "integrations/oauth/src/main/kotlin/splice/oauth/LoginIo.kt" to mapOf("writeAtomic0600(" to 1),
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountFiles.kt" to mapOf("Files.move(" to 1),
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthSlotEdits.kt" to mapOf("Files.move(" to 1),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthAccountWrites.kt" to mapOf(
         "Files.move(" to 1,
         "writeAtomic0600(" to 1,
     ),
-    // The first OAuth account's name, documented in the primary.name disk page row.
-    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf("writeAtomic0600(" to 1),
+    // OAuth slot aliases: one owner-only save and one move on explicit selector changes, in the .name disk row.
+    "integrations/oauth/src/main/kotlin/splice/oauth/OAuthPrimaryAccount.kt" to mapOf(
+        "Files.move(" to 1,
+        "writeAtomic0600(" to 1,
+    ),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginReservation.kt" to mapOf("FileChannel.open(" to 1),
     // #525 (2026-11-12): the empty hold file a retiring daemon keeps an OS lock on beside each conversation it
     // still answers.
@@ -857,19 +865,19 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     // The numeric performance ledger, request evidence and explicit objective settings are in their
     // dedicated StatePaths-owned files/directories; profile artifacts are separately opt-in.
-    "app/src/main/kotlin/splice/app/observability/PerfConfigHistory.kt" to
+    "features/usage/src/main/kotlin/splice/usage/observability/PerfConfigHistory.kt" to
         mapOf("writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/sources/observability/cursor/PerfCursorFiles.kt" to mapOf(
+    "features/usage/src/main/kotlin/splice/usage/sources/observability/cursor/PerfCursorFiles.kt" to mapOf(
         "FileChannel.open(" to 2,
         "writeAtomic0600(" to 1,
     ),
-    "app/src/main/kotlin/splice/app/sources/observability/PerfEvidenceSeen.kt" to
+    "features/usage/src/main/kotlin/splice/usage/sources/observability/PerfEvidenceSeen.kt" to
         mapOf("FileChannel.open(" to 1),
-    "app/src/main/kotlin/splice/app/sources/observability/PerfHistoryFiles.kt" to mapOf(
+    "features/usage/src/main/kotlin/splice/usage/sources/observability/PerfHistoryFiles.kt" to mapOf(
         "FileChannel.open(" to 1,
         "writeAtomic0600(" to 2,
     ),
-    "app/src/main/kotlin/splice/app/sources/observability/PerfHistoryWriter.kt" to mapOf(
+    "features/usage/src/main/kotlin/splice/usage/sources/observability/PerfHistoryWriter.kt" to mapOf(
         "FileChannel.open(" to 1,
         "writeAtomic0600(" to 1,
     ),

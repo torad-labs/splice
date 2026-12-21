@@ -20,6 +20,10 @@ import org.junit.jupiter.api.Test
 import splice.core.perf.LivenessProbe
 import splice.core.testing.TestPorts
 import splice.core.util.HandledFailures
+import splice.diagnostics.probe.DaemonDraining
+import splice.diagnostics.probe.TurnPathProbe
+import splice.diagnostics.probe.TurnPathProbeLoop
+import splice.diagnostics.testing.watchJob
 import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
@@ -259,7 +263,7 @@ class TurnPathProbeLoopTest {
         // kotlinx sets before it runs the handlers, and the log check read between the flag and the log line
         // (CI, 2026-12-15).
         val dying = scope.launch(Dispatchers.Unconfined, start = CoroutineStart.LAZY) { throw boom }
-        loop.supervise(dying)
+        loop.watchJob(dying)
         dying.start()
         assertEquals(listOf(boom), uncaught, "the test handler must observe the abnormal failure exactly once")
         assertTrue(stalled["t"] == true, "a dead probe must fail toward alarm, not freeze healthy")

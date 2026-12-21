@@ -10,6 +10,7 @@ import splice.app.control.NextDaemon
 import splice.app.daemon.BootRead
 import splice.app.daemon.BootWarnings
 import splice.app.daemon.ContainerWorker
+import splice.app.daemon.DaemonJvmLogs
 import splice.app.daemon.DaemonLock
 import splice.app.daemon.DaemonLockWait
 import splice.app.daemon.HeapFlags
@@ -17,9 +18,6 @@ import splice.app.daemon.Launcher
 import splice.app.daemon.LockOutcome
 import splice.app.daemon.SOCKET_WORKER_COMMAND
 import splice.app.daemon.Succession
-import splice.app.manager.ManagerHome
-import splice.app.peer.PEER_HOST_COMMAND
-import splice.app.peer.PeerHostRun
 import splice.client.wrap.WrapGuard
 import splice.client.wrap.WrappedHead
 import splice.core.config.UserHome
@@ -27,9 +25,13 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.ProcessEnv
 import splice.launch.install.InstallShim
+import splice.lifecycle.manager.ManagerHome
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.start.BOOT_LOG_FLAG
+import splice.sessions.peerhost.PEER_HOST_COMMAND
+import splice.sessions.peerhost.PeerHostRun
 import splice.storage.config.InstallPaths
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -114,7 +116,8 @@ internal class DaemonProcess(
         if (container == null) Thread.setDefaultUncaughtExceptionHandler(bootFailureHandler(StatePaths()))
         val start = prepare()
         val lock = DaemonLock(start.statePaths.daemonLockFile)
-        val controlPort = splice.app.cli.AdminSupport.controlPort(start.loaded.topology)
+        val controlPort = TopologyStatePaths(start.statePaths.envReader)
+            .controlPort(start.loaded.topology, start.statePaths)
         val inherited = container?.preflight(start, controlPort)
         val lockWait = DaemonLockWait()
         val lost = LostLock(controlPort, lockWait.windowMs())
@@ -122,12 +125,12 @@ internal class DaemonProcess(
         // #523: a daemon the launcher started beside a running one asks it to hand over, then waits for the lock.
         val succession = Succession(EnvReader(System::getenv), lockWait, err, container)
         // #525: what this start can make without the lock is begun before the wait for it, not after.
-        if (container == null) boundary.beginAheadOfLock()
+        if (container == null) boundary.beginAheadOfLock(start.statePaths.stateDir)
         if (lockLost(start, succession.acquire(lock, controlPort), lost, err)) return
         lock.use {
             if (container != null) {
                 container.requireTransfer()
-                boundary.beginAheadOfLock()
+                boundary.beginAheadOfLock(start.statePaths.stateDir)
             }
             serveOwned(start, inherited, lock, controlPort)
         }
@@ -144,6 +147,8 @@ internal class DaemonProcess(
         DaemonLog.install(log)
         // The launcher's heap flags, set here too, so a daemon started without splice-launch returns its heap the same way.
         HeapFlags(log).apply()
+        // Where the heap dump and the GC log go is the state this daemon resolved, not something the launcher guessed.
+        DaemonJvmLogs(log).apply(statePaths)
         // #525: the moves in flight are cleared once this process holds the lock. Until Nov 12, 2026 the sweep ran
         // before it, so a start that waits for a running daemon to hand over, or loses to one, deleted the records
         // of moves that daemon was still carrying out.
@@ -293,7 +298,7 @@ internal class DaemonProcess(
     /** The start up to its lock (V4-280: split out of [runDaemon] so a test drives the steps the start
      *  itself runs; a start that dropped a secure call used to pass every test). [env] is the process's
      *  environment, a test's own map under test. */
-    internal fun prepare(env: EnvReader = EnvReader(System::getenv)): StartState {
+    internal fun prepare(env: EnvReader = ProcessEnv): StartState {
         // The topology is read BEFORE the lock so a loser can health-check the winner's control
         // port (DaemonLockWait): reading is what the winner does next anyway, and a materialized
         // example is idempotent between the two.
@@ -369,7 +374,3 @@ internal const val HALT_DRAIN_MS = 1_000L
 // The exit status of a stop the halt watchdog cut off. Not 0 (a clean exit) and not 143 (the unit's SuccessExitStatus),
 // so systemd and anything else reading the status can tell a forced halt from a stop that finished.
 internal const val STOP_OVERRAN_EXIT_CODE = 70
-
-// One rolled generation at 64MB caps daemon.log disk at ~128MB — plenty of tail history, bounded.
-// Held here so DaemonProcess.persistentLogger keeps the same default the tests pass past.
-private const val MAX_LOG_BYTES = 64L * 1024 * 1024

@@ -11,6 +11,8 @@ import splice.core.parse.lenientJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
@@ -27,11 +29,7 @@ internal class McpStdioWire(
 ) : McpWire {
     private val answers = McpAnswers()
     private val incoming = Channel<JsonObject>(Channel.UNLIMITED)
-    private val process: Process = ProcessBuilder(command)
-        .directory(folder.toFile())
-        .redirectError(ProcessBuilder.Redirect.DISCARD)
-        .also { it.environment().putAll(env) }
-        .start()
+    private val process: Process = ProcessRunner().pipe(command, ProcessContext(folder, env))
     private val stdin = process.outputStream
 
     init {

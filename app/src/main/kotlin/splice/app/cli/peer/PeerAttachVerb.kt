@@ -6,14 +6,6 @@ package splice.app.cli.peer
 import splice.app.cli.hook.HarnessHook
 import splice.app.cli.hook.HookLook
 import splice.app.cli.hook.SilentTerminal
-import splice.app.peer.AgyDesktopInbox
-import splice.app.peer.DEFAULT_ATTACH_PREFIX
-import splice.app.peer.DESKTOP_PEER_BRIDGE
-import splice.app.peer.MAX_ATTACH_NAME_LEN
-import splice.app.peer.PeerAttachNames
-import splice.app.peer.PeerRegistrationBody
-import splice.app.peer.ResolvedPeer
-import splice.app.peer.agyBridgeOwner
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -21,6 +13,14 @@ import splice.core.util.JsonScalars
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peerhost.AgyDesktopInbox
+import splice.sessions.peerhost.DEFAULT_ATTACH_PREFIX
+import splice.sessions.peerhost.DESKTOP_PEER_BRIDGE
+import splice.sessions.peerhost.MAX_ATTACH_NAME_LEN
+import splice.sessions.peerhost.PeerAttachNames
+import splice.sessions.peerhost.PeerRegistrationBody
+import splice.sessions.peerhost.ResolvedPeer
+import splice.sessions.peerhost.agyBridgeOwner
 import java.nio.file.Path
 
 private const val ENV_SWITCH = "--env"
@@ -171,7 +171,7 @@ private data class ResolvedOwner(
     fun refusal(explicitName: String?): AttachPlan.Refused? = when {
         desktop != null && desktop.owned == null ->
             AttachPlan.Refused("multiple native peers match the Desktop launcher")
-        desktop?.owned != null && explicitName != null && explicitName != desktop.owned.name ->
+        desktop?.owned != null && explicitName != null && explicitName != desktop.owned?.name ->
             AttachPlan.Refused("the Desktop launcher already owns a different peer")
         process == null && explicitName == null ->
             AttachPlan.Refused("no recognized harness process found; pass --owner <pid> or --name <name>")

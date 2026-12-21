@@ -8,17 +8,31 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.peer.PeerMcpLaunch
-import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpPlan
 import splice.core.mcp.McpServerInput
 import splice.core.mcp.McpSharing
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
+import splice.desktop.mcp.McpDesktopSync
+import splice.mcp.harness.AgyMcpConfigWriter
+import splice.mcp.harness.AgyMcpStaleEntries
+import splice.mcp.harness.CodexMcpTomlWriter
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.HarnessSyncOutcome
+import splice.mcp.harness.McpHarnessDiscovery
+import splice.mcp.harness.McpHarnessSharing
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpStrictSyncSnapshot
+import splice.mcp.harness.McpSyncReport
+import splice.mcp.harness.McpUrlAuthNormalizer
+import splice.mcp.harness.NativeCodexMcp
+import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
@@ -52,7 +66,12 @@ internal class McpHarnessSync(
         adoptUnmanaged: Boolean = false,
     ): McpSyncReport {
         val endpointPrefix = sharingFactory.endpointPrefix()
-        val sharing = sharingFactory.planner(endpointPrefix)
+        val sharing = try {
+            sharingFactory.planner(endpointPrefix)
+        } catch (failure: IOException) {
+            val failures = harnesses.sortedBy { it.wire }.map { refused(it, inputs.size, failure) }
+            return McpSyncReport(inputs.size, 0, endpointPrefix, failures)
+        }
         val basePlan = sharing.plan(inputs)
         val outcomes = harnesses.sortedBy { it.wire }.map { harness ->
             syncOne(harness, inputs, sharing, basePlan, adoptUnmanaged)
@@ -69,6 +88,11 @@ internal class McpHarnessSync(
             null
         }
         return McpSyncReport(inputs.size, basePlan.hosted.size, endpointPrefix, outcomes, registrySaveError)
+    }
+
+    private fun refused(harness: McpHarness, count: Int, failure: IOException): HarnessSyncOutcome {
+        HandledFailures.record("mcp_harness_sync.sharing", failure, log)
+        return HarnessSyncOutcome(harness, false, false, count, 0, "Cannot read MCP sharing policy from splice.toml")
     }
 
     private suspend fun syncOne(
@@ -107,7 +131,11 @@ internal class McpHarnessSync(
     /** Synchronous Antigravity-only sync for non-suspending lifecycle hooks (desktop enable, upgrade aftercare). */
     fun syncAgyNow(adoptUnmanaged: Boolean = false): HarnessSyncOutcome {
         val inputs = snapshotReader.read().inputs
-        val sharing = sharingFactory.planner(sharingFactory.endpointPrefix())
+        val sharing = try {
+            sharingFactory.planner(sharingFactory.endpointPrefix())
+        } catch (failure: IOException) {
+            return refused(McpHarness.AGY, inputs.size, failure)
+        }
         val outcome = syncAgy(inputs, sharing, adoptUnmanaged)
         if (outcome.ok) {
             Cancellables.runCatchingBestEffort { registry.rememberHarnesses(setOf(McpHarness.AGY)) }
@@ -193,33 +221,37 @@ internal class McpHarnessSync(
                 "- run `splice mcp sync --to agy --adopt` to route them through Splice compact projection)"
         }
 
-    private suspend fun syncCodex(inputs: List<McpServerInput>, sharing: McpSharing): HarnessSyncOutcome {
-        val plan = sharing.plan(inputs, McpHarness.CODEX.wire)
+    private fun codexEntries(rewritten: JsonObject): Map<String, JsonObject> {
         val codexEntries = LinkedHashMap<String, JsonObject>()
-        plan.rewritten.forEach { (name, elem) ->
+        rewritten.forEach { (name, elem) ->
             val obj = elem as? JsonObject ?: return@forEach
             toCodexEntry(obj)?.let { codexEntries[name] = it }
         }
         if (McpHarness.CODEX.definition.peer?.autoSubscribe == true) {
             toCodexEntry(PeerMcpLaunch(env).entry())?.let { codexEntries[PEER_MCP_SERVER] = it }
         }
+        return codexEntries
+    }
+
+    private suspend fun syncCodex(inputs: List<McpServerInput>, sharing: McpSharing): HarnessSyncOutcome {
+        val plan = sharing.plan(inputs, McpHarness.CODEX.wire)
+        val codexEntries = codexEntries(plan.rewritten)
         val configFile = discovery.codexConfigFile()
         val rpc = seams.codexRpc ?: CodexRpcSync { dir, map ->
             NativeCodexMcp(paths, log).installAllWithStatus(dir, map)
         }
-        val rpcResult = rpc(discovery.codexHomeDir(), codexEntries)
-        if (rpcResult.ok) {
-            val verb = if (rpcResult.changed) "synced" else UP_TO_DATE
-            return HarnessSyncOutcome(
-                McpHarness.CODEX,
-                true,
-                rpcResult.changed,
-                codexEntries.size,
-                plan.hosted.size,
-                "$configFile ($verb via Codex config API)",
-            )
+        val count = codexEntries.size
+        val hosted = plan.hosted.size
+        return when (val result = rpc(discovery.codexHomeDir(), codexEntries)) {
+            CodexRpcSyncResult.Offline -> syncCodexFallback(configFile, codexEntries, hosted)
+            is CodexRpcSyncResult.Failed ->
+                HarnessSyncOutcome(McpHarness.CODEX, false, false, count, hosted, result.reason)
+            is CodexRpcSyncResult.Synced -> {
+                val verb = if (result.changed) "synced" else UP_TO_DATE
+                val detail = "$configFile ($verb via Codex config API)"
+                HarnessSyncOutcome(McpHarness.CODEX, true, result.changed, count, hosted, detail)
+            }
         }
-        return syncCodexFallback(configFile, codexEntries, plan.hosted.size)
     }
 
     private fun syncCodexFallback(

@@ -8,6 +8,7 @@ import splice.core.client.AGENT_HEADER
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
 import splice.core.perf.PromptTokenEstimate
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.head.ClientWindowWitness
 import splice.head.HeadDeps
@@ -50,11 +51,14 @@ internal class TurnBuilder(
     /** What a capability's rule reads of each request (docs/specs/harness.md, decision 2). */
     private val harnessRequests = HarnessRequests()
 
+    fun admit(parsed: AnthropicTurnBody) = providerTurns.admit(parsed)
+
     fun build(
         call: ApplicationCall,
         received: AnthropicTurnBody,
         arrival: TurnArrival,
         perf: TurnPerf,
+        construct: splice.upstream.AdmittedTurnBuilder,
     ): Preparation {
         // The subagent travels with the body, so a provider that keys a conversation can tell two subagents of one
         // session apart even when they open with identical words (code mode's turn key, Oct 27).
@@ -64,9 +68,9 @@ internal class TurnBuilder(
         deps.stores.shadow.record(parsed.typed, compactProbe)
         perf.mark(PerfKeys.PARSE)
         val client = call.request.headers[HttpHeaders.UserAgent]
-        val fromProvider = providerTurns.build(parsed, compactProbe.compact, arrival.sessionId, perf, client)
-        val rebuild = TurnRebuild(providerTurns, parsed, compactProbe.compact, arrival.sessionId, perf, client)
-            .takeUnless { provider.sendsMessages }
+        val turn = providerTurns.Turn(parsed, compactProbe.compact, arrival.sessionId, perf, client)
+        val fromProvider = turn.initial(construct)
+        val rebuild = turn.takeUnless { provider.sendsMessages }
         return providerTurns.endingOnFailure(fromProvider) {
             val sized = if (compactProbe.compact) {
                 val estimate = PromptTokenEstimate.forRequest(perf.count(PerfKeys.REQ_BYTES), parsed.typed)
@@ -201,9 +205,5 @@ internal class TurnBuilder(
         }
     }
 
-    // V4-100: SESSION_TAG_CHARS is the ONE session-tag width (declared in TurnDrive.kt, same
-    // package). This file's own `TAG_CHARS = 8` was the same number under a second name, so the log
-    // line here and the one TurnTelemetry writes could disagree about how much of a session id is
-    // enough to identify it — a reader comparing the two would see two different tags for one turn.
     private fun who(sessionId: String?): String = sessionId?.let { "session ${it.take(SESSION_TAG_CHARS)}, " } ?: ""
 }

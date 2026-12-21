@@ -9,11 +9,10 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
+import splice.topology.TopologyStatePaths
 import splice.topology.TopologyWriter
-import java.nio.file.Files
 
 /** [verb] prefixes every line said on [err] (`splice share`, `splice remote`). */
 internal class ShareTopologyFile(
@@ -24,7 +23,7 @@ internal class ShareTopologyFile(
     val path = TopologyLoader.configPath(env)
 
     /** The file as it is now, or null, said, when it does not load. */
-    fun loaded(): Topology? = said(Cancellables.runCatchingCancellable { TopologyLoader.parse(Files.readString(path)) })
+    fun loaded(): Topology? = said(Cancellables.runCatchingCancellable { TopologyLoader.read(path) })
 
     /** The file as it is now, or on a first run, where there is none, the starter file it writes there; null, said,
      *  when a file that is there does not load. */
@@ -43,7 +42,7 @@ internal class ShareTopologyFile(
     /** True when [wanted], built from [basedOn] (what [loaded] or [loadedOrStarter] answered), is what the file now
      *  says; a refusal is said finding by finding, a file changed since that read among them. */
     fun saved(wanted: Topology, basedOn: Topology): Boolean {
-        val backups = StatePaths(envReader = env).configBackupsDir
+        val backups = TopologyStatePaths(env).of(basedOn).configBackupsDir
         val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
         val base = writer.tree(basedOn)
         val result = Cancellables.runCatchingCancellable { writer.write(wanted, base) }.getOrElse { failure ->

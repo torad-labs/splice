@@ -1,10 +1,10 @@
 package splice.app
 
 import kotlinx.coroutines.CoroutineScope
-import splice.app.sources.mcp.McpSessionsByPid
 import splice.core.config.Knob
 import splice.core.prompt.SessionAddress
 import splice.core.util.LogSink
+import splice.mcp.sources.McpSessionsByPid
 import splice.sessions.activity.ALL_HEADS
 import splice.sessions.activity.ActivityStores
 import splice.sessions.activity.EdgesStored

@@ -29,6 +29,16 @@ import splice.http.JsonReply
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeStore
+import splice.modeshost.DaemonModes
+import splice.modeshost.FolderModes
+import splice.modeshost.ModeClaims
+import splice.modeshost.ModeHostServices
+import splice.modeshost.ModeRawRouteCall
+import splice.modeshost.ModeRouteCall
+import splice.modeshost.ModeRoutePaths
+import splice.modeshost.ModeRows
+import splice.modeshost.ModeSwitch
+import splice.modeshost.Switched
 
 private const val MODES_NOT_LOADED = "this daemon has not loaded its modes"
 
@@ -51,7 +61,7 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
         if (claims.isNotEmpty()) throw TopologyRefusal(claims)
         // Keep Ktor's selectors (including parameterized visual feeds and pages) for permanent routes.
         val folder = modes.folder
-        val host = ModeHostServices(ports.modLaunches, ports.serverMode)
+        val host = ModeHostServices(ports.modLaunches) { ports.serverMode?.mode()?.nativeKeys }
         modes.catalog.modes.filterNot { folder?.discovered(it) == true }.forEach { mode ->
             mode.handler.routes.forEach { declared ->
                 val served = ModeRouteCall(mode.name, declared, modes.store(mode.name))

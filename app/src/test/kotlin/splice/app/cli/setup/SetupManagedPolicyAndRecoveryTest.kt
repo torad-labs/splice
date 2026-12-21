@@ -23,14 +23,10 @@ import splice.app.cli.desktop.DesktopConfirm
 import splice.app.cli.desktop.DirectWritableProbe
 import splice.app.cli.desktop.ManagedSettingsInstaller
 import splice.app.cli.hook.StreamTerminal
-import splice.app.desktop.setup.DesktopManagedPolicy
-import splice.app.desktop.setup.DesktopMode
 import splice.app.desktop.setup.DesktopProcessStarter
-import splice.app.desktop.setup.DesktopPrograms
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.app.desktop.setup.SideBySideUi
 import splice.app.desktop.setup.TerminalClaudeFallback
-import splice.app.seatd.SeatdAdvice
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
 import splice.core.config.UserHome
@@ -38,6 +34,9 @@ import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
@@ -159,7 +158,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     }
 
     @Test
-    fun `DesktopCommand recovery menu continues without seatd when user picks option 2`() = inHome {
+    fun `declining seatd never posts Desktop on or writes managed settings`() = inHome {
         val postedBodies = mutableListOf<String>()
         withMockDesktopServer(
             status = 200,
@@ -193,9 +192,9 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                     ),
                 ),
             )
-            assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
-            assertTrue(postedBodies.single().contains("\"allow_without_seatd\":true"), postedBodies.toString())
-            assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), out.toString())
+            assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
+            assertTrue(postedBodies.isEmpty())
+            assertFalse(Files.exists(platformDir.resolve("managed-settings.json")))
         }
     }
 
@@ -288,7 +287,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
     fun `SideBySideDesktop prompts for seatd and falls back to terminal claude when binary is missing`() = inHome {
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
-        val answers = ArrayDeque(listOf("2", "2"))
+        val answers = ArrayDeque(listOf("1", "2"))
         val recovery = SetupRecovery(TerminalOutput { out += it }, StreamTerminal { true }) { answers.removeFirst() }
         var terminalLaunched = false
         val sideBySide = SideBySideDesktop(
@@ -309,7 +308,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 seatd = SeatdRehearsal(env).installer(),
             ),
         )
-        DesktopManagedPolicy.within(home.resolve("no-managed.json")) {
+        DesktopFixtures.within(home.resolve("no-managed.json")) {
             assertEquals(0, sideBySide.launch(emptyList()))
         }
         assertTrue(terminalLaunched, out.toString())
@@ -333,7 +332,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 out = said,
                 ask = ConfirmPrompt { question, _ ->
                     said.appendLine(question)
-                    question != SeatdAdvice.SEATD_INSTALL_QUESTION
+                    true
                 },
             ),
             pickLaunchers = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },

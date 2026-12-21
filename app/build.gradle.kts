@@ -97,6 +97,10 @@ dependencies {
     implementation(project(":features-onboarding"))
     implementation(project(":features-share"))
     implementation(project(":features-server"))
+    implementation(project(":features-mods"))
+    implementation(project(":features-desktop"))
+    implementation(project(":features-modes"))
+    implementation(project(":features-auth"))
     implementation(project(":integrations-http"))
     // The modes: the catalog that finds them, and every mode settings.gradle.kts found under modes/, by the same
     // listing, so a mode ships in the jar the moment its folder is there (modes/README.md).
@@ -124,6 +128,12 @@ dependencies {
     testImplementation(libs.ktor.server.test.host) {
         exclude(group = "io.ktor", module = "ktor-client-apache5")
     }
+    testImplementation(testFixtures(project(":features-auth")))
+    testImplementation(testFixtures(project(":features-desktop")))
+    testImplementation(testFixtures(project(":features-mods")))
+    testImplementation(testFixtures(project(":features-sessions")))
+    testImplementation(testFixtures(project(":features-usage")))
+    testImplementation(testFixtures(project(":features-diagnostics")))
     testImplementation(testFixtures(project(":features-turns")))
     // TestPorts: a port a test must know before anything binds it, reserved below the ephemeral range.
     testImplementation(testFixtures(project(":core")))
@@ -746,7 +756,9 @@ tasks.register("stageRelease") {
             }
         }
 
-        val companions = seatdAssets.orNull?.let { dir ->
+        val companions = checkNotNull(seatdAssets.orNull) {
+            "release stage requires the verified runtime archives in SPLICE_SEATD_ASSETS"
+        }.let { dir ->
             val pin = JsonSlurper().parse(seatdPin.asFile) as Map<*, *>
             val platforms = pin["platforms"] as Map<*, *>
             val names = platforms.values.map { (it as Map<*, *>)["asset"] as String }.toSortedSet()
@@ -756,7 +768,7 @@ tasks.register("stageRelease") {
                     "unexpected ${files.keys - names}"
             }
             names.associateWith(files::getValue)
-        }.orEmpty()
+        }
         val dist = distDir.get()
         dist.deleteRecursively()
         dist.mkdirs()

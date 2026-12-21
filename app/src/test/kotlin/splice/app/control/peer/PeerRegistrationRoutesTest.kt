@@ -32,8 +32,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
-import splice.app.peer.PeerMailbox
-import splice.app.peer.codex.CodexStandInAppServer
 import splice.core.config.Knob
 import splice.core.failure.HeadVoice
 import splice.core.util.JsonScalars
@@ -47,6 +45,13 @@ import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peercontrol.PeerHelpers
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.RunningHelper
+import splice.sessions.peerhost.PeerMailbox
+import splice.sessions.peerhost.codex.CodexStandInAppServer
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry

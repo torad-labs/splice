@@ -5,9 +5,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.observability.PerfOfflineSources
-import splice.app.observability.PerfTelemetry
-import splice.app.sources.PerfSourceFiles
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfScope
 import splice.core.util.EnvReader
@@ -16,7 +13,10 @@ import splice.core.util.MonoClock
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.usage.alerts.AlertStore
+import splice.usage.observability.PerfOfflineSources
+import splice.usage.observability.PerfTelemetry
 import splice.usage.perf.history.PerfEvidenceQuery
+import splice.usage.sources.PerfSourceFiles
 import java.nio.file.Path
 
 class PerfEvidenceAssemblyTest {

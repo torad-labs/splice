@@ -17,9 +17,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.client.mcp.HUB_PLUGIN_FLAG
-import splice.client.mcp.MCP_CONFIG_FLAG
 import splice.client.mcp.OWN_MCP_FILE_PREFIX
-import splice.client.mcp.PEER_MCP_SERVER
+import splice.core.mcp.MCP_CONFIG_FLAG
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.process.LaunchMarker
 import splice.core.util.HandledFailures
 import java.nio.file.InvalidPathException

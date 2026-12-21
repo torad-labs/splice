@@ -52,7 +52,6 @@ dependencies {
     compileOnly(libs.kotlinx.coroutines.core)
     compileOnly(libs.kotlinx.serialization.json)
     compileOnly(libs.ktor.client.core)
-    compileOnly(libs.ktor.client.java)
 }
 
 tasks.named<KotlinCompile>("compileKotlin") {

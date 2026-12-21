@@ -348,6 +348,47 @@ internal class DesktopAcpTest {
     }
 
     @Test
+    fun `missing result object on prompt reply fails honestly instead of succeeding`() {
+        val prompt = lines(
+            "read l",
+            update(CHUNK.replace("TEXT", "Partial")),
+            """echo '{"jsonrpc":"2.0","id":3}'""",
+            "read l",
+        )
+        val seen = rig("$opened\n$prompt") {
+            send(USER)
+            next { it.str("type") == "result" }
+        }
+        assertEquals("true", seen.last()["is_error"]?.jsonPrimitive?.content)
+        val errors = seen.last()["errors"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
+        assertTrue(errors.any { "neither result nor error" in it }, errors.toString())
+    }
+
+    @Test
+    fun `max_turn_requests closes still-pending tool call as failed instead of clean success`() {
+        val prompt = lines(
+            "read l",
+            update(
+                """{"sessionUpdate":"tool_call","toolCallId":"t-cap","title":"Run ls","kind":"execute",""" +
+                    """"status":"pending","rawInput":{"command":"ls"}}""",
+            ),
+            answer(3, "max_turn_requests"),
+            "read l",
+        )
+        val seen = rig("$opened\n$prompt") {
+            send(USER)
+            next { it.str("type") == "result" }
+        }
+        assertEquals("max_turn_requests", seen.last().str("stop_reason"))
+        val toolResult = seen.filter { it.str("type") == "user" }
+            .flatMap { (it.obj("message")["content"] as? JsonArray).orEmpty().map { b -> b.jsonObject } }
+            .single { it.str("type") == "tool_result" }
+        assertEquals("t-cap", toolResult.str("tool_use_id"))
+        assertEquals("true", toolResult["is_error"]?.jsonPrimitive?.content)
+        assertTrue(toolResult.str("content").orEmpty().isNotEmpty())
+    }
+
+    @Test
     fun `session record never recreates its file after remove closes it`() {
         val config = tmp.resolve("closed-record")
         val facts = SessionFacts(ProcessHandle.current().pid(), "s-close", tmp.toString(), "2.1.328", "sdk-cli", null)

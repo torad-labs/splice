@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import splice.core.install.HostSystem
 import splice.core.terminal.TerminalOutput
 import splice.core.util.ElapsedClock
 import splice.core.util.HandledFailures
@@ -259,13 +260,15 @@ internal class UpgradeDownloadTest {
         server.executor = pool
         val own = "this platform's jar".toByteArray()
         val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val sums = "${sha(body)}  splice.jar\n${sha(own)}  splice-linux-amd64.jar\n${sha(body)}  splice-launch\n"
+        val hub = listOf("splice-mcp-front", "splice-mcp-holder")
+        val sums = "${sha(body)}  splice.jar\n${sha(own)}  splice-linux-amd64.jar\n${sha(body)}  splice-launch\n" +
+            hub.joinToString("") { "${sha(own)}  $it\n" }
         val files = mapOf(
             "/v9/sha256sums.txt" to sums.toByteArray(),
             "/v9/splice-linux-amd64.jar" to own,
             "/v9/splice.jar" to body,
             "/v9/splice-launch" to body,
-        )
+        ) + hub.associate { "/v9/$it" to own }
         files.forEach { (path, bytes) ->
             server.createContext(path) { exchange ->
                 asked += exchange.requestURI.path
@@ -279,16 +282,18 @@ internal class UpgradeDownloadTest {
         val process = UpgradeProcess { _, _ -> UpgradeExit(0, "splice 0.3.9") }
         val quiet = TerminalOutput { }
         val listed = dir.resolve("listed")
-        UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", PlatformJarName("Linux", "amd64"))
-            .stage(base, listed)
+        val linux = PlatformJarName(HostSystem("Linux", "amd64"))
+        UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", linux).stage(base, listed)
         assertEquals(own.decodeToString(), Files.readString(listed.resolve("splice.jar")), "it lands as the one jar")
+        hub.forEach { assertTrue(Files.isExecutable(listed.resolve(it)), "Linux x86-64 gets $it") }
         assertFalse("/v9/splice.jar" in asked, "the jar of all four is not downloaded: $asked")
 
         asked.clear()
         val unlisted = dir.resolve("unlisted")
-        UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", PlatformJarName("Mac OS X", "x86_64"))
-            .stage(base, unlisted)
+        val mac = PlatformJarName(HostSystem("Mac OS X", "x86_64"))
+        UpgradeRelease(quiet, JdkUpgradeFetch(pacing), process, "java", mac).stage(base, unlisted)
         assertArrayEquals(body, Files.readAllBytes(unlisted.resolve("splice.jar")), "a platform with no jar of its own")
+        hub.forEach { assertFalse(Files.exists(unlisted.resolve(it)), "a Mac must not stage $it") }
         assertTrue("/v9/splice.jar" in asked, "$asked")
     }
 }

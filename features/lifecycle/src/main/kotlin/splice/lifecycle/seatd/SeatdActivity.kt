@@ -1,10 +1,10 @@
 package splice.lifecycle.seatd
 
 import splice.core.util.HandledFailures
-import splice.lifecycle.process.ProcessOutcome
-import splice.lifecycle.process.ProcessRequest
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.ProcessStderr
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

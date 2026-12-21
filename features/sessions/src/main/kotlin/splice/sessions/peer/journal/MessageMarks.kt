@@ -49,7 +49,7 @@ internal object MessageMarks {
 }
 
 /** The SHA-256 of a message's text, in lowercase hex: what an inbox and an outbox keep of a text instead of the text. */
-public object MessageDigests {
+internal object MessageDigests {
     public fun of(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
 }

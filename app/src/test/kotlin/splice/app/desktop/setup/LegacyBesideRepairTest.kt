@@ -9,16 +9,26 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
-import splice.app.desktop.record.DesktopAppRecord
-import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
 import splice.client.desktop.HYBRID_POINTER_KEY
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.record.DesktopAppRecord
+import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopLibraryFiles
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.LegacyBesideRepair
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
+import splice.desktop.testing.DesktopFixtures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+
+// Pin the identifier written by pre-migration versions independently of the repair implementation.
+private const val LEGACY_SIDE_BY_SIDE_ID = "splice-side-by-side"
 
 class LegacyBesideRepairTest {
     @Test
@@ -39,7 +49,7 @@ class LegacyBesideRepairTest {
                 """{"appliedId":"$idA","entries":[{"id":"$idA","name":"A"},{"id":"$idB","name":"B"}]}""",
             )
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 app.putIn(door)
                 val spliceId = requireNotNull(records.get().appId)
@@ -77,7 +87,7 @@ class LegacyBesideRepairTest {
                 """"entries":[{"id":"$LEGACY_SIDE_BY_SIDE_ID","name":"splice"}]}"""
             Files.writeString(config.meta, originalMeta)
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 app.putIn(door)
                 // Both raw pre-repair snapshots stay preserved across repeated enable calls.
@@ -142,7 +152,7 @@ class LegacyBesideRepairTest {
             Files.writeString(config.file(idA), """{"inferenceProvider":"custom","name":"A"}""")
             Files.writeString(config.meta, """{"appliedId":"$idA","entries":[{"id":"$idA","name":"A"}]}""")
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 app.putIn(door)
                 val spliceId = requireNotNull(records.get().appId)
@@ -181,7 +191,7 @@ class LegacyBesideRepairTest {
             Files.createDirectories(config.library)
             Files.writeString(config.meta, """{"appliedId":null,"hybridPointer":{"mode":"v1"},"entries":[]}""")
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {})
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 app.putIn(door)
                 val spliceId = requireNotNull(records.get().appId)
@@ -231,7 +241,7 @@ class LegacyBesideRepairTest {
             // Point DesktopRecords inside a regular file so persisting the recovery record fails with IOException.
             val notADir = Files.writeString(tmp.resolve("blocked-state"), "x")
             val failingRecords = DesktopRecords(notADir.resolve("desktop.json"), LogSink {})
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(failingRecords, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 assertThrows(IOException::class.java) { app.putIn(door) }
                 assertEquals(originalMeta, Files.readString(config.meta), "live _meta.json must stay untouched")
@@ -258,7 +268,7 @@ class LegacyBesideRepairTest {
                 update { it.copy(on = true, appId = spliceId, appLibrary = plan.record) }
             }
             Files.writeString(config.file(spliceId), """{"inferenceProvider":"gateway"}""")
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 assertTrue(app.takeOut())
                 assertFalse(Files.exists(config.file(spliceId)), "partial config file must be cleaned up")
@@ -290,7 +300,7 @@ class LegacyBesideRepairTest {
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
                 update { it.copy(on = true, appId = LEGACY_SIDE_BY_SIDE_ID, appLibrary = held) }
             }
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.json")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.json")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 assertTrue(app.refreshed(door))
                 assertEquals(priorId, records.get().appLibrary?.replacedApplied)
@@ -312,7 +322,7 @@ class LegacyBesideRepairTest {
             val records = DesktopRecords(stateDir.resolve("desktop.json"), LogSink {}).apply {
                 update { it.copy(on = true, appId = LEGACY_SIDE_BY_SIDE_ID, appLibrary = held) }
             }
-            DesktopManagedPolicy.within(tmp.resolve("no-managed.plist")) {
+            DesktopFixtures.within(tmp.resolve("no-managed.plist")) {
                 val app = DesktopAppMode(records, DesktopAppLibrary(config), DesktopPrograms(stateDir, env))
                 assertFalse(app.refreshed(door), "absent Claude-3p must never be created by refreshed()")
                 assertFalse(

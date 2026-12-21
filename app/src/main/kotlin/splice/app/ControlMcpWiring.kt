@@ -8,9 +8,6 @@ import kotlinx.coroutines.sync.Mutex
 import splice.app.control.McpServiceRefresh
 import splice.app.control.api.McpHubVerdict
 import splice.app.mcp.McpHarnessAutoSync
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.mcp.McpServiceStartup
-import splice.app.sources.mcp.McpAttached
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.APP_MCP_SLICE
@@ -22,13 +19,15 @@ import splice.control.mcp.McpRequestBudget
 import splice.control.mcp.McpServerCeiling
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.core.config.Knob
-import splice.core.config.UserHome
 import splice.core.listen.McpHubPort
 import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.McpInventory
 import splice.core.mcp.McpSharing
 import splice.launch.LaunchSpec
-import splice.storage.config.StateDirOrigin
+import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpServiceStartup
+import splice.mcp.sources.McpAttached
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpToolResultStore
 import splice.topology.TopologySnapshot
@@ -77,7 +76,8 @@ internal class ControlMcpWiring(
      *  one would double the "malformed"/"unreadable" diagnostics on the same file. Split out of
      *  ControlPlane.start to keep that budget; the census only WIDENS what `/api/mcp` can report, it never
      *  changes what [sharing] rewrites (see McpHostingWiring.kt's header). */
-    fun host(home: Path, sharing: McpSharing, launchSpecs: List<LaunchSpec>): ControlMcp {
+    fun host(sharing: McpSharing, launchSpecs: List<LaunchSpec>): ControlMcp {
+        val home = statePaths.homeDir
         val globalRead = McpGlobalRead(
             home,
             log,
@@ -87,7 +87,7 @@ internal class ControlMcpWiring(
         val inventory = McpInventoryWiring(home, sharing, globalRead, launchSpecs).inventory
         val config = hostConfig()
         // MCP hub steps 3 and 4: the daemon half the hub front calls; the host's sweep stops ended sessions' copies.
-        val wiring = McpHubWiring(globalRead, statePaths.stateDir)
+        val wiring = McpHubWiring(globalRead, statePaths)
         val hub = wiring.hub(
             sharing,
             config.initializeTimeout,
@@ -106,24 +106,22 @@ internal class ControlMcpWiring(
         return ControlMcp(host, inventory, McpAttached { hub.attached() }, McpHubVerdict(wiring.offReason))
     }
 
-    fun services(bound: ControlMcp, home: Path): McpServiceRefresh = McpServiceRefresh {
+    fun services(bound: ControlMcp): McpServiceRefresh = McpServiceRefresh {
         val frontPort = McpHubPort().resolve().takeIf { bound.live.live() }
-        McpServiceStartup(statePaths, log).refresh(bound.host, home, frontPort)
+        McpServiceStartup(statePaths, log).refresh(bound.host, frontPort)
     }
 
     /** Refreshes registered MCP services and starts opt-in background harness sync once the control port is bound. */
     suspend fun onControlBound(
         services: McpServiceRefresh,
         scope: CoroutineScope,
-        home: Path,
         controlPort: Int,
         syncLock: Mutex? = null,
     ) {
         services.refresh()
-        val syncHome = if (statePaths.origin == StateDirOrigin.OVERRIDE) home else UserHome.dir(statePaths.envReader)
         val seams = McpHarnessSyncSeams(controlPortOverride = controlPort.takeIf { it > 0 }, snapshot = snapshot)
         McpHarnessAutoSync(
-            home = syncHome,
+            home = statePaths.homeDir,
             paths = statePaths,
             env = statePaths.envReader,
             log = log,

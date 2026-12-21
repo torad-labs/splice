@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.McpGlobalRead
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.FakeMcpServer
 import splice.control.mcp.McpHost
@@ -21,6 +20,10 @@ import splice.core.mcp.McpHarness
 import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpServiceStartup
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter
@@ -53,18 +56,18 @@ class McpServiceStartupTest {
         val clients = mutableMapOf<Path, Map<String, JsonObject>>()
         val startup = McpServiceStartup(paths, {}) { target, entries ->
             clients[target] = entries
-            CodexRpcSyncResult(ok = true)
+            CodexRpcSyncResult.Synced()
         }
         val host = McpHost(sharing, global, log = {})
         try {
-            val empty = startup.refresh(host, home, null)
+            val empty = startup.refresh(host, null)
             assertEquals("""{"ok":true,"registered":false}""", empty.body)
             val first = home.resolve("first")
             val second = home.resolve("second")
             install("worker", JsonObject(FakeMcpServer.entry() + ("cwd" to JsonPrimitive(home.toString()))), first)
             install("docs", endpoint, first)
             install("catalog", endpoint, second)
-            val reply = startup.refresh(host, home, null)
+            val reply = startup.refresh(host, null)
             assertEquals(HttpStatus.OK, reply.status, reply.body)
             assertEquals("""{"ok":true,"registered":true}""", reply.body)
             val servers = Json.parseToJsonElement(host.statusJson()).jsonObject.getValue("servers").jsonObject
@@ -92,14 +95,14 @@ class McpServiceStartupTest {
         val startup = McpServiceStartup(paths, {}) { target, entries ->
             if (target == active) {
                 installed = entries
-                CodexRpcSyncResult(ok = true)
+                CodexRpcSyncResult.Synced()
             } else {
-                CodexRpcSyncResult(ok = false, error = "unavailable")
+                CodexRpcSyncResult.Failed("unavailable")
             }
         }
         val host = McpHost(sharing, global, log = {})
         try {
-            val reply = startup.refresh(host, home, null)
+            val reply = startup.refresh(host, null)
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE, reply.status)
             assertEquals("""{"ok":false,"registered":true,"error":"unavailable"}""", reply.body)
             assertEquals(setOf("b"), installed.keys)

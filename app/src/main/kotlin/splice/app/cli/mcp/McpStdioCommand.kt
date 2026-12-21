@@ -4,19 +4,19 @@
 // Desktop keeps in its MCP log, and never carries a header value or the MCP access key.
 package splice.app.cli.mcp
 
-import splice.app.cli.AdminSupport
-import splice.app.mcp.McpHarnessSyncSeams
-import splice.app.mcp.stdio.McpLegacySse
-import splice.app.mcp.stdio.McpStdioBridge
 import splice.app.mcp.stdio.McpStdioResolution
-import splice.app.mcp.stdio.McpStdioTarget
 import splice.app.mcp.stdio.McpStdioTargets
-import splice.app.mcp.stdio.McpStreamableHttp
+import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.http.HttpClients
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.stdio.McpLegacySse
+import splice.mcp.harness.stdio.McpStdioBridge
+import splice.mcp.harness.stdio.McpStdioTarget
+import splice.mcp.harness.stdio.McpStreamableHttp
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.InputStream
@@ -42,7 +42,7 @@ internal class McpStdioCommand(
             err.line("usage: splice mcp $MCP_STDIO_USAGE")
             return 2
         }
-        val home = homeOverride ?: AdminSupport.home()
+        val home = homeOverride ?: UserHome.dir(env)
         val paths = TopologyStatePaths(env, home).current()
         val log = LogSink { err.line(it.trimEnd()) }
         return when (val found = McpStdioTargets(home, paths, env, log, seams).resolve(name)) {

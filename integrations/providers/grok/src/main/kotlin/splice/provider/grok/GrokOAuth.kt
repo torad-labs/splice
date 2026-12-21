@@ -6,7 +6,6 @@
 // desktop client id is not a secret (it's the CLI's, reused so no separate grok binary is needed).
 package splice.provider.grok
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -14,6 +13,7 @@ import kotlinx.serialization.json.buildJsonObject
 import splice.core.auth.CredentialExpiry
 import splice.core.auth.Pkce
 import splice.core.auth.PkceGenerator
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.JsonScalars
@@ -27,7 +27,7 @@ private const val WIRE_REFRESH_TOKEN = "refresh_token"
 
 // FILE SCOPE ON PURPOSE: one configured Json parser shared by every call. As a member it would be
 // rebuilt per GrokOAuth construction, and the callers construct one per login/refresh.
-private val grokJson = Json { ignoreUnknownKeys = true }
+private val grokJson = SpliceJson.ignoreUnknown
 
 /** The grok OAuth wire builders and response parsers. Stateless — collaborators construct one. */
 internal class GrokOAuth {

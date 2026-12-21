@@ -5,6 +5,7 @@
 // is so from the moment it stops running, so they ask here.
 package splice.app
 
+import splice.core.process.LinuxProcStat
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
@@ -16,18 +17,17 @@ internal object EndedProcesses {
     fun ended(handle: ProcessHandle): Boolean {
         if (!handle.isAlive) return true
         val statFile = Path.of("/proc/${handle.pid()}/stat")
-        val stat = if (!Files.exists(statFile)) {
+        val state = if (!Files.exists(statFile)) {
             null
         } else {
             try {
-                Files.readString(statFile)
+                LinuxProcStat(Files.readAllBytes(statFile)).state
             } catch (failure: IOException) {
                 HandledFailures.record("test.ended_processes.read_stat", failure)
                 null
             }
         }
-        // The state is the first field after the command's name, which is in parentheses and may hold any character.
-        return stat?.substringAfterLast(')')?.trim()?.firstOrNull() in ENDED || !handle.isAlive
+        return state in ENDED || !handle.isAlive
     }
 
     // Z: ended and not collected. X: being removed.

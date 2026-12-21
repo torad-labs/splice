@@ -15,7 +15,6 @@
 // retry to the new daemon, so an upgrade from the console cuts no compaction it could have waited for.
 package splice.lifecycle.upgrade
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -23,6 +22,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
@@ -90,7 +90,7 @@ public fun interface UpgradeRunLauncher {
 public class UpgradeRuns(env: EnvReader, private val launcher: UpgradeRunLauncher) {
     private val layout = UpgradeLayout(env)
     private val root: Path = layout.share.resolve("upgrade-runs")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // One start at a time, without holding a monitor across the run's files and the launch: a second
     // request while one starts is Busy, as one while a run goes is.

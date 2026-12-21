@@ -1,17 +1,9 @@
-// NEW: the control plane's one LaunchService, moved out of ControlPlane.kt by its own seam, behavior unchanged
-// (concentration): the materializer, the transcript copies a resume across heads rewrites, the
-// Claude login arm and the MCP hub launch. The login owner and accounts port it builds land in the [ClaudeLoginSlot]
-// ControlPlane holds from its first line, at the same moment as before, so every reader that asks later finds them.
+// Launch, resume and MCP share the daemon’s native login guard and client home.
 package splice.app
 
-import splice.app.auth.claude.ClaudeAccountsPort
-import splice.app.auth.claude.ClaudeIdentityRefresh
-import splice.app.auth.claude.ClaudeLoginOwner
-import splice.app.auth.claude.ClaudeLoginWiring
-import splice.app.auth.claude.ClaudePoolChanges
-import splice.app.daemon.BootedTopology
 import splice.app.daemon.DaemonMaterializer
 import splice.app.launch.HookProcessExec
+import splice.auth.claude.ClaudeLoginOwner
 import splice.client.ClaudeConfigMaterializer
 import splice.client.mcp.HostedMcpOverlay
 import splice.client.mcp.McpHubFront
@@ -37,37 +29,17 @@ import splice.core.mcp.McpSharing
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.storage.config.TurnKey
-import splice.upstream.LifecycleScope
-import splice.usage.quota.ClientUserAgent
+import splice.storage.process.LaunchOwners
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.days
-
-/** The Claude login owner and accounts port, null until a Claude head's login machinery is built. Readers capture the
- *  slot, never its values, so each read finds what the launch service wired last. */
-internal class ClaudeLoginSlot {
-    var owner: ClaudeLoginOwner? = null
-
-    // V4-410 follow-on: the add and remove of a Claude head's subscriptions, read by the accounts port's
-    // `client` arm (ClaudeAccountsArm).
-    var accounts: ClaudeAccountsPort? = null
-}
-
-/** What the Claude login arm is built from, and the [slot] it lands in. */
-internal data class ClaudeLoginInputs(
-    val scope: LifecycleScope,
-    val userAgent: ClientUserAgent,
-    val identities: ClaudeIdentityRefresh,
-    val poolChanges: ClaudePoolChanges,
-    val slot: ClaudeLoginSlot,
-)
 
 internal class ControlLaunchWiring(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
     private val daemon: DaemonEnvironment,
-    private val topology: BootedTopology,
+    private val wrap: WrappedHead,
     /** Whether a Claude Code version holds --plugin-dir-no-mcp, asking for its check when it has no verdict yet. */
     private val pluginFlags: PluginFlagHolds,
-    private val login: ClaudeLoginInputs,
+    private val owner: ClaudeLoginOwner,
     private val own: OwnMcpServers,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
@@ -92,13 +64,13 @@ internal class ControlLaunchWiring(
      *  home the materializer's DR-102 guard protects, so the vanilla dir wrap targets is the one
      *  the guard refuses to every other head. */
     fun service(
-        home: Path,
         sharing: McpSharing,
         controlPort: Int,
         hub: McpHubLive,
         notices: splice.launch.LaunchNotices,
         plugins: LaunchPlugins = LaunchPlugins(),
     ): LaunchService {
+        val home = statePaths.homeDir
         val materializer = materializer(home, sharing, controlPort)
         val services = splice.client.mcp.McpServiceRegistry(home, statePaths.envReader, statePaths)
         val copying = CopyingOriginals { config.getConfig().keepTranscriptCopies }
@@ -107,24 +79,12 @@ internal class ControlLaunchWiring(
         }
         val originals = TranscriptOriginals(statePaths, keeping = copying, cutoff = window, log = log)
         val rewriter = TranscriptModelRewrite(originals = originals)
-        val wrap = WrappedHead(home)
-        val arm = ClaudeLoginWiring(
-            statePaths,
-            login.scope,
-            wrap,
-            log,
-            login.userAgent,
-            login.identities,
-            login.poolChanges,
-        ).create(topology.snapshot?.read() ?: splice.core.topology.Topology())
-        val owner = arm.owner
-        login.slot.owner = owner
-        login.slot.accounts = arm.accounts
-        owner.places().map { it.head }.distinct().forEach(login.poolChanges::publish)
         // the moves in flight under the daemon's own state root, where Continue on writes them and the boot sweep clears
         val moving = MovingTrust(statePaths.movingTrustDir)
         return LaunchService(
             materializer,
+            envReader = statePaths.envReader,
+            owners = LaunchOwners(statePaths.stateDir),
             resumeAcrossHeads = ResumeAcrossHeads(rewriter),
             wrap = wrap,
             moving = moving,

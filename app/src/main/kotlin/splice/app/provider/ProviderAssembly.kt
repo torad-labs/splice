@@ -8,11 +8,13 @@ package splice.app.provider
 import kotlinx.coroutines.CoroutineScope
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
-import splice.app.server.UpstreamPools
+import splice.auth.Wired
+import splice.auth.WiredAccount
 import splice.core.topology.AuthCompatibility
 import splice.core.topology.Dialect
 import splice.core.util.LogSink
 import splice.oauth.grok.GrokRefresh
+import splice.server.pool.UpstreamPools
 import splice.storage.config.StatePaths
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,8 +30,8 @@ internal class ProviderAssembly(
     private val refreshCall: TokenUrlRefreshCall,
     private val museArm: MuseResponsesArm = MuseResponsesArm(statePaths, log, probeScope),
     private val claudeAccounts: ClaudeAccountWiring = ClaudeAccountWiring(statePaths, log),
-    private val claudeChanges: splice.app.auth.claude.ClaudePoolChanges = splice.app.auth.claude.ClaudePoolChanges(),
-    performance: splice.app.observability.PerfTelemetry? = null,
+    private val claudeChanges: splice.auth.claude.ClaudePoolChanges = splice.auth.claude.ClaudePoolChanges(),
+    performance: splice.usage.observability.PerfTelemetry? = null,
 ) {
     /** gpt-speed: each Claude Code session's speed, kept across restarts, read by every ChatGPT head's turns and set by
      *  the speed hook (the daemon's one record). */

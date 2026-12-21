@@ -17,12 +17,13 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.LoginAlerting
+import splice.auth.claude.ClaudeAccountFolders
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.usage.ModelQuota
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.WallClock
+import splice.diagnostics.doctor.accounts.LoginAlerting
 import splice.head.usage.QuotaTracker
 import splice.usage.alerts.AlertCommand
 import splice.usage.alerts.AlertDelivery

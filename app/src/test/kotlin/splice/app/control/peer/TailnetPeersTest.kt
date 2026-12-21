@@ -49,9 +49,6 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.peer.PeerLines
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
-import splice.app.peer.PeerMailbox
-import splice.app.peer.PeerPlaces
-import splice.app.peer.PeerSupervisor
 import splice.core.config.Knob
 import splice.core.failure.HeadVoice
 import splice.core.terminal.TerminalOutput
@@ -70,10 +67,18 @@ import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peercontrol.PeerParts
+import splice.sessions.peercontrol.PeerServiceSource
+import splice.sessions.peercontrol.PeerServices
+import splice.sessions.peercontrol.TailnetPeerSends
+import splice.sessions.peerhost.PeerMailbox
+import splice.sessions.peerhost.PeerPlaces
+import splice.sessions.peerhost.PeerSupervisor
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.sessions.testing.PeerHostFixture
 import splice.share.client.PeerDestination
 import splice.share.client.PeerDestinations
 import splice.share.client.RemotePeer
@@ -497,7 +502,7 @@ class TailnetPeersTest {
                 put("socket", socks.resolve("o.sock").toString())
             },
         )
-        val names = TailnetSessionRows(registry).rows(shown).mapNotNull { JsonScalars.str(it, "name") }.toSet()
+        val names = PeerHostFixture.sessionRows(registry, shown).mapNotNull { JsonScalars.str(it, "name") }.toSet()
         assertEquals(setOf(DESKTOP_NAME, "4d5e6f70", "5e6f7081"), names, "a name that cannot be shown is its short id")
     }
 

@@ -9,13 +9,13 @@
 // stat appends are asynchronous best-effort on the bounded process-wide file lane.
 package splice.head.compact
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
@@ -109,7 +109,7 @@ public class CompactStats(
     // corruption, and the totals below are LOW by it.
     private val skippedLogged = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // One line per append-failure STREAK (UsageRingFile's latch): a full disk must not firehose the log, and an
     // append that lands ends the streak so the next one is said again.

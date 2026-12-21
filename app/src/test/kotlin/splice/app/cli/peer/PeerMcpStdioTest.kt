@@ -11,11 +11,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.peer.DESKTOP_PEER_BRIDGE
-import splice.app.peer.LivePeerStdioProcesses
-import splice.app.peer.PeerMcpPost
-import splice.app.peer.PeerStdioProcesses
-import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -28,6 +23,11 @@ import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRegistration
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
+import splice.sessions.peerhost.DESKTOP_PEER_BRIDGE
+import splice.sessions.peerhost.LivePeerStdioProcesses
+import splice.sessions.peerhost.PeerMcpPost
+import splice.sessions.peerhost.PeerStdioProcesses
+import splice.sessions.testing.PeerRetirementFixture
 import java.net.HttpURLConnection
 import java.nio.file.Files
 import java.nio.file.Path
@@ -194,7 +194,7 @@ class PeerMcpStdioTest {
             assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
             assertEquals(1, registeredBodies.size, "subsequent calls reuse the attached standalone agy peer")
 
-            val retirement = PeerOwnerRetirement(store, LogSink {})
+            val retirement = PeerRetirementFixture(store, LogSink {})
             assertFalse(retirement.retired(name))
             harness.outputStream.close()
             harness.waitFor()

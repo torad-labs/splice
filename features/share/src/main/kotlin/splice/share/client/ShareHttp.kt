@@ -7,14 +7,15 @@ package splice.share.client
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.server.RemoteAnswer
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.http.HttpClients
 import splice.share.server.SHARE_ERROR_PREFIX
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -43,13 +44,13 @@ internal fun interface BodyReader<T> {
 }
 
 internal class ShareHttp(private val io: CoroutineDispatcher) {
-    private val http: HttpClient = HttpClient.newBuilder()
-        .version(HttpClient.Version.HTTP_1_1)
-        .connectTimeout(Duration.ofMillis(SHARE_CONNECT_MS))
-        // A sharing machine is on this LAN or tailnet: no proxy ever stands between them (peers on the tailnet).
-        .proxy(HttpClient.Builder.NO_PROXY)
-        .build()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val http: HttpClient = HttpClients().jdk(
+        version = HttpClient.Version.HTTP_1_1,
+        connectTimeout = Duration.ofMillis(SHARE_CONNECT_MS),
+        // A LAN or tailnet peer is reached directly.
+        proxy = HttpClient.Builder.NO_PROXY,
+    )
+    private val json = SpliceJson.ignoreUnknown
     private val connectSeconds = Duration.ofMillis(SHARE_CONNECT_MS).toSeconds()
     private val answerSeconds = Duration.ofMillis(SHARE_ANSWER_MS).toSeconds()
 

@@ -7,9 +7,9 @@ package splice.oauth
 
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.header
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.CredentialJson
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -156,7 +156,7 @@ internal class LoginIo(
     private val browser: BrowserOpener = SystemBrowserOpener(output),
 ) {
 
-    private val loginJson = Json { ignoreUnknownKeys = true }
+    private val loginJson = SpliceJson.ignoreUnknown
 
     /** Only an authored diagnosis crosses into the console. Extra CLI detail never enters a login record. */
     internal fun failed(

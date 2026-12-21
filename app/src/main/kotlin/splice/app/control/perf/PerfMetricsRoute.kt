@@ -5,8 +5,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondBytes
 import kotlinx.coroutines.runInterruptible
-import splice.app.observability.PerfTelemetry
 import splice.observability.export.PerfScrape
+import splice.usage.observability.PerfTelemetry
 
 /** The exporter lends an immutable cache snapshot with room for this single UTF-8 encoding. */
 internal class PerfMetricsRoute(private val work: PerfHttpWork) {

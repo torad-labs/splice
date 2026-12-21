@@ -36,6 +36,7 @@ package splice.storage.config
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.core.util.ProcessEnv
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -162,11 +163,14 @@ public class StatePaths(
     baseOverride: Path? = null,
     /** The environment these paths were resolved under: the daemon's, read again by what lives beside splice's state,
      *  such as Claude Desktop's configuration. */
-    public val envReader: EnvReader = EnvReader(System::getenv),
-    homeDir: Path = UserHome.dir(envReader),
+    public val envReader: EnvReader = ProcessEnv,
+    /** The client home does not move when state is relocated to another directory or volume. */
+    public val homeDir: Path = UserHome.dir(envReader),
 ) {
     private val fromEnv: Path? =
         pathOrNull(envReader(STATE_DIR_ENV)) ?: pathOrNull(envReader(LEGACY_STATE_DIR_ENV))
+
+    public val claudeDir: Path = homeDir.resolve(UserHome.CLAUDE_DIR)
 
     /** Extension sources follow HOME, never a legacy or overridden state directory. */
     public val modSource: Path = Path.of(SPLICE_STATE_HOME, "mods")

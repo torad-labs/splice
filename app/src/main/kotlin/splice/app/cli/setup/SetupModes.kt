@@ -6,13 +6,13 @@
 // already on is left as it is; the console's Modes page turns one off.
 package splice.app.cli.setup
 
-import splice.app.modes.ModeBoot
 import splice.core.topology.TopologyWriteResult
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.modes.api.ModeCaller
+import splice.modes.api.ModeCatalogReader
 import splice.modes.api.ModeRule
 import splice.topology.ModeTableEdit
 import splice.topology.ModeTableWrite
@@ -47,8 +47,9 @@ internal fun interface ModeRows {
 /** Every mode the jar carries, on as `[modes.<name>] on` says, else as its manifest does (ModeRule). */
 internal class CarriedModes : ModeRows {
     override fun invoke(path: Path): List<ModeRow> {
-        val tables = if (Files.exists(path)) TopologyLoader.parse(Files.readString(path)).modes else emptyMap()
-        return ModeBoot().catalog.modes.filterNot { it.name in MODE_TEMPLATES }.map { mode ->
+        val tables = if (Files.exists(path)) TopologyLoader.read(path).modes else emptyMap()
+        val catalog = ModeCatalogReader(ClassLoader.getSystemClassLoader()).read()
+        return catalog.modes.filterNot { it.name in MODE_TEMPLATES }.map { mode ->
             val setting = tables[mode.name]
             val every = ModeRule.everyHead(mode.manifest, setting).on
             val callers = ModeCaller.entries.filter { ModeRule.everyHead(mode.manifest, setting, it).on }
@@ -92,7 +93,7 @@ internal class SetupModes(
      *  Returns how many requested modes could not be turned on. */
     fun save(path: Path, on: List<String>): Int {
         if (on.isEmpty()) return 0
-        val topology = Cancellables.runCatchingBestEffort { TopologyLoader.parse(Files.readString(path)) }
+        val topology = Cancellables.runCatchingBestEffort { TopologyLoader.read(path) }
             .onFailure { HandledFailures.record("setup.modes.read_topology", it) }
             .getOrNull()
         val backups = TopologyStatePaths(env).of(topology).configBackupsDir

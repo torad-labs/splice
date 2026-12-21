@@ -1,7 +1,6 @@
 package splice.codemode.probes
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -18,6 +17,7 @@ import kotlinx.serialization.json.put
 import splice.app.provider.codex.HeadCodeModeControls
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.core.util.JsonWire
+import splice.http.HttpClients
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -37,7 +37,7 @@ public class CodeModeHttpInterruptProbe(private val directory: Path) : CodeModeI
         val server = CodeModeProbeControlServer.build(ConfigService(paths), management, INTERRUPT_PROBE_HEAD, controls)
         val body = buildJsonObject { put("conversation_key", conversationKey) }
         val path = "/api/heads/$INTERRUPT_PROBE_HEAD/sessions/${sessionId.encodeURLPathPart()}/interrupt"
-        val client = HttpClient(Java) { expectSuccess = false }
+        val client = HttpClients().javaEngine(followRedirects = true)
         try {
             server.start()
             val url = "http://127.0.0.1:${server.listeningPort}$path"

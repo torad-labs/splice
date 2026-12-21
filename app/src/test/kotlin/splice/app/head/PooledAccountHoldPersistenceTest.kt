@@ -4,9 +4,11 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.provider.Wired
-import splice.app.provider.WiredAccount
-import splice.app.provider.WiredAccountQuota
+import splice.auth.HeadAccountPools
+import splice.auth.ProviderHoldFiles
+import splice.auth.Wired
+import splice.auth.WiredAccount
+import splice.auth.WiredAccountQuota
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider

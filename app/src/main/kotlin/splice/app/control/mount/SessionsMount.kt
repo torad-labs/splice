@@ -16,7 +16,6 @@ import splice.app.control.RelaunchCommands
 import splice.app.control.SessionMountPorts
 import splice.app.control.mount.fallback.SessionFallbackRoute
 import splice.app.mods.ui.ModSessionRows
-import splice.core.config.UserHome
 import splice.core.session.transcript.SessionTranscriptViewEnabled
 import splice.head.live.LiveRepliesSource
 import splice.head.live.LiveRoute
@@ -68,7 +67,7 @@ internal class SessionsMount(
         handover = RegistryHandover(sessions, ProcessWaiter()),
         // the listing Sessions draws, so a session Claude Code forgot on a clean exit still moves from its Ended card
         registry = wiring.listed,
-        home = UserHome.dir(),
+        home = wiring.home,
         ledger = wiring.moveLedger,
         // what a relaunch starts a session on: the command it was started with, and the model its row reports
         relaunches = RelaunchCommands(

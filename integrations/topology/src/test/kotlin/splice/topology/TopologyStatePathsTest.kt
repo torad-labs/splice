@@ -10,12 +10,43 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.topology.DaemonConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.storage.config.KeyStore
+import splice.storage.config.KeyStorePath
 import java.nio.file.Files
 import java.nio.file.Path
 
 class TopologyStatePathsTest {
 
     private fun env(vararg pairs: Pair<String, String>) = EnvReader { name -> pairs.toMap()[name] }
+
+    @Test
+    fun `switching config selectors keeps each topology with its own credentials`(@TempDir tmp: Path) {
+        val xdg = tmp.resolve("xdg")
+        val base = env("HOME" to tmp.toString(), "XDG_CONFIG_HOME" to "", "SPLICE_CONFIG" to "")
+        val custom = env("HOME" to tmp.toString(), "XDG_CONFIG_HOME" to xdg.toString(), "SPLICE_CONFIG" to "")
+        val explicit = env(
+            "HOME" to tmp.toString(),
+            "XDG_CONFIG_HOME" to xdg.toString(),
+            "SPLICE_CONFIG" to "~/team A/work.toml",
+        )
+        val profiles = listOf(
+            base to tmp.resolve(".config/splice/splice.toml"),
+            custom to xdg.resolve("splice/splice.toml"),
+            explicit to tmp.resolve("team A/work.toml"),
+        )
+        for ((reader, file) in profiles) {
+            Files.createDirectories(file.parent)
+            Files.writeString(file, "[daemon]\nstate_dir = \"${file.parent}/state\"\n")
+            assertEquals(file.parent.resolve("state"), TopologyStatePaths(reader).current().stateDir)
+            val keys = KeyStorePath.defaultPath(reader)
+            assertEquals(file.resolveSibling("keys.toml"), keys)
+            KeyStore(keys).write("TEST_API_KEY", file.toString())
+        }
+        for ((reader, file) in profiles.reversed()) {
+            val stored = KeyStore(KeyStorePath.defaultPath(reader)).read("TEST_API_KEY")
+            assertEquals(file.toString(), stored)
+        }
+    }
 
     @Test
     fun `a declared state_dir wins over the environment, as the daemon resolves it`(@TempDir tmp: Path) {

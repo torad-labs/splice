@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.GATEWAY_VERSION
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 
@@ -25,7 +26,7 @@ private const val RPC_METHOD_NOT_FOUND = -32601
 /** What a parsed message is; the host branches on this once and never re-inspects the object. */
 internal enum class RpcKind { REQUEST, NOTIFICATION, RESPONSE, INVALID }
 
-internal class JsonRpcCodec(private val json: Json = Json { ignoreUnknownKeys = true }) {
+internal class JsonRpcCodec(private val json: Json = SpliceJson.ignoreUnknown) {
 
     fun parse(text: String): JsonObject? = try {
         json.parseToJsonElement(text) as? JsonObject

@@ -14,12 +14,12 @@ import splice.core.budget.NoHeadBudget
 import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
+import splice.core.session.NoHeadEvents
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.HeadDeps
 import splice.head.HeadModels
 import splice.head.HeadServer
-import splice.head.NoHeadEvents
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
 import splice.head.admission.RequestMaterializationGate
@@ -47,10 +47,10 @@ internal class HeadServerFactory(
      *  a factory built outside the daemon (tests); Daemon passes ControlPlane's, because a
      *  head built without it would serve turns the console never hears of. */
     private val console: ConsoleEventPublisher? = null,
-    performance: splice.app.observability.PerfTelemetry? = null,
+    performance: splice.usage.observability.PerfTelemetry? = null,
     private val turnObservers: TurnObservers = NoTurnObservers,
     private val policyResolver: splice.core.turn.ToolSurfacePolicyResolver? = null,
-    private val modePolicies: splice.app.modes.ModePolicyResolver? = null,
+    private val modePolicies: splice.modeshost.ModePolicyResolver? = null,
     private val lifecycleSource: splice.core.turn.TurnLifecycleSource? = null,
     private val credentialAccountNames: HeadDeps.CredentialAccountNames = HeadDeps.CredentialAccountNames { null },
     private val sentCredentials: HeadSentCredentials = HeadSentCredentials { _, _, _ -> },

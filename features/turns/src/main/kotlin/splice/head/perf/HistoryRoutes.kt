@@ -31,7 +31,6 @@
 package splice.head.perf
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -41,6 +40,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import splice.core.json.SpliceJson
 import splice.core.perf.HistoryWindow
 import splice.core.perf.HistoryWindowWords
 import splice.core.util.Cancellables
@@ -110,7 +110,7 @@ public class HistoryRoutes(
      *  cheap; these routes themselves are built per request, like every other console port. */
     private val inventory: HistoryDays = HistoryDays(zone),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** What splice holds under [window], and what [proposedDays] would delete when it is given. */
     public fun read(window: HistoryWindow, proposedDays: String? = null): JsonReply {

@@ -10,9 +10,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.HeadAssembly
-import splice.app.auth.SignInPlanner
 import splice.app.head.HeadBoot
-import splice.app.provider.local.LocalProbeInputs
+import splice.auth.SignInPlanner
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
@@ -20,6 +19,7 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.LogSink
+import splice.diagnostics.probe.LocalProbeInputs
 import splice.oauth.grok.GrokRefresh
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths

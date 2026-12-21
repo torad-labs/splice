@@ -19,7 +19,7 @@ import splice.launch.install.InstallLayout
 import splice.lifecycle.hub.HubUnits
 import splice.lifecycle.release.ReleaseDirectories
 import splice.lifecycle.units.SpliceUnits
-import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -67,7 +67,7 @@ internal class UpgradeLayout(
     /** The releases this machine put back or rolled back from, kept in splice's state folder so a restart, which every
      *  put-back is, does not forget them. Resolved on first use: most layouts never read it. */
     val rejected: RejectedReleases by lazy {
-        RejectedReleases(StatePaths(envReader = env).stateDir.resolve(REJECTED_FILE))
+        RejectedReleases(TopologyStatePaths(env).current().stateDir.resolve(REJECTED_FILE))
     }
 
     /** Written after an activation, so an install `splice upgrade` has once replaced is managed from then on. */

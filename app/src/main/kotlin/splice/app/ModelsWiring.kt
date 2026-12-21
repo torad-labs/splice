@@ -2,9 +2,8 @@
 // §9i: and each local runtime's own answers for GET /api/models/local.
 package splice.app
 
-import splice.app.auth.StoredModelCredentials
-import splice.app.auth.claude.AddedLoginHeaders
-import splice.app.provider.local.JdkLocalHttp
+import splice.auth.StoredModelCredentials
+import splice.auth.claude.AddedLoginHeaders
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.ApiKeyProviderRegistry
@@ -29,6 +28,7 @@ import splice.topology.TopologySnapshot
 import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalRuntimeKind
 import splice.upstream.local.LocalRuntimeProbe
+import splice.upstream.transport.JdkLocalHttp
 
 internal object ModelsWiring {
     fun declaredHeads(topology: Topology): DeclaredHeads = DeclaredHeads {

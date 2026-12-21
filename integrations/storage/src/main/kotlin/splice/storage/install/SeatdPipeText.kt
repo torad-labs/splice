@@ -15,7 +15,7 @@ public val seatdPipeRepository: String by lazy {
 }
 
 public const val SEATD_PIPE_EXPLANATION: String =
-    "seatd is the optional open-source runtime that powers Claude Code in Desktop gateway mode, " +
+    "seatd is the required open-source runtime that powers Claude Code in Desktop gateway mode, " +
         "live model switching across providers, Gemini/Antigravity support, " +
         "and Splice session launching and inspection."
 

@@ -27,13 +27,10 @@ package splice.sessions.prompt
 import splice.core.prompt.SessionAddress
 import splice.core.prompt.SlotInstructions
 import splice.core.prompt.SlotPrompt
+import splice.sessions.registry.REMEMBERED_SESSIONS
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
 import splice.sessions.teams.TeamStore
-
-/** How many sessions the resolver remembers the last applied text of. A forgotten session's next
- *  turn reads as unchanged, never as a spurious cold-cache mark. */
-private const val REMEMBERED_SESSIONS = 4096
 
 public class TeamSlotInstructions(
     private val store: TeamStore,

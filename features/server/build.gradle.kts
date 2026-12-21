@@ -7,6 +7,7 @@ plugins {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":features-models"))
     implementation(project(":integrations-storage"))
     implementation(project(":integrations-http"))
     // a kept-alive turn's silences are waited out on the runtime's Waiter seam (ServerMode's constructor names it).
@@ -19,6 +20,7 @@ dependencies {
     implementation(libs.protobuf.java)
     // Exercise the same HTTP relay that app injects in production.
     testImplementation(project(":features-share"))
+    testImplementation(project(":integrations-dialects-openai-chat"))
     testImplementation(testFixtures(project(":core")))
     testImplementation(variantOf(libs.netty.transport.native.epoll) { classifier("linux-x86_64") })
     testImplementation(libs.kotlinx.coroutines.test)

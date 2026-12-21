@@ -8,9 +8,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.record.DesktopKey
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.desktop.record.DesktopKey
 import java.io.ByteArrayInputStream
 import java.nio.file.Files
 import java.nio.file.Path

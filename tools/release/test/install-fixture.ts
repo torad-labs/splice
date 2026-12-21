@@ -71,7 +71,7 @@ case "$*" in
       : > "$FAKE_INIT_STARTED"
       while [ ! -e "$FAKE_INIT_GATE" ]; do sleep 0.05; done
     fi ;;
-  *" offer-seatd-pipe"*)
+  *" require-seatd")
     if [ -n "\${FAKE_SEATD_GATE:-}" ]; then
       : > "$FAKE_SEATD_STARTED"
       while [ ! -e "$FAKE_SEATD_GATE" ]; do sleep 0.05; done

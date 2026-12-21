@@ -2,19 +2,19 @@
 // prints the whole list and exits non-zero, and nothing is changed.
 package splice.app.cli
 
+import splice.app.daemon.BootRead
 import splice.app.daemon.ConfigPreflight
-import splice.app.modes.ModeBoot
-import splice.app.provider.local.LocalRowBootFindings
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
-import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
+import splice.storage.process.ProcessRunner
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyBackupName
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -26,12 +26,13 @@ internal class ConfigFixOffer(
     private val env: EnvReader = EnvReader(System::getenv),
     private val interactive: Boolean = System.console() != null,
     private val prompter: FixPrompter = TerminalFixPrompter(env),
-    private val backups: Path = StatePaths().configBackupsDir,
+    private val backups: Path = TopologyStatePaths(env).current().configBackupsDir,
     /** Where the offer and its session speak: the terminal's error stream, where every refusal line goes. */
     private val output: TerminalOutput = TerminalOutput(System.err::println),
 ) {
-    private val runtimes = LocalRowBootFindings(env)
-    private val beside by lazy { ModeBoot().beside(env) }
+    private val boot by lazy { BootRead(env) }
+    private val runtimes by lazy { boot.runtimes() }
+    private val beside by lazy { boot.beside() }
 
     /** [broken] as the refusal listing every finding of splice.toml, when the file has findings; null otherwise. */
     fun refusalOf(broken: Throwable): TopologyRefusal? {
@@ -120,6 +121,6 @@ internal class TerminalFixPrompter(private val env: EnvReader) : FixPrompter {
         val editor = (env("VISUAL") ?: env("EDITOR"))?.takeIf(String::isNotBlank) ?: return false
         val command = editor.split(' ').filter(String::isNotBlank) +
             listOfNotNull(line?.let { "+$it" }, file.toString())
-        return ProcessBuilder(command).inheritIO().start().waitFor() == 0
+        return ProcessRunner().interactive(command).start().waitFor() == 0
     }
 }

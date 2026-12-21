@@ -240,14 +240,15 @@ Providers), and the commands `claude`, `splice setup` and `splice desktop on`.
   reordered: drag the grip (**Drag to reorder**) or press `Alt+Up` and `Alt+Down`; the order is the one splice moves
   through them and is saved with `PUT /api/auth/<command>/order`. **Use now** on a ready or next lane pins that login
   (`POST /api/auth/<command>/switch`; the pin is kept in `account-pins.json` and survives restarts).
-- **The lane's menu (...)**: **Sign in** or **Use now**, **Inspect**, **Rename**, **Move to the top**, **Copy login**
-  and **Sign out**. Rename saves a name for the login (`PUT /api/accounts/names/<ref>`, or `PATCH
-  /api/auth/<command>/accounts/<label>`); Sign out removes the login (`DELETE /api/auth/<command>/accounts/<label>`)
-  on one press.
+- **The lane's menu (...)** and **Inspect** offer the actions available for that login. **Rename** saves a
+  display name (`PUT /api/accounts/names/<ref>`, or `PATCH /api/auth/<command>/accounts/<label>` with
+  `{"name":"..."}`). Enter or clicking away saves it; Escape cancels. A background refresh leaves your
+  draft alone. **Sign out** removes an owned login in one press. **Move to the top** reorders only
+  selectable pool members, not every place listed on screen.
 - **Inspect** (press a lane): the login, each limit window with its reset time, **Limit resets** (**Use one**, then a
   confirmation that says what it clears and that it cannot be undone, **Reset now** or **Cancel**; `GET` and `POST
   /api/auth/<command>/resets` and `/reset`), **Sessions on it**, **Moved onto it today**, and **Sign in**, **Use now**,
-  **Rename**, **Copy login**, **Sign out**.
+  **Rename**, **Copy login**, **Sign out** where supported.
 - **Sign-in.** **Add account** (or **Sign in** on a lane) opens a panel that walks the sign-in: **Open the sign-in
   page** (or **Open the code page** with the code shown), a **Paste the code** field and **Send code** where the
   provider shows a code to paste back, **Cancel**, and **Signed in as <name>** when it lands. If you close the
@@ -260,7 +261,7 @@ Providers), and the commands `claude`, `splice setup` and `splice desktop on`.
   and **Coming back** (every login in the order it becomes usable).
 - **Right rail.** The providers that are not Claude, each with its requests today, its logins and their limits, and
   any API key splice holds for it shown as **API key · <name>** with **key set** or **no key** (keys are added on
-  Providers, never typed here). A provider that signs in with a login has **Add login**. Each provider's **Desktop
+  Providers, never typed here). Multi-login providers have **Add login**. Each provider's **Desktop
   sessions** row shows the harness a Claude Desktop session on it runs on, with **Turn on** or **Turn off** or **Use
   <harness>** where the choice exists, and a link to **Desktop harnesses** on Settings.
 - **Composer.** Asks the splice manager (**Ask the manager anything. @ accounts, / commands**).

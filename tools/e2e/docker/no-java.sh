@@ -8,6 +8,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+source "$ROOT/tools/e2e/docker/release-assets.sh"
 IMAGE="splice-e2e-nojava:local"
 JAR=""
 SHIM=""
@@ -46,7 +47,7 @@ chmod 0644 "$ART"/*
 
 if [ "$BUILD" = 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "no-java.sh: building $IMAGE"
-  docker build -q --target nojava --build-arg "UID=$HOST_UID" -t "$IMAGE" "$ROOT/tools/e2e/docker" >/dev/null
+  build_client_image "$ROOT" -q --target nojava --build-arg "UID=$HOST_UID" -t "$IMAGE" >/dev/null
 fi
 
 echo "no-java.sh: verifying no-Java error path and Temurin auto-fetch inside $IMAGE"

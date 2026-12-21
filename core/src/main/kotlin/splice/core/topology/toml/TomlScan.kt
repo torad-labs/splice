@@ -25,7 +25,7 @@ public data class TomlEntry(
 )
 
 /** Where a TOML value ends, from its first character: strings, arrays and inline tables nest. */
-internal class TomlValue(private val text: String) {
+public class TomlValue(private val text: String) {
 
     public fun end(start: Int): Int = when (text.getOrNull(start)) {
         '[', '{' -> nested(start)

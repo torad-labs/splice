@@ -15,11 +15,14 @@ import {
 import { dirname, join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
-import { startDaemon as launchDaemon, type StartedDaemon } from "../../lib/daemon.ts";
 import { makeSandbox, sandboxEnv, writeStub, type Sandbox } from "../../release/src/lib/sandbox.ts";
 import { shimMarkers, shimPath } from "../../release/src/lib/shim.ts";
 import { seatdFixture } from "../../release/test/seatd-fixture.ts";
-import { installOwnedNohup } from "../fixtures/owned-nohup.ts";
+import { sanitizedHostEnv } from "../src/daemon-env.ts";
+import { waitForDaemonHealth } from "../src/lib/private-daemon.ts";
+import { journeyAssets } from "../src/matrix/journey-results.ts";
+export { sanitizedHostEnv } from "../src/daemon-env.ts";
+import { installOwnedNohup, stopChild } from "../fixtures/owned-nohup.ts";
 
 export interface PtyStep {
   /** Substring or regex matched against newly arrived ANSI-stripped PTY output. */
@@ -126,9 +129,10 @@ export function allocateFreePort(): number {
 
 export function packagedArtifacts(): { repoRoot: string; jarPath: string; shimFile: string; installerPath: string } {
   const { repoRoot, buildRoot } = layout();
-  const jarPath = join(buildRoot, "app/build/libs/app-all.jar");
-  const shimFile = shimPath(repoRoot);
-  const installerPath = join(repoRoot, "install.sh");
+  const staged = journeyAssets();
+  const jarPath = staged?.jar ?? join(buildRoot, "app/build/libs/app-all.jar");
+  const shimFile = staged?.launcher ?? shimPath(repoRoot);
+  const installerPath = staged?.installer ?? join(repoRoot, "install.sh");
   if (!existsSync(jarPath)) {
     throw new Error(`packaged jar missing at ${jarPath}; build :app:shadowJar first`);
   }
@@ -282,20 +286,6 @@ export async function startLoopbackR2(scratchRoot: string): Promise<LoopbackR2> 
   };
 }
 
-const HOST_ENV_ALLOWLIST = [
-  "TERM",
-  "LANG",
-  "LC_ALL",
-  "LC_CTYPE",
-  "USER",
-  "LOGNAME",
-  "TMPDIR",
-  "TZ",
-  "SHELL",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-] as const;
-
 const ALLOWED_SYSTEM_TOOLS = [
   "awk",
   "basename",
@@ -395,16 +385,6 @@ function buildToolOnlyShimDir(hostToolsDir: string, javaBinDir: string): string 
   return hostToolsDir;
 }
 
-/** Minimal allowlisted host environment: prevents host SPLICE_*, JAVA_HOME, XDG_*, or provider keys from leaking. */
-export function sanitizedHostEnv(): Record<string, string> {
-  const clean: Record<string, string> = {};
-  for (const key of HOST_ENV_ALLOWLIST) {
-    const val = Bun.env[key];
-    if (val !== undefined && val !== "") clean[key] = val;
-  }
-  return clean;
-}
-
 function resolveJavaBinDir(): string {
   const macJavaHome =
     process.platform === "darwin" && existsSync("/usr/libexec/java_home")
@@ -454,7 +434,7 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   const controlPort = allocateFreePort();
   const headPort = allocateFreePort();
   const javaBinDir = resolveJavaBinDir();
-  const trackedDaemons = new Set<StartedDaemon>();
+  const trackedProcs = new Set<ReturnType<typeof Bun.spawn>>();
   const hostToolsDir = buildToolOnlyShimDir(join(box.dir, "host-tools"), javaBinDir);
 
   const stopDetached = installOwnedNohup(tools);
@@ -679,27 +659,27 @@ export function createEnvSandbox(r2: { gatewayVersion: string; versionUrl: strin
   };
 
   const stopDaemon = async () => {
-    await Promise.all([stopDetached(), ...Array.from(trackedDaemons, (daemon) => daemon.stop())]);
-    trackedDaemons.clear();
+    await Promise.all([stopDetached(), ...Array.from(trackedProcs, stopChild)]);
+    trackedProcs.clear();
   };
 
   const startDaemon = async (extraEnv: Record<string, string> = {}): Promise<number> => {
     const daemonEnv = env({ E2E_MOCK_KEY: "test-key-value", ...extraEnv });
-    const started = await launchDaemon({
-      command: [join(box.bin, "splice"), "daemon"],
+    const proc = Bun.spawn([join(box.bin, "splice"), "daemon"], {
       cwd: box.work,
       env: daemonEnv,
-      stdio: ["ignore", "ignore", "pipe"],
-      controlPort,
-      checkHealth: (body, proc) => Boolean(body.ok && (body.pid ?? body.process?.pid) === proc.pid),
-      timeoutMs: 25_000,
-      pollIntervalMs: 150,
-      probeTimeoutMs: 500,
-      errorTag: "e2e.env-harness.start-daemon-health",
-      label: `sandbox daemon on :${controlPort}`,
+      stdout: "ignore",
+      stderr: "ignore",
     });
-    trackedDaemons.add(started);
-    return started.pid;
+    trackedProcs.add(proc);
+    try {
+      await waitForDaemonHealth(proc, controlPort);
+      return proc.pid;
+    } catch (error) {
+      await stopChild(proc);
+      trackedProcs.delete(proc);
+      throw error;
+    }
   };
 
   const cleanup = async () => {

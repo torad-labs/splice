@@ -8,13 +8,13 @@
 // material (masked account id). SEAM: the HTTP client + env reader + clock are injected.
 package splice.provider.codex.auth
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.Pkce
 import splice.core.auth.PkceGenerator
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
@@ -30,7 +30,7 @@ private const val BASE64_QUANTUM = 4
 
 // FILE SCOPE ON PURPOSE: one configured Json parser shared by every claim decode. As a member it
 // would be rebuilt per CodexOAuth construction, and decodeJwtClaims runs on the auth-read path.
-private val jwtJson = Json { ignoreUnknownKeys = true }
+private val jwtJson = SpliceJson.ignoreUnknown
 
 /** The codex OAuth wire builders, JWT claim reader and auth.json shaper. Stateless — collaborators
  *  construct one. */

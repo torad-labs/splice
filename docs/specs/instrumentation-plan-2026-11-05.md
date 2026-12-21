@@ -213,14 +213,14 @@ Paths below are relative to the repository; package prefixes are abbreviated onl
 | Registry and timing | [PerfKeys.kt](../../core/src/main/kotlin/splice/core/perf/PerfKeys.kt), [TurnPerf.kt](../../core/src/main/kotlin/splice/core/perf/TurnPerf.kt), `HistoryWindow.kt` |
 | Request recording | [TurnTelemetry.kt](../../features/turns/src/main/kotlin/splice/head/turn/TurnTelemetry.kt), [PerfStats.kt](../../features/turns/src/main/kotlin/splice/head/perf/PerfStats.kt) |
 | Summaries and query | [PerfSummary.kt](../../features/usage/src/main/kotlin/splice/usage/perf/PerfSummary.kt), `PerfPayloads.kt`, `PerfRoutes.kt`, `TurnsFilter.kt`, `PerfPeak.kt`, `PerfProjectedKeys.kt`, `PerfCommand.kt` |
-| History and persistence | `app/.../sources/PerfRowsFileSource.kt`, `PerfSourceFiles`, `PerfRowsProjection`; [AsyncFileIo.kt](../../core/src/main/kotlin/splice/core/util/AsyncFileIo.kt); `features/turns/.../usage/EconomicsStore.kt` |
+| History and persistence | `app/.../sources/PerfRowsFileSource.kt`, `PerfSourceFiles`, `PerfRowsProjection`; [AsyncFileIo.kt](../../integrations/storage/src/main/kotlin/splice/storage/io/AsyncFileIo.kt); `features/turns/.../usage/EconomicsStore.kt` |
 | Gates and transport | [InflightGate.kt](../../integrations/upstream/src/main/kotlin/splice/upstream/retry/InflightGate.kt), [UpstreamTransport.kt](../../integrations/upstream/src/main/kotlin/splice/upstream/transport/UpstreamTransport.kt), existing write/header/socket timing bridges |
 | Runtime and retained owners | [JvmHeap.kt](../../integrations/upstream/src/main/kotlin/splice/upstream/memory/JvmHeap.kt), `JvmMemorySnapshot.kt`, [HeapBudget.kt](../../core/src/main/kotlin/splice/core/memory/HeapBudget.kt) |
-| Native tools and MCP | [NativeTracing.kt](../../integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeTracing.kt), host/parity duration and buffer metrics, [McpMemory.kt](../../app/src/main/kotlin/splice/app/sources/mcp/McpMemory.kt) |
+| Native tools and MCP | [NativeTracing.kt](../../integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeTracing.kt), host/parity duration and buffer metrics, [McpMemory.kt](../../integrations/mcp/src/main/kotlin/splice/mcp/sources/McpMemory.kt) |
 | Control API | `app/.../control/usage/UsageMount.kt`, `UsageReadRoutes.kt`, `HistoryWiring.kt`; `control/mount/ControlGuard.kt`, `TraceMount.kt`, `TurnsMount.kt` |
 | Console and doctor | [perf-heads.js](../../app/src/main/resources/console/perf-heads.js), [reqview.js](../../app/src/main/resources/console/reqview.js), [DoctorReportPerf.kt](../../features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorReportPerf.kt) |
 | Alerts | `features/usage/.../alerts/AlertStore.kt`, existing `AlertDelivery` |
-| Benchmark foundations | [HeadServerLoadTest.kt](../../features/turns/src/test/kotlin/splice/head/HeadServerLoadTest.kt), [PerfHistoryProfile.kt](../../app/src/test/kotlin/splice/app/sources/PerfHistoryProfile.kt), sibling `Splice-Benchmarks/tools/agent-bench/telemetry.ts` |
+| Benchmark foundations | [HeadServerLoadTest.kt](../../features/turns/src/test/kotlin/splice/head/HeadServerLoadTest.kt), [PerfHistoryProfile.kt](../../features/usage/src/test/kotlin/splice/usage/sources/PerfHistoryProfile.kt), sibling `Splice-Benchmarks/tools/agent-bench/telemetry.ts` |
 
 ## Acceptance and benchmark design
 

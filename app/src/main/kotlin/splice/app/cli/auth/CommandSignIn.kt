@@ -7,9 +7,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.accounts.signin.LoginFailure
-import splice.app.auth.SignInResult
 import splice.app.cli.AdminSupport
-import splice.app.provider.COMMAND_SHELL
+import splice.auth.COMMAND_SHELL
+import splice.auth.SignInResult
 import splice.core.auth.COMMAND_NOT_SIGNED_IN
 import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
@@ -19,6 +19,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.MgmtKeyRead
+import splice.storage.process.ProcessRunner
 import java.time.Instant
 
 /** A team's login_command owns the terminal; only the daemon runs the credential command. */
@@ -30,7 +31,7 @@ internal class CommandSignIn(
 ) {
     suspend fun inTerminal(login: String, env: EnvReader = EnvReader(System::getenv)): SignInResult {
         val exit = withContext(io) {
-            ProcessBuilder(COMMAND_SHELL, "-c", login).inheritIO().start().waitFor()
+            ProcessRunner().interactive(listOf(COMMAND_SHELL, "-c", login)).start().waitFor()
         }
         if (exit != 0) return SignInResult.Failed(LoginFailure.NOT_COMPLETED, "login_command exited $exit")
         return when (val read = renewedByDaemon(env)) {

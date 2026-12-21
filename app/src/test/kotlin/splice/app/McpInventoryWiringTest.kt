@@ -22,6 +22,7 @@ import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
+import splice.mcp.harness.McpGlobalRead
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.readText

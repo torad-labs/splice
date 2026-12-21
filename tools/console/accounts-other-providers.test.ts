@@ -18,7 +18,7 @@ const login = (head: string, provider: string, kind: string, label: string, name
 const ROWS = [
   login("claude", "anthropic", "client", "harbor", "Harbor work", { selected: true }),
   login("acme", "openai", "chatgpt-oauth", "north", "North desk", { selected: true }),
-  login("acme", "openai", "chatgpt-oauth", "south", "South desk", { ref: "50f7" }),
+  login("acme", "openai", "chatgpt-oauth", "south", "South desk", { ref: "50f7ab12" }),
   login("globex", "xai", "grok-oauth", "only", "Only one"),
 ];
 
@@ -33,6 +33,7 @@ beforeAll(async () => {
       provider("deepseek", "DeepSeek", "deepseek", [], { auth_kind: "api-key" }, ["keyed"]),
     ),
     "/api/accounts": { accounts: ROWS },
+    "/api/auth/acme/order": { effective_order: ["north", "south"] },
     "/api/economics": { heads: [] },
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [{ name: "KEYED_API_KEY", head: "keyed", source: "keyring" }] },
@@ -89,7 +90,7 @@ test("Sign out removes the login from its own command on one press, and Rename n
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("South away");
     await page.keyboard.press("Enter");
-    await expect.poll(() => sent("PUT", "/api/accounts/names/50f7").map((c) => c.body)).toEqual([{ name: "South away" }]);
+    await expect.poll(() => sent("PUT", "/api/accounts/names/50f7ab12").map((c) => c.body)).toEqual([{ name: "South away" }]);
     await row(page, "North desk").click();
     await glass(page).locator('[data-act="signout"]').click();
     await expect.poll(() => sent("DELETE", "/api/auth/acme/accounts/north").length).toBe(1);
@@ -107,7 +108,7 @@ test("Add login starts a sign-in on that provider's own key; a provider that tak
     // the legacy head that holds its logins is never named
     await expect(page.locator("body")).not.toContainText("acme");
     await glass(page).locator('[data-act="signin"]').click();
-    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{}]);
+    await expect.poll(() => sent("POST", "/api/auth/openai/login").map((c) => c.body)).toEqual([{ intent: "add" }]);
     await expect(glass(page).locator("a", { hasText: "Open the sign-in page" })).toBeVisible();
   } finally {
     await page.close();

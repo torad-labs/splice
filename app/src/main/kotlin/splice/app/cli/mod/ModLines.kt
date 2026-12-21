@@ -2,10 +2,10 @@ package splice.app.cli.mod
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import splice.app.mods.MOD_RUNTIME_STATE_FIELD
-import splice.app.mods.handover.MOD_HANDOVER_DROPPED
-import splice.app.mods.install.BUN_NOT_FOUND
 import splice.core.util.JsonScalars
+import splice.mods.MOD_RUNTIME_STATE_FIELD
+import splice.mods.handover.MOD_HANDOVER_DROPPED
+import splice.mods.install.BUN_NOT_FOUND
 import java.nio.file.Path
 
 private const val SESSION_NOTICE = "No session.start is replayed; new sessions announce their start."
@@ -104,7 +104,7 @@ internal class ModLines {
             value(row, MOD_RUNTIME_STATE_FIELD) == "starting" -> "Still loading. See splice mod list for its state."
             value(row, MOD_RUNTIME_STATE_FIELD) == "restarting" -> why
             (row["served"] as? JsonArray)?.singleOrNull()?.let(JsonScalars::str) ==
-                splice.app.mods.events.TAGGED_REQUEST ->
+                splice.mods.events.TAGGED_REQUEST ->
                 "Request tags are off. Use splice mod tags to authorize one launch."
             else -> "It will hear turns from now on, including in sessions already running. $SESSION_NOTICE"
         }

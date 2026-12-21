@@ -10,10 +10,10 @@ import io.ktor.server.routing.post
 import kotlinx.coroutines.withContext
 import splice.app.control.ManagedHead
 import splice.app.control.api.HeadResolver
-import splice.app.manager.ManagerHome
 import splice.client.CLAUDE_PROJECTS_DIRECTORY
 import splice.client.resume.TRANSCRIPT_SUFFIX
 import splice.core.session.SessionLines
+import splice.lifecycle.manager.ManagerHome
 import splice.sessions.http.TranscriptRoots
 import splice.sessions.manager.ManagerDrive
 import splice.sessions.manager.ManagerPointerStore
@@ -39,7 +39,9 @@ internal class ManagerMount(
 
     private val manager = ManagerSession(
         // the splice.toml the daemon booted from: Main resolves it the same way, from the same environment
-        home = HomeManagerFolder(ManagerHome(TopologyLoader.configPath(), config.statePaths.stateDir)),
+        home = HomeManagerFolder(
+            ManagerHome(TopologyLoader.configPath(config.statePaths.envReader), config.statePaths.stateDir),
+        ),
         pointers = ManagerPointerStore(config.statePaths.stateDir),
         heads = FleetHeadChoices(resolver, heads, commands),
         ports = ManagerDrive(

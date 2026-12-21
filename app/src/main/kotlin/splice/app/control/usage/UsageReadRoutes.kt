@@ -11,11 +11,11 @@ import kotlinx.coroutines.withContext
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlReplies
 import splice.app.control.mount.UsageReadWarmup
-import splice.app.sources.mcp.McpMemory
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.mcp.sources.McpMemory
 import splice.usage.USAGE_READ_PENDING_HEADER
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup

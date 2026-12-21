@@ -6,8 +6,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.job
 import splice.app.TokenUrlRefreshCall
-import splice.app.auth.HeadModelsSource
-import splice.app.auth.SignInPlanner
 import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
@@ -28,6 +26,8 @@ import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
 import splice.app.provider.PublishedRoster
 import splice.app.provider.UpstreamFaultPlan
+import splice.auth.HeadModelsSource
+import splice.auth.SignInPlanner
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelEntry
 import splice.core.topology.AuthConfig

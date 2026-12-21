@@ -5,12 +5,11 @@
 package splice.app.cli.setup
 
 import splice.app.InstallWiring
-import splice.app.auth.LoginAttempt
 import splice.app.capability.DesktopFacts
 import splice.app.cli.AdminSupport
 import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DESKTOP_REASSURANCE
-import splice.app.desktop.setup.DesktopMode
+import splice.auth.LoginAttempt
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
@@ -21,6 +20,7 @@ import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewayReadiness
 import splice.daemonclient.gateway.GatewayState
 import splice.daemonclient.gateway.LoopbackGateway
+import splice.desktop.setup.DesktopMode
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallLayout
 import splice.launch.install.InstallResult
@@ -146,7 +146,7 @@ internal class SetupCommand(
     private fun hasExistingProviders(path: Path): Boolean {
         if (!Files.exists(path)) return false
         return Cancellables.runCatchingBestEffort {
-            val topology = TopologyLoader.parse(Files.readString(path))
+            val topology = TopologyLoader.read(path)
             topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
         }
             .onFailure { HandledFailures.record("cli.setup.read_topology", it) }
@@ -168,12 +168,12 @@ internal class SetupCommand(
     }
 
     private suspend fun install(plan: WizardAnswer.Plan): Boolean {
-        if (!linked()) return false
         val companion = seatd.prepare(plan.extras.seatd)
         if (companion == SetupSeatd.Result.CANCELLED) {
-            frame.outroWarn("Setup cancelled after linking commands. Run splice setup to resume.")
+            frame.outroWarn("Setup requires seatd. Run splice setup to resume.")
             return false
         }
+        if (!linked()) return false
         val added = plan.picker.addAll(plan.heads)
         val complete = added.restarted && added.landed.size == plan.heads.size
         val linked = plan.launchers.apply(plan.launcherChoice, frame) == 0

@@ -25,6 +25,9 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
+import splice.auth.claude.ClaudeAccountFolders
+import splice.auth.claude.ClaudeAccountLanding
+import splice.auth.claude.ClaudeCredentialProfiles
 import splice.core.auth.CredentialKey
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow

@@ -19,6 +19,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
+import splice.mcp.harness.AgyMcpStaleEntries
+import splice.mcp.harness.CodexRpcSync
+import splice.mcp.harness.CodexRpcSyncResult
+import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpStrictSyncSnapshot
+import splice.mcp.harness.McpUrlAuthNormalizer
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.upstream.Waiter
@@ -194,7 +201,7 @@ class AgyMcpRegressionTest {
     private fun testSeams(): McpHarnessSyncSeams = McpHarnessSyncSeams(
         osName = "Linux",
         frontLive = McpFrontCheck { _, _ -> false },
-        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
         bearerOverride = { "TEST-BEARER" },
     )
 }

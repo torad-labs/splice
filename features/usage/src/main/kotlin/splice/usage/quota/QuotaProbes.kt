@@ -18,11 +18,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials
+import splice.core.json.SpliceJson
 import splice.core.usage.QuotaReadReason
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.EnvReader
@@ -76,7 +76,7 @@ internal class BearerGetProbe(
     private val clock: WallClock,
     private val extraHeaders: Map<String, String> = emptyMap(),
 ) : QuotaProbe {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     override suspend fun probe(): QuotaSnapshot? {
         val creds = auth.credentials() ?: throw QuotaUnreadable(QuotaReadReason.SIGNED_OUT)

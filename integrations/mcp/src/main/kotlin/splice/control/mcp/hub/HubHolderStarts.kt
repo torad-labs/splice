@@ -15,6 +15,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.process.UserManagerBus
 import java.io.File
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -224,7 +225,7 @@ internal class HubHolderStarts(
         if (!spec.inheritEnv) env.clear()
         env.putAll(manager)
         env.putAll(spec.env)
-        return builder
+        return UserManagerBus().supply(builder)
     }
 
     private fun record(start: HubStart, claim: HubHolderScopeClaim, at: Long): HubHolderRecord? =

@@ -10,8 +10,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
-import splice.app.sources.observability.PerfAggregateStore
-import splice.app.sources.observability.PerfEvidenceFileSource
 import splice.core.perf.observation.NoPerfObserver
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
@@ -36,6 +34,9 @@ import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import splice.usage.sources.observability.PerfAggregateStore
+import splice.usage.sources.observability.PerfEvidenceFileSource
+import splice.usage.testing.appendCheckpoint
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.atomic.AtomicBoolean
@@ -296,7 +297,7 @@ internal class BenchmarkRetainedOwners(
         val page = source.checkpointPage() ?: return false
         var accepted = false
         try {
-            accepted = checkNotNull(aggregate).appendOwned(page, lease, phase) { written ->
+            accepted = checkNotNull(aggregate).appendCheckpoint(page, lease, phase) { written ->
                 source.settleCheckpointPage(page, written)
                 durable.set(written)
             }

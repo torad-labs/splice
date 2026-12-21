@@ -14,6 +14,11 @@ the original bytes. Reading a declaration never hot-applies it: `TopologyWindows
 retains its own live-key checks, local probes and running digest. Restart preflight
 validates the current candidate and its external dependencies anew.
 
+Moving `[daemon].state_dir` relocates Splice's stores, not client-owned files.
+`StatePaths` retains the selected home separately for native logins, sessions, MCP
+and launch. The login locations come from the booted declaration; the control plane
+never reopens the file to decide which logins its heads use.
+
 ## Without a running daemon
 
 The following commands need to read or create configuration independently:
@@ -24,5 +29,7 @@ The following commands need to read or create configuration independently:
   and `DesktopOfferCommand` inspect or edit a candidate before starting it.
 - The CLI paths in `InstallWiring`, `ModelsWiring.run`, `TraceWiring` and `PerfWiring`
   support installation and offline inspection.
-- `BootCanary`, `ConfigPreflight` and `ConfigFixOffer` must inspect the file even when
-  it cannot boot. They use the findings reader rather than accepting a cached verdict.
+- `check-config`, the boot canary and listener inventory use one read-only `ConfigPreflight`.
+  They and `ConfigFixOffer` share the daemon’s mode, route and runtime checks with
+  current-build restart and launcher preflight. An upgrade checks the successor jar’s
+  declarations with that jar, not the outgoing build’s mode catalog.

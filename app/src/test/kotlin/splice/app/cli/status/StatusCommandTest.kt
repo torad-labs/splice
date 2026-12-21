@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.cli.auth.CliSignIn
-import splice.app.probe.LocalRuntimeReach
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.topology.AuthConfig
@@ -21,6 +20,7 @@ import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
 import splice.diagnostics.doctor.accounts.AccountPoolRead
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
+import splice.diagnostics.probe.LocalRuntimeReach
 import splice.upstream.transport.LocalHttp
 import java.nio.file.Files
 import java.nio.file.Path

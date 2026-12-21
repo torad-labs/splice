@@ -3,9 +3,10 @@
 // and nothing else, so each can be built by hand in a test.
 package splice.app.capability
 
-import splice.app.desktop.setup.DesktopMode
 import splice.core.mcp.McpHarness
+import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdAnswer
+import splice.sessions.peercontrol.CodexHooksReading
 import splice.storage.install.SeatdOnMachine
 import java.nio.file.Path
 

@@ -8,15 +8,16 @@
 package splice.app.mcp.stdio
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.desktop.setup.DesktopOwnMcp
-import splice.app.mcp.McpHarnessSharing
-import splice.app.mcp.McpHarnessSyncSeams
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.desktop.setup.DesktopOwnMcp
+import splice.mcp.harness.McpHarnessSharing
+import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.stdio.McpStdioTarget
 import splice.modes.api.ModeCaller
 import splice.storage.config.StatePaths
 import java.io.IOException

@@ -3,7 +3,7 @@
 // that could point it at the live install.
 package splice.app.cli
 
-import splice.app.desktop.setup.SpliceSelf
+import splice.desktop.setup.SpliceSelf
 
 private const val DAEMON_ARG = "daemon"
 

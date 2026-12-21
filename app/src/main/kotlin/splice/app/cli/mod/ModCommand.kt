@@ -7,12 +7,12 @@ import splice.app.cli.peer.PeerAsk
 import splice.app.cli.peer.PeerCall
 import splice.app.cli.peer.PeerExit
 import splice.app.mods.MOD_CATALOG_PATH
-import splice.app.mods.ModNames
-import splice.app.mods.install.ModBun
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
-import splice.storage.config.StatePaths
+import splice.mods.ModNames
+import splice.mods.install.ModBun
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -104,7 +104,7 @@ internal class ModCommand(
 
     /** The store folder and log files a removed mod leaves on disk, as the daemon's own paths name them. */
     private fun keptFiles(name: String): List<Path> {
-        val paths = StatePaths(envReader = env)
+        val paths = TopologyStatePaths(env).current()
         val store = paths.modsDir.resolve("data").resolve(name)
         val logs = listOf("$name.log", "$name.log.1").map { paths.logsDir.resolve("mods").resolve(it) }
         return (listOf(store) + logs).map(Path::toAbsolutePath).filter(Files::exists)

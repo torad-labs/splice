@@ -9,8 +9,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
+import splice.sessions.peercontrol.CodexHooksOutcome
+import splice.sessions.peercontrol.CodexHooksReading
+import splice.sessions.peercontrol.CodexHooksState
+import splice.sessions.peercontrol.CodexPeerHooks
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -135,14 +139,6 @@ class CodexPeerHooksTest {
         assertHook(events, "SessionStart", "splice peer codex attach --codex-home /h", 30)
         assertHook(events, "UserPromptSubmit", "splice peer codex attach", 30)
         assertHook(events, "SessionEnd", "splice peer codex detach", 3)
-
-        val broken = """splice peer codex attach "${'$'}id" --codex-home /h 1>"""
-        assertFalse(CodexHookCommands.isValidDirect(broken, "attach"))
-        assertFalse(CodexHookCommands.isValidDirect("splice peer codex attach 2>/dev/null", "attach"))
-        assertFalse(CodexHookCommands.isValidDirect("""splice peer codex attach "${'$'}id"""", "attach"))
-        assertEquals("splice peer codex attach --codex-home /h", CodexHookCommands.migrate(broken, "attach"))
-        val spacedRedirect = """splice peer codex attach --peer-name review 2> /tmp/err.log "${'$'}id""""
-        assertEquals("splice peer codex attach --peer-name review", CodexHookCommands.migrate(spacedRedirect, "attach"))
     }
 
     @Test

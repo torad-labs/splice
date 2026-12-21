@@ -9,7 +9,8 @@ test('the existing required context joins all worker results without advisory wo
  expect(workflow.jobs.gate.if).toContain('!cancelled()');
  expect(workflow.jobs.workers.strategy['fail-fast']).toBe(false);
  expect(workflow.jobs.workers.needs).toBe('plan');
- expect(workflow.jobs.macos.needs).toBe('platforms');
+ expect(workflow.jobs.macos.needs).toEqual(["plan", "platforms"]);
+ expect(workflow.jobs.macos.steps.some((s: { run?: string }) => s.run === "bun tools/gate ci worker macos")).toBe(true);
  expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
 });
@@ -53,9 +54,10 @@ function artifact(job: string, action: "upload" | "download", path?: string) {
 
 test("failed-only and gate-only reruns use the producer's plan and the latest result, not the last success", () => {
   const planUpload = artifact("plan", "upload");
-  const planDownloads = ["workers", "gate"].map(job => artifact(job, "download", ".ci"));
+  const planDownloads = ["workers", "gate", "macos"].map(job => artifact(job, "download", ".ci"));
   const upload = artifact("workers", "upload", ".ci/out/${{ matrix.worker }}/");
   const download = artifact("gate", "download", ".ci/receipts");
+  expect(artifact("macos", "upload", ".ci/out/macos/").name).toBe(upload.name!.replace("${{ matrix.worker }}", "macos"));
   expect(upload.condition).toContain("!cancelled()");
   expect(upload["if-no-files-found"]).toBe("error");
   expect(upload.overwrite).toBe("${{ github.run_attempt != needs.plan.outputs.attempt }}");

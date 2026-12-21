@@ -1,10 +1,10 @@
 package splice.app.cli.setup
 
 import splice.app.capability.SeatdRefresh
-import splice.app.seatd.SeatdAdvice
-import splice.app.seatd.SeatdChoice
-import splice.app.seatd.SeatdConsent
 import splice.core.util.EnvReader
+import splice.desktop.seatd.SeatdAdvice
+import splice.desktop.seatd.SeatdChoice
+import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 
@@ -32,8 +32,8 @@ internal class SetupSeatd(
     }
 
     fun summary(choice: SeatdChoice?): List<String> = when (choice) {
-        SeatdChoice.OPTED_IN -> listOf("Install the optional seatd runtime")
-        SeatdChoice.DECLINED -> listOf("Leave the optional seatd runtime uninstalled")
+        SeatdChoice.OPTED_IN -> listOf("Install the required seatd runtime")
+        SeatdChoice.DECLINED -> listOf("Cancel setup because seatd is required")
         null -> emptyList()
     }
 
@@ -73,18 +73,21 @@ internal class SetupSeatd(
         }
     }
 
-    enum class Result { READY, BASIC, CANCELLED }
+    enum class Result { READY, CANCELLED }
 
-    fun apply(choice: SeatdChoice?): Boolean = when (prepare(choice)) {
-        Result.READY -> true
-        Result.BASIC -> choice == SeatdChoice.DECLINED
-        Result.CANCELLED -> false
-    }
+    fun apply(choice: SeatdChoice?): Boolean = prepare(choice) == Result.READY
 
     fun prepare(choice: SeatdChoice?): Result {
-        if (choice == null) return Result.READY
+        if (installed()) return Result.READY
+        if (choice == null) {
+            prompts.frame.step(SeatdAdvice.WITHOUT)
+            return Result.CANCELLED
+        }
         SeatdConsent(env).save(choice)?.let(prompts.frame::step)
-        if (choice == SeatdChoice.DECLINED) return Result.BASIC
+        if (choice == SeatdChoice.DECLINED) {
+            prompts.frame.step(SeatdAdvice.WITHOUT)
+            return Result.CANCELLED
+        }
         return installWithRecovery()
     }
 
@@ -101,7 +104,6 @@ internal class SetupSeatd(
             )
             when (picked) {
                 0 -> continue
-                1 -> return Result.BASIC
                 else -> return Result.CANCELLED
             }
         }
@@ -110,6 +112,5 @@ internal class SetupSeatd(
 
 private val SEATD_SETUP_RECOVERY = listOf(
     RecoveryOption("Retry download"),
-    RecoveryOption("Continue without seatd (no Gemini/live-switch)"),
     RecoveryOption("Cancel"),
 )

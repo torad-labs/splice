@@ -323,3 +323,6 @@ private class UpstreamChoices(private val pool: UpstreamPool) {
 /** The header a turn handed to a head names its person's preferred upstream in. The listeners that relay other
  *  machines' turns set it themselves and never pass on one a caller sent. */
 public const val PREFERRED_UPSTREAM_HEADER: String = "x-splice-upstream"
+
+/** Whether a live pool has complete model coverage across all its members. */
+public enum class PoolModelCoverage { COMPLETE, INCOMPLETE }

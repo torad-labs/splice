@@ -3,7 +3,6 @@
 // (concentration HIGH, 2026-08-19). persistRotation and writeSecure stay put.
 package splice.provider.codex.auth
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -11,6 +10,7 @@ import kotlinx.serialization.json.jsonObject
 import splice.core.auth.CredentialExpiry
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshOutcome
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -54,7 +54,7 @@ internal class CodexAuthJson(
     // document whose write failed in the file's place until it is written.
     private val text: CredentialText,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val oauth = CodexOAuth()
 
     @Volatile

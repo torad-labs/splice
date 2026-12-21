@@ -77,7 +77,7 @@ internal class ResponsesRequestBuilder(
         val output = ResponsesOutputSchema.plan(body, raw, quirks.tools.outputSchema)
         val rawControls = controls.wire(raw)
         val wireBody = ResponsesOutputSchema.wireBody(body, output.format)
-        val forcedSchema = output.format != null && ResponsesOutputSchema.forcesTool(body)
+        val forcedSchema = output.format != null && ResponsesSchemaTool().forced(body)
         val tools = directTools(body, wireBody, forcedSchema, availability, policy)
         val surfaceBody = surface(wireBody, tools.offered, tools.listed)
         val partition = toolPlan.partition(surfaceBody, tools.searchOptions(opts, policy))

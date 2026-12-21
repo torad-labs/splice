@@ -15,16 +15,17 @@
 package splice.app.cli.desktop
 
 import kotlinx.coroutines.CoroutineDispatcher
-import splice.app.desktop.pipe.ClaudeLineReader
 import splice.app.desktop.pipe.DesktopPipe
 import splice.app.desktop.pipe.LegEnvironment
 import splice.app.desktop.pipe.NOT_STARTED_EXIT
 import splice.app.desktop.pipe.NativePeerLeg
 import splice.app.desktop.pipe.PipeLegs
-import splice.app.desktop.setup.SpliceSelf
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.desktop.pipe.ClaudeLineReader
+import splice.desktop.setup.SpliceSelf
+import splice.storage.process.ProcessRunner
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.io.InputStream
@@ -64,7 +65,7 @@ internal class DesktopLaunch(
 
     /** [command] run with Desktop's own streams, as it came; its exit code. */
     private fun direct(command: List<String>, environment: LegEnvironment, peers: NativePeerLeg?): Int {
-        val process = ProcessBuilder(peers?.args(command) ?: command).inheritIO()
+        val process = ProcessRunner().interactive(peers?.args(command) ?: command)
         environment.apply(process.environment(), claudeCode = true)
         return try {
             val child = process.start()
@@ -82,7 +83,7 @@ internal class DesktopLaunch(
     /** The session's exit code once this launch ran again outside the no-new-privileges bit; null when it runs here. */
     private fun escaped(args: List<String>): Int? {
         val unit = "$UNIT_PREFIX${ProcessHandle.current().pid()}"
-        val names = ProcessBuilder().environment().keys + inheritedEnv.keys
+        val names = ProcessRunner().environmentNames() + inheritedEnv.keys
         val command = escape.command(SpliceSelf().command() + listOf("desktop", "launch") + args, names, unit)
             ?: return null
         val systemctl = escape.program(SYSTEMCTL_PROGRAM)?.toString() ?: SYSTEMCTL_PROGRAM

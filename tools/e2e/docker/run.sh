@@ -12,6 +12,8 @@
 #   --upgrade-from vX.Y.Z  rehearse an upgrade from a published release (pre-0.4 installer or modern CLI).
 #                --scenario upgrade-064 explicitly selects the modern scenario and requires a modern source.
 #                Both paths refuse a candidate that reports the source's gateway version.
+#   --upgrade-receipt PATH  write the modern upgrade's safe H6a receipt here instead of the timestamped
+#                path (must not exist). For staged bytes pass --jar DIST/splice-linux-amd64.jar --shim DIST/splice-launch.
 #   --scenario plan-limit  instead of a fresh machine, run tools/e2e/docker/plan-limit.sh: an Anthropic
 #                plan-limit 429 through splice to the real Claude Code, which must wait it out and resume.
 #   --plan-reset-s N  the plan-limit upstream resets N seconds after the turn's first request (default
@@ -38,13 +40,14 @@ TESTED_CLAUDE_CODE="$(sed -nE 's/^((public|internal) )?const val TESTED_CLAUDE_C
 IMAGE="splice-e2e-fresh:local"
 IMAGE_TARGET="fresh"
 RELEASE=""; JAR=""; SHIM=""; KEEP=0; BUILD=1; UPGRADE_FROM=""; SCENARIO_NAME=""; PLAN_RESET_S=""; PROBE_MESSAGE=""
-CLIENT_MODEL=""; RUNTIME_MODEL_ID=""
+CLIENT_MODEL=""; RUNTIME_MODEL_ID=""; UPGRADE_RECEIPT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --release) RELEASE="$2"; shift 2 ;;
     --jar) JAR="$2"; shift 2 ;;
     --shim) SHIM="$2"; shift 2 ;;
     --upgrade-from) UPGRADE_FROM="$2"; shift 2 ;;
+    --upgrade-receipt) UPGRADE_RECEIPT="$2"; shift 2 ;;
     --scenario) SCENARIO_NAME="$2"; shift 2 ;;
     --plan-reset-s) PLAN_RESET_S="$2"; shift 2 ;;
     --probe-message) PROBE_MESSAGE="$2"; shift 2 ;;
@@ -75,70 +78,18 @@ fi
 release_tag() {
   [[ "$1" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)([+-][0-9A-Za-z][0-9A-Za-z.+-]*)?$ ]]
 }
-legacy_tag() { [[ "$1" =~ ^v0\.[0-3]\. ]]; }
+source "$ROOT/tools/e2e/docker/release-assets.sh"
 for tag in "$RELEASE" "$UPGRADE_FROM"; do
   [ -z "$tag" ] || release_tag "$tag" || { echo "run.sh: invalid release tag: $tag" >&2; exit 2; }
 done
-if [ "$SCENARIO_NAME" = upgrade-064 ]; then
+if [ "$SCENARIO_NAME" = upgrade-064 ] || [ -n "$UPGRADE_RECEIPT" ]; then
+  [ -z "$SCENARIO_NAME" ] || [ "$SCENARIO_NAME" = upgrade-064 ] ||
+    { echo "run.sh: --upgrade-receipt is only for modern upgrades" >&2; exit 2; }
   [ -n "$UPGRADE_FROM" ] && ! legacy_tag "$UPGRADE_FROM" ||
     { echo "run.sh: --scenario upgrade-064 needs --upgrade-from v0.4.0 or later" >&2; exit 2; }
 elif [ -n "$SCENARIO_NAME" ] && [ -n "$UPGRADE_FROM" ]; then
   echo "run.sh: --scenario $SCENARIO_NAME cannot be combined with --upgrade-from" >&2; exit 2
 fi
-
-manifest_lists() { # manifest basename
-  awk -v name="$2" '$2 == name || $2 == "*" name { found=1 } END { exit !found }' "$1"
-}
-
-verify_asset() { # dir basename — reject absent, malformed or duplicate entries
-  local sum
-  sum=$(awk -v name="$2" '
-    $2 == name || $2 == "*" name { n++; hash=$1; fields=NF }
-    END { if (n != 1 || fields != 2 || length(hash) != 64 || hash ~ /[^a-fA-F0-9]/) exit 1; print hash }
-  ' "$1/sha256sums.txt") || { echo "run.sh: expected one SHA-256 for $2 in $1/sha256sums.txt" >&2; return 1; }
-  (cd "$1" && printf '%s  %s\n' "$sum" "$2" | sha256sum --check --strict)
-}
-
-release_jar_asset() { # dir — these Docker images use Linux amd64
-  if manifest_lists "$1/sha256sums.txt" splice-linux-amd64.jar; then
-    printf '%s\n' splice-linux-amd64.jar
-  else
-    printf '%s\n' splice.jar
-  fi
-}
-
-fetch_release() { # tag dest
-  local tag="$1" dest="$2" base="https://splice.torad.ai/download/$1" status asset
-  local -a files
-  echo "run.sh: downloading release $tag"
-  status=$(curl -sSL -w '%{http_code}' -o "$dest/sha256sums.txt" "$base/sha256sums.txt")
-  case "$status" in
-    200)
-      files=("$(release_jar_asset "$dest")" splice-launch install.sh)
-      if manifest_lists "$dest/sha256sums.txt" splice-mcp-holder; then
-        manifest_lists "$dest/sha256sums.txt" splice-mcp-front ||
-          { echo "run.sh: $tag advertises only half of the MCP hub pair" >&2; return 1; }
-        files+=(splice-mcp-holder splice-mcp-front)
-      elif manifest_lists "$dest/sha256sums.txt" splice-mcp-front; then
-        echo "run.sh: $tag advertises only half of the MCP hub pair" >&2; return 1
-      fi
-      for asset in "${files[@]}"; do
-        curl -fsSL "$base/$asset" -o "$dest/$asset"
-        verify_asset "$dest" "$asset"
-      done
-      ;;
-    404)
-      legacy_tag "$tag" || { echo "run.sh: no CDN manifest for $tag ($base)" >&2; return 1; }
-      echo "run.sh: $tag predates CDN hosting; using its GitHub release"
-      rm -f "$dest/sha256sums.txt"
-      gh release download "$tag" -R torad-labs/splice -D "$dest" \
-        -p splice.jar -p splice-launch -p sha256sums.txt -p install.sh
-      for asset in splice.jar splice-launch install.sh; do verify_asset "$dest" "$asset"; done
-      ;;
-    *) echo "run.sh: $base/sha256sums.txt returned HTTP $status" >&2; return 1 ;;
-  esac
-  chmod 0755 "$dest"; chmod 0644 "$dest"/*
-}
 
 command -v docker >/dev/null || { echo "run.sh: docker is required" >&2; exit 2; }
 
@@ -168,8 +119,19 @@ if [ -n "$RELEASE" ]; then
   JAR_ASSET="$(release_jar_asset "$ART")"
 elif [ -n "$JAR" ]; then
   [ -n "$SHIM" ] || { echo "run.sh: --jar needs --shim" >&2; exit 2; }
-  cp "$JAR" "$ART/splice.jar"; cp "$SHIM" "$ART/splice-launch"
-  [ -f "$(dirname "$JAR")/sha256sums.txt" ] && cp "$(dirname "$JAR")/sha256sums.txt" "$ART/"
+  DIST=$(dirname "$JAR")
+  if [ -n "$UPGRADE_FROM" ] && ! legacy_tag "$UPGRADE_FROM" && [ "${JAR##*/}" = splice-linux-amd64.jar ]; then
+    # The staged manifest names the platform jar, not the universal one. Exercise its installer too.
+    JAR_ASSET=splice-linux-amd64.jar
+    cp "$DIST/install.sh" "$DIST/sha256sums.txt" "$ART/"
+    verify_asset "$ART" install.sh
+    if manifest_lists "$ART/sha256sums.txt" splice-mcp-holder; then
+      cp "$DIST/splice-mcp-holder" "$DIST/splice-mcp-front" "$ART/"
+    fi
+  elif [ -f "$DIST/sha256sums.txt" ]; then
+    cp "$DIST/sha256sums.txt" "$ART/"
+  fi
+  cp "$JAR" "$ART/$JAR_ASSET"; cp "$SHIM" "$ART/splice-launch"
 else
   echo "run.sh: building the fat jar from this checkout"
   if command -v buildgate >/dev/null; then
@@ -191,9 +153,10 @@ if [ -n "$SCENARIO_NAME" ] && [ "$SCENARIO_NAME" != upgrade-064 ]; then
   case "$SCENARIO_NAME" in
     plan-limit) SCENARIO="plan-limit.sh"; RECEIPT_NAME="plan-limit" ;;
     runtime-head) SCENARIO="runtime-head.sh"; RECEIPT_NAME="runtime-head" ;;
+    drift-matrix) SCENARIO="drift-matrix.sh"; RECEIPT_NAME="drift-matrix" ;;
     auto-mode) SCENARIO="auto-mode.sh"; RECEIPT_NAME="auto-mode"; IMAGE="splice-e2e-nonode:local"; IMAGE_TARGET="nonode" ;;
     no-node) SCENARIO="no-node.sh"; RECEIPT_NAME="no-node"; IMAGE="splice-e2e-nonode:local"; IMAGE_TARGET="nonode" ;;
-    *) echo "run.sh: unknown scenario $SCENARIO_NAME (plan-limit, runtime-head, no-node, auto-mode)" >&2; exit 2 ;;
+    *) echo "run.sh: unknown scenario $SCENARIO_NAME (plan-limit, runtime-head, drift-matrix, no-node, auto-mode)" >&2; exit 2 ;;
   esac
   [ -z "$PLAN_RESET_S" ] || MODE_ARGS+=(-e "PLAN_RESET_S=$PLAN_RESET_S")
   [ -z "$PROBE_MESSAGE" ] || MODE_ARGS+=(-e "PLAN_PROBE_MESSAGE=$PROBE_MESSAGE")
@@ -226,8 +189,9 @@ if [ -n "$UPGRADE_FROM" ]; then
   else
     SCENARIO="upgrade-064.sh"
   fi
-  MODE_ARGS=(-e "SPLICE_UPGRADE_FROM=$UPGRADE_FROM" \
-    -e "SPLICE_E2E_FROM_JAR_ASSET=$(release_jar_asset "$FROM_ART")" -v "$FROM_ART:/from:ro")
+  FROM_JAR_ASSET="$(release_jar_asset "$FROM_ART")"
+  MODE_ARGS=(-e "SPLICE_UPGRADE_FROM=$UPGRADE_FROM" -e "SPLICE_UPGRADE_CANDIDATE=$CANDIDATE_VERSION" \
+    -e "SPLICE_E2E_FROM_JAR_ASSET=$FROM_JAR_ASSET" -v "$FROM_ART:/from:ro")
 fi
 
 if [ "$BUILD" = 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
@@ -237,8 +201,8 @@ if [ "$BUILD" = 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   HOST_UID="$(id -u)"
   [ "$HOST_UID" != 0 ] || { echo "run.sh: run as a non-root user (the image's tester account needs a non-zero uid)" >&2; exit 2; }
   echo "run.sh: building $IMAGE (Claude Code $TESTED_CLAUDE_CODE)"
-  docker build -q --target "$IMAGE_TARGET" --build-arg "CLAUDE_CODE_VERSION=$TESTED_CLAUDE_CODE" --build-arg "UID=$HOST_UID" \
-    -t "$IMAGE" "$ROOT/tools/e2e/docker" >/dev/null
+  build_client_image "$ROOT" -q --target "$IMAGE_TARGET" --build-arg "CLAUDE_CODE_VERSION=$TESTED_CLAUDE_CODE" --build-arg "UID=$HOST_UID" \
+    -t "$IMAGE" >/dev/null
 fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -251,6 +215,9 @@ if [ "$SCENARIO" = "inside.sh" ]; then
   chmod 0755 "$MANAGED_DIR"
   MODE_ARGS+=(-v "$MANAGED_DIR:/etc/claude-code")
 fi
+if [ "$SCENARIO" = "upgrade-064.sh" ]; then
+  MODE_ARGS+=(--cpus=3 --memory=4g)
+fi
 echo "run.sh: running $SCENARIO with --network none"
 set +e
 docker run --rm --network none \
@@ -261,9 +228,17 @@ RC=$?
 set -e
 if [ -f "$RUN_OUT/receipt.json" ]; then
   bun "$ROOT/tools/e2e/docker/receipt-selftest.ts" "$RUN_OUT/receipt.json" || RC=1
-  cp "$RUN_OUT/receipt.json" "$OUT/$RECEIPT_NAME-$STAMP.json"
-  mkdir -p "$OUT/$RECEIPT_NAME-$STAMP" && cp -r "$RUN_OUT"/. "$OUT/$RECEIPT_NAME-$STAMP/"
-  echo "run.sh: receipt $OUT/$RECEIPT_NAME-$STAMP.json (steps + daemon.log in $OUT/$RECEIPT_NAME-$STAMP/)"
+  if [ "$SCENARIO" = upgrade-064.sh ]; then
+    INSTALLER="$ART/install.sh"
+    [ -f "$INSTALLER" ] || INSTALLER="$ROOT/install.sh"
+    RECEIPT=${UPGRADE_RECEIPT:-"$OUT/$RECEIPT_NAME-$STAMP.json"}
+    bun "$ROOT/tools/e2e/docker/upgrade_064_receipt.ts" "$RUN_OUT/receipt.json" "$RECEIPT" "$RC" \
+      "$TESTED_CLAUDE_CODE" "${UPGRADE_FROM#v}" "$FROM_ART/$FROM_JAR_ASSET" "$CANDIDATE_VERSION" "$ART/$JAR_ASSET" "$INSTALLER" || RC=1
+  else
+    cp "$RUN_OUT/receipt.json" "$OUT/$RECEIPT_NAME-$STAMP.json"
+    mkdir -p "$OUT/$RECEIPT_NAME-$STAMP" && cp -r "$RUN_OUT"/. "$OUT/$RECEIPT_NAME-$STAMP/"
+    echo "run.sh: receipt $OUT/$RECEIPT_NAME-$STAMP.json (steps + daemon.log in $OUT/$RECEIPT_NAME-$STAMP/)"
+  fi
 else
   echo "run.sh: $SCENARIO produced no receipt" >&2
   RC=1

@@ -37,8 +37,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import splice.app.provider.LiveRosterCatalog
 import splice.app.provider.ProviderBuild
-import splice.app.provider.local.LocalProbeInputs
-import splice.app.provider.local.LocalRowsCheck
 import splice.core.model.LiveWindows
 import splice.core.model.ModelCatalog
 import splice.core.topology.HeadConfig
@@ -49,6 +47,8 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.diagnostics.probe.LocalProbeInputs
+import splice.diagnostics.probe.LocalRowsCheck
 import splice.storage.compaction.CompactionInstructions
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot

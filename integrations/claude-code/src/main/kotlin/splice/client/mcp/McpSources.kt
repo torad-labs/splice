@@ -26,11 +26,11 @@
 // decides what that visibility is worth per kind (migrated / excluded-with-a-reason / pending).
 package splice.client.mcp
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.client.JsonStateReads
 import splice.client.Keys
+import splice.core.json.SpliceJson
 import splice.core.mcp.McpRegistration
 import splice.core.mcp.McpSourceKind
 import splice.core.util.LogSink
@@ -58,7 +58,7 @@ private val EMPTY_SERVERS = JsonObject(emptyMap())
  *  materializer's own global read — a corrupt file the operator has not touched never breaks the
  *  census) and self-contained (no cross-module type leaks through a reader's public ctor). */
 internal class SourceJson {
-    private val jsonReads = JsonStateReads(Json { ignoreUnknownKeys = true }, LogSink { })
+    private val jsonReads = JsonStateReads(SpliceJson.ignoreUnknown, LogSink { })
 
     fun mcpServers(file: Path): JsonObject = jsonReads.tolerant(file)[Keys.MCP_SERVERS] as? JsonObject ?: EMPTY_SERVERS
 

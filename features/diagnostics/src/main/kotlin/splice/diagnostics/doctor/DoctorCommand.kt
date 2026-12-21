@@ -315,7 +315,7 @@ public class DoctorCommand(
     // unreadable (or dangling-linked) splice.toml is a PRESENT config with an access problem
     // and reports Broken, so the auth checks are not silently skipped as first-run.
     private fun loadTopology(configPath: Path): DoctorTopology = Cancellables
-        .runCatchingCancellable { DoctorTopology.Parsed(TopologyLoader.parse(Files.readString(configPath))) }
+        .runCatchingCancellable { DoctorTopology.Parsed(TopologyLoader.read(configPath)) }
         .getOrElse { e ->
             val genuinelyAbsent = e is java.nio.file.NoSuchFileException &&
                 !Files.exists(configPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)

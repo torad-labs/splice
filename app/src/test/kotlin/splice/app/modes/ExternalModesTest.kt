@@ -15,6 +15,8 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonProcess
+import splice.app.cli.ListenerInventory
+import splice.app.daemon.BootRead
 import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.app.daemon.ConfigPreflight
 import splice.core.server.ModAnswer
@@ -27,24 +29,23 @@ import splice.core.util.EnvReader
 import splice.core.util.TopologyRefusal
 import splice.daemonclient.DaemonProbe
 import splice.harness.agent.AgentSession
-import splice.lifecycle.restart.RestartChecks
 import splice.lifecycle.restart.RestartCommand
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
 import splice.modes.api.ModeResponse
 import splice.modes.api.ModeRoute
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeServerRoutes
+import splice.modeshost.ModeTools
 import splice.storage.config.RunningJar
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.HexFormat
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 
@@ -208,7 +209,7 @@ class ExternalModesTest {
         fixture.config(modRow("missing", "path", "missing.jar", pin(modJar())))
         val lines = mutableListOf<String>()
         val output = TerminalOutput { lines += it }
-        val checks = RestartChecks(ModeBoot().beside(fixture.env))
+        val checks = BootRead(fixture.env).restartChecks()
         val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
 
         assertFalse(command.restart())
@@ -235,17 +236,25 @@ class ExternalModesTest {
 
             val lines = mutableListOf<String>()
             val output = TerminalOutput { lines += it }
-            val checks = RestartChecks(ModeBoot().beside(fixture.env))
+            val checks = BootRead(fixture.env).restartChecks()
             val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
             assertFalse(command.restart())
             val said = lines.joinToString("\n")
             assertTrue("nothing was stopped" in said, said)
+            lines.clear()
+            assertEquals(null, command.ensureLaunch())
+            val launch = lines.joinToString("\n")
+            lines.clear()
+            val inventory = ListenerInventory(fixture.env, { error("unexpected listeners: $it") }, output)
+            assertEquals(CONFIG_REFUSED_EXIT, inventory.print())
+            val listeners = lines.joinToString("\n")
 
             val (code, preflight) = fixture.preflight()
             assertEquals(CONFIG_REFUSED_EXIT, code, preflight)
             claims.lineSequence().forEach { claim ->
-                assertTrue("$claim is splice's own" in said, said)
-                assertTrue("$claim is splice's own" in preflight, preflight)
+                listOf(said, launch, listeners, preflight).forEach { report ->
+                    assertTrue("$claim is splice's own" in report, report)
+                }
             }
             val stillServing = requireNotNull(DaemonProbe.healthView(port))
             assertEquals(true, stillServing.ok)
@@ -253,33 +262,6 @@ class ExternalModesTest {
             assertEquals(original.process, stillServing.process)
         } finally {
             daemon.stop()
-        }
-    }
-
-    @Test
-    fun `a server dripping bytes cannot keep a mod download alive past its deadline`() {
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val drip = Executors.newSingleThreadScheduledExecutor()
-        server.createContext("/slow.jar") { exchange ->
-            exchange.sendResponseHeaders(200, 0)
-            drip.scheduleAtFixedRate(
-                {
-                    exchange.responseBody.write(0)
-                    exchange.responseBody.flush()
-                },
-                0,
-                50,
-                TimeUnit.MILLISECONDS,
-            )
-        }
-        server.start()
-        try {
-            val url = URI("http://127.0.0.1:${server.address.port}/slow.jar")
-            val error = assertThrows<ModFileFailure> { ModDownload.read(url, deadlineMs = 2_000) }
-            assertEquals("download exceeded its deadline", error.reason)
-        } finally {
-            drip.shutdownNow()
-            server.stop(0)
         }
     }
 

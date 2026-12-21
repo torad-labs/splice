@@ -145,6 +145,21 @@ class TailnetStandInsTest {
     }
 
     @Test
+    fun `a seat no send reaches gets no stand-in, and one a send reaches does`(@TempDir dir: Path) {
+        val machines = StandInMachines(
+            listOf(
+                RemotePeer("watcher", THERE, transport = "session-only"),
+                RemotePeer(THERE_SESSION, THERE, transport = "native-pipe"),
+            ),
+        )
+        val world = World(dir, machines)
+        runBlocking { world.standIns.sync(world.places) }
+        val names = world.standInRecords().map { JsonScalars.str(it, "name") }
+        assertEquals(listOf(THERE_SESSION), names, "only the session a message can reach is listed")
+        world.close()
+    }
+
+    @Test
     fun `a message from another machine names its sender's stand-in, so a native reply goes back`(
         @TempDir dir: Path,
     ) {

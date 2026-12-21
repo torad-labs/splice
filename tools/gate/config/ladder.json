@@ -87,7 +87,6 @@
     {
       "task": "typescriptTypecheck",
       "inputs": ["**/*.ts","tools/gate/config/typecheck.json","package.json","bun.lock"],
-      "commit": ["**/*.ts","tools/gate/config/typecheck.json"],
       "why": "Nothing in the gate ran tsc: bun executes TypeScript without checking it, so a campaign wall carried 19 errors the gate's own tsconfig reported and no leg read, and 49 of 437 tracked .ts files sat in no program (2026-09-23). Every tracked .ts is now in a program or excused by name, and tools/gate/config/typecheck.json's per-file baseline is the older debt, which may only shrink.",
       "command": ["bun", "tools/gate", "typecheck"]
     },

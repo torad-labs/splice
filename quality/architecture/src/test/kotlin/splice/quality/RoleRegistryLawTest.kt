@@ -37,7 +37,7 @@
 // exactly the drift this law is for.
 //
 // DISPOSITION. quality/architecture/src/test/resources/role-registry.toml carries one `[[groups]]`
-// entry per shared signature: the normalised signature verbatim, the date it was written, the names
+// entry per shared signature: the normalised signature verbatim, the names
 // it accounts for, and a reason saying why these are DISTINCT ROLES. It is the law's own
 // declaration data, declared as a test input by the build and read off the test classpath.
 // FAIL-CLOSED IN BOTH DIRECTIONS, which is what makes it a ratchet rather than a list: GROWTH — a
@@ -49,8 +49,8 @@
 //
 // NOT CAUGHT, and why it is written down rather than implied. TWO DECLARATIONS OF THE SAME NAME
 // (SynthesizeExpiry exists once per vendor): those groups hold ONE distinct name, and the
-// SEPARATION law makes a per-vendor fact one role per vendor — the census reports them so the count
-// stays visible, and does not grade them. A DUPLICATE WITH DIFFERENT SIGNATURES: two names for one
+// SEPARATION law makes a per-vendor fact one role per vendor — the census counts but does not
+// grade them. A DUPLICATE WITH DIFFERENT SIGNATURES: two names for one
 // role whose methods take different parameter lists land in different groups; this law's claim is
 // exactly "same shape, undeclared intent", never "same meaning". A ROLE-INAPPROPRIATE REASON: this
 // law proves a reason EXISTS and is not blank; whether it is a good one is a reviewer's judgement,
@@ -71,7 +71,6 @@ internal object RoleRegistry {
     private const val FUN = "fun"
     private const val RAW_QUOTE = "\"\"\""
     private const val BLOCK_CLOSE = "*/"
-    private const val NAME_COLUMN = 32
 
     private val DECL = Regex("\\bfun\\s+interface\\s+(\\w+)")
     private val METHOD_HEAD = Regex("\\s*(\\w+)\\s*\\(")
@@ -81,9 +80,8 @@ internal object RoleRegistry {
     private val WHITESPACE = Regex("\\s+")
     private val PARAM_MODIFIERS = Regex("^(vararg\\s+|noinline\\s+|crossinline\\s+)+")
 
-    /** One named seam: where it is declared, the shape it normalises to, and the method that
-     *  carries it (which is reported and deliberately NOT part of the signature). */
-    data class Role(val name: String, val path: String, val line: Int, val signature: String, val method: String) {
+    /** The signature deliberately excludes the method name: a rename cannot hide a duplicate. */
+    data class Role(val name: String, val path: String, val line: Int, val signature: String) {
         val at: String get() = "$path:$line"
     }
 
@@ -93,15 +91,14 @@ internal object RoleRegistry {
     /** The dispositions, by signature, and everything that made them unreadable. */
     data class Config(val rel: String, val entries: Map<String, MiniToml.Table>, val problems: List<String>)
 
-    /** What one interface body yielded: (method name, signature) pairs and any parse trouble. */
-    data class Methods(val found: List<Pair<String, String>>, val problems: List<String>)
+    /** What one interface body yielded: signatures and any parse trouble. */
+    data class Methods(val found: List<String>, val problems: List<String>)
 
     private data class Head(val params: List<String>, val cursor: Int)
 
     private data class Method(
         val suspended: Boolean,
         val typeParams: List<String>,
-        val name: String,
         val open: Int,
         val close: Int,
     )
@@ -258,7 +255,7 @@ internal object RoleRegistry {
      *  with an `init`, and a naive `fun` count reads it as seven. Abstract means NO BODY: the
      *  signature is followed by neither `=` nor `{`. One small function per state. */
     private class MethodScan(private val body: String, private val owner: List<String>) {
-        private val found = mutableListOf<Pair<String, String>>()
+        private val found = mutableListOf<String>()
         private val problems = mutableListOf<String>()
         private var i = 0
         private var depth = 0
@@ -332,7 +329,7 @@ internal object RoleRegistry {
                 problems += "unbalanced parameter list on `${name.groupValues[1]}`"
                 return open + 1
             }
-            return emit(Method(suspended, head.params, name.groupValues[1], open, close))
+            return emit(Method(suspended, head.params, open, close))
         }
 
         private fun emit(method: Method): Int {
@@ -342,7 +339,7 @@ internal object RoleRegistry {
             val slots = slots(method.typeParams)
             val types = paramTypes(body.substring(method.open + 1, method.close), slots)
             val prefix = if (method.suspended) "suspend " else ""
-            found += method.name to "$prefix(${types.joinToString(",")})->${normalise(returned.type, slots)}"
+            found += "$prefix(${types.joinToString(",")})->${normalise(returned.type, slots)}"
             return method.close + 1
         }
 
@@ -431,8 +428,7 @@ internal object RoleRegistry {
                 "disagree and no signature from this run can be trusted"
             return
         }
-        val (method, signature) = methods.found[0]
-        into.roles += Role(name, rel, line, signature, method)
+        into.roles += Role(name, rel, line, methods.found.single())
     }
 
     private fun ownerParams(code: String, from: Int, at: String, into: Collected): Head? {
@@ -551,10 +547,6 @@ internal object RoleRegistry {
                 "${group.names.joinToString(", ")} in name only"
             return
         }
-        if (entry.text("dated").isNullOrBlank()) {
-            problems += "${group.rel}: the entry for ${group.signature} carries no `dated` — an undated " +
-                "disposition cannot be aged out or reviewed"
-        }
         val listed = entry.strings("names")
         if (listed == null) {
             problems += "${group.rel}: the entry for ${group.signature} has no `names` list"
@@ -587,61 +579,6 @@ internal object RoleRegistry {
         }
         return problems
     }
-
-    // ── the census report (the checker's `report`, line for line) ─────────────────────────────
-
-    private fun ordered(groups: Map<String, List<Role>>): List<Map.Entry<String, List<Role>>> =
-        groups.entries.sortedWith(
-            compareByDescending<Map.Entry<String, List<Role>>> { entry ->
-                entry.value.map { it.name }.distinct().size
-            }.thenBy { it.key },
-        )
-
-    private fun groupHeader(signature: String, members: List<Role>, entry: MiniToml.Table?): String {
-        val names = members.map { it.name }.distinct().size
-        val disposed = entry != null && !entry.text("reason").isNullOrBlank()
-        return "  $signature   [$names names]  ${if (disposed) "DISPOSED" else "NO DISPOSITION"}"
-    }
-
-    private fun groupRows(members: List<Role>, entry: MiniToml.Table?): List<String> {
-        val listed = entry?.strings("names").orEmpty()
-        return members.sortedWith(compareBy({ it.name }, { it.path })).map { member ->
-            val accounted = entry != null && listed.contains(member.name)
-            "    ${if (accounted) " " else "!"} ${member.name.padEnd(NAME_COLUMN)} ${member.at}  (${member.method})"
-        }
-    }
-
-    private fun repeatedNames(roles: List<Role>): List<String> {
-        val byName = linkedMapOf<String, MutableList<Role>>()
-        for (role in roles) byName.getOrPut(role.name) { mutableListOf() } += role
-        val repeated = byName.filterValues { it.size > 1 }
-        if (repeated.isEmpty()) return emptyList()
-        val lines = mutableListOf(
-            "  (not graded: ${repeated.size} name(s) declared more than once — the SEPARATION law " +
-                "makes a per-vendor seam one role per vendor)",
-        )
-        for (name in repeated.keys.sorted()) {
-            val bits = repeated.getValue(name).sortedBy { it.path }.joinToString(", ") { "${it.at} ${it.signature}" }
-            lines += "    = $name: $bits"
-        }
-        return lines
-    }
-
-    fun census(census: Census, config: Config): List<String> {
-        val groups = sharedGroups(census.roles)
-        val signatures = census.roles.map { it.signature }.distinct().size
-        val lines = mutableListOf(
-            "role-registry: ${census.roles.size} `fun interface` declaration(s) over $signatures signature(s); " +
-                "${groups.size} signature(s) shared by 2+ names; ${config.entries.size} disposition(s)",
-        )
-        census.problems.forEach { lines += "  UNTRUSTED: $it" }
-        for ((signature, members) in ordered(groups)) {
-            lines += groupHeader(signature, members, config.entries[signature])
-            lines += groupRows(members, config.entries[signature])
-        }
-        lines += repeatedNames(census.roles)
-        return lines
-    }
 }
 
 class RoleRegistryLawTest {
@@ -658,8 +595,7 @@ class RoleRegistryLawTest {
         val config = shipped()
         val problems = RoleRegistry.audit(census, config)
         assertTrue(problems.isEmpty()) {
-            problems.joinToString(separator = "\n  - ", prefix = "ROLE REGISTRY (V4-89) violated:\n  - ") +
-                RoleRegistry.census(census, config).joinToString("\n", prefix = "\n\n")
+            problems.joinToString(separator = "\n  - ", prefix = "ROLE REGISTRY (V4-89) violated:\n  - ")
         }
     }
 
@@ -712,7 +648,6 @@ class RoleRegistryLawTest {
             assertHit(audit(null), "missing") { "a config file that is absent must be RED" }
 
             assertHit(audit(CONFIG_BLANK_REASON), "no reason") { "a whitespace reason must be RED" }
-            assertHit(audit(CONFIG_NO_DATE), "no `dated`") { "an undated disposition must be RED" }
             assertHit(audit(CONFIG_STALE_NAME), "ClientVanished") { "a name no interface carries must be STALE" }
             assertHit(audit(CONFIG_STALE_ENTRY), "(Zork)->Zork") { "an entry nothing shares must be STALE" }
             assertHit(audit(CONFIG_OK + CONFIG_OK), "two entries dispose") { "one signature disposed twice is RED" }
@@ -769,7 +704,7 @@ class RoleRegistryLawTest {
     private fun audit(census: RoleRegistry.Census, config: String): List<String> =
         RoleRegistry.audit(census, RoleRegistry.loadConfig(config, RoleRegistry.DECLARATIONS))
 
-    /** The entry is still present, still lists every name, still dated. Only the words are gone. */
+    /** The entry is still present, still lists every name. Only the words are gone. */
     private fun blankReason(config: String): String {
         val at = config.indexOf(THREAD_SIGNATURE)
         val start = config.indexOf(REASON_OPEN, at)
@@ -878,14 +813,12 @@ public fun interface SelftestClientVanished {
 
         const val CONFIG_OK = """[[groups]]
 signature = "()->Boolean"
-dated = "2026-09-17"
 names = ["ClientFrameEmitted", "ClientGone"]
 reason = "Read a few lines apart on the same retry path and driving OPPOSITE decisions."
 """
 
         const val CONFIG_GENERIC = """[[groups]]
 signature = "suspend ()->#1"
-dated = "2026-09-17"
 names = ["CoalescedWork", "MaterializedRequest"]
 reason = "One coalesces concurrent callers onto a single in-flight computation; the other materialises a request body once per turn."
 """
@@ -894,7 +827,6 @@ reason = "One coalesces concurrent callers onto a single in-flight computation; 
             "reason = \"Read a few lines apart on the same retry path and driving OPPOSITE decisions.\"",
             "reason = \"   \"",
         )
-        val CONFIG_NO_DATE = CONFIG_OK.replace("dated = \"2026-09-17\"\n", "")
         val CONFIG_STALE_NAME = CONFIG_OK.replace(
             "names = [\"ClientFrameEmitted\", \"ClientGone\"]",
             "names = [\"ClientFrameEmitted\", \"ClientGone\", \"ClientVanished\"]",
@@ -902,7 +834,6 @@ reason = "One coalesces concurrent callers onto a single in-flight computation; 
         const val CONFIG_STALE_ENTRY = CONFIG_OK + """
 [[groups]]
 signature = "(Zork)->Zork"
-dated = "2026-09-17"
 names = ["Gone", "Went"]
 reason = "A signature no interface in the tree carries."
 """

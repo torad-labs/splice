@@ -1339,7 +1339,7 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     return { runs, lines, ...await captured(() => prePush(lay(root), stdin, deps, "origin", destination)) };
   };
 
-  test("a canonical feature push compiles downstream tests but leaves their execution to required PR CI, never a local PASS", async () => {
+  test("canonical feature pushes publish after the publication checks, never reporting a local build pass", async () => {
     const { root, tip, base } = moneyPush();
     for (const [url, stdin] of [
       [ssh, pushOf(root, tip)],
@@ -1348,19 +1348,12 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     ] as const) {
       const { result, text, runs, lines } = await judge(root, stdin, url);
       expect(result).toBe(0);
-      expect(runs).toEqual([{
-        tasks: [":app:check", ":core:check", "lawSuites", ":core:test", "--tests=splice.core.MoneyTest*", ":app:testClasses"],
-        options: ["--exclude-task=:app:test"],
-      }]);
+      expect(runs).toEqual([]);
       expect(text).not.toContain(url);
       expect(text).not.toContain("PRE-PUSH: PASS");
-      const verdict = text.split("\n").find((line) => line.startsWith("PRE-PUSH: SENT"));
-      const note = `deferred to required PR CI for ${tip}: :app:test`;
-      expect(verdict).toContain(note);
-      expect(verdict).toContain("a push alone does not guarantee");
-      expect(lines[0]?.verdict).toBe("sent:tests-deferred");
-      expect(lines[0]?.scope).toContain(note);
-      expect(lines[0]?.sha).toBe(tip);
+      expect(text).toContain("PRE-PUSH: SENT");
+      expect(text).toContain("required PR CI");
+      expect(lines[0]).toMatchObject({ sha: tip, gradleS: null, verdict: "sent:pr-ci" });
     }
   });
 
@@ -1386,99 +1379,45 @@ describe("pre-push runs the test classes the pushed diff reaches, and says which
     }
   }, 20_000);
 
-  test("the last push and the net PR diff must both support the split, including forward ancestry and a readable main", async () => {
+  test("non-forward updates and a missing main keep local execution", async () => {
     const { root, tip, base } = moneyPush();
     change(root, MONEY, "package splice.core\n\nclass Money(val cents: Long)\n");
-    const reverted = head(root);
-    for (const [from, to] of [[tip, reverted], [reverted, tip]] as const) {
-      const { runs } = await judge(root, `${to} ${to} refs/heads/feat/money ${from}\n`, ssh);
-      expect(runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
-    }
+    const newer = head(root);
+    const reverse = await judge(root, `${tip} ${tip} refs/heads/feat/money ${newer}\n`, ssh);
+    expect(reverse.runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
     git(root, ["update-ref", "-d", "refs/remotes/origin/main"]);
-    const { runs } = await judge(root, `${tip} ${tip} refs/heads/feat/money ${base}\n`, ssh);
-    expect(runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
+    const missing = await judge(root, `${tip} ${tip} refs/heads/feat/money ${base}\n`, ssh);
+    expect(missing.runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
   });
 
-  test("mixed inputs, fixtures, build changes, touched dependents, whole-module fallback and full scope keep the original execution plan", async () => {
-    for (const [path, content] of [
-      ["docs/wiki/money.md", "# Money"],
-      ["core/src/testFixtures/kotlin/splice/core/Fake.kt", "package splice.core\nclass Fake"],
-      ["core/src/test/resources/example.kt", "not code"],
-      ["core/src/main/kotlin/splice/core/X.kts", "println(1)"],
-      ["tools/gate/src/lib/changed.ts", "export {};"],
-      ["core/build.gradle.kts", "// module build"],
-      [CHECKOUT_TEST, suite("splice.app", "CheckoutTest", "Checkout(splice.core.Money(2L))")],
-      ["app/src/test/kotlin/splice/app/Broken.kt", "class Broken {"],
-      ["quality/compiler-plugin/src/main/kotlin/P.kt", "class P"],
-    ] as const) {
-      const { root } = moneyPush();
-      change(root, path, content);
-      const stdin = pushOf(root, head(root));
-      const before = await judge(root, stdin);
-      const after = await judge(root, stdin, ssh);
-      expect(after.result, path).toBe(0);
-      expect(after.runs, path).toEqual(before.runs);
-      expect(after.text).not.toContain("deferred to");
-    }
-  }, 20_000);
-
-  test("an earlier edit in the branch keeps a touched module local, even when only the last commit edits its dependency", async () => {
-    const root = testsRepo();
-    change(root, CHECKOUT_TEST, suite("splice.app", "CheckoutTest", "Checkout(splice.core.Money(4L))"));
-    const previous = head(root);
-    change(root, MONEY, changedMoney);
-    const tip = head(root);
-    const { runs, text } = await judge(root, `${tip} ${tip} refs/heads/feat/x ${previous}\n`, https);
-    expect(runs[0]?.tasks).toContain("--tests=splice.app.CheckoutTest*");
-    expect(text).toContain("PRE-PUSH: PASS");
+  test("a mixed feature diff leaves fixtures, build inputs, tooling and downstream checks to CI", async () => {
+    const { root } = moneyPush();
+    change(root, "core/src/testFixtures/kotlin/splice/core/Fake.kt", "package splice.core\nclass Fake");
+    change(root, "tools/gate/src/lib/changed.ts", "export {};");
+    change(root, "core/build.gradle.kts", "// module build");
+    const stdin = pushOf(root, head(root));
+    const red = ["bun", "-e", "process.exit(1)"];
+    const legs = ["gateRules", "noPython", "typescriptTypecheck"].map(task => ({ task, command: red, inputs: ["core/**"] }));
+    const { result, runs, text } = await judge(root, stdin, ssh, { legs });
+    expect(result).toBe(0);
+    expect(text).toContain("PRE-PUSH: SENT");
+    expect(runs).toEqual([]);
+    expect((await judge(root, stdin, undefined, { legs })).result).toBe(1);
   });
 
-  test("a forward update names every deferred suite and keeps every check and downstream test compilation", async () => {
-    const root = testsRepo();
-    writeFile(root, "gradle/module-law.txt", ":core ->\n:app -> :core\n:features-turns -> :core\n");
-    writeFile(root, "features/turns/src/test/kotlin/splice/head/TurnTest.kt", suite("splice.head", "TurnTest", "splice.core.Money(1L)"));
-    git(root, ["add", "-f", "--", "gradle/module-law.txt", "features"]);
-    commit(root, "chore(test): a second consumer");
-    git(root, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    change(root, CLOCK, "package splice.core\nclass Clock(val hour: Int)\n");
-    const previous = head(root);
-    change(root, MONEY, changedMoney);
-    const tip = head(root);
-    const { runs, text, lines } = await judge(root, `${tip} ${tip} refs/heads/feat/x ${previous}\n`, https);
-    const verdict = text.split("\n").find((line) => line.startsWith("PRE-PUSH: SENT"));
-    for (const module of [":features-turns", ":app"]) {
-      expect(runs[0]?.tasks).toContain(`${module}:check`);
-      expect(runs[0]?.tasks).toContain(`${module}:testClasses`);
-      expect(runs[0]?.options).toContain(`--exclude-task=${module}:test`);
-      expect(verdict).toContain(`${module}:test`);
-      expect(lines[0]?.scope).toContain(`${module}:test`);
-    }
-    expect(runs[0]?.tasks).toContain("--tests=splice.core.MoneyTest*");
-  });
-
-  test("a collision keeps the split through retry; a local Gradle, lint or direct failure remains a refusal", async () => {
+  test("publication failures block feature pushes; the allowlist only runs for its inputs", async () => {
     const { root, tip } = moneyPush();
     const stdin = pushOf(root, tip);
-    const runs: Run[] = [];
-    const collision = await judge(root, stdin, ssh, { gate: recording(runs, [{ status: 1, output: LOCK_TRACE }]) });
-    expect(collision.result).toBe(0);
-    expect(collision.text).toContain("PRE-PUSH: SENT");
-    expect(runs).toHaveLength(2);
-    expect(runs[1]).toEqual(runs[0]);
-    expect(runs[1]?.tasks).toContain(":app:testClasses");
-    expect(runs[1]?.options).toContain("--exclude-task=:app:test");
-    for (const overrides of [
-      { gate: recording([], [{ status: 1, output: COMPILE_RED }]) },
-      { gate: recording([], [{ status: 1, output: LOCK_TRACE }, { status: 1, output: LOCK_TRACE }]) },
-      { ktlint: async () => ({ error: "ktlint refused" }) },
-      { legs: [{ task: "noPython", command: ["bun", "-e", "process.exit(1)"], inputs: ["core/**"] }] },
-    ]) {
-      const { result, text, lines } = await judge(root, stdin, ssh, overrides);
-      expect(result).toBe(1);
-      expect(text).toContain("PRE-PUSH: FAIL");
-      expect(text).not.toContain("PRE-PUSH: SENT");
-      expect(lines[0]?.verdict).toStartWith("fail:");
-    }
+    const command = ["bun", "-e", "process.exit(1)"];
+    const allowlist = { task: "secretScanAllowlist", inputs: [".github/secret-scan-allow.toml"], command };
+    expect((await judge(root, stdin, ssh, { legs: [allowlist] })).result).toBe(0);
+    const attribution: Leg = { task: "attribution", on: "push", command };
+    const blocked = await judge(root, stdin, ssh, { legs: [attribution] });
+    expect(blocked.result).toBe(1);
+    expect(blocked.text).not.toContain("PRE-PUSH: SENT");
+    expect(blocked.lines[0]?.verdict).toBe("fail:attribution");
+    change(root, ".github/secret-scan-allow.toml", "# changed");
+    expect((await judge(root, pushOf(root, head(root)), ssh, { legs: [allowlist] })).result).toBe(1);
   });
 
   test("a changed class filters each checked module's test task to the classes that reach it, and the mode line names them", async () => {

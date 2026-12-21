@@ -17,7 +17,9 @@
 
 ## The gates
 
-Run before opening a PR — these are the same checks CI runs:
+Push the feature branch and open a PR. The push checks publication policy, not build success.
+Required PR CI checks the merge candidate. For local feedback on your committed diff, run
+`bun tools/gate run --since origin/main`. The commands below are for focused diagnosis or a full rehearsal, not a checklist to repeat before pushing:
 
 ```bash
 bun install --frozen-lockfile

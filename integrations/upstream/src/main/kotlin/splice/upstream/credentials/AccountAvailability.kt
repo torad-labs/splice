@@ -171,20 +171,23 @@ internal object AccountAvailability {
         // Rank by when selection opens, including local backoff that never became a stored provider reset.
         val cooldown = account.cooldown
         val shortHold = cooldown.remainingMs().takeIf { cooldown.rateLimitReply != null } ?: 0L
-        val remaining = maxOf(cooldown.providerUnavailableForMs(), cooldown.unavailableForMs(), shortHold)
+        val remaining = maxOf(cooldown.providerBackoffMs, cooldown.unavailableForMs(), shortHold)
+        // The pool sampled its wall clock before reading elapsed time. Rebuilding a plan reset
+        // from the remaining delay can lose a second between those reads.
+        val planReset = cooldown.planHold.live()?.resetEpochSeconds
         // Vendors stamp a reset in epoch seconds while the pool's clock runs in milliseconds; a part second rounds up.
         val wholeSeconds = TimeUnit.MILLISECONDS.toSeconds(remaining)
         val extraSecond = if (TimeUnit.SECONDS.toMillis(wholeSeconds) == remaining) 0L else 1L
         val cooldownSeconds = wholeSeconds + extraSecond
         val epochSeconds = TimeUnit.MILLISECONDS.toSeconds(at)
-        val cooldownReset = epochSeconds + cooldownSeconds
+        val cooldownReset = (epochSeconds + cooldownSeconds).takeIf { remaining > 0L }
         val authReset = credential.excludedUntilEpochMillis?.let { millis ->
             val seconds = TimeUnit.MILLISECONDS.toSeconds(millis)
             val rounded = TimeUnit.SECONDS.toMillis(seconds) < millis && seconds < Long.MAX_VALUE
             seconds + if (rounded) 1L else 0L
         }
         val week = model?.let { asked -> account.cooldown.planHold.models().firstOrNull { it.model == asked } }
-        return listOfNotNull(quotaReset, cooldownReset.takeIf { remaining > 0L }, authReset, week?.resetEpochSeconds)
+        return listOfNotNull(quotaReset, planReset, cooldownReset, authReset, week?.resetEpochSeconds)
             .maxOrNull()
     }
 }

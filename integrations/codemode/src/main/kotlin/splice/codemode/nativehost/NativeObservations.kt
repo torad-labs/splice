@@ -8,6 +8,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
+import splice.codemode.nativehost.trace.NativeTraceContext
 import splice.core.util.JsonScalars
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,7 +32,13 @@ internal class NativeObservations(
     private var retirement: Deferred<Unit>? = null
     private var initialClaimed = false
 
-    suspend fun response(yieldTimeMs: BigInteger): CompletableDeferred<JsonObject> {
+    /** Only responses already received before forwarding a reply can be stale. A pending observation
+     *  can still return a deliberate yield_control() from the code that runs after the callback. */
+    fun beforeReply() {
+        current?.beforeReply()
+    }
+
+    suspend fun response(yieldTimeMs: BigInteger): NativeObservation {
         retirement?.await()
         retirement = null
         current?.let {
@@ -42,20 +49,22 @@ internal class NativeObservations(
                     connection.send(NativeRequests.control("operation/observe", it.id))
                 }
             }
-            return it.response
+            return it
         }
-        val operation = connection.prepare()
-        val observation = NativeObservation(operation.id, operation.response, initial = false)
-        current = observation
-        try {
-            connection.dispatch(operation, NativeRequests.wait(sessionId, cellId, yieldTimeMs))
-        } finally {
-            if (!operation.wasDispatched()) {
-                connection.discard(operation)
-                current = null
+        return NativeTraceContext.preserve {
+            val operation = connection.prepare()
+            val observation = NativeObservation(operation.id, operation.response, initial = false)
+            current = observation
+            try {
+                connection.dispatch(operation, NativeRequests.wait(sessionId, cellId, yieldTimeMs))
+            } finally {
+                if (!operation.wasDispatched()) {
+                    connection.discard(operation)
+                    current = null
+                }
             }
+            observation
         }
-        return operation.response
     }
 
     fun consumed() {
@@ -88,8 +97,16 @@ internal class NativeObservations(
     }
 }
 
-private data class NativeObservation(
+internal class NativeObservation(
     val id: Long,
     val response: CompletableDeferred<JsonObject>,
     val initial: Boolean,
-)
+) {
+    @Volatile private var precededReply = false
+
+    fun beforeReply() {
+        if (response.isCompleted) precededReply = true
+    }
+
+    fun staleAfter(callbacks: NativeCallbacks): Boolean = precededReply && !callbacks.hasPending()
+}

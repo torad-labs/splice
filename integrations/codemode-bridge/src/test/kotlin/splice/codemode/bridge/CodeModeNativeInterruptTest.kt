@@ -27,7 +27,7 @@ class CodeModeNativeInterruptTest {
         cells.interrupts.started("one", CodeModeHeldNativeCell(active, "outer-active"))
         cells.retain("one", active, "outer-active")
         cells.interrupts.started("one", CodeModeHeldNativeCell(completed, "outer-completed"))
-        cells.completed("one", completed.cellId, "outer-completed")
+        cells.completed("one", completed, "outer-completed")
         cells.interrupts.started("two", CodeModeHeldNativeCell(sibling, "outer-sibling"))
         assertEquals(listOf(CodeModeInterruptedCell("active", true)), interrupted(cells, "one", "client"))
         assertEquals("client", cells.services.clientSession("one"))
@@ -60,6 +60,26 @@ class CodeModeNativeInterruptTest {
         first.release?.complete(Unit)
         assertEquals(listOf("before"), interrupt.await().map { it.cellId })
         assertEquals(listOf("after"), interrupted(cells, "owned", "client").map { it.cellId })
+    }
+
+    @Test
+    fun `a late interrupt receipt after reopening the session cannot retire its replacement`() = runTest {
+        val cells = CodeModeNativeCells()
+        cells.services.trackSession("record", "owned", "client")
+        val old = Cell("same-id").also { it.release = CompletableDeferred() }
+        cells.interrupts.started("owned", CodeModeHeldNativeCell(old, "old-exec"))
+        cells.retain("owned", old, "old-exec")
+        val receipt = async { interrupted(cells, "owned", "client") }
+        old.entered.await()
+        cells.closeSession("owned")
+        cells.services.trackSession("record", "owned", "client")
+        val replacement = Cell("same-id")
+        cells.interrupts.started("owned", CodeModeHeldNativeCell(replacement, "new-exec"))
+        cells.retain("owned", replacement, "new-exec")
+        old.release?.complete(Unit)
+        assertTrue(receipt.await().isEmpty())
+        assertEquals("new-exec", cells.takeRetained("owned", "same-id")?.notificationCallId)
+        assertEquals(listOf(CodeModeInterruptedCell("same-id", true)), interrupted(cells, "owned", "client"))
     }
 
     @Test

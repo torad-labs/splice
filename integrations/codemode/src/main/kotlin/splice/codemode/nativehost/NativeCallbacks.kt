@@ -1,6 +1,7 @@
 package splice.codemode.nativehost
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -44,19 +45,22 @@ internal class NativeCallbacks(
         connection.events.answered(id.toString())
     }
 
-    suspend fun submit(results: List<CodeModeResult>): Unit = submitting.withLock {
+    suspend fun submit(results: List<CodeModeResult>): List<Job> = submitting.withLock {
         check(!closed.get() || results.isEmpty()) { "Native cell is closed" }
         require(results.map { it.id }.distinct().size == results.size) { "Duplicate native callback results" }
         require(results.all { pending.containsKey(it.id) }) { "Result does not belong to a pending native callback" }
-        results.forEach { result ->
+        results.mapNotNull { result ->
             withInvocationContext(result.id) {
                 val id = pending.getValue(result.id).id
-                connection.send(NativeRequests.delegate(id, result))
+                val completion = connection.send(NativeRequests.delegate(id, result))
                 connection.events.answered(id.toString())
                 pending.remove(result.id)
+                completion
             }
         }
     }
+
+    fun hasPending(): Boolean = pending.isNotEmpty()
 
     suspend fun <T> withInvocationContext(id: String, action: CodeModeInvocationAction<T>): T {
         val trace = pending[id]?.trace

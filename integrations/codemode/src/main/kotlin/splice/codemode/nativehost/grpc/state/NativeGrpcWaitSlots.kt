@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.nativehost.grpc.NativeGrpcProtocolException
 import splice.codemode.nativehost.grpc.NativeGrpcSession
+import splice.codemode.nativehost.trace.NativeTraceSpan
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** A live observer owns active; a retiring RPC keeps its permit until CancelWait is acknowledged. */
@@ -73,6 +74,7 @@ internal class NativeGrpcWaitRun(
     val operation: Long,
     val wait: String,
     val request: DynamicMessage,
+    val span: NativeTraceSpan? = null,
 ) {
     @Volatile private var job: Job? = null
 

@@ -62,14 +62,14 @@ internal class NativeGrpcDelegateCompletions(
 ) {
     private val completions = ConcurrentHashMap<NativeGrpcDelegate, Job>()
 
-    fun answer(frame: JsonObject) {
+    fun answer(frame: JsonObject): Job? {
         val id = requireNotNull(JsonScalars.str(frame, "id"))
-        val delegate = pending[id] ?: return
+        val delegate = pending[id] ?: return null
         val result = frame.getValue("result").jsonObject
-        completeAsync(id, delegate, result)
+        return completeAsync(id, delegate, result)
     }
 
-    fun completeAsync(id: String, delegate: NativeGrpcDelegate, result: JsonObject) {
+    fun completeAsync(id: String, delegate: NativeGrpcDelegate, result: JsonObject): Job {
         delegate.span?.replyReceived()
         val job = scope.launch(
             delegate.span?.coroutineContext ?: kotlin.coroutines.EmptyCoroutineContext,
@@ -82,6 +82,7 @@ internal class NativeGrpcDelegateCompletions(
             delegate.span?.close()
         }
         delegate.start(job)
+        return job
     }
 
     private suspend fun complete(id: String, delegate: NativeGrpcDelegate, result: JsonObject) {

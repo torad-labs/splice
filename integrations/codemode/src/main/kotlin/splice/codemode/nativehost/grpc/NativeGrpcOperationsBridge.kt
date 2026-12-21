@@ -2,6 +2,7 @@ package splice.codemode.nativehost.grpc
 
 import com.google.protobuf.DynamicMessage
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -28,17 +29,18 @@ internal class NativeGrpcOperationsBridge(
 ) {
     private val commands = NativeGrpcCommandRunner(scope, sink)
 
-    fun send(frame: JsonObject, operation: NativeOperation?) {
+    fun send(frame: JsonObject, operation: NativeOperation?): Job? {
         when (val type = JsonScalars.str(frame, "type")) {
             "connection/hello" -> hello()
             "operation/request" -> operation(frame, operation)
-            "delegate/response" -> delegates.answer(frame)
+            "delegate/response" -> return delegates.answer(frame)
             "operation/observe", "operation/cancel", "operation/yield", "operation/abandon" -> {
                 val id = requireNotNull(JsonScalars.long(frame, "id"))
                 scope.launch { controls.control(type, id) }
             }
             else -> throw IOException("Unknown internal CodeMode frame")
         }
+        return null
     }
 
     private fun operation(frame: JsonObject, operation: NativeOperation?) {

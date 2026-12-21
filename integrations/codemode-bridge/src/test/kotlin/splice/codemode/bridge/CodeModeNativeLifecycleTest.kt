@@ -237,6 +237,127 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         restored.onHeadStop()
     }
 
+    @Test
+    fun `a reused native cell id after restart uses the live retained cell instead of control`() = runTest {
+        val prior = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed("prior-done"))))
+        val beforeRestart = bridge(NativeRuntime(ArrayDeque(listOf(prior))))
+        val firstReplies = ArrayDeque(listOf(outcome(outer("prior-exec")), completedOutcome()))
+        beforeRestart.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(firstReplies.removeFirst())
+        }.turn()
+        beforeRestart.onHeadStop()
+
+        val live = NativeCell(
+            ArrayDeque(
+                listOf(
+                    CodeModeStep.Yielded("stable", "live-prefix"),
+                    CodeModeStep.Calls(listOf(call("read-1", "Read"))),
+                    CodeModeStep.Completed("after-callback"),
+                ),
+            ),
+        )
+        val control = NativeCell(ArrayDeque(listOf(CodeModeStep.Yielded("stable", "wrong-control"))))
+        val runtime = NativeRuntime(ArrayDeque(listOf(live)), control)
+        val afterRestart = bridge(runtime)
+        val sink = RecordingSink()
+        val liveReplies = ArrayDeque(listOf(outcome(outer("live-exec")), outcome(waitCall("live-wait", "stable"))))
+        val issued = afterRestart.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
+            RoundResult.Outcome(liveReplies.removeFirst())
+        }.turn()
+        assertTrue(issued is TurnOutcome.Success && issued.hasToolUse, issued.toString())
+        val clientCallId = sink.tools.single().id
+
+        var finalInput = ""
+        val resumed = afterRestart.interceptor(
+            turn(clientCallId, "callback-ok"),
+            disableParallel = false,
+        ).intercept(requestWithResult(clientCallId, "callback-ok"), RecordingSink()) { body ->
+            finalInput = body
+            RoundResult.Outcome(completedOutcome())
+        }.turn()
+        assertTrue(resumed is TurnOutcome.Success, resumed.toString())
+        assertTrue(finalInput.contains("Script completed"), finalInput)
+        assertTrue(finalInput.contains("after-callback"), finalInput)
+        assertTrue(live.closed)
+        afterRestart.onHeadStop()
+    }
+
+    @Test
+    fun `a running cell lost after restart is not masked by an older completed cell with the same id`() = runTest {
+        val prior = NativeCell(ArrayDeque(listOf(CodeModeStep.Completed("prior-done"))))
+        val firstBoot = bridge(NativeRuntime(ArrayDeque(listOf(prior))))
+        val firstReplies = ArrayDeque(listOf(outcome(outer("prior-exec")), completedOutcome()))
+        firstBoot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(firstReplies.removeFirst())
+        }.turn()
+        firstBoot.onHeadStop()
+
+        val running = NativeCell(ArrayDeque(listOf(CodeModeStep.Yielded("stable", "running-prefix"))))
+        val secondBoot = bridge(NativeRuntime(ArrayDeque(listOf(running))))
+        val secondReplies = ArrayDeque(listOf(outcome(outer("running-exec")), completedOutcome()))
+        secondBoot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(secondReplies.removeFirst())
+        }.turn()
+        secondBoot.onHeadStop()
+
+        val thirdBoot = bridge(NativeRuntime(ArrayDeque()))
+        val result = thirdBoot.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, RecordingSink()) {
+            RoundResult.Outcome(outcome(waitCall("lost-after-reuse", "stable")))
+        }.turn()
+        assertTrue(result is TurnOutcome.Failure, result.toString())
+        assertTrue((result as? TurnOutcome.Failure)?.evidence?.message?.contains("source was not rerun") == true)
+        thirdBoot.onHeadStop()
+    }
+
+    @Test
+    fun `a deferred yield while callbacks remain pending re-observes and merges output once all results arrive`() =
+        runTest {
+            val cell = NativeCell(
+                ArrayDeque(
+                    listOf(
+                        CodeModeStep.Calls(listOf(call("first", "Read"), call("second", "Edit"))),
+                        CodeModeStep.Yielded("stable", "before-yield"),
+                        CodeModeStep.Completed("after-results"),
+                    ),
+                ),
+            )
+            val bridge = bridge(NativeRuntime(ArrayDeque(listOf(cell))))
+            val sink = RecordingSink()
+            val issued = bridge.interceptor(turn(), disableParallel = false).intercept(BASE_REQUEST, sink) {
+                RoundResult.Outcome(outcome(outer("deferred-exec")))
+            }.turn()
+            assertTrue(issued is TurnOutcome.Success && issued.hasToolUse, issued.toString())
+            val firstId = sink.tools[0].id
+            val secondId = sink.tools[1].id
+
+            val partialBody = """{"input":[{"role":"developer","content":"s"},""" +
+                """{"type":"function_call","call_id":"$firstId","name":"Read","arguments":"{}"},""" +
+                """{"type":"function_call","call_id":"$secondId","name":"Edit","arguments":"{}"},""" +
+                """{"type":"function_call_output","call_id":"$firstId","output":"A"}]}"""
+            val partial = bridge.interceptor(
+                turn(results = listOf(CodeModeResult(firstId, "A"))),
+                disableParallel = false,
+            ).intercept(partialBody, RecordingSink()) {
+                error("partial callback result must not post upstream")
+            }.turn()
+            assertTrue(partial is TurnOutcome.Failure, partial.toString())
+
+            var finalInput = ""
+            val resumed = bridge.interceptor(
+                turn(results = listOf(CodeModeResult(firstId, "A"), CodeModeResult(secondId, "B"))),
+                disableParallel = false,
+            ).intercept(requestWithTwoResults(firstId, secondId), RecordingSink()) { body ->
+                finalInput = body
+                RoundResult.Outcome(completedOutcome())
+            }.turn()
+            assertTrue(resumed is TurnOutcome.Success, resumed.toString())
+            assertTrue(finalInput.contains("Script completed"), finalInput)
+            assertFalse(finalInput.contains("Script running with cell ID"), finalInput)
+            assertTrue(finalInput.contains("before-yield\\nafter-results"), finalInput)
+            assertTrue(cell.closed)
+            bridge.onHeadStop()
+        }
+
     private fun waitCall(id: String, cell: String, terminate: Boolean = false): GatewayCustomCall {
         val args = buildJsonObject { put("cell_id", cell); put("terminate", terminate) }.toString()
         return GatewayCustomCall(
@@ -346,7 +467,11 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         override fun close() = active.forEach(NativeCell::close)
     }
 
-    private class NativeRuntime(private val cells: ArrayDeque<NativeCell>) : NativeCodeModeLifecycle {
+    private class NativeRuntime(
+        private val cells: ArrayDeque<NativeCell>,
+        private val control: NativeCell? = null,
+    ) : NativeCodeModeLifecycle {
+
         override suspend fun start(
             source: String,
             tools: Set<String>,
@@ -363,6 +488,8 @@ class CodeModeNativeLifecycleTest : CodeModeBridgeTestSupport() {
         ): NativeCodeModeCell {
             return cells.removeFirst()
         }
+
+        override suspend fun controlNativeSession(sessionKey: String, cellId: String): NativeCodeModeCell? = control
 
         override fun close() = Unit
     }

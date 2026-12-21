@@ -6,6 +6,10 @@
 // Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): the same routes, reached from the share
 // listener, take a message from a machine of this machine's Tailscale owner (TailnetPeerInbox), and a send to
 // `<peer>@<machine>` goes to that machine's share listener (PeerSendRoute, TailnetPeerSends).
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): the lists show the sessions on the owner's other
+// machines as if local (TailnetPeerRows), a plain name nothing here answers to is sent there, and `POST
+// /api/peers/locate` tells a shell's `splice peer send` where a plain name is.
 package splice.app.control.peer
 
 import io.ktor.http.HttpHeaders
@@ -17,10 +21,12 @@ import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
@@ -42,6 +48,7 @@ import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
+import splice.share.client.RemotePeer
 import splice.share.server.SharePeers
 
 internal const val PEER_NAME_PARAM = "name"
@@ -90,12 +97,14 @@ internal class PeersMount(
 ) {
     private val rate = PeerSendRate()
     private val limits = PeerLimits(parts.store)
-    private val manage = PeerManagementRoutes(parts, rate, limits)
+    private val sending = PeerSendRoute(parts, rate, limits, tailnet)
+    private val manage = PeerManagementRoutes(parts, rate, limits, sending.rows)
     private val registration = PeerRegisterRoute(parts)
     private val webhooks = PeerWebhookRoutes(parts)
     private val self = PeerSelfRoutes(parts)
-    private val sending = PeerSendRoute(parts, rate, limits, tailnet)
-    private val tailnetInbox = TailnetPeerInbox(parts, sending.drivers, manage)
+    private val standIns = TailnetStandIns(parts, tailnet, sending.rows)
+    private val tailnetInbox = TailnetPeerInbox(parts, sending.drivers, manage, tailnet, sending.rows, standIns)
+    private val standInPlaces = parts.services.services().standIns
     private val limit = PeerLimitRoute(parts, limits)
     private val codex = PeerCodexRoutes(parts)
     private val tools = PeerMcpTools(parts, sending, self, policies)
@@ -103,6 +112,13 @@ internal class PeersMount(
 
     /** Peer messaging as the share listener reaches it: messages from this machine's owner's other machines. */
     val sharePeers: SharePeers get() = tailnetInbox
+
+    /** Starts keeping the stand-ins for the sessions on the owner's other machines, in the daemon's scope; nothing
+     *  with `[share]` off. */
+    fun startStandIns() {
+        val places = standInPlaces ?: return
+        places.scope.launch { standIns.run(places) }
+    }
 
     suspend fun launched(caller: LaunchCaller, recipe: LaunchRecipe): LaunchRecipe {
         if (!subscribe(caller)) return recipe
@@ -121,6 +137,7 @@ internal class PeersMount(
         route.delete("/api/peers/codex/{thread}") { guard.guarded(call) { manage.detachCodex(call) } }
         route.get("/api/peers") { guard.guarded(call) { manage.list(call) } }
         route.post("/api/peers/prune") { guard.guarded(call) { manage.prune(call) } }
+        route.post("/api/peers/locate") { guard.guarded(call) { sending.locate(call) } }
         route.delete("/api/peers/{name}") { guard.guarded(call) { manage.revoke(call) } }
         route.post("/api/peers/{name}/rotate") { guard.guarded(call) { manage.rotate(call) } }
         route.put("/api/peers/{name}/limit") { guard.guarded(call) { limit.set(call) } }
@@ -163,6 +180,23 @@ internal object PeerReplies {
         )
 
     fun ok(status: HttpStatusCode, body: JsonObject): PeerAnswer = PeerAnswer(status, body)
+
+    /** A plain name [to] that sessions on more than one of the owner's machines answer to: 409, with each one's
+     *  address to send to instead. */
+    fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
+        val addresses = found.map { it.address }.distinct().sorted()
+        return PeerAnswer(
+            HttpStatusCode.Conflict,
+            buildJsonObject {
+                put(
+                    "error",
+                    "'$to' is the name of a session on more than one of your machines; send to one of " +
+                        addresses.joinToString(", "),
+                )
+                putJsonArray("choices") { addresses.forEach { add(JsonPrimitive(it)) } }
+            },
+        )
+    }
 
     fun string(body: JsonObject?, key: String): String? =
         (body?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content

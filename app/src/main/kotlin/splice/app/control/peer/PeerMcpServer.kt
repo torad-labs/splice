@@ -1,3 +1,5 @@
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): list_peers also names the sessions on this
+// machine's owner's other machines the caller's sendTo reaches, as ordinary entries (TailnetPeerRows).
 package splice.app.control.peer
 
 import io.ktor.http.HttpStatusCode
@@ -75,7 +77,15 @@ internal class PeerMcpServer(
                     ?.process?.messagingSocketPath
                 PeerMcpWire.seatEntry(seat, socket)
             }
-        return registered + discovered
+        val rows = sends.rows
+        val remote = rows.listed(rows.localNames(liveSeats.map { it.seat }))
+            .filter { listed ->
+                val peer = listed.peer
+                val aliases = listOfNotNull(peer.name, peer.address, peer.seat, peer.displayName)
+                parts.store.mayReach(caller, listed.label, null, aliases)
+            }
+            .map(rows::toolRow)
+        return registered + discovered + remote
     }
 
     private fun isSelfSeat(seat: SeatdSeat, callerPid: Long?, callerSeat: String?): Boolean =

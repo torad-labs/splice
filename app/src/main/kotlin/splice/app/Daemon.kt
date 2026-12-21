@@ -222,6 +222,7 @@ public class Daemon internal constructor(
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
             launches = LaunchTopology(topology.remote, topology.harnessCatalog),
             sharePort = topology.share.port,
+            shareEnabled = topology.share.enabled,
         ),
         refreshCall,
         mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),

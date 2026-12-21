@@ -4,11 +4,17 @@
 // or whose machine is this one, stays a local send. The machine is reached only at a tailnet address its name
 // resolves to (or, where this machine's DNS does not know it, the address Tailscale lists for it), by that address (so its listener admits the Host whatever the machine's OS calls itself), with no
 // proxy and no redirect: a name that resolves off the tailnet is not sent to at all.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): the directory reads each machine's `GET /peers` at
+// the tailnet addresses Tailscale lists for it, briefly, and keeps only well-formed entries.
 package splice.share.client
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.json.SpliceJson
@@ -92,6 +98,7 @@ public class TailnetPeerClient(
     private val names: TailnetNames = TailnetNames { emptyList() },
 ) {
     private val http = ShareHttp(io)
+    private val peerName = Regex(PEER_PART_PATTERN)
     private val tailnet = listOfNotNull(IpLiterals.prefix(TAILNET_IPV4_RANGE), IpLiterals.prefix(TAILNET_IPV6_RANGE))
 
     /** Posts [body] (`{"from"?, "to", "text", "id"?}`) to [machine]'s `/peers/send` on [port]. */
@@ -106,6 +113,26 @@ public class TailnetPeerClient(
         return reply(machine, http.get(URI.create("$base/peers")))
     }
 
+    /** The sessions [machine] lists on its `GET /peers` on [port], asked at the tailnet addresses Tailscale holds for
+     *  it and waited for [answerMs]: each by its name, display name, seat, whether it is up, and how it receives. Null
+     *  when it refuses, cannot be reached, or answers as no peer route does; an entry with no usable name is skipped. */
+    public suspend fun peers(machine: TailnetMachine, port: Int, answerMs: Long): List<RemotePeer>? {
+        val base = base(machine.addresses.filter(::onTailnet), port) ?: return null
+        val reply = reply(machine.name, http.get(URI.create("$base/peers"), answerMs = answerMs))
+        val body = (reply as? TailnetPeerReply.Answered)?.takeIf { it.status == HttpStatus.OK }?.body ?: return null
+        return (body["peers"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { entry ->
+            val name = JsonScalars.str(entry, "name")?.takeIf(peerName::matches) ?: return@mapNotNull null
+            RemotePeer(
+                name = name,
+                machine = machine.name,
+                displayName = JsonScalars.str(entry, "displayName")?.takeIf(peerName::matches),
+                seat = JsonScalars.str(entry, "seat")?.takeIf(peerName::matches),
+                alive = (entry["alive"] as? JsonPrimitive)?.booleanOrNull != false,
+                transport = JsonScalars.str(entry, "transport")?.takeIf(peerName::matches),
+            )
+        }
+    }
+
     /** `http://<tailnet address>:<port>` for [machine]: IPv4 first, as Tailscale's own CLI prefers it. Null when the
      *  name resolves to no tailnet address, or to none at all. */
     private suspend fun base(machine: String, port: Int): String? {
@@ -118,6 +145,11 @@ public class TailnetPeerClient(
         val onTailnet = addresses.filter(::onTailnet).ifEmpty {
             withContext(io) { names.addressesOf(machine) }.filter(::onTailnet)
         }
+        return base(onTailnet, port)
+    }
+
+    /** The base URL at the first of [onTailnet], IPv4 before IPv6; null for none. */
+    private fun base(onTailnet: List<InetAddress>, port: Int): String? {
         val chosen = onTailnet.firstOrNull { it is Inet4Address } ?: onTailnet.firstOrNull { it is Inet6Address }
         return chosen?.let { address ->
             val host = if (address is Inet6Address) "[${address.hostAddress}]" else address.hostAddress

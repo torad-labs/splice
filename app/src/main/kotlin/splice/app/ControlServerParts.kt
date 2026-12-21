@@ -59,7 +59,9 @@ internal class ControlServerParts(
         val slice = config.getConfig().mcpSlice.ifBlank { APP_MCP_SLICE }
         // The helpers and the journal read the same settings folder the store the guard admits from reads, so both
         // take this daemon's environment: a daemon selected by HOME or SPLICE_CONFIG keeps its peers to itself.
-        return PeersWiring(env).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log)
+        return PeersWiring(
+            env,
+        ).services(guard.peers, daemon.statePaths.stateDir, slice, scope, log, topology.shareEnabled)
             .copy(harnesses = topology.launches.harnesses, sharePort = topology.sharePort)
     }
 

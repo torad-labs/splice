@@ -53,9 +53,10 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
     private val connectSeconds = Duration.ofMillis(SHARE_CONNECT_MS).toSeconds()
     private val answerSeconds = Duration.ofMillis(SHARE_ANSWER_MS).toSeconds()
 
-    /** [uri]'s answer; with [key], a key a server issued this laptop (server mode, F2), sent as its bearer. */
-    suspend fun get(uri: URI, key: String? = null): ShareAnswer {
-        val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(SHARE_ANSWER_MS)).GET()
+    /** [uri]'s answer; with [key], a key a server issued this laptop (server mode, F2), sent as its bearer. A read of
+     *  another machine's sessions for the directory waits [answerMs], shorter than a read's default. */
+    suspend fun get(uri: URI, key: String? = null, answerMs: Long = SHARE_ANSWER_MS): ShareAnswer {
+        val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(answerMs)).GET()
         if (key != null) builder.header("authorization", "Bearer $key")
         return sent(uri, builder.build())
     }

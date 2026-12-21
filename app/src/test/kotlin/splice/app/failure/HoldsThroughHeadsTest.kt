@@ -322,20 +322,19 @@ internal class HoldsThroughHeadsTest : HoldRouteFixtures() {
     }
 
     @Test
-    fun `DeepSeek's 402 holds the turn with one line naming DeepSeek and continues when a probe is served`(
+    fun `DeepSeek's balance refusal ends even a launched turn without credit probes`(
         @TempDir tmp: Path,
     ) = runTest {
         withScriptedHeads(tmp) {
-            provider.script(deepSeekNoBalance(), reply { anthropicAnswer("credit added") })
-            val head = anthropic(says = HeadSays(providerName = "DeepSeek"))
+            provider.script(deepSeekNoBalance())
+            val head = anthropic(replies = HeadReplies.deepSeek, says = HeadSays(providerName = "DeepSeek"))
 
             val answer = head.client.send(launched())
 
-            assertEquals("credit added", answer.text, answer.describe())
-            assertEquals(listOf(Duration.ZERO, 5.minutes), provider.requests.map { it.at })
-            val told = lines(answer)
-            assertEquals(1, told.size, told.toString())
-            assertTrue("DeepSeek" in told.single() && "continues by itself" in told.single(), told.single())
+            assertTrue(Family.P in answer.families(), answer.describe())
+            assertTrue("Add credit" in lineOf(answer), answer.describe())
+            assertTrue(answer.notices.isEmpty(), answer.describe())
+            assertEquals(listOf(Duration.ZERO), provider.requests.map { it.at })
         }
     }
 }

@@ -122,6 +122,13 @@ function legDecision(leg: Leg, changed: readonly string[]): Decision {
   return { kind: "check", name: leg.task, selected: false, why: "no changed path matches its inputs" };
 }
 
+/** The lane already checks the exact tip's title. Keep history checks and any changed scan policy
+ * before publication. Full source and build checks belong to the PR's merge candidate. */
+export function publicationLegs(legs: readonly Leg[], changed: readonly string[]): Leg[] {
+  return legs.filter(leg => leg.task !== "prTitle" &&
+    (leg.on === "push" || (leg.task === "secretScanAllowlist" && legDecision(leg, changed).selected)));
+}
+
 /** The changed module [module] depends on, named through the chain, or undefined when it depends on none. */
 function reaches(module: string, touched: ReadonlySet<string>, graph: ModuleGraph, seen: Set<string>): string | undefined {
   if (seen.has(module)) return undefined;

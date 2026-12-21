@@ -4,7 +4,6 @@ import { type ModuleGraph, parseModuleGraph } from "../../lib/selector.ts";
 import { modeFolders } from "../../lib/modes.ts";
 import { confineTo, type ImpactInput, testImpact, type TestImpact } from "../../lib/test-impact.ts";
 import { type CatalogText } from "../../lib/catalog-scope.ts";
-import { fullRule, repoScope } from "../../lib/scope.ts";
 import { ZERO_SHA, git, type PushedRef, judgedBase } from "./refs.ts";
 import { errorText } from "./legs.ts";
 
@@ -60,51 +59,21 @@ export function checksFor(modules: readonly GradleModule[], file: string): strin
 const SHA = /^[0-9a-f]{40}$/;
 const RESERVED_BRANCH = /^(?:main|master|prod(?:uction)?|releases?|gh-readonly-queue|v?\d+)(?:[\/._-]|$)/i;
 
-/** The hook may leave only a narrowed dependent suite to PR CI. CI checks the net change against main, not
- *  just the last push: a revert can disappear from that diff, or an earlier commit can touch the dependent. */
-export function deferredUnits(
-  root: string,
-  ref: PushedRef | undefined,
-  modules: readonly GradleModule[],
-  changed: readonly string[],
-  impact: TestImpact | undefined,
-): string[] {
-  if (!ref?.singleCanonical || impact?.mode !== "selected" || !changed.length) return [];
+/** Only a single new or fast-forward branch on the canonical repo can rely on required PR CI.
+ * Keep the scoped local gate when the destination, main ancestry or previous tip is ambiguous. */
+export function featurePush(root: string, ref: PushedRef | undefined): boolean {
+  if (!ref?.singleCanonical) return false;
   const branch = ref.remoteRef.replace(/^refs\/heads\//, "");
-  if (!branch || branch === ref.remoteRef || RESERVED_BRANCH.test(branch) || git(root, ["check-ref-format", ref.remoteRef]).status !== 0) return [];
-  if (!SHA.test(ref.tip) || !SHA.test(ref.remote) || ref.remote === ref.tip) return [];
+  if (!branch || branch === ref.remoteRef || RESERVED_BRANCH.test(branch) || git(root, ["check-ref-format", ref.remoteRef]).status !== 0) return false;
+  if (!SHA.test(ref.tip) || !SHA.test(ref.remote) || ref.remote === ref.tip) return false;
   const explicit = /^[0-9a-f]{7,40}$/.test(ref.local) && ref.tip.startsWith(ref.local);
-  if (!explicit && ref.local !== "HEAD" && (!ref.local.startsWith("refs/heads/") || RESERVED_BRANCH.test(ref.local.slice("refs/heads/".length)))) return [];
+  if (!explicit && ref.local !== "HEAD" && (!ref.local.startsWith("refs/heads/") || RESERVED_BRANCH.test(ref.local.slice("refs/heads/".length)))) return false;
 
   const bases = git(root, ["merge-base", "--all", "refs/remotes/origin/main", ref.tip]);
   const main = bases.stdout.toString().trim();
-  if (bases.status !== 0 || !SHA.test(main)) return [];
-  const base = judgedBase(root, ref).sha;
-  if (ZERO_SHA.test(ref.remote)) {
-    if (base !== main) return [];
-  } else if (base !== ref.remote || git(root, ["merge-base", "--is-ancestor", ref.remote, ref.tip]).status !== 0) return [];
-
-  let net = changed;
-  if (main !== base) {
-    const diff = git(root, ["diff", "--name-only", "--no-renames", "-z", main, ref.tip]);
-    if (diff.status !== 0) return [];
-    net = diff.stdout.toString().split("\0").filter(Boolean);
-    if (!changed.every((path) => net.includes(path))) return [];
-  }
-  const touched = new Set<string>();
-  const rules = repoScope();
-  for (const path of net) {
-    const owner = moduleOf(modules, path);
-    const module = modules.find((m) => m.path === owner);
-    if (!module || fullRule(path, rules) || !/^src\/(main|test)\/kotlin\/.+\.kt$/.test(path.slice(module.dir.length + 1))) return [];
-    touched.add(module.path);
-  }
-  const deferred: string[] = [];
-  for (const [module, plan] of impact.modules) {
-    if (plan.kind === "all") return [];
-    if (plan.kind === "classes" && !plan.keeper && !touched.has(module)) deferred.push(module);
-  }
-  return deferred;
+  if (bases.status !== 0 || !SHA.test(main)) return false;
+  if (ZERO_SHA.test(ref.remote)) return judgedBase(root, ref).sha === main;
+  return git(root, ["merge-base", "--is-ancestor", ref.remote, ref.tip]).status === 0;
 }
 
 /**

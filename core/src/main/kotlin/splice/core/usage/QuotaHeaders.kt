@@ -143,7 +143,12 @@ public data class PlanLimit(
 public object PlanLimits {
     /** A rejected named window, even when the provider omits its reset; spend buckets name no window. */
     public fun rejectedClaim(header: QuotaHeaderRead): String? = header("$UNIFIED-representative-claim")
-        ?.takeIf { header("$UNIFIED-status") == QuotaStatus.REJECTED.wire && windowSeconds(it) != null }
+        ?.takeIf { rejected(header) && windowSeconds(it) != null }
+
+    /** Whether the provider's own rate limiter says it refused this request, whatever the claim names: a spend
+     *  bucket (`overage`) and a claim we do not know yet are both the limiter speaking, not a refusal without a
+     *  reason, so a reader telling those apart asks this rather than [rejectedClaim]. */
+    public fun rejected(header: QuotaHeaderRead): Boolean = header("$UNIFIED-status") == QuotaStatus.REJECTED.wire
 
     public fun of(header: QuotaHeaderRead, nowEpochSeconds: Long): PlanLimit? {
         val claim = rejectedClaim(header) ?: return null

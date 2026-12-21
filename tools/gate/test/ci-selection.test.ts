@@ -1,9 +1,17 @@
 import { expect, test } from 'bun:test';
 import { gradleModules } from '../src/commands/hook.ts';
+import { commitLegs } from '../src/lib/prepush-scope.ts';
 import { ciSelection } from '../src/lib/ci-selection.ts';
 import { partitionGraph, verifyReceipts, type Receipt, type TaskNode } from '../src/ci/plan.ts';
 import { layout } from '../src/lib/repo.ts';
 const root=layout().repoRoot;
+test('a TypeScript edit gets the full type census and source checks in CI, not at commit', () => {
+  const changed = ['tools/gate/src/commands/hook/pre-push.ts'];
+  const direct = ciSelection(root, changed).direct;
+  expect(direct.map(leg => leg.task)).toEqual(expect.arrayContaining(['typescriptTypecheck', 'gateRules', 'noPython']));
+  expect(commitLegs(direct, changed).map(leg => leg.task)).not.toContain('typescriptTypecheck');
+});
+
 test('a production dependency change selects App in CI',()=>{
  const scope=ciSelection(root,['features/turns/src/main/kotlin/splice/head/HeadDeps.kt']);
  expect(scope.gradle).toContain(':app:check');

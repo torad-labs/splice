@@ -96,7 +96,14 @@ export async function execute(id: string): Promise<number> {
       const trace = join(output, "tasks.jsonl"); env.SPLICE_CI_TRACE = trace;
       if (worker.tasks.length) {
         if (plan.main) { rc = await gradle(["clean"]); if (rc !== 0) return rc; }
-        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]), ...excluded.flatMap((task) => ["-x", task])], env);
+        // Parallel app and test compilations share one Kotlin daemon. The local 1536 MiB
+        // default exhausted its heap on a hosted JVM shard before tests could finish.
+        const compiler = process.env.GITHUB_ACTIONS === "true" && id.startsWith("jvm-")
+          ? ["-Pkotlin.daemon.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=512m -XX:+UseG1GC"]
+          : [];
+        rc = await gradle(["-I", "tools/gate/ci.init.gradle", "--profile", ...compiler,
+          ...worker.tasks.flatMap((task) => plan.consoleJvm && task === ":app:test" ? CONSOLE_JVM : [task]),
+          ...excluded.flatMap((task) => ["-x", task])], env);
         if (rc === 0) {
           const observed = new Set(readFileSync(trace, "utf8").trim().split("\n").filter(Boolean).map((line) => (JSON.parse(line) as {path:string}).path));
           for (const task of worker.tasks.filter((task) => !task.startsWith("build-logic:"))) if (!observed.has(task)) throw new Error(`Worker did not execute ${task}`);

@@ -29,14 +29,12 @@ import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
-import splice.usage.perf.history.PerfEvidenceCursorRequest
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
-import splice.usage.sources.observability.PerfAggregateStore
-import splice.usage.sources.observability.PerfEvidenceFileSource
-import splice.usage.testing.appendCheckpoint
+import splice.usage.testing.AggregateFixture
+import splice.usage.testing.EvidenceFixture
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.util.concurrent.atomic.AtomicBoolean
@@ -185,7 +183,7 @@ internal class BenchmarkRetainedOwners(
     private val elapsed = ElapsedClock { now }
     private val composition = checkNotNull(PerfWorkBudget.acquire(COMPOSITION_BYTES))
     private val accumulator = if (enabled) PerfAccumulator(identity) else null
-    private val aggregate = if (enabled) PerfAggregateStore(paths.perfAggregatesDir, identity, wall) else null
+    private val aggregate = if (enabled) AggregateFixture(paths.perfAggregatesDir, identity, wall) else null
     private val evidence = if (enabled) {
         RequestEvidenceFiles(
             paths.perfEvidenceDir,
@@ -196,7 +194,7 @@ internal class BenchmarkRetainedOwners(
         null
     }
     private val writer = evidence?.forHead(HEAD)
-    private val source = if (enabled) PerfEvidenceFileSource(paths.perfEvidenceDir, wall) else null
+    private val source = if (enabled) EvidenceFixture(paths.perfEvidenceDir, wall) else null
     private var queryCount = 0L
     private var queryRefused = 0L
     private var cursorCount = 0L
@@ -215,8 +213,8 @@ internal class BenchmarkRetainedOwners(
         object : PerfQuerySources {
             override fun heads(): Set<String> = setOf(HEAD)
             override fun rows(head: String): PerfRowsSource? = null
-            override fun history() = aggregate
-            override fun evidence() = source
+            override fun history() = aggregate?.history
+            override fun evidence() = source?.source
         },
         clock = wall,
     )
@@ -361,13 +359,10 @@ internal class BenchmarkRetainedOwners(
     }
 
     private fun exerciseCursorRead() {
-        val request = PerfEvidenceCursorRequest(
-            PerfEvidenceQuery(now - RETAINED_HOUR_MS, now, HEAD),
-            pageSize = RETAINED_CURSOR_PAGE_SIZE,
-        )
-        checkNotNull(source).page(request).use { page ->
+        val query = PerfEvidenceQuery(now - RETAINED_HOUR_MS, now, HEAD)
+        checkNotNull(source).page(query, RETAINED_CURSOR_PAGE_SIZE) { size, more, metadata ->
             cursorCount++
-            val read = cursorRead(page.observations.size, page.nextCursor != null, page.metadata)
+            val read = cursorRead(size, more, metadata)
             recordCursorDiagnostics(read)
             val outcome = classifyBenchmarkRetainedCursor(read)
             if (outcome == BenchmarkRetainedCursorOutcome.EXPECTED_RETENTION_INCOMPLETE) {

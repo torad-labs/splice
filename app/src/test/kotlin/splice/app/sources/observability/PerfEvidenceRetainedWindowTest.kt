@@ -28,7 +28,7 @@ import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
-import splice.usage.sources.observability.PerfEvidenceFileSource
+import splice.usage.testing.EvidenceFixture
 import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 
@@ -106,7 +106,7 @@ private class RetainedEvidenceFixture(private val directory: Path) : AutoCloseab
     private val clock = WallClock { now }
     private val writer = RequestEvidenceFiles(directory, clock = clock, elapsed = ElapsedClock { now })
     private val head = writer.forHead("test")
-    private val source = PerfEvidenceFileSource(directory, clock)
+    private val source = EvidenceFixture(directory, clock)
     private val identity = PerfIdentity("boot", "build", "version", "config")
     private val scope = PerfScope(
         head = "test",
@@ -193,6 +193,6 @@ private class RetainedEvidenceFixture(private val directory: Path) : AutoCloseab
     fun service(): PerfQueryService = PerfQueryService(this, clock = clock)
     override fun heads(): Set<String> = setOf("test")
     override fun rows(head: String): PerfRowsSource? = null
-    override fun evidence(): PerfEvidenceFileSource = source
+    override fun evidence() = source.source
     override fun close(): Unit = writer.close()
 }

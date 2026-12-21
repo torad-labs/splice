@@ -17,7 +17,7 @@ import java.io.IOException
 import java.nio.file.Path
 
 /** Durable minute replacements and retained hourly history, usable without a running daemon. */
-public class PerfAggregateStore(directory: Path, private val identity: PerfIdentity, private val clock: WallClock) :
+internal class PerfAggregateStore(directory: Path, private val identity: PerfIdentity, private val clock: WallClock) :
     PerfHistory, AutoCloseable {
     private val files = PerfHistoryFiles(directory)
     private val writer = PerfHistoryWriter(directory)

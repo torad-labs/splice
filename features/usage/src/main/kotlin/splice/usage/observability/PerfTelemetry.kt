@@ -14,8 +14,6 @@ import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.retry.InflightGate
 import splice.usage.alerts.AlertStore
-import splice.usage.perf.NoProjectTags
-import splice.usage.perf.RequestProjects
 import splice.usage.perf.objectives.PerfAlertEngine
 import splice.usage.perf.objectives.PerfObjectiveStore
 import splice.usage.perf.query.PerfQuerySources
@@ -34,8 +32,7 @@ public class PerfTelemetry(
     rows: PerfSourceFiles,
     alerts: AlertStore,
     private val log: LogSink,
-    projects: RequestProjects = RequestProjects { NoProjectTags },
-    names: PerfAccountNames = PerfAccountNames { null },
+    attribution: PerfAttribution = PerfAttribution(),
     createIdentity: PerfIdentityFactory = PerfIdentityFactory { revision ->
         PerfIdentity(UUID.randomUUID().toString(), "unknown", GATEWAY_VERSION, revision)
     },
@@ -63,8 +60,10 @@ public class PerfTelemetry(
     public val configuration: PerfConfigHistory = PerfConfigHistory(paths.perfConfigurationFile)
     private val tracking = PerfConfigTracking(config, heads, identity.bootId, configuration)
     private val objectives = PerfObjectiveStore(paths.perfObjectivesFile)
-    public val sources: PerfQuerySources = collection.sources(configuration, runtime, objectives, names)
-    public val inspection: PerfInspection = PerfInspection(paths, identity, sources, projects, objectives)
+    public val sources: PerfQuerySources =
+        collection.sources(configuration, runtime, objectives, attribution.names)
+    public val inspection: PerfInspection =
+        PerfInspection(paths, identity, sources, attribution.projects, objectives)
     private val scope = LifecycleScope(io)
     private val alerting = PerfAlerting(inspection.query, inspection.objectives, alerts, log, scope)
     public val alertEngine: PerfAlertEngine = alerting.engine

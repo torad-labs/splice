@@ -209,8 +209,7 @@ internal class ControlPlane(
         perfRows,
         alerts,
         log,
-        projects = ownership::projects,
-        names = ownership::accountNames,
+        attribution = splice.usage.observability.PerfAttribution(ownership::projects, ownership::accountNames),
         createIdentity = splice.app.observability.PerfBuildIdentity::create,
     )
 

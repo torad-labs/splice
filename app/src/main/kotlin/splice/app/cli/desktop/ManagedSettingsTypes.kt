@@ -3,6 +3,7 @@ package splice.app.cli.desktop
 
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.storage.process.ProcessRunner
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -92,7 +93,7 @@ internal object ManagedSettingsOs {
 
     fun runPrivileged(command: List<String>): PrivilegeExit = try {
         System.err.println(SUDO_WHY)
-        val process = ProcessBuilder(command).inheritIO().start()
+        val process = ProcessRunner().interactive(command).start()
         val code = process.waitFor()
         PrivilegeExit(code, "")
     } catch (failure: IOException) {

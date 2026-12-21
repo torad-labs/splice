@@ -8,6 +8,7 @@ import splice.core.client.AGENT_HEADER
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
 import splice.core.perf.PromptTokenEstimate
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.head.ClientWindowWitness
 import splice.head.HeadDeps
@@ -204,9 +205,5 @@ internal class TurnBuilder(
         }
     }
 
-    // V4-100: SESSION_TAG_CHARS is the ONE session-tag width (declared in TurnDrive.kt, same
-    // package). This file's own `TAG_CHARS = 8` was the same number under a second name, so the log
-    // line here and the one TurnTelemetry writes could disagree about how much of a session id is
-    // enough to identify it — a reader comparing the two would see two different tags for one turn.
     private fun who(sessionId: String?): String = sessionId?.let { "session ${it.take(SESSION_TAG_CHARS)}, " } ?: ""
 }

@@ -1,6 +1,7 @@
 package splice.app.modes
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
@@ -218,44 +220,47 @@ class ExternalModesTest {
         assertTrue("nothing was stopped" in said, said)
     }
 
+    // A real Netty daemon and its shutdown run on wall time, not the coroutine test scheduler.
     @Test
-    fun `restart and check-config refuse a pinned mod that claims a control route`(@TempDir root: Path) = runTest {
-        val fixture = ModFixture(root)
-        val port = TestPorts.reserve()
-        val daemonConfig = "control_port = $port"
-        fixture.config("", daemonConfig)
-        val start = DaemonProcess().prepare(fixture.env)
-        val daemon = Daemon(start.loaded.topology, start.statePaths, log = {})
-        daemon.start()
-        try {
-            val original = requireNotNull(DaemonProbe.healthView(port))
-            val claims = "GET /api/modes\nGET /api/mcp\nPOST /hooks/speed/claude"
-            val bytes = modJar(extras = mapOf("pinned-claim.txt" to claims.toByteArray()))
-            fixture.store("demo.jar", bytes)
-            fixture.config(modRow("Demo", "path", "demo.jar", pin(bytes)), daemonConfig)
+    @Timeout(60)
+    fun `restart and check-config refuse a pinned mod that claims a control route`(@TempDir root: Path) =
+        runBlocking {
+            val fixture = ModFixture(root)
+            val port = TestPorts.reserve()
+            val daemonConfig = "control_port = $port"
+            fixture.config("", daemonConfig)
+            val start = DaemonProcess().prepare(fixture.env)
+            val daemon = Daemon(start.loaded.topology, start.statePaths, log = {})
+            daemon.start()
+            try {
+                val original = requireNotNull(DaemonProbe.healthView(port))
+                val claims = "GET /api/modes\nGET /api/mcp\nPOST /hooks/speed/claude"
+                val bytes = modJar(extras = mapOf("pinned-claim.txt" to claims.toByteArray()))
+                fixture.store("demo.jar", bytes)
+                fixture.config(modRow("Demo", "path", "demo.jar", pin(bytes)), daemonConfig)
 
-            val lines = mutableListOf<String>()
-            val output = TerminalOutput { lines += it }
-            val checks = RestartChecks(ModeBoot().beside(fixture.env))
-            val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
-            assertFalse(command.restart())
-            val said = lines.joinToString("\n")
-            assertTrue("nothing was stopped" in said, said)
+                val lines = mutableListOf<String>()
+                val output = TerminalOutput { lines += it }
+                val checks = RestartChecks(ModeBoot().beside(fixture.env))
+                val command = RestartCommand(output, output, fixture.env, RunningJar { null }, checks = checks)
+                assertFalse(command.restart())
+                val said = lines.joinToString("\n")
+                assertTrue("nothing was stopped" in said, said)
 
-            val (code, preflight) = fixture.preflight()
-            assertEquals(CONFIG_REFUSED_EXIT, code, preflight)
-            claims.lineSequence().forEach { claim ->
-                assertTrue("$claim is splice's own" in said, said)
-                assertTrue("$claim is splice's own" in preflight, preflight)
+                val (code, preflight) = fixture.preflight()
+                assertEquals(CONFIG_REFUSED_EXIT, code, preflight)
+                claims.lineSequence().forEach { claim ->
+                    assertTrue("$claim is splice's own" in said, said)
+                    assertTrue("$claim is splice's own" in preflight, preflight)
+                }
+                val stillServing = requireNotNull(DaemonProbe.healthView(port))
+                assertEquals(true, stillServing.ok)
+                assertEquals(ProcessHandle.current().pid(), original.process.pid)
+                assertEquals(original.process, stillServing.process)
+            } finally {
+                daemon.stop()
             }
-            val stillServing = requireNotNull(DaemonProbe.healthView(port))
-            assertEquals(true, stillServing.ok)
-            assertEquals(ProcessHandle.current().pid(), original.process.pid)
-            assertEquals(original.process, stillServing.process)
-        } finally {
-            daemon.stop()
         }
-    }
 
     @Test
     fun `a tampered file refuses boot with the same pin finding as preflight`(@TempDir root: Path) {

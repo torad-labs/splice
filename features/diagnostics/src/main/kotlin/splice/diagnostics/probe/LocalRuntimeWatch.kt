@@ -38,6 +38,7 @@ import splice.core.util.LogSink
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
+import splice.upstream.transport.LocalRuntimeTiming
 import java.util.concurrent.atomic.AtomicReference
 
 /** What the watch does for each local runtime that answers: re-read the window it serves (#399), under the key the

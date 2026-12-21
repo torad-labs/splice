@@ -21,12 +21,12 @@ import splice.core.topology.TopologyFinding
 import splice.core.topology.TopologyWriteResult
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
-import splice.storage.config.StatePaths
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyFindings
 import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
+import splice.topology.TopologyStatePaths
 import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
@@ -55,7 +55,7 @@ internal class AddProviderCommand(
         val current = TopologyLoader.parse(existing)
         val definition = ProviderDefinition(text)
         val key = definition.providerKey ?: return refused(source, definition.findings())
-        val checked = checked(definition, key, current, path)
+        val checked = checked(definition, key, current, path, TopologyStatePaths(env).of(current).stateDir)
         val merged = checked.merged
         return when {
             checked.findings.isNotEmpty() || merged == null -> refused(source, checked.findings)
@@ -72,12 +72,17 @@ internal class AddProviderCommand(
     /** What checking found: the definition decoded, splice.toml with it merged in, and every finding. */
     private data class Checked(val decoded: Topology, val merged: Topology?, val findings: List<TopologyFinding>)
 
-    private fun checked(definition: ProviderDefinition, key: String, current: Topology, path: Path): Checked {
+    private fun checked(
+        definition: ProviderDefinition,
+        key: String,
+        current: Topology,
+        path: Path,
+        stateBase: Path,
+    ): Checked {
         val installed = current.heads.filterValues { it.provider == key }
         val ports = portsFor(definition, key, current, installed)
         val filled = definition.filled(ports, installed.mapValues { it.value.discoveryPrefix })
         val dir = path.toAbsolutePath().parent
-        val stateBase = StatePaths().configBackupsDir
         val read = ConfigFindings.read(filled, stateBase, dir)
         val decoded = (read as? ConfigRead.Ready)?.topology
         val merged = decoded?.let { merged(current, it, key) }
@@ -128,7 +133,8 @@ internal class AddProviderCommand(
     }
 
     private suspend fun install(path: Path, current: Topology, change: Installed, env: EnvReader): Boolean {
-        val writer = TopologyWriter(path, StatePaths().configBackupsDir, TopologyParse(TopologyLoader::parse))
+        val backups = TopologyStatePaths(env).of(current).configBackupsDir
+        val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
         val (merged, key, decoded) = change
         return when (val written = writer.write(merged, writer.tree(current))) {
             is TopologyWriteResult.Refused -> refused(path.toString(), written.findings)

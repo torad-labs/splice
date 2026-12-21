@@ -9,8 +9,6 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.mcp.DiscoveredMcpServer
-import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
@@ -18,8 +16,10 @@ import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.mcp.harness.DiscoveredMcpServer
 import splice.mcp.harness.McpGlobalRead
 import splice.mcp.harness.McpHarnessCliArgs
+import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.mcp.harness.McpTransport
 import splice.storage.config.StatePaths

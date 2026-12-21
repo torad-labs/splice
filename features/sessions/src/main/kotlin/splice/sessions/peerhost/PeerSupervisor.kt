@@ -47,6 +47,8 @@ import splice.sessions.peercontrol.SeatdPeerBridge
 import splice.sessions.peercontrol.SeatdSeatEvents
 import splice.sessions.peerhost.codex.CodexEnds
 import splice.sessions.peerhost.owner.PeerOwnerRetirement
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import splice.upstream.Ticker
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessTicker
@@ -192,10 +194,7 @@ public class PeerSupervisor(
         if (running(name) == null) return
         val host = launcher.hostPid() ?: return
         val sent = Cancellables.runCatchingCancellable {
-            ProcessBuilder("kill", "-HUP", host.toString())
-                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD)
-                .start()
+            ProcessRunner().spawn(SpawnRequest(listOf("kill", "-HUP", host.toString())))
         }
         sent.exceptionOrNull()?.let { say("$name: reload not sent (${SafeFailureText.render(it)})") }
     }

@@ -7,9 +7,9 @@ package splice.server.signin
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.server.RemoteAnswer
 import splice.core.topology.ServerSignin
 import splice.core.util.Cancellables
@@ -18,6 +18,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
+import splice.http.HttpClients
 import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
@@ -50,11 +51,8 @@ internal class SigninIssuer(
     private val clock: Clock = Clock.systemUTC(),
 ) {
     private val issuer = client.signin.issuer.trim().trimEnd('/')
-    private val json = Json { ignoreUnknownKeys = true }
-    private val http: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofMillis(ISSUER_CONNECT_MS))
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .build()
+    private val json = SpliceJson.ignoreUnknown
+    private val http: HttpClient = HttpClients().jdk(connectTimeout = Duration.ofMillis(ISSUER_CONNECT_MS))
     private val rsa = KeyFactory.getInstance("RSA")
 
     @Volatile

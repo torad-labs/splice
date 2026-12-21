@@ -7,11 +7,9 @@ package splice.daemonclient
 import splice.core.config.Knob
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
-import splice.core.topology.TopologyKnobLayer
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
-import splice.storage.config.ConfigService
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 
@@ -25,7 +23,7 @@ public class DaemonSettings(private val errors: TerminalOutput) {
         // degrading to default ports makes a RUNNING daemon look stopped. Say it (on [errors], stderr
         // in every CLI — stdout belongs to the verb's own output).
         val topology = Cancellables.runCatchingCancellable {
-            TopologyLoader.loadOrMaterialize(configPath)
+            TopologyLoader.readIfPresent(configPath)
         }.onFailure {
             errors.line(
                 "splice: could not read $configPath (${SafeFailureText.render(it)}): " +
@@ -42,16 +40,8 @@ public class DaemonSettings(private val errors: TerminalOutput) {
      *  an empty unit name. */
     public fun supervisorUnit(envReader: EnvReader): String {
         // An unreadable TOML means "no TOML layer" here: the state and env layers below decide the answer.
-        val loaded = Unanswered.read { TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(envReader)) }
-        val topology = when (loaded) {
-            is Reading.Answered -> loaded.value
-            Reading.Refused, Reading.Malformed -> null
-        }
-        val unit = ConfigService(
-            TopologyStatePaths(envReader).of(topology),
-            headOverrides = topology?.let { TopologyKnobLayer(it).configOverrides() } ?: emptyMap(),
-            envReader = envReader,
-        ).getConfig().supervisorUnit
+        val paths = TopologyStatePaths(envReader)
+        val unit = paths.settings(paths.onDisk()).getConfig().supervisorUnit
         return unit.ifBlank { Knob.SUPERVISOR_UNIT.text() }
     }
 

@@ -20,7 +20,7 @@ import splice.launch.wrap.WrappedClaudeLaunch
 import splice.storage.config.InstallPaths
 import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
-import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 
 /** The CLI's sign-in facts and prompts, held as a collaborator like LoginIo was (Kotlin style law,
@@ -32,7 +32,7 @@ internal class CliSignIn {
     /** THE RECEIPT (2026-08-01). /login runs detached, so stdout is lost; one line on disk is
      *  the only channel the head's /login hook can read back. Written for both outcomes. */
     internal fun writeLoginOutcome(headKey: String, result: SignInResult) {
-        LoginOutcomeFile.write(StatePaths().stateDir, headKey, outcomeText(headKey, result))
+        LoginOutcomeFile.write(TopologyStatePaths().current().stateDir, headKey, outcomeText(headKey, result))
     }
 
     /** A labeled account is discovered when the head is assembled (ManagedHeadFactory), so it is on

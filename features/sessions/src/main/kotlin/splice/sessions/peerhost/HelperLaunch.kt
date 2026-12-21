@@ -19,6 +19,8 @@ import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.storage.process.ExecutablePath
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
@@ -97,11 +99,7 @@ internal class HelperLaunch(
         }
     },
     private val starter: HostProcessStarter = HostProcessStarter { command ->
-        ProcessBuilder(command)
-            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
+        ProcessRunner().spawn(SpawnRequest(command, input = ProcessBuilder.Redirect.from(File("/dev/null"))))
     },
 ) {
     private val files = PeerHostFiles(places.stateDir)

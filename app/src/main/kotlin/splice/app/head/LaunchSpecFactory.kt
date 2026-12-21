@@ -22,7 +22,6 @@ import splice.launch.LaunchSpec
 import splice.launch.ModelTiers
 import splice.storage.config.HeadConfigDirs
 import splice.storage.config.MgmtKey
-import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import java.nio.file.Path
 
@@ -88,7 +87,7 @@ internal class LaunchSpecFactory(
                 tokenCapture = signIn.tokenCapture,
                 // The receipt path MUST match what LoginCommand writes (same StatePaths, same head
                 // key), or a detached sign-in reports into a file nothing reads.
-                loginOutcomeFile = LoginOutcomeFile.pathFor(StatePaths().stateDir, key).toString(),
+                loginOutcomeFile = LoginOutcomeFile.pathFor(buildInputs.statePaths.stateDir, key).toString(),
                 headKey = key,
                 advertiseKeySetup = signIn.tokenCapture != null,
             ),

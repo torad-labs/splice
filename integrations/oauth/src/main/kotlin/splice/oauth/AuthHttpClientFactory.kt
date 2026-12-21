@@ -7,8 +7,7 @@
 package splice.oauth
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
-import io.ktor.client.plugins.HttpTimeout
+import splice.http.HttpClients
 
 private const val AUTH_CONNECT_TIMEOUT_MS = 10_000L
 private const val AUTH_REQUEST_TIMEOUT_MS = 30_000L
@@ -20,14 +19,10 @@ private const val AUTH_SOCKET_TIMEOUT_MS = 30_000L
  *  sanctioned shape for a factory is an instance the caller holds, not a static entry point. */
 public class AuthHttpClientFactory {
     public fun create(): HttpClient =
-        HttpClient(Java) {
-            install(HttpTimeout) {
-                connectTimeoutMillis = AUTH_CONNECT_TIMEOUT_MS
-                requestTimeoutMillis = AUTH_REQUEST_TIMEOUT_MS
-                socketTimeoutMillis = AUTH_SOCKET_TIMEOUT_MS
-            }
-            engine {
-                protocolVersion = java.net.http.HttpClient.Version.HTTP_1_1
-            }
-        }
+        HttpClients().ktorJava(
+            version = java.net.http.HttpClient.Version.HTTP_1_1,
+            timeoutMs = AUTH_REQUEST_TIMEOUT_MS,
+            connectTimeoutMs = AUTH_CONNECT_TIMEOUT_MS,
+            socketTimeoutMs = AUTH_SOCKET_TIMEOUT_MS,
+        )
 }

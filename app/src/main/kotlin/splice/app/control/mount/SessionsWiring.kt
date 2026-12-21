@@ -43,7 +43,6 @@ import splice.sessions.registry.SeenSessions
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionSource
 import splice.storage.config.ConfigService
-import splice.storage.config.StatePaths
 import splice.storage.process.LaunchOwners
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -70,7 +69,7 @@ internal class SessionsWiring(
     private val perfFacts = SessionPerfFacts(heads, ports)
 
     /** The launch records splice-launch writes: a session started from the person's own tmux names its pane there. */
-    private val launchOwners = LaunchOwners(StatePaths().stateDir)
+    private val launchOwners = LaunchOwners(config.statePaths.stateDir)
 
     /** One session's terminal, by its id: say, answer, stop and its screen (Sessions). Read per call, the [ports] rule.
      *  A session splice did not open is reached through the pane its own launch recorded, while its process runs. */

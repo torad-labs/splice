@@ -7,7 +7,6 @@ import splice.app.cli.setup.RecoveryOption
 import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
-import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
@@ -17,6 +16,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.lifecycle.seatd.SeatdCompanion
+import splice.mcp.harness.McpHarnessDiscovery
 import splice.topology.TopologyStatePaths
 
 /** Syncs Antigravity (`agy`) MCP servers right after Claude Desktop is enabled when `agy` is installed. */

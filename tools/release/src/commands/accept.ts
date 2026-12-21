@@ -373,12 +373,12 @@ export async function accept(argv: readonly string[], repoRoot: string, rehearsa
   if (readFileSync(join(remote.share, "splice-launch"), "utf8") !== "previous shim\n") {
     return fail("release accept: tampered remote download replaced the live shim");
   }
-  rmSync(first.dir, { recursive: true, force: true });
   rmSync(network.dir, { recursive: true, force: true });
   rmSync(remote.dir, { recursive: true, force: true });
 
   // ── a jar made for another machine ───────────────────────────────────────────────────────────
-  const otherMachine = otherMachineJarProblem(distDir, manifest.assets);
+  const otherMachine = otherMachineJarProblem(distDir, manifest.assets, runtimeDir);
+  rmSync(first.dir, { recursive: true, force: true });
   if (otherMachine) return fail(otherMachine);
 
   // ── bundles that must NOT install ────────────────────────────────────────────────────────────

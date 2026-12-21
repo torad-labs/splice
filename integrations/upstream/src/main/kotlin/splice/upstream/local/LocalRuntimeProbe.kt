@@ -23,13 +23,13 @@
 //   other     GET /v1/models; absent runtime context, only an explicitly authored window is declared
 package splice.upstream.local
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -75,7 +75,7 @@ public data class LocalRowVerdict(val id: String, val ok: Boolean, val reason: S
 public data class LocalLiveProbe(val streams: Boolean, val toolCalls: Boolean, val detail: String)
 
 public class LocalRuntimeProbe(baseUrl: String, private val http: ProbeHttp) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val shapes = LocalRuntimeShapes()
     private val v1 = baseUrl.trimEnd('/')
     private val root = v1.removeSuffix("/v1")

@@ -4,13 +4,13 @@
 // human / app / voice input, while peer messages travel strictly over Splice's UDS socket system.
 package splice.sessions.peercontrol
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.perf.OutcomeTag
 import splice.core.util.JsonScalars
 import splice.sessions.peerhost.SEATD_JSON_FLAG
@@ -124,7 +124,7 @@ public class SeatdPeerBridge(
     }
 
     private object Wire {
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = SpliceJson.ignoreUnknown
 
         fun okResult(exec: SeatdExecResult): JsonObject? {
             val env = parseEnvelope(exec) ?: return null

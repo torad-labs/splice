@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.capability.CodexPeerHooks
 import splice.app.cli.mcp.McpHarnessCli
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
@@ -20,7 +19,9 @@ import splice.mcp.harness.CodexRpcSync
 import splice.mcp.harness.CodexRpcSyncResult
 import splice.mcp.harness.McpFrontCheck
 import splice.mcp.harness.McpHarnessCliArgs
+import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
+import splice.sessions.peercontrol.CodexPeerHooks
 import splice.storage.config.StatePaths
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpUserRegistry

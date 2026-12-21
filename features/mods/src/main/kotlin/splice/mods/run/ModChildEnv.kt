@@ -3,24 +3,29 @@ package splice.mods.run
 import splice.core.util.EnvReader
 import splice.mods.install.InstalledMod
 import splice.mods.install.ModBunRuntime
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.File
 import java.nio.file.Path
 
 /** Build rather than edit the inherited environment. Bun must not repopulate it from a dotenv file. */
 internal class ModChildEnv(private val env: EnvReader) {
     public fun command(mod: InstalledMod, runtime: ModBunRuntime, host: Path, data: Path): ProcessBuilder =
-        ProcessBuilder(
-            runtime.executable.toString(),
-            "--config=/dev/null",
-            "--no-env-file",
-            "--no-install",
-            host.toString(),
+        ProcessRunner().prepare(
+            SpawnRequest(
+                listOf(
+                    runtime.executable.toString(),
+                    "--config=/dev/null",
+                    "--no-env-file",
+                    "--no-install",
+                    host.toString(),
+                ),
+                context = ProcessContext(mod.root, values(mod, runtime, data), inherit = false),
+                output = ProcessBuilder.Redirect.PIPE,
+                error = ProcessBuilder.Redirect.PIPE,
+            ),
         )
-            .directory(mod.root.toFile())
-            .apply {
-                environment().clear()
-                environment().putAll(values(mod, runtime, data))
-            }
 
     private fun values(mod: InstalledMod, runtime: ModBunRuntime, data: Path): Map<String, String> = buildMap {
         for (key in listOf("HOME", "LANG", "TMPDIR")) env(key)?.let { put(key, it) }

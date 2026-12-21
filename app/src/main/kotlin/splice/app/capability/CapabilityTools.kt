@@ -8,6 +8,7 @@ import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.setup.DesktopMode
 import splice.diagnostics.doctor.ToolLevel
 import splice.diagnostics.doctor.ToolReading
+import splice.sessions.peercontrol.CodexHooksState
 import splice.storage.install.SeatdOnMachine
 
 internal class CapabilityTools(private val facts: Capabilities) {

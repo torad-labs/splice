@@ -39,6 +39,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.sessions.peerhost.SEATD_JSON_FLAG
 import splice.storage.install.SeatdOnMachine
+import splice.storage.process.ProcessRunner
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
@@ -78,9 +79,9 @@ public fun interface SeatdSubscribe {
 public class ProcessSeatdSubscribe(private val env: EnvReader) : SeatdSubscribe {
     override fun start(): Process? {
         val seatd = SeatdOnMachine(env).find()?.seatd ?: return null
-        return ProcessBuilder(seatd.toString(), "subscribe", "--all", SEATD_JSON_FLAG, "--until-stdin-closes")
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
+        return ProcessRunner().pipe(
+            listOf(seatd.toString(), "subscribe", "--all", SEATD_JSON_FLAG, "--until-stdin-closes"),
+        )
     }
 }
 

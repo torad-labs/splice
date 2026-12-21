@@ -14,6 +14,8 @@ import splice.desktop.seatd.SeatdChoice
 import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
 import java.nio.file.Path
 
 /** Fallback action when the user chooses to open terminal `splice launch claude` instead of Desktop. */
@@ -122,9 +124,7 @@ internal object DefaultSideBySideUi {
     }
 
     fun startProcess(command: List<String>, env: Map<String, String>): Int {
-        val builder = ProcessBuilder(command).inheritIO()
-        builder.environment().putAll(env)
-        builder.start()
+        ProcessRunner().interactive(command, ProcessContext(environment = env)).start()
         return 0
     }
 }

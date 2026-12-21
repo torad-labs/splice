@@ -1,22 +1,4 @@
 # Monotone baseline for kt-no-new-http-client (existing HttpClient constructions in src/main).
 # New occurrences are blocked at PreToolUse write time and in `bun tools/gate rules`. Reuse shared factories.
-features/lifecycle/src/main/kotlin/splice/lifecycle/prices/PriceRefresh.kt	1
-features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeFetch.kt	1
-features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt	1
-features/models/src/main/kotlin/splice/models/list/ModelsHttp.kt	1
-features/onboarding/src/main/kotlin/splice/onboarding/AddHttp.kt	1
-features/onboarding/src/main/kotlin/splice/onboarding/DefinitionSource.kt	1
-features/server/src/main/kotlin/splice/server/backup/BucketSnapshotTarget.kt	1
-features/server/src/main/kotlin/splice/server/export/BucketTarget.kt	1
-features/server/src/main/kotlin/splice/server/ledger/MeterHttpProbe.kt	1
-features/server/src/main/kotlin/splice/server/signin/SigninIssuer.kt	1
-features/server/src/main/kotlin/splice/server/telemetry/TelemetryRelay.kt	1
-features/sessions/src/main/kotlin/splice/sessions/peer/webhook/WebhookSender.kt	1
-features/share/src/main/kotlin/splice/share/client/ShareHttp.kt	1
-features/share/src/main/kotlin/splice/share/relay/RelayClient.kt	1
-integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeHttpInterruptProbe.kt	1
-integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/websocket/JdkWebSocketConnector.kt	1
 integrations/http/src/main/kotlin/splice/http/HttpClients.kt	2
-integrations/mcp/src/main/kotlin/splice/control/mcp/compact/McpCompactHttpExchange.kt	1
-integrations/oauth/src/main/kotlin/splice/oauth/AuthHttpClientFactory.kt	1
 integrations/upstream/src/main/kotlin/splice/upstream/transport/UpstreamTransport.kt	1

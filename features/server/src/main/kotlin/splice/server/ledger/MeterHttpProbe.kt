@@ -2,10 +2,10 @@
 // the CLI process adapter live in their own files.
 package splice.server.ledger
 
+import splice.http.HttpClients
 import java.net.HttpURLConnection.HTTP_MULT_CHOICE
 import java.net.HttpURLConnection.HTTP_OK
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -13,8 +13,7 @@ import java.time.Duration
 /** HTTP url probe for a cost meter: affirmative 2xx means the meter is active. */
 internal class MeterHttpProbe {
     private val http = lazy {
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(METER_PROBE_SECONDS))
-            .followRedirects(HttpClient.Redirect.NEVER).build()
+        HttpClients().jdk(connectTimeout = Duration.ofSeconds(METER_PROBE_SECONDS))
     }
 
     fun close() {

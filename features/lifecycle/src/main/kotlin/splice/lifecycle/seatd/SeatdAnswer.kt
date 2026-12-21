@@ -8,10 +8,10 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
-import splice.lifecycle.process.ProcessOutcome
-import splice.lifecycle.process.ProcessRequest
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.ProcessStdin
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStdin
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 

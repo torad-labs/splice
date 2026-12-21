@@ -298,11 +298,11 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/accounts/src/main/kotlin/splice/accounts/keys/KeyLedger.kt" to
         mapOf("Files.move(" to 1, "writeAtomic0600(" to 1),
     // Oct 13: the second move rolls a daemon.log an older release wrote aside before the escaping writer's first line.
-    "app/src/main/kotlin/splice/app/DaemonBoundary.kt" to mapOf(
+    "app/src/main/kotlin/splice/app/DaemonLogFile.kt" to mapOf(
         "Files.move(" to 2,
         "Files.newBufferedWriter(" to 1,
-        "Files.writeString(" to 1,
     ),
+    "app/src/main/kotlin/splice/app/BootFailureReport.kt" to mapOf("Files.writeString(" to 1),
     // The manager's shipped home and owner-only write inventory, in the manager-home disk page row.
     "features/lifecycle/src/main/kotlin/splice/lifecycle/manager/ManagerHome.kt" to mapOf(
         "FileChannel.open(" to 1,
@@ -315,6 +315,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/McpFrontEnv.kt" to mapOf("writeAtomic0600(" to 1),
     // The install boot canary's sanitized scratch config, in the splice-canary disk page row.
     "app/src/main/kotlin/splice/app/cli/BootCanary.kt" to mapOf("writeAtomic0600(" to 1),
+    "app/src/main/kotlin/splice/app/cli/CanaryRunner.kt" to mapOf("Redirect.to(" to 1),
     // Registration replacement and its content-addressed backup are owned by the extracted registration writer.
     "app/src/main/kotlin/splice/app/cli/mcp/McpServiceRegistration.kt" to mapOf("writeAtomic0600(" to 2),
     "app/src/main/kotlin/splice/app/head/HeadTraceStores.kt" to mapOf("ActivityDays(" to 1),
@@ -330,7 +331,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/CodexMcpTomlWriter.kt" to mapOf("writeAtomic0600(" to 2),
     "integrations/mcp/src/main/kotlin/splice/mcp/harness/NativeCodexMcpFiles.kt" to mapOf("writeAtomic0600(" to 2),
     // Codex peer hooks installed or migrated by `splice setup` / `splice setup --update`, in the ~/.codex/hooks.json disk page row.
-    "app/src/main/kotlin/splice/app/capability/CodexPeerHooks.kt" to mapOf("writeAtomic0600(" to 2),
+    "features/sessions/src/main/kotlin/splice/sessions/peercontrol/CodexPeerHooks.kt" to
+        mapOf("writeAtomic0600(" to 2),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountFolders.kt" to mapOf("writeAtomic0600(" to 4),
     "features/auth/src/main/kotlin/splice/auth/claude/ClaudeAccountMigration.kt" to mapOf(
         "Files.move(" to 1,
@@ -469,7 +471,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/usage/src/main/kotlin/splice/usage/sources/ProbeJudgments.kt" to mapOf("writeAtomic0600(" to 1),
     // Nov 12, 2026: which notices about a command's last login were already sent, owner-only, in the login-alerts
     // disk page row.
-    "app/src/main/kotlin/splice/app/LoginAlerting.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/LoginAlerting.kt" to
+        mapOf("writeAtomic0600(" to 1),
     // Nov 12, 2026: the price table as the project's main branch last served it, owner-only, in the
     // published-rates.tsv disk page row.
     "features/lifecycle/src/main/kotlin/splice/lifecycle/prices/PriceRefresh.kt" to mapOf("writeAtomic0600(" to 1),

@@ -43,6 +43,7 @@ import splice.core.client.FOREGROUND_OWNER_LENGTH
 import splice.core.client.ForegroundToolActivity
 import splice.core.client.ForegroundToolCall
 import splice.core.client.ForegroundToolPhase
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -82,7 +83,7 @@ public class ResumeHookRoute(
         public fun own(command: String): Path?
     }
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The monitors of the heads' ownership files: a hook builds its own SessionOwnership, so the route holds the lock
      *  every one of them writes under, and two members starting in one repo never drop each other's entry. */

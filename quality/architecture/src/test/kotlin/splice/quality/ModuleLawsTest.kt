@@ -94,19 +94,21 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // auth, beside the HTTP-client-agnostic providers whose token shapes it speaks.
     ":integrations-oauth" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-upstream",
         ":integrations-storage",
     ),
-    // the provider contract. Speaks the domain and nothing else.
+    // Provider transport owns reusable runtime probes, using the shared JDK client.
     ":integrations-upstream" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-storage",
         ":integrations-observability",
         ":integrations-topology",
     ),
     // a dialect adapts the contract to one wire format.
     ":integrations-dialects-anthropic" to ADAPTER_BASE,
-    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage"),
+    ":integrations-dialects-openai-responses" to ADAPTER_BASE + setOf(":integrations-storage", ":integrations-http"),
     ":integrations-dialects-openai-chat" to ADAPTER_BASE,
     ":integrations-providers-openai-structured-output" to setOf(":integrations-dialects-openai-responses"),
     // a provider speaks its own dialect(s) — never another provider, never the transport.
@@ -168,7 +170,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-launch",
         ":features-share",
     ),
-    ":features-models" to setOf(":core", ":integrations-storage", ":integrations-upstream"),
+    ":features-models" to setOf(":core", ":integrations-http", ":integrations-storage", ":integrations-upstream"),
     // sign-in, refresh, the account pool and their console routes; the pool is a read model every
     // operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
     ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-storage"),
@@ -189,6 +191,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // asks the local daemon through its client and repoints the files launch's install layout names.
     ":features-lifecycle" to setOf(
         ":core",
+        ":integrations-http",
         ":integrations-daemon-client",
         ":integrations-topology",
         ":features-launch",
@@ -251,17 +254,18 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // relay waits a silent head out on the upstream runtime's Waiter.
     ":features-share" to setOf(
         ":core",
+        ":integrations-topology",
         ":integrations-claude-code",
         ":integrations-http",
         ":features-launch",
         ":integrations-upstream",
         ":integrations-storage",
     ),
-    // Server mode (docs/specs/server-mode.md): the listener that answers only keys, on what share already offers a
-    // listener. Its tests stand in for a head, whose contract (SharedHead) names features-launch's LaunchSpec. It
-    // builds the clock its relay's keepalives go by on the upstream runtime's Waiter.
+    // Server pools read model lists. Tests exercise the real chat readiness probe and shared-head relay.
     ":features-server" to setOf(
         ":core",
+        ":features-models",
+        ":integrations-dialects-openai-chat",
         ":integrations-http",
         ":features-share",
         ":features-launch",

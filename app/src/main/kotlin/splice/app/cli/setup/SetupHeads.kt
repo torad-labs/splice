@@ -117,7 +117,7 @@ internal class SetupHeads(
      *  or when an upgraded file keeps a head of its name on another provider (`[heads.grok]` on `[providers.xai]`),
      *  since `splice add` refuses that taken name and the plan would read as failed. */
     private fun installedKeys(path: Path): Set<String> = if (Files.exists(path)) {
-        TopologyLoader.parse(Files.readString(path)).let { it.providers.keys + it.heads.keys }
+        TopologyLoader.read(path).let { it.providers.keys + it.heads.keys }
     } else {
         emptySet()
     }

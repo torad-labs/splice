@@ -22,11 +22,11 @@
 // the feed reads the same local day (a window of one lost the day's first half after UTC midnight).
 package splice.sessions.activity
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.session.ActivityAction
 import splice.core.util.JsonScalars
 import splice.storage.ActivityDays
@@ -86,7 +86,7 @@ public class ActivityStore(
     public fun deleteKept(): DayInventory = files.deleteKept(LOCAL_DAY_UTC_DAYS)
     public fun deleted(): Boolean = files.deleted()
     public fun storing(): Boolean = heads.storesAny()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public fun label(session: String, head: String, action: ActivityAction, at: Long) {
         if (heads.stores(head)) days.append(row(at, session, head, labelFields(action)))

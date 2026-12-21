@@ -1,11 +1,10 @@
 // NEW: compose the daemon's CLI lifecycle — `splice restart`, and the cold start `splice dashboard`
 // shares with it — with the terminal, the environment and the running jar (LAYOUT-01). The verbs
-// moved to features/lifecycle; where this build's jar lives is app's to answer (AdminSupport.selfJar).
+// moved to features/lifecycle; where this build's jar lives is app's to answer (ExecutableJar).
 // V4-220 item 4: and the console's upgrade, run in its own user scope.
 package splice.app
 
 import splice.app.capability.CapabilityAftercare
-import splice.app.cli.AdminSupport
 import splice.app.cli.ConfigFixOffer
 import splice.app.control.engine.ControlRouteClaims
 import splice.core.GATEWAY_VERSION
@@ -16,6 +15,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.daemonclient.ExecutableJar
 import splice.diagnostics.probe.LocalRowBootFindings
 import splice.launch.install.InstallLayout
 import splice.lifecycle.prices.PriceRefresh
@@ -45,7 +45,8 @@ import splice.topology.TopologySnapshot
 internal object LifecycleWiring {
     private val output = TerminalOutput(::println)
     private val errors = TerminalOutput(System.err::println)
-    private val jar = RunningJar(AdminSupport::selfJar)
+    private val executable = ExecutableJar("splice/app/Daemon.class", output, errors)
+    val jar = RunningJar(executable::path)
 
     /** The jar an upgrade restarts onto: the install's live jar, which the activation just repointed. The jar this
      *  CLI runs from is the OLD release, so a daemon no unit supervises came back on it (found on a test machine). */

@@ -6,6 +6,7 @@ package splice.app.capability
 import splice.core.mcp.McpHarness
 import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdAnswer
+import splice.sessions.peercontrol.CodexHooksReading
 import splice.storage.install.SeatdOnMachine
 import java.nio.file.Path
 

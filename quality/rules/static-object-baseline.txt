@@ -10,7 +10,6 @@ app/src/main/kotlin/splice/app/LifecycleWiring.kt::LifecycleWiring
 app/src/main/kotlin/splice/app/ModelsWiring.kt::ModelsWiring
 app/src/main/kotlin/splice/app/PerfWiring.kt::PerfWiring
 app/src/main/kotlin/splice/app/TraceWiring.kt::TraceWiring
-app/src/main/kotlin/splice/app/capability/CodexHookCommands.kt::CodexHookCommands
 app/src/main/kotlin/splice/app/cli/AdminSupport.kt::AdminSupport
 app/src/main/kotlin/splice/app/cli/desktop/DesktopOnRecovery.kt::DefaultDesktopHooks
 app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsTypes.kt::ManagedSettingsOs

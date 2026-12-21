@@ -12,6 +12,7 @@ import splice.core.failure.FailureCause
 import splice.core.failure.HeadVoice
 import splice.core.failure.RequestFacts
 import splice.core.model.UsageSizing
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.core.turn.Usage
 import splice.core.turn.UsageField
@@ -21,7 +22,6 @@ import splice.head.compact.CompactionReplay
 import splice.head.compact.RecordedAnswer
 import splice.head.hold.HandOverHeaders
 import splice.head.turn.Preparation
-import splice.head.turn.SESSION_TAG_CHARS
 import splice.head.wire.CollectingTerminal
 import splice.head.wire.FrameWrite
 import splice.head.wire.OK_STATUS

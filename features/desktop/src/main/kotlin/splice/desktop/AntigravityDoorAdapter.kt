@@ -4,7 +4,6 @@ package splice.desktop
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.failure.FailureCause
@@ -12,6 +11,7 @@ import splice.core.failure.HeadVoice
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.ServerFault
 import splice.core.index.WireBlockIndex
+import splice.core.json.SpliceJson
 import splice.core.model.ModelCatalog
 import splice.core.turn.ToolShapeOutcome
 import splice.core.turn.ToolSurfacePolicyResolver
@@ -39,7 +39,7 @@ public class AntigravityDoorAdapter(
 ) {
     private val voice = RefusalVoice("splice: ")
     private val directTurn = DirectAnthropicTurn(catalog, HeadVoice(ANTIGRAVITY_KEY, loginCommand = "agy acp --login"))
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public suspend fun serve(call: ApplicationCall, turn: GatewayTurn) {
         val body = JsonScalars.objectOrNull(json, turn.body.decodeToString())

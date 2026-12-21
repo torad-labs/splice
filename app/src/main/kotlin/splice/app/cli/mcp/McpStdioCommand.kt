@@ -4,7 +4,6 @@
 // Desktop keeps in its MCP log, and never carries a header value or the MCP access key.
 package splice.app.cli.mcp
 
-import splice.app.mcp.stdio.McpStdioBridge
 import splice.app.mcp.stdio.McpStdioResolution
 import splice.app.mcp.stdio.McpStdioTargets
 import splice.core.config.UserHome
@@ -15,6 +14,7 @@ import splice.core.util.LogSink
 import splice.http.HttpClients
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.mcp.harness.stdio.McpLegacySse
+import splice.mcp.harness.stdio.McpStdioBridge
 import splice.mcp.harness.stdio.McpStdioTarget
 import splice.mcp.harness.stdio.McpStreamableHttp
 import splice.topology.TopologyStatePaths

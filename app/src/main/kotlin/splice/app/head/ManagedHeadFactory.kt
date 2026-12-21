@@ -28,6 +28,7 @@ import splice.app.head.books.SharedPools
 import splice.app.head.route.RouteScope
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
+import splice.auth.HeadAccountPools
 import splice.auth.ProviderHoldFiles
 import splice.auth.Wired
 import splice.codemode.bridge.state.kept.CodeModeKeptStore

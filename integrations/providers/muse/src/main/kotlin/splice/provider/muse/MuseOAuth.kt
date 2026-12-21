@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
@@ -151,4 +152,4 @@ internal class MuseOAuth {
     }
 }
 
-internal val museJson: Json = Json { ignoreUnknownKeys = true }
+internal val museJson: Json = SpliceJson.ignoreUnknown

@@ -9,6 +9,7 @@ import splice.accounts.pool.HeadAccountQuota
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.pool.HeadAccountWindow
 import splice.app.head.books.AssembledRoute
+import splice.auth.HeadAccountPools
 import splice.auth.PRIMARY_LABEL
 import splice.auth.claude.AddedClaudeLogins
 import splice.core.usage.QuotaSnapshot

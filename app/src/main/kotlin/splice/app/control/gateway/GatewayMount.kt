@@ -29,6 +29,7 @@ import splice.app.control.mount.ControlGuard
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DesktopService
 import splice.core.config.PatchResult
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
@@ -48,7 +49,7 @@ internal class GatewayMount(
     private val config: ConfigService,
     private val desktopSource: GatewayDesktopSource = GatewayDesktopSource { ports.desktop },
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val snapshot = GatewaySnapshot()
     private val parser = GatewayPatchParser()
     private val mutation = Mutex()

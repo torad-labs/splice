@@ -7,6 +7,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 DONE=0
 close_receipt() {
   local rc=$?
+  if [ -n "${SEATD_PID:-}" ]; then kill "$SEATD_PID"; fi
+  if [ -n "${HOLDER_PID:-}" ]; then kill "$HOLDER_PID"; fi
   if [ "$DONE" -ne 1 ] && [ "$FAILED" -eq 0 ]; then
     record "scenario reached the end" FAIL 0 "aborted before the next step (exit $rc)"
   fi
@@ -93,6 +95,13 @@ export KIMI_OAUTH_HOST="http://127.0.0.1:$SUBS/kimi"
 CODEX_REFRESH="http://127.0.0.1:$CODEX_MOCK_PORT/oauth/token"
 export CODEX_OAUTH_TOKEN_URL="$CODEX_REFRESH"
 unset MOCK_CHAT_API_KEY
+
+# The isolated tester has no service manager. Give the real client its holder
+# and daemon, scoped to this container, before any launch or upgrade begins.
+/opt/seatd/seatd-holder >"$PRIVATE/seatd-holder.log" 2>&1 &
+HOLDER_PID=$!
+/opt/seatd/seatd-daemon >"$PRIVATE/seatd-daemon.log" 2>&1 &
+SEATD_PID=$!
 
 start_release_http() {
   nohup bun "$HELPER" serve "$ARTIFACTS" "$HTTP_LOG" "$CODEX_MOCK_PORT" "$CODEX_MOCK_AUTH_FILE" \
@@ -462,6 +471,7 @@ resume_old() {
 
 launch_door() {
   local out
+  seatd list --json >/dev/null || return 1
   out=$(cd "$WORK" && DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     timeout 120 splice launch claude -p "Rehearse a door turn." --output-format text </dev/null 2>&1) || {
       printf '%s\n' "$out"; return 1;

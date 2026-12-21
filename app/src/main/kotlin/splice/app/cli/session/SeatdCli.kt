@@ -1,10 +1,10 @@
 // NEW: typed client for the pinned seatd CLI subcommands used by `splice launch` and `splice session`.
 package splice.app.cli.session
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
 import splice.sessions.peerhost.SEATD_JSON_FLAG
 import java.nio.file.Path
@@ -43,7 +43,7 @@ internal class SeatdCli(
     private val locator: SeatdLocator = DefaultSeatdLocator(),
     private val runner: SeatdRunner = ProcessSeatdRunner(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     fun binary(): Path? = locator.find()
 

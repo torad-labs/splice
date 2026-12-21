@@ -3,9 +3,9 @@
 // read and parsed once per sync without a TOCTOU second read that could silently collapse to empty.
 package splice.mcp.harness
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpServiceRegistry
+import splice.core.json.SpliceJson
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpServerInput
 import splice.core.util.EnvReader
@@ -29,7 +29,7 @@ public class McpStrictSyncSnapshot(
     private val env: EnvReader = paths.envReader,
     private val registry: McpUserRegistry = McpUserRegistry(paths),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public fun read(): McpSyncSnapshot {
         val regSnapshot = registry.readStrict()

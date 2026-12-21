@@ -1,7 +1,7 @@
 package splice.usage.sources.observability
 
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.storage.io.SecureFile
 import java.io.IOException
@@ -17,7 +17,7 @@ internal data class PerfHistoryEntry(val path: Path, val fromMs: Long, val resol
 
 /** Files contain replacements, never a journal of cumulative checkpoints. All paths are constructor-owned. */
 internal class PerfHistoryFiles(private val directory: Path) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     val checkpoint: Path = directory.resolve("checkpoint.json")
 
     fun inventory(

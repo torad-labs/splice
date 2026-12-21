@@ -11,6 +11,7 @@ package splice.models.discovery
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.model.DiscoveredModel
 import splice.core.model.ModelListing
 import splice.core.model.ModelRates
@@ -27,7 +28,7 @@ import java.time.Instant
 
 public class RosterCache(
     private val statePaths: StatePaths,
-    private val json: Json = Json { ignoreUnknownKeys = true },
+    private val json: Json = SpliceJson.ignoreUnknown,
 ) {
 
     /** Keep [found] as [headKey]'s last answer. Throws what the write throws: the caller logs it. */

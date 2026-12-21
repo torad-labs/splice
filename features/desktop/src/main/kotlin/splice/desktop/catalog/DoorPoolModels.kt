@@ -1,10 +1,10 @@
 package splice.desktop.catalog
 
+import splice.core.pool.PoolModelCoverage
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
 import splice.desktop.DoorPoolRosters
 import splice.desktop.DoorProvider
-import splice.desktop.PoolModelCoverage
 
 /** Only a qualified selector can identify a candidate independently of published rows. */
 public class DoorPoolModels(

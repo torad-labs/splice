@@ -4,7 +4,6 @@
 package splice.app.capability
 
 import splice.app.mcp.McpHarnessSync
-import splice.app.mcp.agy.AgyAutoSyncEligibility
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.CLAUDE_COMMAND
@@ -12,6 +11,7 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.desktop.mcp.AgyAutoSyncEligibility
 import splice.desktop.seatd.SeatdAdvice
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid

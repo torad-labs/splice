@@ -44,12 +44,15 @@ import splice.accounts.AccountHeadResolver
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.pool.LimitResetRoutes
 import splice.accounts.signin.HeadRestart
-import splice.app.provider.ClaudeLoginHeaders
+import splice.auth.HeadAccountPools
 import splice.auth.WiredAccount
 import splice.auth.WiredAccountQuota
 import splice.auth.WiredAccountsRead
 import splice.auth.claude.AuthClient
 import splice.auth.claude.ClaudeLimitResets
+import splice.auth.claude.ClaudeLoginHeaders
+import splice.auth.claude.HeadLimitResets
+import splice.auth.claude.LoginReadAgain
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.auth.Credentials

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.order.AccountOrderStore
 import splice.accounts.order.HeadAccountOrderSource
 import splice.accounts.pool.AccountPoolJson
+import splice.auth.HeadAccountPools
 import splice.auth.Wired
 import splice.auth.WiredAccount
 import splice.auth.WiredAccountCredential

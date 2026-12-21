@@ -8,12 +8,12 @@
 package splice.app.modes
 
 import kotlinx.serialization.json.JsonObject
-import splice.app.mcp.McpDesktopSync
 import splice.client.mcp.McpServiceRegistry
 import splice.core.mcp.CLAUDE_JSON_FILE
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.desktop.mcp.McpDesktopSync
 import splice.desktop.setup.DesktopMcpEntries
 import splice.desktop.setup.DesktopProfileSync
 import splice.desktop.setup.DesktopPrograms

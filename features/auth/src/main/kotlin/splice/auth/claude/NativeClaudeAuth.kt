@@ -9,6 +9,8 @@ import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessTicker
 import java.io.Closeable
@@ -112,8 +114,13 @@ public class NativeClaudeAuth(
             is ClaudeToRun.Wrapped -> chosen.path
             ClaudeToRun.ThroughPath -> "claude"
         }
-        val builder = ProcessBuilder(claude, "auth", "login", "--claudeai")
-            .redirectErrorStream(true)
+        val builder = ProcessRunner().prepare(
+            SpawnRequest(
+                listOf(claude, "auth", "login", "--claudeai"),
+                output = ProcessBuilder.Redirect.PIPE,
+                error = null,
+            ),
+        )
         val env = builder.environment()
         env.putAll(environment)
         env.keys.removeIf { name ->

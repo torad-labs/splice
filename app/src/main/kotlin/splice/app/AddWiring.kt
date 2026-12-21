@@ -3,7 +3,6 @@
 // stdin it reads. Nov 30, 2026 (0.7.0): an add links no command, so the wrapper linker left.
 package splice.app
 
-import splice.app.cli.AdminSupport
 import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DaemonUp
 import splice.app.cli.desktop.DoorLiveTurn
@@ -18,7 +17,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.diagnostics.probe.JdkLocalHttp
+import splice.daemonclient.DaemonHealth
 import splice.onboarding.AddConsole
 import splice.onboarding.AddDoctor
 import splice.onboarding.AddLogin
@@ -35,6 +34,7 @@ import splice.terminal.MultiSelectPrompt
 import splice.terminal.SelectPrompt
 import splice.terminal.TerminalMode
 import splice.upstream.local.LocalRuntimeProbe
+import splice.upstream.transport.JdkLocalHttp
 
 internal object AddWiring {
 
@@ -52,7 +52,7 @@ internal object AddWiring {
                 TerminalSignIn().run(LoginAttempt(key, provider)) is SignInResult.SignedIn
             },
             restart = restart,
-            daemonUp = DaemonUpProbe { port -> AdminSupport.daemonUp(port) },
+            daemonUp = DaemonUpProbe(DaemonHealth()::daemonUp),
             prompt = ConsolePrompter(),
             liveTurn = liveTurn(),
             doctor = doctor,

@@ -29,9 +29,9 @@ import splice.core.turn.GATEWAY_PATH
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
-import splice.storage.config.StatePaths
 import splice.storage.process.LaunchOwner
 import splice.storage.process.LaunchOwners
+import splice.topology.TopologyStatePaths
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -50,7 +50,7 @@ private const val NUL: Byte = 0
 
 public class ProcessEnvironment(
     private val procRoot: Path = Paths.get("/proc"),
-    private val owners: LaunchOwners = LaunchOwners(StatePaths().stateDir),
+    private val owners: LaunchOwners = LaunchOwners(TopologyStatePaths().current().stateDir),
     /** The Mac's ps; a test of a Linux tree passes one that is not here, so its tree decides on a Mac too. */
     private val darwin: DarwinPs = DarwinPs(),
 ) {

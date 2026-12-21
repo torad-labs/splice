@@ -14,6 +14,9 @@ import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.IOException
 import java.net.ProxySelector
 import java.net.URI
@@ -75,11 +78,8 @@ internal class LocalPeerDelivery(private val io: CoroutineDispatcher) : HarnessP
     }
 
     private fun command(argv: List<String>, framed: String, id: String): SendOutcome = try {
-        val builder = ProcessBuilder(argv)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-        builder.environment().clear()
-        runCommand(builder.start(), framed, id)
+        val request = SpawnRequest(argv, ProcessContext(inherit = false))
+        runCommand(ProcessRunner().spawn(request), framed, id)
     } catch (failure: IOException) {
         HandledFailures.record("control.local_peer_delivery.start_command", failure)
         SendOutcome.Failed("the peer delivery command could not start")

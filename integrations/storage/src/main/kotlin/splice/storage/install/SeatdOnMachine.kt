@@ -53,7 +53,8 @@ public class SeatdOnMachine(private val env: EnvReader = EnvReader(System::geten
      *  System folders (/opt/homebrew/bin, /usr/local/bin) are scanned only when SPLICE_SYSTEM_ROOT is set or PATH
      *  includes /usr/bin outside temp sandboxes (a real OS environment rather than a sandboxed test PATH). */
     private fun onPath(): List<Path> {
-        val entries = ExecutablePath().directories(env).filter(Path::isAbsolute).toList()
+        val entries = ExecutablePath("seatd_on_machine.path_entry").directories(env)
+            .filter(Path::isAbsolute).toList()
         return (entries + listOf(paths.binDir) + canonicalBinDirs(entries)).distinct().map { it.resolve(SEATD) }
     }
 

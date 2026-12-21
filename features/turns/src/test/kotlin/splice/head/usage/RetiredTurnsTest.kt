@@ -15,8 +15,8 @@ import splice.core.model.ModelRates
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.perf.PerfSnapshot
+import splice.core.session.NoHeadEvents
 import splice.core.util.WallClock
-import splice.head.NoHeadEvents
 import splice.head.perf.PerfRowMeta
 import splice.head.perf.PerfStats
 import splice.head.perf.PerfTranscriptIds

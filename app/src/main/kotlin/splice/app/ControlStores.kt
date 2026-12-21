@@ -11,6 +11,8 @@ import splice.app.modes.PersonMcpNames
 import splice.core.config.UserHome
 import splice.core.perf.KeptHistory
 import splice.core.topology.ProviderConfig
+import splice.diagnostics.doctor.accounts.LOGIN_ALERTS_FILE
+import splice.diagnostics.doctor.accounts.LoginAlerting
 import splice.diagnostics.probe.PlaygroundProviders
 import splice.diagnostics.probe.UpstreamPlaygroundProbe
 import splice.mods.ReservedProjectNames

@@ -41,6 +41,7 @@ import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.perf.OutcomeTag
 import splice.core.session.ActivityAction
+import splice.core.session.HeadEvents
 import splice.core.turn.ReasoningDisplay
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot

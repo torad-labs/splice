@@ -31,6 +31,7 @@ import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
 import splice.http.listen.DescriptorAdoption
 import splice.http.listen.ExpectedEndpoint
+import splice.server.pool.UpstreamPools
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

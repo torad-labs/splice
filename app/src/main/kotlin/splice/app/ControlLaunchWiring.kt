@@ -37,6 +37,7 @@ import splice.core.mcp.McpSharing
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.storage.config.TurnKey
+import splice.storage.process.LaunchOwners
 import splice.upstream.LifecycleScope
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
@@ -125,6 +126,8 @@ internal class ControlLaunchWiring(
         val moving = MovingTrust(statePaths.movingTrustDir)
         return LaunchService(
             materializer,
+            envReader = statePaths.envReader,
+            owners = LaunchOwners(statePaths.stateDir),
             resumeAcrossHeads = ResumeAcrossHeads(rewriter),
             wrap = wrap,
             moving = moving,

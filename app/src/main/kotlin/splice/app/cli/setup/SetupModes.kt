@@ -47,7 +47,7 @@ internal fun interface ModeRows {
 /** Every mode the jar carries, on as `[modes.<name>] on` says, else as its manifest does (ModeRule). */
 internal class CarriedModes : ModeRows {
     override fun invoke(path: Path): List<ModeRow> {
-        val tables = if (Files.exists(path)) TopologyLoader.parse(Files.readString(path)).modes else emptyMap()
+        val tables = if (Files.exists(path)) TopologyLoader.read(path).modes else emptyMap()
         return ModeBoot().catalog.modes.filterNot { it.name in MODE_TEMPLATES }.map { mode ->
             val setting = tables[mode.name]
             val every = ModeRule.everyHead(mode.manifest, setting).on
@@ -92,7 +92,7 @@ internal class SetupModes(
      *  Returns how many requested modes could not be turned on. */
     fun save(path: Path, on: List<String>): Int {
         if (on.isEmpty()) return 0
-        val topology = Cancellables.runCatchingBestEffort { TopologyLoader.parse(Files.readString(path)) }
+        val topology = Cancellables.runCatchingBestEffort { TopologyLoader.read(path) }
             .onFailure { HandledFailures.record("setup.modes.read_topology", it) }
             .getOrNull()
         val backups = TopologyStatePaths(env).of(topology).configBackupsDir

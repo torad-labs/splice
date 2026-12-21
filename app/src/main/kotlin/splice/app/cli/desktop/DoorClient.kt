@@ -3,9 +3,9 @@
 // `/api/<area>`, and what went wrong said under the command's own name, `splice <area>: `.
 package splice.app.cli.desktop
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.cli.AdminSupport
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -27,7 +27,7 @@ internal class DoorClient(
     private val err: TerminalOutput,
     private val daemon: DaemonUp,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val opening = DoorOpening()
 
     /** The daemon's 200 answer to `GET /api/<area>[/<path>]`, or null once what went wrong is said. */

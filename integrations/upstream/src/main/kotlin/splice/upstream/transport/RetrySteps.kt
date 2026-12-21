@@ -70,7 +70,7 @@ internal class RetrySteps(
         state: RetryState,
     ): LoopStep<Nothing> {
         val bare = (failed.cause as? FailureCause.Provider.Limited)?.isBare == true
-        if (failed.limited && !bare) state.cooldown.observeLimit()
+        if (failed.limited && !bare) state.cooldown.attributeLimit()
         state.lastErr = failed
         state.lastThrown = null
         state.lastTear = null
@@ -80,7 +80,7 @@ internal class RetrySteps(
         val at = Position(moment, streamBegan = false)
         val step = next(cause, at, ctx, state)
         // a bare limit is read on its login only where the turn stays on it (RetryLedger.bareMet)
-        if (bare && state.ledger.bareMet(stays = step != RetryStep.SwitchLogin)) state.cooldown.observeLimit()
+        if (bare && state.ledger.bareMet(stays = step != RetryStep.SwitchLogin)) state.cooldown.attributeLimit()
         RetryNotes.failed(ctx, failed, step, state)
         return take(step, Asked(cause, at, failed), ctx, state)
     }

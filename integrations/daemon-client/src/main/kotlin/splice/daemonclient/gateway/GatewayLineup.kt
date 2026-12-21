@@ -5,12 +5,12 @@
 // on Nov 30, 2026 status listed 11 heads and missed a provider the gateway served 9 models from.
 package splice.daemonclient.gateway
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import splice.core.head.RateLimitHealth
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
@@ -91,7 +91,7 @@ public class LoopbackGateway : GatewaySource {
 
 /** The body of GET /api/gateway, read into a [GatewayLineup]. */
 public class GatewayLineupJson {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The lineup in [body], or null when it is not that route's answer. */
     public fun parse(body: String): GatewayLineup? {

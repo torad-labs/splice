@@ -84,13 +84,13 @@ import splice.oauth.codex.CodexRefresh
 import splice.share.client.RemoteTrees
 import splice.storage.compaction.CompactionInstructions
 import splice.storage.compaction.SessionProject
-import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.retired.RetiredHeads
 import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
+import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Path
@@ -148,13 +148,8 @@ public class Daemon internal constructor(
     // [heads.<key>.overrides] rides the per-head layer: heads share ONE ConfigService (one JVM,
     // unlike the Node lineage's process-per-head), so without this a knob tuned for one upstream
     // hit all of them — e.g. kimi's 40-min upstreamTimeoutMs also gave codex a 40-min ceiling.
-    private val overrideLayers = TopologyKnobLayer(topology).layers()
-    private val config = ConfigService(
-        statePaths,
-        headOverrides = TopologyKnobLayer(topology).configOverrides(),
-        perHeadOverrides = overrideLayers.own,
-        inheritedOverrides = overrideLayers.inherited,
-    ).also { it.observeSnapshots(splice.upstream.memory.JvmHeap.budget) }
+    private val config = TopologyStatePaths(statePaths.envReader).settings(topology, statePaths)
+        .also { it.observeSnapshots(splice.upstream.memory.JvmHeap.budget) }
     private val mgmtKey = MgmtKey(statePaths)
     private val clientVersions = ClientVersionTracker()
 
@@ -169,7 +164,7 @@ public class Daemon internal constructor(
     /** The topology's directory: a relative `system_prompt_file` or `[compaction] file =` resolves
      *  against it. Hoisted above [controlPlane] (V4-136) because the shared compaction resolver
      *  below needs it, and that resolver is handed to the control plane. */
-    private val topologyDir = topologyPath?.parent ?: TopologyLoader.configPath().parent
+    private val topologyDir = (topologyPath ?: TopologyLoader.configPath(statePaths.envReader)).toAbsolutePath().parent
 
     /** V4-136: ONE compaction resolver, SHARED. The console route reports the resolver the daemon
      *  actually compacts with — including its live file cache — rather than a rebuilt copy that

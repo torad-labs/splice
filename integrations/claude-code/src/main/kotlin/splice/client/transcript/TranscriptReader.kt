@@ -67,12 +67,12 @@
 // TranscriptRedaction.kt. LAYOUT-01 later moved the public response vocabulary to :features-sessions.
 package splice.client.transcript
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import splice.client.Keys
+import splice.core.json.SpliceJson
 import splice.core.session.transcript.MAX_TRANSCRIPT_PAGE
 import splice.core.session.transcript.SentTexts
 import splice.core.session.transcript.SessionTail
@@ -108,7 +108,7 @@ public class TranscriptReader(
 
     private val sent = SentTextLedger(opener, SentTextCollector(::collect))
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val validSessionId = Regex("[A-Za-z0-9_-]{1,128}")
     private val redaction = TranscriptRedaction()
     private val tail = TranscriptTail(opener, TranscriptTailAssembly(TranscriptLineParser(::parse), redaction))

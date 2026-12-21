@@ -30,7 +30,7 @@ import splice.daemonclient.MgmtKeyRead
 import splice.provider.antigravity.hooks.AcpLoginOpener
 import splice.provider.antigravity.hooks.AcpSessionHooks
 import splice.provider.antigravity.hooks.AcpSessionStart
-import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
 import java.util.UUID
 
 /** Builds [AcpSessionHooks] for a live `splice desktop acp` process under [env]. */
@@ -57,11 +57,11 @@ internal class DesktopAcpHooks(
         val stderrOut = TerminalOutput { log("[acp-login] $it\n") }
         val ok = Cancellables.runCatchingBestEffort {
             val port = AdminSupport.controlPort(env)
-            val stateDir = StatePaths(envReader = env).stateDir
+            val stateDir = TopologyStatePaths(env).current().stateDir
             ConsoleCommand(
                 out = TerminalOutput { lines += it },
                 browserOut = stderrOut,
-            ).openOn(port, AdminSupport.readMgmtKey(), stateDir, openBrowser = true)
+            ).openOn(port, AdminSupport.readMgmtKey(env), stateDir, openBrowser = true)
         }.onFailure { failure ->
             HandledFailures.record("desktop.acp.open_console", failure, log)
         }.getOrDefault(false)
@@ -109,7 +109,7 @@ internal class DesktopAcpHooks(
         scope.launch {
             HandledFailures.recordResult(
                 Cancellables.runCatchingCancellable {
-                    val key = (AdminSupport.readMgmtKey() as? MgmtKeyRead.Present)?.key
+                    val key = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key
                         ?: return@runCatchingCancellable
                     val port = AdminSupport.controlPort(env)
                     ControlPlaneClient.postWithHeaders(

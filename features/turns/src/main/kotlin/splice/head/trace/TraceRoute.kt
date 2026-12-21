@@ -15,9 +15,9 @@ package splice.head.trace
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapBudget
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
@@ -87,7 +87,7 @@ public class TraceRoute(
             val read = withContext(io) {
                 Cancellables.runCatchingCancellable {
                     val stores = dir.keysFor(head.key).map { key -> rows.days(traceDir, key) }
-                    TraceSearch(ask, clock, Json { ignoreUnknownKeys = true }, share).read(stores)
+                    TraceSearch(ask, clock, SpliceJson.ignoreUnknown, share).read(stores)
                 }
             }.getOrElse { return unreadable(head.key, traceDir, it) }
             JsonReply(HttpStatusCode.OK, TraceReplyBodies(share).search(head, read))

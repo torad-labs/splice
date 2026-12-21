@@ -28,7 +28,6 @@ import splice.accounts.signin.LoginRoutes
 import splice.accounts.status.AuthStatusRoutes
 import splice.app.control.AccountHeadAdapter
 import splice.app.control.AccountMountPorts
-import splice.app.control.AccountRoster
 import splice.app.control.ManagedHead
 import splice.app.control.RosterAccountNames
 import splice.app.control.api.AccountsAvailabilityBuilder
@@ -37,6 +36,7 @@ import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.usage.QuotaReadFailureSource
 import splice.core.util.LogSink
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.oauth.OAuthPrimaryAccount
 import splice.onboarding.AddDaemonRestart
 import splice.usage.observability.PerfAccountNames

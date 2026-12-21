@@ -6,6 +6,7 @@ package splice.head.turn
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.perf.PerfKeys
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.core.server.TurnSpeed
 import splice.core.turn.TurnMeta
@@ -249,8 +250,6 @@ internal data class TurnDrive(
     /** The client session's short tag for log lines and perf rows; null when it sent none. */
     internal fun sessionTag(): String? = meta.scope.sessionId?.take(SESSION_TAG_CHARS)
 }
-
-internal const val SESSION_TAG_CHARS = 8
 
 /** Construction-time hooks for one turn's drive: what the factory resolves before the first round. */
 internal data class TurnDriveWiring(

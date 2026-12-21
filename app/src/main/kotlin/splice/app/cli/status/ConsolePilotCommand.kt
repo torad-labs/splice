@@ -5,13 +5,13 @@
 // opens the console (ConsoleCommand).
 package splice.app.cli.status
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.cli.AdminSupport
 import splice.app.cli.END_OF_FLAGS
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
@@ -55,7 +55,7 @@ internal class ConsolePilotCommand(
     private val out: TerminalOutput = TerminalOutput { println(it) },
     private val err: TerminalOutput = TerminalOutput { System.err.println(it) },
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** 0 when the page did it, 1 when the page or the daemon refused, 2 for words no action takes. */
     internal fun run(args: List<String>): Int {

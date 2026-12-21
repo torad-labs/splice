@@ -7,6 +7,7 @@ import splice.core.failure.FailureCause
 import splice.core.failure.StoppedBy
 import splice.core.parse.AnthropicTurnBody
 import splice.core.perf.PerfKeys
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.TurnPerf
 import splice.core.session.ActivityAction
 import splice.core.wire.AnthropicRequest

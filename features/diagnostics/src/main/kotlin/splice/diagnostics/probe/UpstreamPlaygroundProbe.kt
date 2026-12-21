@@ -43,6 +43,7 @@ import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
@@ -87,7 +88,7 @@ public class UpstreamPlaygroundProbe(
     private val client: HttpClient = HttpClients().ktorJava(REQUEST_TIMEOUT_MS, CONNECT_TIMEOUT_MS),
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) : PlaygroundProbe {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val usage = PlaygroundUsage()
 
     // Each step below is its own function (ReturnCount: max 3 per function) rather than one long

@@ -16,9 +16,9 @@ package splice.share.client
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import splice.client.ClaudePolicy
+import splice.core.json.SpliceJson
 import splice.core.server.SharedLaunch
 import splice.core.server.SharedModels
 import splice.core.topology.DOOR_SEGMENT
@@ -67,7 +67,7 @@ public class RemoteLaunches(
     /** splice's launch mark, which a launch on another machine's door carries as a launch on this one's does. */
     mark: DoorMark = DoorMark(),
 ) : RemoteCommands {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val http = ShareHttp(io)
     private val doors = RemoteDoor(http, mark)
 

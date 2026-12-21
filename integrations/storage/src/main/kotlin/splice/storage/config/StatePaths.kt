@@ -36,6 +36,7 @@ package splice.storage.config
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.core.util.ProcessEnv
 import splice.core.util.SafeFailureText
 import java.io.IOException
 import java.nio.file.Files
@@ -162,7 +163,7 @@ public class StatePaths(
     baseOverride: Path? = null,
     /** The environment these paths were resolved under: the daemon's, read again by what lives beside splice's state,
      *  such as Claude Desktop's configuration. */
-    public val envReader: EnvReader = EnvReader(System::getenv),
+    public val envReader: EnvReader = ProcessEnv,
     homeDir: Path = UserHome.dir(envReader),
 ) {
     private val fromEnv: Path? =

@@ -14,11 +14,10 @@ import splice.client.desktop.GatewayMode
 import splice.core.util.Cancellables
 import splice.launch.GatewayBearer
 import splice.launch.LaunchSpec
-import splice.storage.config.StatePaths
 import splice.storage.process.LaunchDeclaration
 import splice.storage.process.LaunchOwners
 
-internal class GatewayLaunch(private val owners: LaunchOwners = LaunchOwners(StatePaths().stateDir)) {
+internal class GatewayLaunch(private val owners: LaunchOwners) {
     private val mode = GatewayMode()
 
     /** What a launch on the gateway takes out of the environment it inherits: every way past it, every model list but

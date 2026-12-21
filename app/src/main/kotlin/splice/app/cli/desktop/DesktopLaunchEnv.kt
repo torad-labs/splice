@@ -91,7 +91,7 @@ internal class DesktopLaunchEnv(
     private fun topology(): Topology? {
         val path = TopologyLoader.configPath(here)
         if (!Files.isRegularFile(path)) return null
-        return Cancellables.runCatchingCancellable { TopologyLoader.parse(Files.readString(path)) }
+        return Cancellables.runCatchingCancellable { TopologyLoader.read(path) }
             .onFailure { err.line("splice desktop launch: $path could not be read (${SafeFailureText.render(it)})") }
             .getOrNull()
     }

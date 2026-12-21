@@ -243,8 +243,7 @@ jobs:
           # The MCP host stops its child processes with signals and a shared grace period, and a Mac has no systemd unit to
           # hold them: these tests start real child processes and check each one is signalled and gone.
           ./gradlew :integrations-mcp:test --tests splice.control.mcp.McpHostLifecycleTest
-      - name: build packaged daemon
-        if: matrix.lane != 'portable'
+      - name: build daemon for the convention matrix and packaged journeys
         run: ./gradlew :app:shadowJar
       - name: launcher ownership across exec
         if: matrix.lane != 'portable'

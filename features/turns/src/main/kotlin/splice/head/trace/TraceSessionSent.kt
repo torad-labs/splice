@@ -3,8 +3,8 @@
 // conversation in the request the trace kept, and that request carries the whole of it up to that turn.
 package splice.head.trace
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapReadView
 import splice.core.memory.HeapReservations
 import splice.core.util.Cancellables
@@ -87,7 +87,7 @@ public class TraceSessionSent(private val dir: TraceDirPort) {
         val keys = dir.keysFor(head)
         if (keys.size < 2) return keys
         return rows.withRead { share ->
-            val stamps = TraceStamps(Json { ignoreUnknownKeys = true }, share)
+            val stamps = TraceStamps(SpliceJson.ignoreUnknown, share)
             keys.mapNotNull { key ->
                 var newest: Long? = null
                 DayFiles(traceDir, key).newestFirst { line ->

@@ -3,7 +3,6 @@
 // cold successor a restart hands the bound control port to.
 package splice.app
 
-import splice.app.cli.AdminSupport
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.app.daemon.BootedTopology
@@ -67,7 +66,7 @@ internal class ControlServerParts(
 
     /** The cold successor reuses this daemon's jar, home, config, state, and bound control port. */
     fun successor(controlPort: Int) = DetachedDaemonSuccessor(
-        AdminSupport.selfJar(),
+        LifecycleWiring.jar.path(),
         SuccessorInstall(UserHome.dir(), topology.path, successorStateDir(), controlPort),
         daemon.statePaths.logsDir,
         log,

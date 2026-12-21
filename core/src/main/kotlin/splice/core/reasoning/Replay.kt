@@ -14,12 +14,12 @@
 // de23cca4b4c3). A one-item block stays the v1 envelope alone, byte for byte.
 package splice.core.reasoning
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -44,7 +44,7 @@ private const val FIELD_ID = "id"
 private const val FIELD_ENCRYPTED = "encrypted_content"
 private const val FIELD_SUMMARY = "summary"
 
-private val lenient = Json { ignoreUnknownKeys = true }
+private val lenient = SpliceJson.ignoreUnknown
 
 public object ReasoningReplay {
 

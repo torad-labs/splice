@@ -7,7 +7,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /** Inspect files in PATH order without running them. An empty entry never searches the working directory. */
-public class ExecutablePath {
+public class ExecutablePath(private val invalidEntry: String = "executable_path.invalid") {
     public fun directories(env: EnvReader): Sequence<Path> =
         env("PATH").orEmpty().splitToSequence(File.pathSeparatorChar)
             .filter(String::isNotBlank)
@@ -15,7 +15,7 @@ public class ExecutablePath {
                 try {
                     Path.of(entry)
                 } catch (failure: InvalidPathException) {
-                    splice.core.util.HandledFailures.record("executable_path.invalid", failure)
+                    splice.core.util.HandledFailures.record(invalidEntry, failure)
                     null
                 }
             }

@@ -43,7 +43,7 @@ internal class DesktopOfferCommand(
             if (!Files.exists(path)) {
                 false
             } else {
-                val topology = TopologyLoader.parse(Files.readString(path))
+                val topology = TopologyLoader.read(path)
                 topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
             }
         }

@@ -46,7 +46,7 @@ package splice.usage.sources
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.perf.KeptHistory
 import splice.core.util.HandledFailures
@@ -182,7 +182,7 @@ internal data class BackfillEdge(val from: Long, val reach: Long, val tearRule: 
  *  stands, and under rule 1 that was the hour after the oldest one for any head with an old torn line before the
  *  window, such as claude-grok's NUL line of Jul 20 (round 14 of #247). */
 internal class BackfillEdgeFile(private val path: Path) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     fun load(): BackfillEdge? {
         if (!Files.exists(path)) return null

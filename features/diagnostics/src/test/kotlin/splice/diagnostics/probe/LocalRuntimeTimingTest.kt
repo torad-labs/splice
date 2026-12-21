@@ -3,6 +3,7 @@ package splice.diagnostics.probe
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.util.EnvReader
+import splice.upstream.transport.LocalRuntimeTiming
 
 class LocalRuntimeTimingTest {
     @Test

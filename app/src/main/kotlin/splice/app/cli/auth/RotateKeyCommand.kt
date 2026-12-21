@@ -5,13 +5,13 @@
 // what changed in words and paths. No key reaches its output, its argv or the request's body.
 package splice.app.cli.auth
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.LifecycleWiring
 import splice.app.cli.AdminSupport
 import splice.app.control.HEADER_WRITTEN
 import splice.app.control.MCP_REPLACED
 import splice.app.control.RETIRED_KEPT
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -31,7 +31,7 @@ internal class RotateKeyCommand(
     private val out: TerminalOutput = TerminalOutput { println(it) },
     private val daemon: DaemonUp = DaemonUp(LifecycleWiring::ensureDaemon),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Whether a daemon answers on the control port once this returns. */
     fun interface DaemonUp {

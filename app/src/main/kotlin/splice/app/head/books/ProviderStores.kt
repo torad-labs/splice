@@ -1,12 +1,12 @@
 package splice.app.head.books
 
 import splice.accounts.pool.HeadAccountPoolSource
-import splice.app.head.HeadAccountPools
 import splice.app.head.HeadAccountStores
 import splice.app.head.HeadStores
 import splice.app.head.HeadTelemetryStores
 import splice.app.head.HeadTraceStores
 import splice.app.provider.ProviderBuild
+import splice.auth.HeadAccountPools
 import splice.auth.Wired
 import splice.auth.WiredAccount
 import splice.core.model.TurnPrice

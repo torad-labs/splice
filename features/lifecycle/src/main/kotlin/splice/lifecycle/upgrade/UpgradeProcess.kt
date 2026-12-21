@@ -4,12 +4,12 @@
 package splice.lifecycle.upgrade
 
 import splice.core.util.SafeFailureText
-import splice.lifecycle.process.ProcessOutcome
-import splice.lifecycle.process.ProcessRequest
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.ProcessStderr
-import splice.lifecycle.process.ProcessStdin
-import splice.lifecycle.process.ProcessStdout
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
+import splice.storage.process.ProcessStdin
+import splice.storage.process.ProcessStdout
 
 /** The exit a command that could not be started reports (the shell's 127). */
 internal const val NO_SUCH_COMMAND = 127

@@ -15,10 +15,10 @@
 // resume it by hand.
 package splice.app.cli.sessions
 
-import kotlinx.serialization.json.Json
 import splice.app.cli.AdminSupport
 import splice.client.mcp.McpKeyHolders
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -58,7 +58,7 @@ internal class SessionsRelaunchCommand(
         generateSequence(ProcessHandle.current()) { it.parent().orElse(null) }.map { it.pid() }.toSet()
     },
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The pids of this process and every process above it. */
     fun interface Ancestors {

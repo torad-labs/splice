@@ -9,9 +9,9 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.storage.config.InstallPaths
-import splice.storage.config.StatePaths
 import splice.storage.install.SeatdOnMachine
 import splice.storage.io.SecureFile
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -72,7 +72,7 @@ public class GeminiShim(
         val layout = InstallLayout()
         appendLine("local_claude=${word(layout.localBin(env).resolve("claude"))}")
         appendLine("splice_launcher=${word(layout.launchShimPath(env))}")
-        appendLine("unwrapped=${word(StatePaths(envReader = env).stateDir.resolve(UNWRAPPED_CLAUDE))}")
+        appendLine("unwrapped=${word(TopologyStatePaths(env).current().stateDir.resolve(UNWRAPPED_CLAUDE))}")
         append(checkNotNull(Thread.currentThread().contextClassLoader.getResource("gemini-fallback.sh")).readText())
     }
 

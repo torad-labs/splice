@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.auth.HeadAccountPools
 import splice.auth.ProviderHoldFiles
 import splice.auth.Wired
 import splice.auth.WiredAccount

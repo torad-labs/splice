@@ -20,6 +20,23 @@ import java.nio.file.Path
 class DaemonClientTest {
 
     @Test
+    fun `offline reads use the selected environment without creating a topology`(@TempDir tmp: Path) {
+        val config = tmp.resolve("missing/splice.toml")
+        val env = EnvReader {
+            when (it) {
+                "SPLICE_CONFIG" -> config.toString()
+                "SPLICE_STATE_DIR" -> tmp.resolve("state").toString()
+                "SPLICE_CONTROL_PORT" -> "47303"
+                else -> null
+            }
+        }
+        val settings = DaemonSettings(TerminalOutput { error(it) })
+        assertEquals(47303, settings.controlPort(env))
+        assertTrue(settings.supervisorUnit(env).isNotEmpty())
+        assertFalse(Files.exists(config.parent))
+    }
+
+    @Test
     fun `rate turn counts stay unknown when either field is absent or invalid`() {
         fun rate(fields: String): splice.core.head.RateLimitHealth? = DaemonProbe.parseHeadsRuntime(
             """{"heads":[{"key":"synthetic","health":{$fields}}]}""",

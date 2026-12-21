@@ -146,7 +146,7 @@ internal class SetupCommand(
     private fun hasExistingProviders(path: Path): Boolean {
         if (!Files.exists(path)) return false
         return Cancellables.runCatchingBestEffort {
-            val topology = TopologyLoader.parse(Files.readString(path))
+            val topology = TopologyLoader.read(path)
             topology.providers.isNotEmpty() || topology.heads.isNotEmpty()
         }
             .onFailure { HandledFailures.record("cli.setup.read_topology", it) }

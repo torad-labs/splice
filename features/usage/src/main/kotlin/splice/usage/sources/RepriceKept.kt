@@ -10,7 +10,7 @@ package splice.usage.sources
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.util.HandledFailures
 import splice.head.usage.AccountOnPlan
@@ -155,7 +155,7 @@ internal class RepriceCards(
 /** Where one head's settled repricing is kept: `<head>-perf-reprice.json`, beside the live request log. */
 internal class RepriceKept(files: PerfReadFiles, private val cards: RepriceCards) {
     private val path = files.stateFile("reprice")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The kept hours when the key they were priced under is the key now; otherwise none, so every hour is priced
      *  again. */

@@ -22,14 +22,12 @@ import splice.core.model.ModelCatalog
 import splice.core.model.TokenCost
 import splice.core.model.TurnBill
 import splice.core.perf.PerfKeys
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.sessions.projects.SessionAccountPlans
 import splice.sessions.projects.SessionHead
 import splice.sessions.projects.SessionPerfRow
 import splice.sessions.teams.Team
 import splice.sessions.teams.TeamSlot
-
-/** The perf row's session tag width (TurnDrive.SESSION_TAG_CHARS). */
-private const val PERF_TAG_CHARS = 8
 
 /** The two windows a plan is read over, as Usage names them. */
 private enum class PlanWindow(val key: String, val millis: Long) {
@@ -63,7 +61,7 @@ internal class TeamEconomics(
     /** Every member, and every one that left: what a member cost stays on the team after it leaves (spec §14). */
     private val members = team.slots + team.left.map { it.slot }
     private val heldBy = members
-        .flatMap { slot -> held(slot).map { Held(it.take(PERF_TAG_CHARS), slot, joined(slot, it)) } }
+        .flatMap { slot -> held(slot).map { Held(it.take(SESSION_TAG_CHARS), slot, joined(slot, it)) } }
         .distinctBy { it.tag }
         .associateBy { it.tag }
     private val bySlot = members.associate { it.id to PerfTally() }

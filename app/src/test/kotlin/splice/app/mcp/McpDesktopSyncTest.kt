@@ -21,8 +21,10 @@ import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.desktop.mcp.McpDesktopSync
 import splice.desktop.setup.DesktopOwnMcp
 import splice.mcp.harness.McpFrontCheck
+import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.storage.config.StatePaths
 import java.io.ByteArrayInputStream

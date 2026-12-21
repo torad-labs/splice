@@ -38,7 +38,7 @@ internal class TopologyLaunchProfileLookup(
         val path = TopologyLoader.configPath(env)
         if (!Files.exists(path)) return emptySet()
         return Cancellables.runCatchingBestEffort {
-            TopologyLoader.parse(Files.readString(path)).launch.profiles.keys
+            TopologyLoader.read(path).launch.profiles.keys
         }.onFailure { HandledFailures.record("cli.launch_catalogs.parse_profiles", it) }.getOrNull().orEmpty()
     }
 }

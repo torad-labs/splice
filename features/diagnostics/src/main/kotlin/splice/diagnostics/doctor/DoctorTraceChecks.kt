@@ -6,10 +6,9 @@ package splice.diagnostics.doctor
 import splice.core.config.Knob
 import splice.core.head.TraceSetting
 import splice.core.topology.Topology
-import splice.core.topology.TopologyKnobLayer
 import splice.core.util.EnvReader
-import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
+import splice.topology.TopologyStatePaths
 
 private val TRUE_SPELLINGS = setOf("1", "true", "yes", "on")
 private val FALSE_SPELLINGS = setOf("0", "false", "no", "off")
@@ -27,13 +26,7 @@ internal class DoctorTraceChecks(
         topology: Topology,
         running: Map<String, TraceSetting>? = null,
     ): List<DoctorCheck> {
-        val config = ConfigService(
-            statePaths,
-            headOverrides = TopologyKnobLayer(topology).configOverrides(),
-            perHeadOverrides = TopologyKnobLayer(topology).layers().own,
-            inheritedOverrides = TopologyKnobLayer(topology).layers().inherited,
-            envReader = env,
-        )
+        val config = TopologyStatePaths(env).settings(topology, statePaths)
         return topology.heads.mapNotNull { (key, head) ->
             val raw = head.overrides[Knob.TRACE.key]
             val declared = when (raw?.trim()?.lowercase()) {

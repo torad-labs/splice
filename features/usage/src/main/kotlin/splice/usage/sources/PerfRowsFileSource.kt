@@ -24,7 +24,7 @@
 // A COPIED ARCHIVE KEEPS ITS DECODE (Oct 25, 2026): `.1`'s archive copy takes over the rows `.1` held (PerfRowsCache).
 package splice.usage.sources
 
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.perf.PerfArchiveName
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -70,7 +70,7 @@ public class PerfRowsFileSource internal constructor(
     ),
     private val sessionAccounts: PerfSessionAccountIndex = PerfSessionAccountIndex(),
 ) : PerfRowsSource, ProjectedPerfRowsSource, PerfCursorSource {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     public val costs: PerfSourceCosts = PerfSourceCosts()
     private val cursors = PerfCommittedCursors(file, archiveDir, costs)
 

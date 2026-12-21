@@ -39,7 +39,9 @@ internal class ManagerMount(
 
     private val manager = ManagerSession(
         // the splice.toml the daemon booted from: Main resolves it the same way, from the same environment
-        home = HomeManagerFolder(ManagerHome(TopologyLoader.configPath(), config.statePaths.stateDir)),
+        home = HomeManagerFolder(
+            ManagerHome(TopologyLoader.configPath(config.statePaths.envReader), config.statePaths.stateDir),
+        ),
         pointers = ManagerPointerStore(config.statePaths.stateDir),
         heads = FleetHeadChoices(resolver, heads, commands),
         ports = ManagerDrive(

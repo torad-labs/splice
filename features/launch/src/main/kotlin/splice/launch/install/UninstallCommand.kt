@@ -136,7 +136,7 @@ internal class UninstallCommand(
     private fun uninstallTargets(headArg: String?, env: EnvReader): List<String>? {
         val configPath = TopologyLoader.configPath(env)
         val attempt = Cancellables.runCatchingCancellable {
-            TopologyLoader.parse(Files.readString(configPath))
+            TopologyLoader.read(configPath)
         }
         // The failure is NOT dropped here: [attempt] itself is handed to allTargets below, which
         // refuses --all on an unreadable topology rather than silently shrinking it (DR-101).

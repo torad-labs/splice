@@ -18,8 +18,8 @@ import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.SpawnRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files

@@ -15,6 +15,7 @@ import splice.core.util.EnvReader
 import splice.topology.LocalRowFindings
 import splice.upstream.local.LocalRowVerdict
 import splice.upstream.local.LocalRuntimeProbe
+import splice.upstream.transport.JdkLocalHttp
 
 public class LocalRowBootFindings(
     private val env: EnvReader,

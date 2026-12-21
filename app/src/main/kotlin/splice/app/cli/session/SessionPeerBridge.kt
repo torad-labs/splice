@@ -1,7 +1,6 @@
 // NEW: control-plane peer bridge for inspecting native peer attachment, peer-to-peer brief delivery, and stop revoke.
 package splice.app.cli.session
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -9,6 +8,7 @@ import kotlinx.serialization.json.put
 import splice.app.cli.AdminSupport
 import splice.app.cli.peer.PEER_KEY_FILE_ENV
 import splice.app.cli.peer.PEER_NAME_ENV
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
 import splice.core.util.JsonScalars
@@ -39,7 +39,7 @@ internal class ControlPlanePeerBridge(
     private val env: EnvReader = EnvReader(System::getenv),
     private val transport: PeerControlTransport = HttpPeerControlTransport(),
 ) : SessionPeerBridge {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     override fun lookup(name: String): PeerLookupOutcome {
         val key = readMgmtKey()

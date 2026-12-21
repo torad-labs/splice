@@ -22,6 +22,9 @@ import splice.core.util.SafeFailureText
 import splice.http.listen.AdoptedBootstrap
 import splice.observability.export.TelemetryExportConfig
 import splice.observability.served.ServedMetricsExport
+import splice.server.pool.UpstreamDirectoryPoll
+import splice.server.pool.UpstreamPools
+import splice.server.pool.UpstreamStatePoll
 import splice.server.profile.ServerMode
 import splice.server.relay.TeamGateway
 import splice.storage.config.ConfigService

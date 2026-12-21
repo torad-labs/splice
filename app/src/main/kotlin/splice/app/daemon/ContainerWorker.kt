@@ -12,6 +12,8 @@ import splice.daemonclient.ControlPlaneClient
 import splice.server.profile.ServerTlsPreflight
 import splice.storage.config.StatePaths
 import splice.storage.io.FileStateFile
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -91,7 +93,7 @@ internal class ContainerWorker(private val env: EnvReader) {
             "container worker's socket owner exited"
         }
         readiness(ticket).write(location(paths))
-        ProcessBuilder("kill", "-USR1", parent.pid().toString()).start().waitFor()
+        ProcessRunner().spawn(SpawnRequest(listOf("kill", "-USR1", parent.pid().toString()))).waitFor()
     }
 
     private fun location(paths: StatePaths): String = paths.stateDir.toAbsolutePath().normalize().toString()

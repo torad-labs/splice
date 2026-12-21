@@ -19,6 +19,7 @@ import splice.core.auth.CredentialRuns
 import splice.core.process.ProcessTree
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.storage.process.ProcessRunner
 import java.io.File
 import java.time.OffsetDateTime
 import java.util.concurrent.CompletableFuture
@@ -34,7 +35,11 @@ internal class CredentialCommand(private val command: String, private val io: Co
     override suspend fun invoke(): CredentialRunResult = withContext(io) { ran() }
 
     private fun ran(): CredentialRunResult = Cancellables.runCatchingCancellable {
-        ProcessBuilder(COMMAND_SHELL, "-c", command).redirectInput(File(NO_INPUT)).start()
+        ProcessRunner().pipe(
+            listOf(COMMAND_SHELL, "-c", command),
+            error = ProcessBuilder.Redirect.PIPE,
+            input = ProcessBuilder.Redirect.from(File(NO_INPUT)),
+        )
     }.fold(
         onSuccess = ::finished,
         onFailure = { failure ->

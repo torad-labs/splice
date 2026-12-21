@@ -19,6 +19,7 @@ import splice.core.failure.FailureCause
 import splice.core.failure.PreflightKind
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.head.GatewayTurns
 import splice.head.HeadDeps
 import splice.head.HeldLoginVerdict
@@ -26,7 +27,6 @@ import splice.head.RefusedRequest
 import splice.head.observe.TurnObserverAdmission
 import splice.head.transport.CallerCredential
 import splice.head.turn.Preparation
-import splice.head.turn.SESSION_TAG_CHARS
 import splice.head.turn.TurnDriver
 import splice.head.wire.TurnTrace
 import splice.upstream.credentials.AccountPool

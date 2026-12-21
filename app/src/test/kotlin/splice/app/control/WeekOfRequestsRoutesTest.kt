@@ -30,6 +30,7 @@ import splice.auth.claude.ClaudeCredentialProfiles
 import splice.auth.claude.ClaudeLoginRead
 import splice.core.auth.CredentialKey
 import splice.core.util.WallClock
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.storage.config.StatePaths
 import splice.usage.UsageHead
 import splice.usage.UsageHeadLookup

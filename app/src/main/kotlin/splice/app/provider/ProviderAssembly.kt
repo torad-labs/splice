@@ -8,13 +8,13 @@ package splice.app.provider
 import kotlinx.coroutines.CoroutineScope
 import splice.app.TokenUrlRefreshCall
 import splice.app.provider.muse.MuseResponsesArm
-import splice.app.server.UpstreamPools
 import splice.auth.Wired
 import splice.auth.WiredAccount
 import splice.core.topology.AuthCompatibility
 import splice.core.topology.Dialect
 import splice.core.util.LogSink
 import splice.oauth.grok.GrokRefresh
+import splice.server.pool.UpstreamPools
 import splice.storage.config.StatePaths
 import java.util.concurrent.atomic.AtomicBoolean
 

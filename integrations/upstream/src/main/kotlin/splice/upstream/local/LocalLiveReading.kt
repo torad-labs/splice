@@ -6,9 +6,9 @@
 // doctor. Split from LocalRuntimeProbe.kt (review 2026-09-14).
 package splice.upstream.local
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
@@ -25,7 +25,7 @@ private const val SSE_DATA = "data: "
 private const val SSE_DONE = "[DONE]"
 
 internal class LocalLiveReading {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     fun read(reply: ProbeHttpReply): LocalLiveProbe {
         if (reply.status != HTTP_OK) {

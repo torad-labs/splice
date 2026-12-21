@@ -88,7 +88,7 @@ internal class ControlMcpWiring(
         val inventory = McpInventoryWiring(home, sharing, globalRead, launchSpecs).inventory
         val config = hostConfig()
         // MCP hub steps 3 and 4: the daemon half the hub front calls; the host's sweep stops ended sessions' copies.
-        val wiring = McpHubWiring(globalRead, statePaths.stateDir)
+        val wiring = McpHubWiring(globalRead, statePaths)
         val hub = wiring.hub(
             sharing,
             config.initializeTimeout,

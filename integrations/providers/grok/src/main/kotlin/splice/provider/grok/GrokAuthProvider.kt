@@ -22,7 +22,6 @@
 package splice.provider.grok
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.serialization.json.Json
 import splice.core.auth.AuthDescription
 import splice.core.auth.CredentialExpiry
 import splice.core.auth.CredentialKey
@@ -32,6 +31,7 @@ import splice.core.auth.RefreshCall
 import splice.core.auth.RefreshOutcome
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.auth.SYNTHETIC_EXPIRY_TTL_MS
+import splice.core.json.SpliceJson
 import splice.core.util.DaemonLog
 import splice.core.util.LogSink
 import splice.core.util.WallClock
@@ -93,7 +93,7 @@ public class GrokAuthProvider(
     private val log: LogSink = LogSink(DaemonLog::write),
 ) : RefreshableAuthProvider, AccountCredentialIdentitySource {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // Audit, Nov 9, 2026: the ladder (serve, prefetch, wait near expiry, stat, latch, lock, persist) is the shared
     // TokenRenewal; what stays here is grok's own: auth.json's shape, its `expires`, the merge and the SH-02 backoff.

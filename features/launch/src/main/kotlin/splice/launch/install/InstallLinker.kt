@@ -50,6 +50,8 @@ internal class InstallLinker(
     private val retired = InstallRetired(output)
     private val sideBySide = SideBySideCliLink(layout, claim)
 
+    internal fun missingShim(env: EnvReader): String? = shimRefusal(layout.launchShimPath(env))
+
     internal fun install(headArg: String?, env: EnvReader): InstallResult {
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(env))
         val launchShim = layout.launchShimPath(env)

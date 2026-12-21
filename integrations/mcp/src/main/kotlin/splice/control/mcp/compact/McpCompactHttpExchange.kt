@@ -2,6 +2,7 @@
 package splice.control.mcp.compact
 
 import kotlinx.coroutines.future.await
+import splice.http.HttpClients
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -43,10 +44,10 @@ internal fun interface CompactHttpExchange {
 /** Default `java.net.http.HttpClient` Streamable HTTP transport (plain UTF-8 JSON, never gzipped). */
 internal class JdkCompactHttpExchange : CompactHttpExchange {
     private val client: HttpClient by lazy {
-        HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(COMPACT_UPSTREAM_TIMEOUT_SECONDS))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build()
+        HttpClients().jdk(
+            connectTimeout = Duration.ofSeconds(COMPACT_UPSTREAM_TIMEOUT_SECONDS),
+            redirects = HttpClient.Redirect.NORMAL,
+        )
     }
 
     override suspend fun exchange(

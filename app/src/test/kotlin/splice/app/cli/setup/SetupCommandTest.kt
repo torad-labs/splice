@@ -42,6 +42,20 @@ import java.nio.file.Path
 class SetupCommandTest {
 
     @Test
+    fun `MCP backups follow the daemon state root rather than the invoking process`(@TempDir home: Path) {
+        val selected = home.resolve("selected")
+        val config = home.resolve("splice.toml")
+        val original = "[daemon]\nstate_dir = '$selected'\n"
+        Files.writeString(config, original)
+        val env = EnvReader { name -> home.toString().takeIf { name == "HOME" } }
+        val setup = SetupMcpShare(SetupPrompts(), env = env)
+        assertTrue(setup.save(config, McpSetupAnswer(share = true)))
+        assertEquals(true, TopologyLoader.read(config).daemon.mcpShare)
+        val backup = Files.list(selected.resolve("config-backups")).use { it.toList().single() }
+        assertEquals(original, Files.readString(backup))
+    }
+
+    @Test
     fun `headless setup writes the captured no-plan topology`(@TempDir home: Path) {
         val topology = withHome(home) {
             seedShim(home)

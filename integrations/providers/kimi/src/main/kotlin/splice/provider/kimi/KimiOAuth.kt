@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import splice.core.auth.CredentialExpiry
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.FormEncoding
@@ -211,4 +212,4 @@ internal const val MS_PER_S: Long = 1000
 
 // FILE SCOPE ON PURPOSE: one configured Json parser shared by every call. As a member it would be
 // rebuilt per KimiOAuth construction, and the device-flow callers construct one per poll tick.
-internal val kimiJson: Json = Json { ignoreUnknownKeys = true }
+internal val kimiJson: Json = SpliceJson.ignoreUnknown

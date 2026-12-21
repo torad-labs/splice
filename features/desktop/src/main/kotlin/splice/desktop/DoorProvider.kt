@@ -3,6 +3,7 @@ package splice.desktop
 import io.ktor.server.application.ApplicationCall
 import splice.accounts.pool.GatewayRoster
 import splice.core.model.ModelCatalog
+import splice.core.pool.PoolModelCoverage
 import splice.core.topology.ChatEffortVocabularyConfig
 import splice.core.usage.QuotaFull
 import splice.head.GatewayTurn
@@ -16,9 +17,6 @@ public sealed class ProviderLogin {
     /** [reason] says what is missing and how to give it, in the words the person reads. */
     public data class Missing(public val reason: String) : ProviderLogin()
 }
-
-/** Whether a live pool has complete model coverage across all its members. */
-public enum class PoolModelCoverage { COMPLETE, INCOMPLETE }
 
 /** Pool-level model roster lookup for door catalog projection. */
 public interface DoorPoolRosters {

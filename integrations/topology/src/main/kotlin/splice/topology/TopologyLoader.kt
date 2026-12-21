@@ -29,6 +29,7 @@ import splice.storage.config.ConfigPaths
 import splice.storage.io.SecureFile
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /** DR-66 redo: the first-run claim as a seam (the DR-67 WrapperClaim precedent) — the
@@ -246,6 +247,16 @@ historyRetentionDays = "$HISTORY_DEFAULT_DAYS"
 
     /** The same file selection that locates the installation's key store. */
     public fun configPath(env: EnvReader = EnvReader(System::getenv)): Path = ConfigPaths().topology(env)
+
+    /** Read-only commands never create a starter or treat an existing broken path as absent. */
+    public fun readIfPresent(path: Path): Topology? {
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return null
+        require(Files.isRegularFile(path)) { "Not a readable configuration file: $path" }
+        return read(path)
+    }
+
+    /** Preserve the filesystem exception so doctor can distinguish absence from denied access. */
+    public fun read(path: Path): Topology = parse(Files.readString(path))
 
     public fun loadOrMaterialize(path: Path): Topology = loadOrMaterializeWithDigest(path).topology
 

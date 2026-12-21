@@ -33,7 +33,7 @@ function quietPort(): number {
   return port;
 }
 
-function machine(sandbox: Sandbox): { env: Record<string, string>; config: string } {
+function machine(sandbox: Sandbox, runtimeDir: string): { env: Record<string, string>; config: string } {
   const config = join(sandbox.home, ".config", "splice", "splice.toml");
   return {
     config,
@@ -42,7 +42,7 @@ function machine(sandbox: Sandbox): { env: Record<string, string>; config: strin
       SPLICE_CONFIG: config,
       SPLICE_CONTROL_PORT: String(quietPort()),
       NO_COLOR: "1",
-      PATH: `${sandbox.bin}:${Bun.env.PATH ?? ""}`,
+      PATH: `${sandbox.bin}:${runtimeDir}:${Bun.env.PATH ?? ""}`,
     },
   };
 }
@@ -51,7 +51,7 @@ const sha256 = (path: string): string => createHash("sha256").update(readFileSyn
 
 /** Null when the three hold, or when this machine has no jar of its own to compare with (an Intel Mac) or the bundle
  *  lists no other platform's; the failure otherwise. */
-export function otherMachineJarProblem(distDir: string, assets: readonly string[]): string | null {
+export function otherMachineJarProblem(distDir: string, assets: readonly string[], runtimeDir: string): string | null {
   const own = platformJar();
   if (own === null || !assets.includes(own)) return null;
   const other = assets.find((asset) => /^splice-[a-z]+-[a-z0-9]+\.jar$/.test(asset) && asset !== own);
@@ -60,7 +60,7 @@ export function otherMachineJarProblem(distDir: string, assets: readonly string[
 
   // 1. Over a working install with a ChatGPT sign-in.
   const working = makeSandbox();
-  const first = machine(working);
+  const first = machine(working, runtimeDir);
   const installed = runInstall(distDir, working, { ...first.env, SPLICE_JAR: join(distDir, own) });
   if (!installed.ok) return `release accept: ${own} did not install from SPLICE_JAR\n${installed.output}`;
   if (installed.output.includes(NO_HOST)) {
@@ -81,7 +81,7 @@ export function otherMachineJarProblem(distDir: string, assets: readonly string[
 
   // 2. On a machine with no provider yet.
   const fresh = makeSandbox();
-  const second = machine(fresh);
+  const second = machine(fresh, runtimeDir);
   const told = runInstall(distDir, fresh, { ...second.env, SPLICE_JAR: join(distDir, other) });
   if (!told.ok) return `${named}, with no provider yet, did not install\n${told.output}`;
   if (!told.output.includes(`splice: note: This splice artifact has ${NO_HOST}`) || !told.output.includes(FIX)) {

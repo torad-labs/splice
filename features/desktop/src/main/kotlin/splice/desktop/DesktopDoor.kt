@@ -14,10 +14,10 @@ package splice.desktop
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.GatewayDiscovery
 import splice.core.client.SESSION_HEADER
+import splice.core.json.SpliceJson
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
 import splice.core.util.WallClock
@@ -46,7 +46,7 @@ public class DesktopDoor(
     /** The door's own voice, for a key it holds for no caller: it can't tell whose session that is, so its words name
      *  splice alone and say where each caller's key comes from. */
     private val voice = RefusalVoice("")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val routing = DoorRouting()
     private val toProvider = DoorRelay(clock, sessionSpeeds)
     private val windows = DoorAppWindows(desktop)

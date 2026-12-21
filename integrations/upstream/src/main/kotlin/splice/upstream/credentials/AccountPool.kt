@@ -45,6 +45,7 @@ public class AccountPool(
 ) {
     private val membership = AtomicReference(AccountMembership(accounts))
     private val membershipMonitor = Any()
+    private val pins = PinBook()
 
     /** Native login writes outside splice. Reconcile its generation before reading selector state. */
     @Volatile
@@ -77,7 +78,9 @@ public class AccountPool(
 
     /** The pool's word that a login became one a waiting turn may take, and who hears it: the head's held turns may
      *  move to that login (failure-handling slice 5). */
-    public val joins: PoolJoins = PoolJoins().also { it.hears(accounts) }
+    public val joins: PoolJoins = PoolJoins {
+        pins.letGo(currentMembership().byLabel, now(), onPinsLetGo)
+    }.also { it.hears(accounts) }
 
     /** Hears the pins that let go at a limit reading, so the saved pins let go too and a restart does not restore them. */
     @Volatile
@@ -114,7 +117,6 @@ public class AccountPool(
     // both walk, so a pin changes both the same way. An unavailable pin falls through to the same
     // policy as before (NEVER-BELOW-STATUS-QUO): pinning never wedges a head that would otherwise
     // still be serving turns on its own.
-    private val pins = PinBook()
     private val orderedLabels = AtomicReference<List<String>>(emptyList())
     private val admission = PoolAdmission(now, pins, orderedLabels)
     private val views = PoolViews(now)

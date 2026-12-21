@@ -4,6 +4,8 @@
 package splice.app
 
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.gateway.BooksKeys
+import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 import splice.usage.perf.HeadPerfRows
 import splice.usage.perf.PerfCommand
@@ -17,13 +19,10 @@ internal object PerfWiring {
                 args,
                 env,
                 splice.usage.perf.query.HeadPerfQuery { reader ->
-                    val keys = splice.core.topology.gateway.BooksKeys(
-                        splice.topology.TopologyLoader.parse(
-                            java.nio.file.Files.readString(splice.topology.TopologyLoader.configPath(reader)),
-                        ),
-                    ).all()
+                    val topology = TopologyLoader.read(TopologyLoader.configPath(reader))
+                    val keys = BooksKeys(topology).all()
                     val offline = splice.usage.observability.PerfOfflineSources(
-                        TopologyStatePaths(reader).current(),
+                        TopologyStatePaths(reader).of(topology),
                         keys,
                     )
                     source = offline

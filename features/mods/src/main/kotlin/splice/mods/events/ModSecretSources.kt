@@ -3,12 +3,13 @@ package splice.mods.events
 import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.oauth.StoredCredential
+import splice.storage.process.ProcessRunner
 import splice.upstream.transport.HeaderRedaction
 
 /** Read through the same credential sources as the provider, including keys added after daemon start. */
 public class ModSecretSources(
     private val env: EnvReader,
-    names: Set<String> = ProcessBuilder().environment().keys,
+    names: Set<String> = ProcessRunner().environmentNames(),
 ) {
     @Volatile public var providers: Map<String, ProviderConfig> = emptyMap()
 

@@ -3,7 +3,6 @@
 // and group by its ref, and a row written with an email before refs existed is found by that ref.
 package splice.app.control
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import splice.accounts.claude.ClaudeLoginPlacesSource
@@ -12,15 +11,12 @@ import splice.accounts.pool.AccountNameKeys
 import splice.accounts.pool.AccountNameStore
 import splice.accounts.pool.SIGNED_OUT_WORD
 import splice.core.auth.AccountRef
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.usage.perf.HeadAccountNames
 import splice.usage.perf.NamedAccount
 import splice.usage.perf.RecordedAccounts
-
-/** The Accounts roster as /api/accounts serves it: what every recorded login is named by. */
-internal fun interface AccountRoster {
-    suspend fun json(): String
-}
 
 internal class RosterAccountNames(
     /** The roster /api/accounts serves, read once per head per request. */
@@ -29,7 +25,7 @@ internal class RosterAccountNames(
     /** The numbers unnamed logins keep, so a signed-out one still reads its own; null reads every one as signed out. */
     private val names: AccountNameStore? = null,
 ) : RecordedAccounts {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val refShape = Regex("^[0-9a-f]{${AccountRef.CHARS}}$")
     private val uuidShape =
         Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", RegexOption.IGNORE_CASE)

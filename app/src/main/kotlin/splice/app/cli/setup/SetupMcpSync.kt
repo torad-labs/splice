@@ -4,15 +4,15 @@
 package splice.app.cli.setup
 
 import kotlinx.coroutines.CancellationException
-import splice.app.mcp.DiscoveredMcpServer
-import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.mcp.harness.DiscoveredMcpServer
 import splice.mcp.harness.McpGlobalRead
+import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry

@@ -8,10 +8,10 @@ package splice.share.server
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.server.RemoteAnswer
 import splice.core.util.JsonScalars
 import splice.share.client.ShareHttp
@@ -41,7 +41,7 @@ public data class SigninTrade(
 
 public class ServerSignins(io: CoroutineDispatcher) {
     private val http = ShareHttp(io)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** [server]'s sign-in config. */
     public suspend fun config(server: String): RemoteAnswer<ServerSigninConfig> =

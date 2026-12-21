@@ -153,8 +153,10 @@ public sealed class Command {
     public data object Install : Command() {
         override suspend fun run(): Int {
             val env = EnvReader(System::getenv)
+            val command = InstallWiring.command()
+            command.missingShim(env)?.let { return refusal(it) }
             if (RequireSeatd.run() != 0) return 1
-            val result = InstallWiring.command().install(null, env)
+            val result = command.install(null, env)
             if (result == InstallResult.Linked) {
                 InstallWiring.layUnits(env)
                 splice.launch.plugin.PluginInstallWiring(TerminalOutput(::println)).lay(env)
@@ -217,7 +219,7 @@ public sealed class Command {
     /** Read-only installer handoff. A starter file by itself is not an existing connection. */
     public data object SetupNext : Command() {
         override suspend fun run(): Int = success {
-            val config = TopologyLoader.parse(java.nio.file.Files.readString(TopologyLoader.configPath()))
+            val config = TopologyLoader.read(TopologyLoader.configPath())
             val readiness = splice.daemonclient.gateway.GatewayReadiness(config, null)
             println(
                 when {

@@ -5,13 +5,13 @@
 // out of ClaudeLogins.kt for the concentration law.
 package splice.client
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import splice.core.auth.CredentialKey
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
@@ -34,7 +34,7 @@ private const val STALE = "stale"
 
 /** The head's side: its live credential file, read as bytes, and the account its .claude.json names. */
 internal object HeadLogin {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The strict read the materializer makes: absent is an empty object, anything unreadable throws. */
     private val reads = JsonStateReads(json, LogSink(DaemonLog::write))
@@ -79,7 +79,7 @@ internal object HeadLogin {
 /** splice's side: `<label>.credentials.json` (the bytes), `<label>.account.json` (the V4-276 record)
  *  and `selected`, all owner-only. A label with no readable record is a legacy copy. */
 internal class LoginStore(private val dir: Path) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     fun labels(): List<String> {
         if (!Files.exists(dir)) return emptyList()

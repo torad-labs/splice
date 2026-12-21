@@ -13,8 +13,8 @@ import jdk.net.ExtendedSocketOptions
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -219,7 +219,7 @@ public class PeerNoteSocket(
 /** Claude Code key files: the `peerToken` a frame to a socket opens with, found beside the registration that names the
  *  socket, or by the socket's hash in [registryDirs] when only an address is known. */
 internal class PeerKeyFiles(private val registryDirs: List<Path>) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The auth line for [target], or nothing when its key file is not beside its registration: both shapes are taken on
      *  Linux. The key file is named for the socket path as the registration spells it, which is what Claude Code hashed. */

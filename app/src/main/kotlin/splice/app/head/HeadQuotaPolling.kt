@@ -8,12 +8,14 @@ import splice.app.head.books.SharedPools
 import splice.app.head.books.StartQuotaPoller
 import splice.app.provider.ProviderAssembly
 import splice.app.provider.ProviderBuild
+import splice.auth.AccountPollers
 import splice.auth.ProviderHoldFiles
 import splice.auth.Wired
 import splice.auth.WiredAccount
 import splice.auth.WiredAccountsRead
 import splice.auth.claude.ClaudeLimitResets
 import splice.auth.claude.ClaudeNativeQuota
+import splice.auth.claude.HeadLimitResets
 import splice.core.auth.AuthProvider
 import splice.core.auth.ClientAuthProvider
 import splice.core.usage.QuotaReadFailures
@@ -26,8 +28,6 @@ import splice.usage.quota.QuotaPoller
 import splice.usage.quota.QuotaProbes
 import splice.usage.quota.QuotaReadWatch
 import splice.usage.quota.UsageFields
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 internal class HeadQuotaPolling(
     private val ctx: ProviderBuild,
@@ -38,11 +38,9 @@ internal class HeadQuotaPolling(
     /** Where each login's failed limits read is kept for /api/accounts (Accounts' "Not read" reason). */
     private val failures: QuotaReadFailures = QuotaReadFailures(),
     private val sharedPools: SharedPools? = null,
-) : LoginReadAgain {
-    private val held = ConcurrentHashMap<String, QuotaPoller>()
-    private val owners = ConcurrentHashMap<String, AuthProvider>()
-    private val live = CopyOnWriteArrayList<QuotaPoller>()
-    val pollers: List<QuotaPoller> get() = live
+) {
+    private val accounts = AccountPollers(AccountPollers.Start(::startAccount))
+    val pollers: List<QuotaPoller> get() = accounts.pollers
     internal var membership: HeadAccountMembership? = null
         private set
 
@@ -54,11 +52,7 @@ internal class HeadQuotaPolling(
         holds: ProviderHoldFiles,
     ): List<QuotaPoller> {
         if (wired.accounts.isEmpty()) {
-            startAccount(wired.auth, stores.quota, label = null)?.let {
-                held["primary"] = it
-                owners["primary"] = wired.auth
-                live.add(it)
-            }
+            accounts.primary(wired.auth, stores.quota)
         } else {
             update(wired.accounts, stores.accounts.quotas)
         }
@@ -73,41 +67,21 @@ internal class HeadQuotaPolling(
         return pollers
     }
 
-    override suspend fun readAgain(label: String): Boolean = held[label]?.readNow() != null
-
     /** The limit resets of this head's Claude logins, spent only on a person's word (Nov 13, 2026). */
     fun limitResets(wired: Wired, log: LogSink): HeadAccountResetSource {
         val client = ClaudeLimitResets(clientUserAgent, log)
-        return HeadLimitResets(ctx.key, WiredAccountsRead { wired.liveAccounts }, this, client, log)
+        return HeadLimitResets(ctx.key, WiredAccountsRead { wired.liveAccounts }, accounts, client, log)
     }
 
-    fun remove(label: String) {
-        owners.remove(label)
-        held.remove(label)?.let {
-            it.stop()
-            live.remove(it)
-        }
-    }
+    fun remove(label: String) = accounts.remove(label)
 
-    fun update(accounts: List<WiredAccount>, trackers: Map<String, QuotaTracker>) {
-        val labels = accounts.map(WiredAccount::label).toSet()
-        held.keys.filter { it !in labels }.forEach(::remove)
-        accounts.filter { owners[it.label] != null && owners[it.label] !== it.auth }.forEach { remove(it.label) }
-        accounts.filter { !held.containsKey(it.label) }.forEach { account ->
-            val nativeQuota = account.quota.read as? ClaudeNativeQuota
-            startAccount(account.auth, trackers.getValue(account.label), account.label, nativeQuota)?.let {
-                held[account.label] = it
-                owners[account.label] = account.auth
-                live.add(it)
-            }
-        }
-    }
+    fun update(current: List<WiredAccount>, trackers: Map<String, QuotaTracker>) = accounts.update(current, trackers)
 
     private fun startAccount(
         auth: AuthProvider,
         tracker: QuotaTracker,
         label: String?,
-        native: ClaudeNativeQuota? = null,
+        native: ClaudeNativeQuota?,
     ): QuotaPoller? {
         if (ctx.cfg.quotaPollOff) return null
         // Read at every wait, off this head's own config as it stands then: an operator who slows a provider's

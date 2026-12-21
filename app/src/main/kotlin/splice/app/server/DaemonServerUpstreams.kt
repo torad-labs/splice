@@ -10,6 +10,8 @@ import splice.core.topology.HourlyPrices
 import splice.core.topology.Topology
 import splice.desktop.TeamNames
 import splice.server.pool.PoolObservation
+import splice.server.pool.UpstreamPools
+import splice.server.pool.UpstreamStatePoll
 import splice.server.relay.ChatServer
 import splice.server.relay.HeadUpstreams
 import splice.server.relay.ProviderChat

@@ -8,9 +8,9 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
-import splice.diagnostics.probe.JdkLocalHttp
 import splice.diagnostics.probe.LocalProbeInputs
 import splice.upstream.local.ServedWindowProbe
+import splice.upstream.transport.JdkLocalHttp
 import java.util.concurrent.ConcurrentHashMap
 
 internal class ServedWindows(

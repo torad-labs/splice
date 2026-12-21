@@ -43,6 +43,7 @@ import splice.sessions.peer.store.SenderCheck
 import splice.share.client.ListedPeer
 import splice.share.client.RemotePeer
 import splice.share.client.TailnetPeerReply
+import splice.storage.process.ProcessRunner
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessTicker
@@ -182,10 +183,7 @@ public class TailnetStandIns(
 
     /** The pid a stand-in's record names: `cat` on a pipe only the daemon holds, so it ends with the daemon. */
     private fun anchor(): Process? = Cancellables.runCatchingCancellable {
-        ProcessBuilder("/bin/sh", "-c", STAND_IN_ANCHOR)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
+        ProcessRunner().anchor()
     }.fold(
         onSuccess = { it },
         onFailure = { failure ->
@@ -262,7 +260,6 @@ private const val SESSION_ONLY = "session-only"
 private val TRANSPORT_ORDER = listOf("native", "native-pipe", "helper", "codex")
 
 // why: as peer-host's anchors: SIGHUP ignored, which exec keeps, then `cat` until the daemon's pipe closes.
-private const val STAND_IN_ANCHOR = "trap '' HUP; exec cat"
 
 // why: the size of a helper's peerToken; the key file holds it 0600 and only this user's processes read it.
 private const val TOKEN_BYTES = 32

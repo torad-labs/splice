@@ -18,6 +18,8 @@ import splice.upstream.local.LocalPropsWindow
 import splice.upstream.local.LocalRuntime
 import splice.upstream.local.LocalRuntimeKind
 import splice.upstream.local.LocalRuntimeProbe
+import splice.upstream.transport.HealthHttp
+import splice.upstream.transport.JdkHealthHttp
 import splice.upstream.transport.LocalHttp
 import java.nio.file.Paths
 import java.util.concurrent.ConcurrentHashMap

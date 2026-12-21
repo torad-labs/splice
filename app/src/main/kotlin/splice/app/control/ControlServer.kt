@@ -63,6 +63,7 @@ import splice.app.retire.HeadRetirementAssembly
 import splice.app.retire.RetirementMount
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.diagnostics.logs.LogFileSource
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon

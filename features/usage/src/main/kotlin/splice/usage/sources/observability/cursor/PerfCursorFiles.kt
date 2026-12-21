@@ -1,7 +1,7 @@
 package splice.usage.sources.observability.cursor
 
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.MonoClock
@@ -19,7 +19,7 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 
 internal class PerfCursorFiles(private val directory: Path) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public fun load(id: String): PerfCursorManifest {
         val path = directory.resolve("$id.json")

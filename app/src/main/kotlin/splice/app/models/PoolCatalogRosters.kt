@@ -3,10 +3,11 @@ package splice.app.models
 import splice.core.model.DiscoveredModel
 import splice.core.model.DiscoveredRoster
 import splice.core.model.HeadDiscoveredModels
+import splice.core.pool.PoolModelCoverage
 import splice.desktop.DoorPoolRosters
-import splice.desktop.PoolModelCoverage
 import splice.models.list.ListedModel
 import splice.models.list.ModelList
+import splice.server.pool.UpstreamModelSnapshot
 import java.util.concurrent.ConcurrentHashMap
 
 internal fun interface PoolModelSnapshots {

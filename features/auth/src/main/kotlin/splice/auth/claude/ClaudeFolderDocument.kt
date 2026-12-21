@@ -1,12 +1,12 @@
 // NEW: .credentials.json parsing, rewriting and credential-key derivation for ClaudeFolderAuth.
 package splice.auth.claude
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.auth.CredentialKey
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -36,7 +36,7 @@ internal class ClaudeFolderDocument(
     private val renewal: TokenRenewal,
     private val log: LogSink,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The identity store's key for [accessToken]: the digest the token is sent under. */
     public fun keyOf(accessToken: String): String? =

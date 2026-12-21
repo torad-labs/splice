@@ -6,6 +6,7 @@
 package splice.app.control.projects
 
 import kotlinx.serialization.json.JsonObject
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.sessions.http.SessionsRoutes
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.projects.ProjectWire
@@ -15,9 +16,6 @@ import splice.sessions.registry.SessionSource
 import splice.sessions.transcript.SessionTitleOf
 import splice.usage.perf.ProjectTags
 import splice.usage.perf.RequestProjects
-
-// The perf row's session tag length (TurnDrive.SESSION_TAG_CHARS, in a module this one does not import).
-private const val REQUEST_TAG_CHARS = 8
 
 internal class RequestProjectTags(
     private val sessions: SessionSource,
@@ -30,12 +28,12 @@ internal class RequestProjectTags(
         val places = Places(routes)
         sessions.read().forEach { record ->
             val id = record.sessionId ?: return@forEach
-            places.of(record)?.let { byTag.putIfAbsent(id.take(REQUEST_TAG_CHARS), it) }
-            if (record.name.isNullOrBlank()) unnamed.putIfAbsent(id.take(REQUEST_TAG_CHARS), record)
+            places.of(record)?.let { byTag.putIfAbsent(id.take(SESSION_TAG_CHARS), it) }
+            if (record.name.isNullOrBlank()) unnamed.putIfAbsent(id.take(SESSION_TAG_CHARS), record)
         }
         teams()?.teams().orEmpty().forEach { team ->
             val own = team.repo.takeIf { it.isNotBlank() }?.let { routes.projects.at(it, null) } ?: return@forEach
-            team.slots.flatMap { it.sessionsHistory }.forEach { byTag.putIfAbsent(it.take(REQUEST_TAG_CHARS), own) }
+            team.slots.flatMap { it.sessionsHistory }.forEach { byTag.putIfAbsent(it.take(SESSION_TAG_CHARS), own) }
         }
         return Snapshot(byTag, unnamed, routes.titleOf)
     }

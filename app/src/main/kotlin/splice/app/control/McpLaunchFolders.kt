@@ -21,6 +21,7 @@ import splice.sessions.registry.SessionSource
 import splice.storage.config.StatePaths
 import splice.storage.io.PathProbe
 import splice.storage.mcp.McpUserRegistry
+import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
 /** One launch the plan covers: the config home a session runs under and the folder it started in. */
@@ -50,7 +51,7 @@ internal class McpLaunchFolders(
     private val sessions: SessionSource?,
     /** Classes every planned server, whatever its source, beside its scope; null leaves the plans unclassed. */
     private val classes: McpServerClasses? = null,
-    statePaths: StatePaths = StatePaths(),
+    statePaths: StatePaths = TopologyStatePaths().current(),
     private val planner: McpLaunchPlanner = McpLaunchPlanner(
         UserHome.dir(),
         services = McpServiceRegistry(UserHome.dir(), statePaths.envReader, statePaths),

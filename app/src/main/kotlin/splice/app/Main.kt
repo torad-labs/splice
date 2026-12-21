@@ -25,6 +25,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.DaemonLog
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.core.util.ProcessEnv
 import splice.launch.install.InstallShim
 import splice.lifecycle.manager.ManagerHome
 import splice.lifecycle.restart.ShutdownDaemon
@@ -115,7 +116,8 @@ internal class DaemonProcess(
         if (container == null) Thread.setDefaultUncaughtExceptionHandler(bootFailureHandler(StatePaths()))
         val start = prepare()
         val lock = DaemonLock(start.statePaths.daemonLockFile)
-        val controlPort = splice.app.cli.AdminSupport.controlPort(start.loaded.topology)
+        val controlPort = TopologyStatePaths(start.statePaths.envReader)
+            .controlPort(start.loaded.topology, start.statePaths)
         val inherited = container?.preflight(start, controlPort)
         val lockWait = DaemonLockWait()
         val lost = LostLock(controlPort, lockWait.windowMs())
@@ -296,7 +298,7 @@ internal class DaemonProcess(
     /** The start up to its lock (V4-280: split out of [runDaemon] so a test drives the steps the start
      *  itself runs; a start that dropped a secure call used to pass every test). [env] is the process's
      *  environment, a test's own map under test. */
-    internal fun prepare(env: EnvReader = EnvReader(System::getenv)): StartState {
+    internal fun prepare(env: EnvReader = ProcessEnv): StartState {
         // The topology is read BEFORE the lock so a loser can health-check the winner's control
         // port (DaemonLockWait): reading is what the winner does next anyway, and a materialized
         // example is idempotent between the two.
@@ -372,7 +374,3 @@ internal const val HALT_DRAIN_MS = 1_000L
 // The exit status of a stop the halt watchdog cut off. Not 0 (a clean exit) and not 143 (the unit's SuccessExitStatus),
 // so systemd and anything else reading the status can tell a forced halt from a stop that finished.
 internal const val STOP_OVERRAN_EXIT_CODE = 70
-
-// One rolled generation at 64MB caps daemon.log disk at ~128MB — plenty of tail history, bounded.
-// Held here so DaemonProcess.persistentLogger keeps the same default the tests pass past.
-private const val MAX_LOG_BYTES = 64L * 1024 * 1024

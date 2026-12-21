@@ -6,15 +6,15 @@ package splice.http
 
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.receiveText
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import java.io.IOException
 
 /** The shared `Json { ignoreUnknownKeys = true }` reader for the two routes that accept a JSON body. */
 public class JsonBody {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     // null is this function's contract and the failure is answered by the CALLER: every route turns
     // a null body into its own 4xx (see LaunchRoutes.receiveLaunchRequest's safe-by-default comment).

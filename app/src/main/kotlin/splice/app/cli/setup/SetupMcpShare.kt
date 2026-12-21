@@ -7,10 +7,11 @@ import splice.core.topology.TopologyWriteResult
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.core.util.SafeFailureText
 import splice.lifecycle.hub.HubUnits
-import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import splice.topology.TopologyParse
+import splice.topology.TopologyStatePaths
 import splice.topology.TopologyWriter
 import java.nio.file.Files
 import java.nio.file.Path
@@ -50,12 +51,14 @@ internal class SetupMcpShare(
     fun save(path: Path, answer: McpSetupAnswer): Boolean {
         val share = answer.share ?: return true
         val result = Cancellables.runCatchingBestEffort {
-            val current = TopologyLoader.parse(Files.readString(path))
-            val writer = TopologyWriter(path, StatePaths().configBackupsDir, TopologyParse(TopologyLoader::parse))
+            val current = TopologyLoader.read(path)
+            val backups = TopologyStatePaths(env).of(current).configBackupsDir
+            val writer = TopologyWriter(path, backups, TopologyParse(TopologyLoader::parse))
             writer.write(current.copy(daemon = current.daemon.copy(mcpShare = share)), writer.tree(current))
         }.onFailure { HandledFailures.record("setup.mcp_share.save", it) }
         val refused = result.getOrNull() as? TopologyWriteResult.Refused
-        val why = refused?.findings?.joinToString("; ") { it.text() } ?: result.exceptionOrNull()?.message
+        val why = refused?.findings?.joinToString("; ") { it.text() }
+            ?: result.exceptionOrNull()?.let(SafeFailureText::render)
         why?.let {
             System.err.println("splice: the MCP sharing answer was not saved ($it); set [daemon] mcp_share by hand")
         }
@@ -72,7 +75,7 @@ internal class SetupMcpShare(
         if (!Files.exists(path)) {
             null
         } else {
-            Cancellables.runCatchingBestEffort { TopologyLoader.parse(Files.readString(path)).daemon.mcpShare }
+            Cancellables.runCatchingBestEffort { TopologyLoader.read(path).daemon.mcpShare }
                 .onFailure { HandledFailures.record("setup.mcp_share.read_topology", it) }
                 .getOrNull()
         }

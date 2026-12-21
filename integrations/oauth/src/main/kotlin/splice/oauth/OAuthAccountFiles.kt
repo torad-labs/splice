@@ -4,6 +4,7 @@ package splice.oauth
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.auth.AccountRef
+import splice.core.json.SpliceJson
 import splice.core.topology.AuthKind
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
@@ -139,7 +140,7 @@ public class OAuthAccountRefused(
 ) : IllegalArgumentException(reason)
 
 /** Finds the in-place legacy primary and validated labeled accounts for one OAuth kind. */
-public class OAuthAccountFiles(private val json: Json = Json { ignoreUnknownKeys = true }) {
+public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown) {
     internal val validation = OAuthAccountValidation(json)
     private val writes = OAuthAccountWrites(json, validation)
     private val unloaded = OAuthPoolListing(validation)

@@ -7,6 +7,8 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.upstream.transport.HealthHttp
+import splice.upstream.transport.JdkHealthHttp
 import splice.upstream.transport.LocalHttp
 import java.net.MalformedURLException
 import java.net.URI

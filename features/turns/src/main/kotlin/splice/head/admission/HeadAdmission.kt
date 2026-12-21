@@ -10,6 +10,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import splice.core.auth.CredentialKey
 import splice.core.memory.HeapCapacityException
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.turn.LiveWatchdogBudget
 import splice.core.util.Cancellables
 import splice.head.GatewayTurns
@@ -19,7 +20,6 @@ import splice.head.hold.ResendLedger
 import splice.head.observe.TurnLifecycleAdmission
 import splice.head.observe.TurnObserverAdmission
 import splice.head.turn.Preparation
-import splice.head.turn.SESSION_TAG_CHARS
 import splice.head.turn.TurnAccountQuota
 import splice.head.turn.TurnDriver
 import splice.head.turn.TurnInputs

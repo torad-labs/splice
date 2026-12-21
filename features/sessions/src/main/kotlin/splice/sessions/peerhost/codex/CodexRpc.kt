@@ -12,13 +12,13 @@ import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -54,7 +54,7 @@ internal sealed class CodexAnswer {
 }
 
 internal class CodexRpc(private val socket: CodexSocket, private val io: CoroutineDispatcher) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val pending = ConcurrentHashMap<Long, CompletableDeferred<CodexAnswer>>()
     private val ids = AtomicLong(1L)
     private val events = Channel<CodexEvent>(Channel.UNLIMITED)

@@ -1,7 +1,7 @@
 package splice.usage.sources.observability
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.perf.observation.PerfAggregatePoint
 import splice.core.perf.observation.PerfAggregateSnapshot
 import java.io.IOException
@@ -13,7 +13,7 @@ internal fun interface PerfHistoryAccept {
 
 /** Keeps the 512 KiB file contract while decoding only one bounded point at a time. */
 internal object PerfHistoryStream {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val metadataFields = setOf("identity", "fromMs", "untilMs", "coverage")
 
     fun read(entry: PerfHistoryEntry, accept: PerfHistoryAccept) {

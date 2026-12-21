@@ -73,11 +73,29 @@ fetch_release() { # tag dest
       legacy_tag "$tag" || { echo "run.sh: no CDN manifest for $tag ($base)" >&2; return 1; }
       echo "run.sh: $tag predates CDN hosting; using its GitHub release"
       rm -f "$dest/sha256sums.txt"
-      gh release download "$tag" -R torad-labs/splice -D "$dest" \
-        -p splice.jar -p splice-launch -p sha256sums.txt -p install.sh
-      for asset in splice.jar splice-launch install.sh; do verify_asset "$dest" "$asset"; done
+      base="https://github.com/torad-labs/splice/releases/download/$tag"
+      curl -fsSL "$base/sha256sums.txt" -o "$dest/sha256sums.txt"
+      for asset in splice.jar splice-launch install.sh; do
+        curl -fsSL "$base/$asset" -o "$dest/$asset"
+        verify_asset "$dest" "$asset"
+      done
       ;;
     *) echo "run.sh: $base/sha256sums.txt returned HTTP $status" >&2; return 1 ;;
   esac
   chmod 0755 "$dest"; chmod 0644 "$dest"/*
+}
+
+# Docker's client images are Linux amd64. Use the release pin, not the
+# candidate's (as yet unpublished) release or a second version in the image.
+build_client_image() {
+  local root=$1 pin url digest
+  shift
+  pin="$root/tools/release/seatd.json"
+  url=$(jq -er '.urlTemplate | strings' "$pin")
+  url=${url//\{repository\}/$(jq -er .repository "$pin")}
+  url=${url//\{version\}/$(jq -er .version "$pin")}
+  url=${url//\{asset\}/$(jq -er '.platforms["linux-x86_64"].asset' "$pin")}
+  digest=$(jq -er '.platforms["linux-x86_64"].sha256' "$pin")
+  [[ $url = https://* && $digest =~ ^[a-f0-9]{64}$ ]] || return 1
+  docker build --build-arg "SEATD_URL=$url" --build-arg "SEATD_SHA256=$digest" "$@" "$root/tools/e2e/docker"
 }

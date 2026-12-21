@@ -5,9 +5,9 @@
 // this list instead. The list keeps the shape of GitHub's: tag_name, prerelease and draft per release.
 package splice.lifecycle.upgrade
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.lifecycle.release.ReleaseDirectories
@@ -16,7 +16,7 @@ public class ReleaseChannel internal constructor(
     private val fetch: UpgradeFetch = JdkUpgradeFetch(),
     private val env: EnvReader = EnvReader(System::getenv),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** The highest published version on the channel: never a draft, and a prerelease only when [beta]. */
     internal fun newest(beta: Boolean): Upgraded<String> {

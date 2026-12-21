@@ -7,6 +7,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 
+/** The persisted session prefix used to join perf rows, project tags and team history. */
+public const val SESSION_TAG_CHARS: Int = 8
+
 /** The JSONL contract, independent of a parser or a reader's projection. Marks and counters are open-ended. */
 public object PerfRowWire {
     public const val TS: String = "ts"

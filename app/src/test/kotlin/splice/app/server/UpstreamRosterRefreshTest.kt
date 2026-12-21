@@ -23,6 +23,8 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ServerProbe
 import splice.core.topology.UpstreamConfig
 import splice.dialect.chat.ChatReadinessProbe
+import splice.server.pool.PoolReadiness
+import splice.server.pool.UpstreamPools
 import splice.upstream.Ticker
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicReference

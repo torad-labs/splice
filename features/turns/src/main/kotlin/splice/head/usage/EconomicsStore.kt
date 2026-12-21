@@ -29,10 +29,10 @@
 // [EconomicsBucket.costUsd], and a turn with no card counts in [EconomicsBucket.unpricedTurns].
 package splice.head.usage
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
+import splice.core.json.SpliceJson
 import splice.core.model.TurnPrice
 import splice.core.perf.HISTORY_DEFAULT_DAYS
 import splice.core.perf.HistoryWindow
@@ -79,7 +79,7 @@ public class EconomicsStore(
     /** Whether a plan covers the account that carried a turn; its requests are a plan's, not a key's. */
     public val plans: AccountOnPlan = NoPlans,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Fold one finished turn into its hour. Memory-only plus an enqueue — never blocks the turn. [account] is the label
      *  that carried it, asked of the head's plans to say whether a plan or a key paid. [atMs] is when the turn

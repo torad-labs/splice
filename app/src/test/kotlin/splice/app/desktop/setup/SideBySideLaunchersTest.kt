@@ -242,6 +242,8 @@ class SideBySideLaunchersTest {
         val binDir = Files.createDirectories(tmp.resolve("bin"))
         val claudeBin = binDir.resolve("claude-desktop").also { Files.writeString(it, "#!/bin/sh\n") }
         assertTrue(claudeBin.toFile().setExecutable(true))
+        Files.createSymbolicLink(binDir.resolve("seatd"), claudeBin)
+        Files.createSymbolicLink(binDir.resolve("seatd-pipe"), claudeBin)
         val stateDir = tmp.resolve("state")
         val vars = mapOf(
             "HOME" to home.toString(),

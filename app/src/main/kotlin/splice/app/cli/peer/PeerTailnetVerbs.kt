@@ -30,7 +30,6 @@ import splice.share.server.TailnetIdentity
 import splice.share.server.TailscaleCli
 import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
-import java.nio.file.Files
 
 /** `splice peer send <peer>@<machine>` with no peer bound, and `splice peer list --machine <machine>`. */
 internal class PeerTailnetVerbs(
@@ -119,7 +118,7 @@ internal class PeerTailnetVerbs(
     /** `[share] port` from splice.toml, where every machine of the person's runs its share listener; the default
      *  when the file says none or cannot be read. */
     private fun port(): Int = Cancellables.runCatchingCancellable {
-        TopologyLoader.parse(Files.readString(TopologyLoader.configPath(env))).share.port
+        TopologyLoader.read(TopologyLoader.configPath(env)).share.port
     }.getOrElse { failure ->
         HandledFailures.record("cli.peer.tailnet.share_port", failure)
         ShareConfig().port

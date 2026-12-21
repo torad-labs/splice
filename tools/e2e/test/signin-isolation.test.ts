@@ -13,14 +13,21 @@ test("a private child ignores both control aliases, host state and provider secr
     CLAUDE_CONFIG_DIR: "/operator/login", ANTHROPIC_API_KEY: "foreign", KIMI_OAUTH_HOST: "foreign",
     HTTPS_PROXY: "foreign", INVOCATION_ID: "foreign", LANG: "C",
   });
-  const probe = Bun.spawnSync({ cmd: [process.execPath, "-e", `
-    const env = process.env;
-    for (const key of ["SPLICE_CONTROL_PORT", "CONTROL_PROXY_PORT", "XDG_CONFIG_HOME", "JAVA_TOOL_OPTIONS",
-      "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "INVOCATION_ID"]) if (key in env) process.exit(1);
-    if (env.HOME !== "/fixture" || env.SPLICE_CONFIG !== "/fixture/profile" ||
-        env.KIMI_OAUTH_HOST !== "fixture" || env.LANG !== "C") process.exit(2);
-  `], env, cwd: "/", stdout: "ignore", stderr: "ignore" });
-  expect(probe.exitCode).toBe(0);
+  // Inspect the actual exec environment, before a second Bun runtime can add its own settings.
+  const probe = Bun.spawnSync({ cmd: ["/usr/bin/env"], env, cwd: "/", stdout: "pipe", stderr: "pipe" });
+  expect(probe.exitCode, probe.stderr.toString()).toBe(0);
+  const child = new Map(probe.stdout.toString().split("\n").map(entry => {
+    const at = entry.indexOf("=");
+    return [entry.slice(0, at), entry.slice(at + 1)] as const;
+  }));
+  for (const key of ["SPLICE_CONTROL_PORT", "CONTROL_PROXY_PORT", "XDG_CONFIG_HOME", "JAVA_TOOL_OPTIONS",
+    "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY", "HTTPS_PROXY", "INVOCATION_ID"]) {
+    expect(child.has(key), key).toBe(false);
+  }
+  expect(child.get("HOME")).toBe("/fixture");
+  expect(child.get("SPLICE_CONFIG")).toBe("/fixture/profile");
+  expect(child.get("KIMI_OAUTH_HOST")).toBe("fixture");
+  expect(child.get("LANG")).toBe("C");
 });
 
 test("a healthy stranger cannot satisfy startup; the live child is reaped and its home goes away", async () => {

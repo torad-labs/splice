@@ -201,8 +201,8 @@ if [ "$BUILD" = 1 ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   HOST_UID="$(id -u)"
   [ "$HOST_UID" != 0 ] || { echo "run.sh: run as a non-root user (the image's tester account needs a non-zero uid)" >&2; exit 2; }
   echo "run.sh: building $IMAGE (Claude Code $TESTED_CLAUDE_CODE)"
-  docker build -q --target "$IMAGE_TARGET" --build-arg "CLAUDE_CODE_VERSION=$TESTED_CLAUDE_CODE" --build-arg "UID=$HOST_UID" \
-    -t "$IMAGE" "$ROOT/tools/e2e/docker" >/dev/null
+  build_client_image "$ROOT" -q --target "$IMAGE_TARGET" --build-arg "CLAUDE_CODE_VERSION=$TESTED_CLAUDE_CODE" --build-arg "UID=$HOST_UID" \
+    -t "$IMAGE" >/dev/null
 fi
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"

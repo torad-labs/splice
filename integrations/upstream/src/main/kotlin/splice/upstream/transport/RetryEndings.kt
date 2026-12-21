@@ -62,7 +62,7 @@ internal class RetryEndings {
             state.ledger.bareMoves > 0 -> null
             leaving == Leaving.MOVES -> null.also {
                 state.ledger.leftBare {
-                    state.cooldown.observeLimit()
+                    state.cooldown.attributeLimit()
                     state.cooldown.limitLeft(left, ctx.onRetry)
                 }
             }

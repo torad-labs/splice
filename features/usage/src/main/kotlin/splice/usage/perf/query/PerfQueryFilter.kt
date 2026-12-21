@@ -3,6 +3,7 @@ package splice.usage.perf.query
 import io.ktor.http.Parameters
 import splice.core.perf.OutcomeTags
 import splice.core.perf.PerfKeys
+import splice.core.perf.SESSION_TAG_CHARS
 import splice.core.perf.observation.PerfLinks
 import splice.core.perf.observation.PerfScope
 import splice.core.util.JsonScalars
@@ -102,7 +103,7 @@ internal class PerfQueryFilter(
     }
 
     private fun project(session: String?, recorded: String?, asked: String): Boolean {
-        val resolved = recorded ?: session?.let { JsonScalars.str(tags?.of(it.take(PROJECT_SESSION_TAG_CHARS)), "id") }
+        val resolved = recorded ?: session?.let { JsonScalars.str(tags?.of(it.take(SESSION_TAG_CHARS)), "id") }
         return if (asked == "none") resolved == null && session != null else resolved == asked
     }
 
@@ -131,6 +132,3 @@ internal val rawFilters =
 private const val PROJECT_FILTER = "project"
 private const val SESSION_FILTER = "session"
 private const val ACCOUNT = "account"
-
-// Project lookup uses the existing eight-character legacy session tag; this feature does not depend on the turns module.
-private const val PROJECT_SESSION_TAG_CHARS = 8

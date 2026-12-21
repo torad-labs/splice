@@ -8,9 +8,9 @@ package splice.desktop
 
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.SESSION_HEADER
+import splice.core.json.SpliceJson
 import splice.core.topology.Topology
 import splice.core.turn.TERMINAL_DOOR
 import splice.core.util.JsonScalars
@@ -33,7 +33,7 @@ import splice.server.relay.TeamGateway
 import splice.server.relay.TeamTurnMeta
 
 public class TeamDoor : TeamGateway {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val routing = DoorRouting()
 
     @Volatile

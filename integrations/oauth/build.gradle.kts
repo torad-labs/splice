@@ -11,7 +11,7 @@ dependencies {
     implementation(project(":integrations-storage"))
     api(project(":integrations-upstream"))
     api(libs.ktor.client.core)
-    implementation(libs.ktor.client.java)
+    implementation(project(":integrations-http"))
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
     testImplementation(libs.kotlinx.coroutines.test)

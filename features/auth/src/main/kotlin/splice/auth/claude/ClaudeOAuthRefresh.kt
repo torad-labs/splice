@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import splice.core.auth.INVALID_GRANT_REASON
 import splice.core.auth.RefreshAttempt
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -55,7 +56,7 @@ public class ClaudeOAuthRefresh(
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val client: AuthClient = AuthClient(AuthHttpClientFactory()::create),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** Rotates [refreshToken] and classifies the answer (audit, Nov 9, 2026: every failure was one null, so a busy
      *  endpoint read like a dead login): a pair is granted; a 401, a 403 or an `invalid_grant` 400 is a dead refresh

@@ -29,7 +29,8 @@ import splice.launch.LaunchOutcome
 import splice.launch.LaunchRecipe
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
-import splice.storage.config.StatePaths
+import splice.storage.process.LaunchOwners
+import splice.topology.TopologyStatePaths
 
 // LaunchSpec + LaunchRecipe live in LaunchTypes.kt (concentration, 2026-08-19).
 
@@ -58,9 +59,10 @@ public class LaunchService(
     /** Which moves are in flight (MovingTrust), so a resume of one carries the trust he granted in the folder it is
      *  moving out of. A defaulted collaborator that reads the daemon's own state dir; ControlPlane passes the
      *  daemon's, and a tree with no record in flight answers null for every launch. */
-    moving: MovingTrust = MovingTrust(StatePaths().movingTrustDir),
+    moving: MovingTrust = MovingTrust(TopologyStatePaths(envReader).current().movingTrustDir),
     /** Immutable collaborators plugged in at construction (Wave 6-A). */
     public val plugins: LaunchPlugins = LaunchPlugins(),
+    owners: LaunchOwners = LaunchOwners(TopologyStatePaths(envReader).current().stateDir),
 ) {
     /** The control plane binds a successful local recipe to the shim PID that execs the harness. */
     public fun interface PeerLaunch {
@@ -77,7 +79,7 @@ public class LaunchService(
     public val door: ClaudeDoor? get() = plugins.door
 
     /** head-catalog: what a head's command changes in its launch to start on the Splice gateway. */
-    private val onGateway = GatewayLaunch()
+    private val onGateway = GatewayLaunch(owners)
 
     /** What a launch of `claude` on the [door] runs. */
     internal val onDoor = DoorRecipe(

@@ -10,12 +10,13 @@ import splice.core.util.HandledFailures
 import splice.core.util.TopologyRefusal
 import splice.diagnostics.probe.LocalRowBootFindings
 import splice.modeshost.ModeBoot
-import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
+import splice.storage.process.ProcessRunner
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyBackupName
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -27,7 +28,7 @@ internal class ConfigFixOffer(
     private val env: EnvReader = EnvReader(System::getenv),
     private val interactive: Boolean = System.console() != null,
     private val prompter: FixPrompter = TerminalFixPrompter(env),
-    private val backups: Path = StatePaths().configBackupsDir,
+    private val backups: Path = TopologyStatePaths(env).current().configBackupsDir,
     /** Where the offer and its session speak: the terminal's error stream, where every refusal line goes. */
     private val output: TerminalOutput = TerminalOutput(System.err::println),
 ) {
@@ -121,6 +122,6 @@ internal class TerminalFixPrompter(private val env: EnvReader) : FixPrompter {
         val editor = (env("VISUAL") ?: env("EDITOR"))?.takeIf(String::isNotBlank) ?: return false
         val command = editor.split(' ').filter(String::isNotBlank) +
             listOfNotNull(line?.let { "+$it" }, file.toString())
-        return ProcessBuilder(command).inheritIO().start().waitFor() == 0
+        return ProcessRunner().interactive(command).start().waitFor() == 0
     }
 }

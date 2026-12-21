@@ -10,6 +10,7 @@ import splice.core.process.ProcessTree
 import splice.core.terminal.TerminalOutput
 import splice.oauth.LoginAnnouncement
 import splice.oauth.LoginObserver
+import splice.storage.process.ProcessRunner
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -55,7 +56,11 @@ internal class ConsoleSignIn(
 
     /** Both streams can carry the prompt. Neither is safe to replay as a failure reason. */
     private fun detached(login: String, observer: LoginObserver): Int {
-        val process = ProcessBuilder(COMMAND_SHELL, "-c", login).redirectInput(File(NO_INPUT)).start()
+        val process = ProcessRunner().pipe(
+            listOf(COMMAND_SHELL, "-c", login),
+            error = ProcessBuilder.Redirect.PIPE,
+            input = ProcessBuilder.Redirect.from(File(NO_INPUT)),
+        )
         val heard = Heard(observer)
         val out = CompletableFuture.runAsync { process.inputReader().forEachLine(heard::line) }
         val err = CompletableFuture.runAsync { process.errorReader().forEachLine(heard::line) }

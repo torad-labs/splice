@@ -11,6 +11,8 @@ import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
+import splice.server.pool.UpstreamPools
+import splice.server.pool.UpstreamStatePoll
 import splice.server.profile.ServerMode
 import splice.server.profile.ServerReach
 import splice.server.profile.ServerRelay

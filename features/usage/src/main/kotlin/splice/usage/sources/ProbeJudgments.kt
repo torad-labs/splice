@@ -9,7 +9,7 @@ package splice.usage.sources
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.head.usage.BucketBytes
 import splice.head.usage.BucketCost
@@ -99,7 +99,7 @@ internal data class SavedJudgments(
 /** Where one head's judged hours are kept: `<head>-perf-probe-judgments.json`, beside the live request log. */
 internal class ProbeJudgments(private val files: PerfReadFiles) {
     private val path = files.stateFile("probe-judgments")
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** What a previous run kept; a missing or unreadable file keeps nothing, so every hour is judged as before. */
     fun load(): KeptJudgments? {

@@ -3,6 +3,9 @@ package splice.desktop.setup.launcher
 
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -135,14 +138,12 @@ internal object MacAppLock {
     }
 
     private fun runCommand(vararg args: String): String? = Cancellables.runCatchingBestEffort {
-        val process = ProcessBuilder(*args).redirectErrorStream(true).start()
-        val finished = process.waitFor(OS_HOME_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        if (!finished) {
-            process.destroyForcibly()
-            return@runCatchingBestEffort null
-        }
-        val text = process.inputStream.bufferedReader().readText()
-        if (process.exitValue() == 0) text else null
+        val request = ProcessRequest(
+            args.toList(),
+            TimeUnit.SECONDS.toMillis(OS_HOME_TIMEOUT_SECONDS),
+            stderr = ProcessStderr.MERGE_INTO_STDOUT,
+        )
+        ProcessRunner().run(request).exitOrThrow()?.takeIf { it.code == 0 }?.stdout
     }.onFailure { HandledFailures.record("desktop.launchers.os_home_cmd", it) }.getOrNull()
 }
 

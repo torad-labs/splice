@@ -11,10 +11,10 @@
 package splice.sessions.note
 
 import io.ktor.http.HttpStatusCode
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.JsonScalars
 import splice.http.JsonReply
 import splice.sessions.registry.SessionAvailability
@@ -57,7 +57,7 @@ public class SessionNoteRoute(
     private val registry: SessionSource,
     private val sender: SessionNoteSender?,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     private fun stop(status: HttpStatusCode, reason: String): Step.Stop =
         Step.Stop(JsonReply(status, buildJsonObject { put("error", reason) }.toString()))

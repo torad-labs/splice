@@ -103,7 +103,7 @@
     "COLLISION PROBE_TIMEOUT_S": [
       "features/onboarding/src/main/kotlin/splice/onboarding/AddHttp.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeInflight.kt",
-      "features/diagnostics/src/main/kotlin/splice/diagnostics/probe/JdkLocalHttp.kt"
+      "integrations/upstream/src/main/kotlin/splice/upstream/transport/JdkLocalHttp.kt"
     ],
     "COLLISION REDIRECT_PORT": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexOAuthEndpoints.kt",
@@ -365,10 +365,6 @@
     "COPY MASK_KEEP": [
       "integrations/providers/codex/src/main/kotlin/splice/provider/codex/auth/CodexAuthDescribe.kt",
       "integrations/upstream/src/main/kotlin/splice/upstream/credentials/ApiKeyAuthProvider.kt"
-    ],
-    "COPY MAX_LOG_BYTES": [
-      "app/src/main/kotlin/splice/app/DaemonBoundary.kt",
-      "app/src/main/kotlin/splice/app/Main.kt"
     ],
     "COPY MAX_RESTARTS": [
       "features/auth/src/main/kotlin/splice/auth/AuthProbeLoop.kt",

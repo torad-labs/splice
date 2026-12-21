@@ -3,11 +3,11 @@
 // UpgradeDaemon.kt (concentration, 2026-09-13). V4-216: `splice restart` reads it too, for the compact slots alone.
 package splice.lifecycle.upgrade
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -15,12 +15,12 @@ import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.daemonclient.MgmtKeyFile
 import splice.daemonclient.MgmtKeyRead
+import splice.http.HttpClients
 import java.io.IOException
 import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -66,8 +66,8 @@ internal class JdkUpgradeInflight(
     private val port: Int,
     private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
 ) : UpgradeInflight {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val client = HttpClient.newHttpClient()
+    private val json = SpliceJson.ignoreUnknown
+    private val client = HttpClients().jdk()
 
     /** POST /api/daemon/compactions/hold with the mgmt key, the daemon that reads /api/heads for the same restart. */
     override fun hold(forMs: Long, heads: Collection<String>?): String? {

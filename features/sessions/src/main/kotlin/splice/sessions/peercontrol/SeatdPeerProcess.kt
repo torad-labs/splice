@@ -7,6 +7,7 @@ import splice.core.process.ProcessTree
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.install.SeatdOnMachine
+import splice.storage.process.ProcessRunner
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.util.concurrent.FutureTask
@@ -29,7 +30,7 @@ public class ProcessSeatdCommandRunner(
     override suspend fun run(args: List<String>, timeoutMs: Long): SeatdExecResult = runInterruptible(io) {
         val binary = resolveBinary()
         val process = try {
-            ProcessBuilder(listOf(binary) + args).start()
+            ProcessRunner().pipe(listOf(binary) + args, error = ProcessBuilder.Redirect.PIPE)
         } catch (failure: IOException) {
             HandledFailures.record("control.seatd_peer_process.start_binary", failure)
             return@runInterruptible SeatdExecResult(-1, "", "seatd binary not found")

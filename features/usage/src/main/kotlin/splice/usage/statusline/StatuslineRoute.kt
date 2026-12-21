@@ -6,8 +6,8 @@ package splice.usage.statusline
 import io.ktor.http.ContentType
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
-import kotlinx.serialization.json.Json
 import splice.core.config.UserHome
+import splice.core.json.SpliceJson
 import splice.core.session.SessionLines
 import splice.core.util.JsonScalars
 import splice.core.version.ClientVersionTracker
@@ -30,7 +30,7 @@ public class StatuslineRoute(
 ) {
     private val renderers = RendererCache()
     private val usageOwner = StatuslineUsageOwner()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public suspend fun statusline(call: ApplicationCall) {
         val key = call.parameters["head"].orEmpty()

@@ -29,11 +29,11 @@ package splice.diagnostics.playground
 
 import io.ktor.http.HttpStatusCode
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.budget.BudgetAmounts
+import splice.core.json.SpliceJson
 import splice.core.perf.OutcomeTag
 import splice.core.util.HandledFailures
 import splice.http.JsonReply
@@ -113,7 +113,7 @@ public class PlaygroundRoute(
     private val heads: PlaygroundHeadLookup,
     private val source: PlaygroundSource,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     public suspend fun run(body: String): JsonReply {
         val probe = source() ?: return refuse(HttpStatusCode.ServiceUnavailable, PLAYGROUND_UNWIRED)

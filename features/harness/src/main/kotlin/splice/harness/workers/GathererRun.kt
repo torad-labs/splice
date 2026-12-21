@@ -12,6 +12,9 @@ import kotlinx.serialization.json.booleanOrNull
 import splice.core.parse.lenientJson
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
@@ -32,13 +35,9 @@ internal class GathererRun(private val io: CoroutineDispatcher) {
 
     /** Runs [command] to its end, under a deadline of its own past [limitS] that holds even if the daemon is killed. */
     suspend fun run(command: GathererCommand, limitS: Int, progress: WorkerProgress): WorkerEnd {
-        val builder = ProcessBuilder()
-            .directory(command.folder.toFile())
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-        val env = builder.environment().apply {
-            command.unset.forEach(::remove)
-            putAll(command.env)
-        }
+        val context = ProcessContext(command.folder, command.env, command.unset)
+        val builder = ProcessRunner().prepare(SpawnRequest(command.argv, context, ProcessBuilder.Redirect.PIPE))
+        val env = builder.environment()
         // found on the PATH the gatherer itself runs with
         builder.command(GathererDeadline.around(command.argv, limitS, env[PATH]))
         val process = try {

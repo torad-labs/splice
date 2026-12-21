@@ -23,6 +23,7 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.http.CappedBodies
+import splice.http.HttpClients
 import splice.http.RefusalVoice
 import splice.server.profile.ServerCredentials
 import java.io.IOException
@@ -47,10 +48,7 @@ internal class TelemetryRelay(
     private val json = JsonStamp()
     private val proto = ProtoStamp()
     private val failing = AtomicBoolean(false)
-    private val http: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofMillis(COLLECTOR_CONNECT_MS))
-        .followRedirects(HttpClient.Redirect.NEVER)
-        .build()
+    private val http: HttpClient = HttpClients().jdk(connectTimeout = Duration.ofMillis(COLLECTOR_CONNECT_MS))
 
     /** Relays [call] to the collector with its authenticated [person] and [team] on every resource. */
     suspend fun answer(call: ApplicationCall, rest: List<String>, person: String, team: String?) {

@@ -14,6 +14,7 @@ import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.ToolSurfaceRules
 import splice.core.util.JsonScalars
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
+import splice.dialect.responses.request.ResponsesSchemaTool
 import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.upstream.BuiltTurn
 import splice.upstream.codemode.CodeModeResult
@@ -105,6 +106,7 @@ internal class CodexCodeModeTurnBuilder(
         // A sole schema tool forced by "any" is delivered as schema text, not a call to the runner.
         return availability.knownDefinitions.isNotEmpty() &&
             choiceAllowsBridge &&
+            !ResponsesSchemaTool().forced(body.typed) &&
             runsCodeMode(built.meta.route.upstreamModel) &&
             isLiteRequest(built.requestBody)
     }

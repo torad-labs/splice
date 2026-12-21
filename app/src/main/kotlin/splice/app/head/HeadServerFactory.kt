@@ -14,12 +14,12 @@ import splice.core.budget.NoHeadBudget
 import splice.core.prompt.SystemPromptFileRead
 import splice.core.prompt.SystemPromptLayers
 import splice.core.server.ServedTurnBoard
+import splice.core.session.NoHeadEvents
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.head.HeadDeps
 import splice.head.HeadModels
 import splice.head.HeadServer
-import splice.head.NoHeadEvents
 import splice.head.OtherHeads
 import splice.head.ProviderRuntime
 import splice.head.admission.RequestMaterializationGate

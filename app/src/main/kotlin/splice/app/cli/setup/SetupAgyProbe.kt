@@ -7,6 +7,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.provider.antigravity.AgyModels
 import splice.provider.antigravity.AgyRead
+import splice.storage.process.ProcessRunner
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
 import java.nio.file.Path
@@ -54,7 +55,7 @@ internal object AgyProbeDefaults {
     }
 
     fun runLogin(agy: Path): Boolean = try {
-        ProcessBuilder(agy.toString(), "acp", "--login").inheritIO().start().waitFor() == 0
+        ProcessRunner().interactive(listOf(agy.toString(), "acp", "--login")).start().waitFor() == 0
     } catch (failure: IOException) {
         HandledFailures.record("cli.setup_agy_probe.run_login", failure)
         false

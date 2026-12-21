@@ -9,7 +9,7 @@ package splice.accounts.keys
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
@@ -36,7 +36,7 @@ internal class KeyLedger(
     private val log: LogSink,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private var writeRefused = false
     private var moveRefused = false
     private var unreadableStays = false

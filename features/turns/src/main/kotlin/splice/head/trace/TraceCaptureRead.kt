@@ -1,8 +1,8 @@
 package splice.head.trace
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapCategory
 import splice.core.memory.HeapJson
@@ -30,7 +30,7 @@ internal class TraceCaptureRead(
     private val ask: TraceAsk,
     private val heap: HeapReservations,
 ) : LineVisit, AutoCloseable {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val stamps = TraceStamps(json, heap)
     private val readers = TraceBodyReaders(heap)
     private var selected: TraceCaptureBody? = null

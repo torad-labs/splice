@@ -9,7 +9,7 @@
 package splice.head.compact
 
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.memory.HeapCapacityException
 import splice.core.memory.HeapReservations
 import splice.core.util.Cancellables
@@ -62,7 +62,7 @@ public class FileCompactionRecordings(
     private val heap: HeapReservations = JvmHeap.budget,
     private val keeping: KeepingRecordings = KeepingRecordings { true },
 ) : CompactionRecordings {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     override fun save(key: String, generation: String, frames: List<String>) {
         if (!keeping.now()) return

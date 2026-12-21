@@ -3,12 +3,12 @@
 // 2026-08-17). readEntriesFromDisk and persistSnapshot touch no ring state — that half is UsageRing.
 package splice.head.usage
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
@@ -31,7 +31,7 @@ internal class UsageRingFile(
     private val log: LogSink,
     private val seedUsageFile: Path? = null,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val usageJson = UsageJson()
 
     @Volatile

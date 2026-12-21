@@ -3,12 +3,12 @@
 // lock loser and the CLI verbs read the daemon through.
 package splice.daemonclient
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
+import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.FormEncoding
 import splice.core.util.HandledFailures
@@ -30,7 +30,7 @@ import java.net.SocketTimeoutException
  */
 public object DaemonProbe {
 
-    internal val json = Json { ignoreUnknownKeys = true }
+    internal val json = SpliceJson.ignoreUnknown
 
     internal fun interface ResponseRead<T> {
         operator fun invoke(connection: HttpURLConnection): T

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.terminal.TerminalOutput
 import splice.mcp.harness.stdio.McpLegacySse
+import splice.mcp.harness.stdio.McpStdioBridge
 import splice.mcp.harness.stdio.McpStdioSent
 import splice.mcp.harness.stdio.McpStdioTarget
 import splice.mcp.harness.stdio.McpStdioTransport

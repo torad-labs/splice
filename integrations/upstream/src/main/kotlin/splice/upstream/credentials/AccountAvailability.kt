@@ -219,7 +219,7 @@ public fun interface EarlyResetHeard {
 /** The pool's word that a login became one a waiting turn may take, and who hears it. Split from AccountPool on
  *  Nov 12, 2026, when a fourth way for that to happen arrived: a usage reading that shows a held window reset before
  *  its time (PlanHold.weigh). */
-public class PoolJoins internal constructor() {
+public class PoolJoins internal constructor(private val onLimit: Runnable? = null) {
     // One pool's books can be served by more than one route (a legacy head and the gateway's runtime for the same
     // provider), and each wakes its own held turns, so each registers here and none replaces another's.
     private val joinedListeners = CopyOnWriteArrayList<Runnable>()
@@ -259,6 +259,9 @@ public class PoolJoins internal constructor() {
 
     /** Each of [accounts] says here when a reading ends one of its holds. */
     internal fun hears(accounts: List<PoolAccount>) {
-        accounts.forEach { it.onEarlyReset = reset }
+        accounts.forEach {
+            it.onEarlyReset = reset
+            it.cooldown.onAttributedLimit = onLimit
+        }
     }
 }

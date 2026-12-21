@@ -1,9 +1,9 @@
 package splice.mcp.harness
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import splice.control.mcp.GlobalMcpServers
+import splice.core.json.SpliceJson
 import splice.core.mcp.McpServerInput
 import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
@@ -24,7 +24,7 @@ public class McpGlobalRead(
     private val services: splice.client.mcp.McpServiceRegistry = splice.client.mcp.McpServiceRegistry(home),
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
 ) : GlobalMcpServers {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private var lastFailure: String? = null
 
     @Synchronized

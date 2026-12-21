@@ -32,6 +32,7 @@ import splice.diagnostics.probe.LocalRowsCheck
 import splice.provider.codex.CodexLegacyKnobs
 import splice.provider.grok.GrokLegacyKnobs
 import splice.storage.config.ConfigService
+import splice.storage.config.StatePaths
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -47,6 +48,8 @@ internal class HeadBuildInputs(
     private val discovered: HeadDiscoveredModels = HeadDiscoveredModels { emptyList() },
     private val localProbe: LocalProbeInputs = LocalProbeInputs(),
 ) {
+    val statePaths: StatePaths get() = config.statePaths
+
     private val localModels = LocalRosterWindows(discovered)
 
     /** custom-provider (cp-window): each provider's served window, read once per daemon start. */

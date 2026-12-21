@@ -25,6 +25,7 @@ import splice.sessions.peer.helper.HelperSetup
 import splice.sessions.peer.helper.HelperStart
 import splice.sessions.peer.helper.PeerHelper
 import splice.sessions.peer.helper.RunningHelper
+import splice.storage.process.ProcessRunner
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
 import java.util.concurrent.ConcurrentHashMap
@@ -33,7 +34,6 @@ import java.util.concurrent.ConcurrentHashMap
 private const val DRAIN_MS = 3_000L
 
 /** The script an anchor runs: SIGHUP ignored, which exec keeps, then `cat` until the host's pipe closes. */
-private const val ANCHOR_SCRIPT = "trap '' HUP; exec cat"
 
 /** The peers this host serves, by name. */
 internal class PeerHost(
@@ -73,10 +73,7 @@ internal class PeerHost(
     }
 
     private fun anchor(): Process? = Cancellables.runCatchingCancellable {
-        ProcessBuilder("/bin/sh", "-c", ANCHOR_SCRIPT)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
+        ProcessRunner().anchor()
     }.fold(
         onSuccess = { it },
         onFailure = { failure ->

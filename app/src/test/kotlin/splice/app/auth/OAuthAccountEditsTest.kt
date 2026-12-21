@@ -25,7 +25,6 @@ import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.signin.HeadRestart
-import splice.app.control.AccountRoster
 import splice.app.control.RosterAccountNames
 import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
@@ -40,6 +39,7 @@ import splice.core.topology.Dialect
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
+import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.oauth.OAuthAccountFiles
 import splice.oauth.OAuthPrimaryAccount
 import splice.usage.perf.NamedAccount

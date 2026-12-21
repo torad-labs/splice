@@ -6,10 +6,11 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.SpawnRequest
 import splice.storage.io.FileTightening
 import splice.storage.io.SecureFile
+import splice.storage.process.ProcessContext
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -50,8 +51,7 @@ public class DetachedDaemonSuccessor(
             val _ = ProcessRunner().spawn(
                 SpawnRequest(
                     command = command(jar),
-                    directory = install.home,
-                    environment = selectors(jar),
+                    context = ProcessContext(install.home, selectors(jar)),
                     output = ProcessBuilder.Redirect.appendTo(bootLog.toFile()),
                     error = null,
                 ),

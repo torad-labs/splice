@@ -4,12 +4,12 @@
 // for. Network goes through one seam so the command is tested without a socket.
 package splice.onboarding
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.accounts.status.CredentialPresence
+import splice.core.json.SpliceJson
 import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
 import splice.core.model.ModelEntry
@@ -43,7 +43,7 @@ internal class AddChecks(
     private val http: AddHttp = JdkAddHttp(),
     private val localRows: LocalRuntimeRows = LocalRuntimeRows { _, _ -> LocalRowsAnswer() },
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val presence = CredentialPresence(output)
     private val credentialFile = AddCredentialFile(json)
     private val credentials = StoredCredential(json)

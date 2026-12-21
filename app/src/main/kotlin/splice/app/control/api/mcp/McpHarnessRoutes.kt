@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.mcp.McpHarness
 import splice.core.mcp.McpImportSource
 import splice.core.util.EnvReader
@@ -56,7 +57,7 @@ internal class McpHarnessRoutes(
     private val log: LogSink = LogSink {},
     seams: McpHarnessSyncSeams = McpHarnessSyncSeams(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val ops = McpHarnessRouteOps(paths, home, env, log, seams)
     internal val mutation: Mutex = Mutex()
     private val io = ProcessDispatchers().io()

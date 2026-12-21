@@ -1,8 +1,8 @@
 package splice.app.cli.peer
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.cli.AdminSupport
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -35,7 +35,7 @@ internal class PeerCall(
     private val verb: String = "peer",
     private val ownerProcesses: PeerOwnerProcesses = PeerOwnerProcesses(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val codexNames = CodexNames()
 
     private data class BoundPeer(val name: String, val keyFile: Path, val fromEnvKeyFile: Boolean)

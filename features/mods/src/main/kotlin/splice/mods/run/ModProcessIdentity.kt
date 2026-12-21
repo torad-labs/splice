@@ -5,12 +5,12 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.time.Instant
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 
 private const val MOD_PS_TIMEOUT_MS = 3000L // why: ps is the one external helper, and a hung one must not hold a stop
 private const val PS_FIELDS = 3 // why: pid, group, state
@@ -92,20 +92,8 @@ internal class ModProcessTable(
     }
 
     private fun fromPs(): Map<Long, Long>? {
-        val ps = ProcessBuilder(psPath, "-A", "-o", "pid=,pgid=,stat=")
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        val listing = CompletableFuture<String?>()
-        Thread.startVirtualThread {
-            Cancellables.runCatchingBestEffort {
-                val text = ps.inputStream.bufferedReader().use { it.readText() }
-                listing.complete(text.takeIf { ps.waitFor() == 0 })
-            }.onFailure(listing::completeExceptionally)
-        }
-        return try {
-            listing.get(MOD_PS_TIMEOUT_MS, TimeUnit.MILLISECONDS)?.let(::parse)
-        } finally {
-            if (ps.isAlive) ps.destroyForcibly()
-        }
+        val request = ProcessRequest(listOf(psPath, "-A", "-o", "pid=,pgid=,stat="), MOD_PS_TIMEOUT_MS)
+        val result = ProcessRunner().run(request).exitOrThrow()
+        return result?.takeIf { it.code == 0 }?.stdout?.let(::parse)
     }
 }

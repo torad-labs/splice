@@ -8,9 +8,6 @@ package splice.app.provider
 
 import kotlinx.coroutines.CoroutineScope
 import splice.app.server.DaemonChatServer
-import splice.app.server.NativeChatProvider
-import splice.app.server.PoolReadiness
-import splice.app.server.UpstreamPools
 import splice.auth.ProviderAccounts
 import splice.auth.Wired
 import splice.auth.WiredAccounts
@@ -20,7 +17,6 @@ import splice.core.topology.AuthKind
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
 import splice.core.util.LogSink
-import splice.diagnostics.probe.JdkLocalHttp
 import splice.diagnostics.probe.LocalProbeInputs
 import splice.diagnostics.probe.LocalRowsCheck
 import splice.diagnostics.probe.RuntimeSlotCount
@@ -29,6 +25,9 @@ import splice.dialect.chat.ChatReadinessProbe
 import splice.dialect.chat.OpenAiChatProvider
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
+import splice.server.pool.NativeChatProvider
+import splice.server.pool.PoolReadiness
+import splice.server.pool.UpstreamPools
 import splice.server.relay.ChatBodyLimits
 import splice.server.relay.ChatEndpoint
 import splice.topology.TopologyLoader
@@ -39,6 +38,7 @@ import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
 import splice.upstream.credentials.ApiKeyAuthProvider
 import splice.upstream.failure.Replies
+import splice.upstream.transport.JdkLocalHttp
 import java.nio.file.Paths
 
 internal class ChatArm(

@@ -9,10 +9,10 @@ import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.HealthProbe
 import splice.daemonclient.HealthProcess
-import splice.lifecycle.process.ProcessOutcome
-import splice.lifecycle.process.ProcessRequest
-import splice.lifecycle.process.ProcessRunner
-import splice.lifecycle.process.ProcessStderr
+import splice.storage.process.ProcessOutcome
+import splice.storage.process.ProcessRequest
+import splice.storage.process.ProcessRunner
+import splice.storage.process.ProcessStderr
 
 /**
  * Delivers one signal to the daemon process — `destroy()` (TERM) or `destroyForcibly()` (KILL).

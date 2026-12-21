@@ -12,7 +12,6 @@ import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.EnvReader
-import splice.diagnostics.probe.JdkLocalHttp
 import splice.models.list.HeldLogin
 import splice.models.list.LocalListAuthority
 import splice.models.list.LocalRuntimeModel
@@ -29,6 +28,7 @@ import splice.topology.TopologySnapshot
 import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalRuntimeKind
 import splice.upstream.local.LocalRuntimeProbe
+import splice.upstream.transport.JdkLocalHttp
 
 internal object ModelsWiring {
     fun declaredHeads(topology: Topology): DeclaredHeads = DeclaredHeads {

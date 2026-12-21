@@ -9,6 +9,8 @@ package splice.app.cli.desktop
 import splice.core.terminal.TerminalOutput
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.storage.process.ProcessRunner
+import splice.storage.process.SpawnRequest
 import sun.misc.Signal
 import sun.misc.SignalHandler
 import java.io.IOException
@@ -25,7 +27,7 @@ internal class EscapedLaunch(
     /** The session's exit code, run with [inheritedEnv] laid over this process's environment; null when systemd-run
      *  could not be started, so the launch runs here after all. */
     fun run(inheritedEnv: Map<String, String>): Int? {
-        val builder = ProcessBuilder(command).inheritIO()
+        val builder = ProcessRunner().interactive(command)
         builder.environment().putAll(inheritedEnv)
         builder.environment()[ESCAPED_ENV] = ESCAPED
         val previous = RELAYED.mapNotNull { name -> relay(name)?.let { name to it } }
@@ -56,8 +58,7 @@ internal class EscapedLaunch(
     private fun send(name: String) {
         val kill = listOf(systemctl, "--user", "kill", "--kill-whom=main", "--signal=SIG$name", unit)
         try {
-            val sent = ProcessBuilder(kill).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.INHERIT).start()
+            val sent = ProcessRunner().spawn(SpawnRequest(kill, error = ProcessBuilder.Redirect.INHERIT))
             if (!sent.waitFor(SIGNAL_RELAY_WAIT_MS, TimeUnit.MILLISECONDS)) sent.destroyForcibly()
         } catch (e: IOException) {
             err.line("splice desktop launch: SIG$name could not be passed on to $unit: ${SafeFailureText.render(e)}")

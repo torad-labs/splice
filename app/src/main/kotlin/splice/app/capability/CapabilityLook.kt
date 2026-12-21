@@ -7,7 +7,6 @@
 // what it is (`seatd version --json`), and only for the doctor, which says the answer.
 package splice.app.capability
 
-import splice.app.mcp.McpHarnessDiscovery
 import splice.core.config.UserHome
 import splice.core.install.HostSystem
 import splice.core.mcp.McpHarness
@@ -20,6 +19,8 @@ import splice.lifecycle.seatd.SeatdAsk
 import splice.lifecycle.seatd.SeatdAsking
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.mcp.harness.McpHarnessDiscovery
+import splice.sessions.peercontrol.CodexPeerHooks
 import splice.storage.config.InstallPaths
 import splice.storage.process.ExecutablePath
 import splice.topology.TopologyLoader

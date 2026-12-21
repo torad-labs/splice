@@ -14,8 +14,8 @@
 // process calls [HarnessHook] so a missing id cannot take the usage exit.
 package splice.app.cli.hook
 
-import kotlinx.serialization.json.Json
 import splice.app.cli.peer.PeerExit.DONE
+import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
 
@@ -75,7 +75,7 @@ internal class HarnessHook(
     private val terminal: StreamTerminal,
     private val err: TerminalOutput,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     /** [forced] is the command's `--hook` switch: the contract applies even though stdin is a terminal
      *  and there is no payload to read. A terminal's stdin is left unread. */

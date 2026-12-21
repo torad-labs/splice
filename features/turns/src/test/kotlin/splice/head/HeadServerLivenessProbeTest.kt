@@ -28,6 +28,8 @@ import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfObservation
 import splice.core.perf.observation.PerfObserver
 import splice.core.perf.observation.PerfRecorder
+import splice.core.session.HeadEvents
+import splice.core.session.NoHeadEvents
 import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.MonoClock

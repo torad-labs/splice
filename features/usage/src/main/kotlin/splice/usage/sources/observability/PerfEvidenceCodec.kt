@@ -1,14 +1,14 @@
 package splice.usage.sources.observability
 
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import splice.core.json.SpliceJson
 import splice.core.perf.observation.PerfObservation
 import splice.core.util.HandledFailures
 import splice.usage.perf.history.PerfEvidenceQuery
 import java.security.MessageDigest
 
 internal object PerfEvidenceCodec {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
 
     fun decode(raw: String): PerfObservation? = try {
         json.decodeFromString<PerfObservation>(raw)

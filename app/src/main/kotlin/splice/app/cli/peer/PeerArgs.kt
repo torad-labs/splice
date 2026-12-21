@@ -11,11 +11,12 @@ internal const val PEER_USAGE =
     "register <name> [--cwd DIR] [--send-to A,B] [--owner PID] [--display-name NAME] [--seat SEAT] | " +
         "attach [<name>] [--name NAME] [--cwd DIR] [--send-to A,B] [--owner PID] [--harness NAME] " +
         "[--env] [--json] [--hook] | " +
-        "list [--json] | prune [--stale-days N] [--purge] [--dry-run] [--json] | revoke <name> [--purge] | " +
+        "list [--machine M] [--json] | prune [--stale-days N] [--purge] [--dry-run] [--json] | " +
+        "revoke <name> [--purge] | " +
         "rotate <name> | " +
         "webhook set <name> <url> [--bearer-file F] | webhook clear <name> | webhook test <name> | " +
         "limit <name> <per-minute> <burst> | limit <name> --default | " +
-        "send [--as <name>] [--id ID] [--pid P [--proc-start S]] [--json] <to> <text|-> | " +
+        "send [--as <name>] [--id ID] [--pid P [--proc-start S]] [--json] <to|peer@machine> <text|-> | " +
         "inbox [--as <name>] [--after N] [--limit N] [--ack] [--json] [--follow] | " +
         "status [--as <name>] <msgId> [--json] | " +
         "codex attach [<thread>] [--cwd DIR] [--codex-home DIR] [--peer-name NAME] [--json] [--hook] | " +

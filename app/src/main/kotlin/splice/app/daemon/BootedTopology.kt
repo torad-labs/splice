@@ -25,6 +25,7 @@ package splice.app.daemon
 
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
+import splice.core.topology.ShareConfig
 import splice.models.roster.DeclaredHeads
 import splice.topology.TopologySnapshot
 import java.nio.file.Path
@@ -48,6 +49,9 @@ internal data class BootedTopology(
     val reservedPeerNames: Set<String> = emptySet(),
     val launches: LaunchTopology = LaunchTopology(),
     val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
+    /** `[share] port` as booted: where this machine's share listener answers, and where a send to `<peer>@<machine>`
+     *  reaches the other machine's (docs/peers.md, "Message a session on another machine"). */
+    val sharePort: Int = ShareConfig().port,
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }

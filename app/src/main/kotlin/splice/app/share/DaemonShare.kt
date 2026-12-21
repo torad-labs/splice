@@ -3,8 +3,15 @@
 // listener that offers this machine's heads to its other machines (`[share]`), opened once the heads and the control
 // plane are up and closed first at stop. A listener that can't open (a port another program holds) is said in the log
 // and leaves the rest of the daemon serving.
+//
+// Dec 21, 2026 (peers on the tailnet): the listener also takes peer messages from this machine's owner's other
+// machines. It opens before the control plane builds the peer routes, so it reaches them through [DaemonShare.peers],
+// set once they exist; until then a message is answered 503, to be tried again.
 package splice.app.share
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.control.ManagedHead
 import splice.client.ClaudePolicy
@@ -16,6 +23,7 @@ import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
+import splice.core.wire.HttpStatus
 import splice.launch.LaunchSpec
 import splice.launch.RemoteCommands
 import splice.share.client.DoorMark
@@ -25,6 +33,8 @@ import splice.share.server.ServerLogins
 import splice.share.server.ShareDoor
 import splice.share.server.ShareListener
 import splice.share.server.ShareMachine
+import splice.share.server.SharePeerAnswer
+import splice.share.server.SharePeers
 import splice.share.server.SharedLaunches
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
@@ -44,6 +54,10 @@ internal class DaemonShare(
     @Volatile
     private var listener: ShareListener? = null
 
+    /** The peer routes the listener hands a tailnet peer's message to, once the control plane has built them. */
+    @Volatile
+    var peers: SharePeers? = null
+
     /** The commands this machine runs on another's heads, launched from [trees] under [policy]. */
     fun remotes(trees: RemoteTrees, policy: ClaudePolicy): RemoteCommands {
         val mark = DoorMark(LaunchMarker.here, LaunchMarker.SPLICE_LAUNCH_KEY)
@@ -54,7 +68,8 @@ internal class DaemonShare(
     fun open(door: ShareDoor? = null) {
         forgetJoins()
         if (!topology.share.enabled) return
-        val opened = ShareListener(topology.share, ShareMachine(log).name(), ProcessDispatchers().io(), log, door)
+        val machine = ShareMachine(log).name()
+        val opened = ShareListener(topology.share, machine, ProcessDispatchers().io(), log, door, PeersWhenUp())
         Cancellables.runCatchingBestEffort { opened.start() }
             .onSuccess { listener = opened }
             .onFailure { failure ->
@@ -66,6 +81,26 @@ internal class DaemonShare(
     fun close() {
         listener?.stop()
         listener = null
+    }
+
+    /** [peers] as they are at each request: answered 503 until the control plane has built them. */
+    private inner class PeersWhenUp : SharePeers {
+        override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer =
+            peers?.send(machine, body) ?: notUp()
+
+        override suspend fun list(machine: String): SharePeerAnswer = peers?.list(machine) ?: notUp()
+
+        private fun notUp(): SharePeerAnswer {
+            val reason = "this machine's peer routes are not up yet; try again in a moment"
+            return SharePeerAnswer(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                buildJsonObject {
+                    put("status", "unavailable")
+                    put("reason", reason)
+                    put("error", reason)
+                },
+            )
+        }
     }
 
     /** The first build's record of the machines that joined this one (`share/clients.json` and its lock), which no

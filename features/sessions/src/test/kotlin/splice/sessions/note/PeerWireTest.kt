@@ -23,6 +23,18 @@ class PeerWireTest {
     }
 
     @Test
+    fun `a sender on another machine has no inbox here, so its frame names none and only its from-name`() {
+        val remote = PeerSender(socket = "", name = "harbor@build-box", inbox = false)
+        assertEquals(
+            "{\"msgV\":1,\"msg_id\":\"m-2\",\"type\":\"user\",\"session_id\":\"s-1\",\"priority\":\"next\"," +
+                "\"message\":{\"role\":\"user\",\"content\":" +
+                "\"<cross-session-message from-name=\\\"harbor@build-box\\\">\\nare you done?\\n" +
+                "</cross-session-message>\"}}\n",
+            PeerWire.encodeMessage("m-2", "s-1", "are you done?", remote),
+        )
+    }
+
+    @Test
     fun `the auth line and a receipt are the spec's frames`() {
         assertEquals("{\"type\":\"auth\",\"token\":\"ab12\"}\n", PeerWire.encodeAuth("ab12"))
         assertEquals(

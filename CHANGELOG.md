@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Highlights
+- **Message a session on another machine over Tailscale.** `splice peer send walk-a@build-box "…"` reaches the session
+  `walk-a` on `build-box`, another machine of the same Tailscale user with `splice share on`, which sees it as from
+  `gary@laptop` (or `shell@laptop` from a shell). The share listener gains `POST /peers/send` and `GET /peers`, answered
+  only to an untagged tailnet node `tailscale whois` names as this machine's own user; `splice peer list --machine
+  build-box` lists the sessions there by name, seat and transport alone. A peer's `sendTo` may name `<peer>@<machine>`.
+  See [Message a session on another machine](docs/peers.md#message-a-session-on-another-machine).
+
 ## splice v0.7.3: live cloud model discovery, non-freezing gateway policy, and `seatd` 0.1.2 - 2026-12-11
 
 ### Highlights

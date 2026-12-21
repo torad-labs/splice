@@ -21,8 +21,8 @@ import java.net.UnknownHostException
 public data class ShareReach(val server: String?, val addresses: List<String>)
 
 /** Resolves a candidate host name to its addresses, as [InetAddress.getAllByName] does. */
-internal fun interface HostLookup {
-    operator fun invoke(name: String): Array<InetAddress>
+public fun interface HostLookup {
+    public operator fun invoke(name: String): Array<InetAddress>
 }
 
 public class ShareAddresses(share: ShareConfig, machine: String, log: LogSink) {
@@ -87,4 +87,4 @@ public class ShareMachine(private val log: LogSink) {
 }
 
 // What this machine is called when the OS can't say: an address naming it by IP is still answered.
-private const val LOCALHOST = "localhost"
+internal const val LOCALHOST = "localhost"

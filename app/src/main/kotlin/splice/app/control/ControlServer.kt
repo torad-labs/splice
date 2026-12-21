@@ -68,6 +68,7 @@ import splice.diagnostics.logs.LogFileSource
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.sessions.registry.SessionSource
+import splice.share.server.SharePeers
 import splice.storage.config.ConfigService
 import splice.topology.TopologySnapshot
 import splice.usage.alerts.WebhookClient
@@ -195,6 +196,9 @@ internal class ControlServer(
             ).mount(store, source, guard, log) { peerServices }
         }
     }
+
+    /** Peer messaging as the share listener reaches it (peers on the tailnet), or null with no peer routes here. */
+    internal val sharePeers: SharePeers? get() = peers?.sharePeers
 
     private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
     private val launch = LaunchMount(

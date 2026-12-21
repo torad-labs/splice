@@ -99,6 +99,30 @@ reached, refuses, or answers no door is refused with its reason, and nothing cha
 - **`--replace-default` is refused with `--door`.** The regular Claude Desktop never runs on another machine. `splice
   desktop on` without `--door` puts Claude (Splice) back on this machine's own door, and `off` forgets the other door.
 
+### 7. Peers on the tailnet (Dec 21, 2026)
+
+A session on one of a person's machines messages a session on another as `<peer>@<machine>`, the machine being its
+Tailscale MagicDNS short name. The share listener carries it, since it is already the one port a machine opens to its
+other machines.
+
+- **Routes.** `POST /peers/send` takes `{"from"?, "to", "text", "id"?}` and answers in the local send's shapes.
+  `GET /peers` gives `name`, `displayName`, `seat`, `alive` and `transport` alone. Both answer `{"error"}` when refused.
+- **Who.** Decision 2's checks and no `Origin`, then the tailnet owner check: the source is on a tailnet range, and
+  `tailscale whois --json <ip>` names an untagged node whose `UserProfile.ID` is this machine's `Self.UserID` from
+  `tailscale status --json`. The CLI runs with a fixed argv, the IP checked first, a 2 s deadline and an environment
+  of `HOME` alone; this machine's user is kept 30 s and each whois 5 s. The machine name is the node's `ComputedName`,
+  else the first label of its `Name`.
+- **Who sent it.** The recipient sees `<from>@<machine>`, or `shell@<machine>` with no `from`, which must be a peer
+  name. The machine is Tailscale's; the peer name is that machine's claim.
+- **Delivery.** The local resolution and drivers, with no reply address and never seatd; text at most 32,768 bytes
+  (413 above), 404 and 409 from resolution, a rate per `<from>@<machine>`, and `id` idempotence.
+- **Sending.** `POST /api/peers/self/send` with a remote `to` checks the peer's `sendTo` (`*` or the whole address) and
+  rate, then posts to the other machine with `from` the peer's own name, no proxy, no redirects and a short deadline,
+  and records the send. It connects to the tailnet address the name resolves to, so a name that resolves off the
+  tailnet is never sent to. A machine that does not answer is 503 `unavailable`. `splice peer send <peer>@<machine>`
+  with no peer bound and no `--as` posts straight to the other machine with no `from`; `splice peer list --machine`
+  reads `GET /peers`.
+
 ## Not in this change
 
 - Server mode's keys, ledger, budgets and metrics for whoever reaches this door. They stay on the server-mode listener.

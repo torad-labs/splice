@@ -221,6 +221,7 @@ public class Daemon internal constructor(
             alertCommand = topology.daemon.alertCommand.orEmpty(),
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
             launches = LaunchTopology(topology.remote, topology.harnessCatalog),
+            sharePort = topology.share.port,
         ),
         refreshCall,
         mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),
@@ -463,7 +464,7 @@ public class Daemon internal constructor(
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         openDesktop(controlPort)
         joinAntigravity()
-        controlPlane.start(
+        val control = controlPlane.start(
             controlPort = controlPort,
             heads = heads,
             failedHeads = object : FailedHeads {
@@ -475,6 +476,8 @@ public class Daemon internal constructor(
             probes = headProbes,
             services = ControlStart(adopted, startup.handOver, providers, remotes, server, desktop, startup.accounts),
         ) ?: return closeListeners()
+        // Peers on the tailnet: the share listener opened above takes messages for the peer routes from here on.
+        share.peers = control.sharePeers
         // The launch composition above wires Claude's native login places and publishes them into the provider's pool.
         // Publish the door's catalog and Desktop configuration again so a login usable at boot (Claude Code's own
         // login) is in the models and Desktop's list from the first read, not only after the next roster beat.

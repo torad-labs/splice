@@ -244,7 +244,7 @@ splice peer revoke gary                            # stop it; add --purge to del
 | Name | 2 to 32 characters: a lowercase letter, then lowercase letters, digits or `-` |
 | Reserved names | `system`, `user`, `operator`, `human`, `assistant`, `claude`, `anthropic`, `splice`, `splice-console`, plus any you list in `[daemon] reserved_peer_names` |
 | Peers per user | No cap on peers you register; at most 64 Codex threads are peers at once |
-| Send scope (`--send-to`) | `*` (the default), or names, seat names and session ids of 1 to 128 of `A-Z a-z 0-9 _ -` |
+| Send scope (`--send-to`) | `*` (the default), or names, seat names and session ids of 1 to 128 of `A-Z a-z 0-9 _ -`, each optionally `@<machine>` for [another machine](#peers-on-other-machines) |
 | Text size | At most 32,768 bytes |
 | Send rate | A burst of 20, then 60 a minute; `splice peer limit <name> <per-minute> <burst>` sets 1–600 and 1–100, and `splice peer limit <name> --default` restores the default |
 | `--id` | A letter or digit, then up to 127 of letters, digits and `._:-`; makes a send safe to repeat |
@@ -258,6 +258,27 @@ reserved_peer_names = ["inbox"]   # each must itself be a peer name, or boot ref
 Register options: `--cwd DIR` (the working directory the registry record shows; default your home folder), `--send-to A,B,…` (who it may send to; default anyone), `--owner PID` (bind it to a running process so it ends with that process; a pid that names no running process exits 2), `--display-name NAME` and `--seat SEAT` (the readable label `list` shows and targets accept). Registration beneath a running `claude`, `codex` or `agy`, or a program named in `SPLICE_PEER_HARNESS_PROGRAMS` (comma-separated), binds to that ancestor automatically. Register is safe to run every time a program starts: a repeat answers the same peer and key (`200` instead of `201`), and a changed `--cwd` or `--send-to` restarts its helper.
 
 `--pid <pid> [--proc-start <start>]` on `send` pins the send to the process its target was when you looked it up (as `splice sessions --json` shows); a restarted target is refused rather than reached. The rules for repeating a send under `--id`, webhooks and their signatures are in [`docs/peers.md`](../peers.md).
+
+### Peers on other machines
+
+With `splice share on` on both, a session can message a session or peer on another of your machines over Tailscale as
+`<peer>@<machine>`, the machine being its Tailscale (MagicDNS) name:
+
+```bash
+splice peer send --as gary walk-a@build-box "is the build green?"   # arrives as gary@laptop
+splice peer send walk-a@build-box "is the build green?"             # from a shell: arrives as shell@laptop
+splice peer list --machine build-box                                # names, seats and transports only
+```
+
+| Rule | Value |
+| --- | --- |
+| Who is answered | A node `tailscale whois` names as an untagged node of this machine's own Tailscale user, on the tailnet; everything else is 403 with the reason |
+| Sender a session sees | `<from>@<machine>`, or `shell@<machine>`; the machine is Tailscale's name for the caller, the peer name is that machine's claim |
+| Scope | A peer's `sendTo` must hold `*` or the whole `<peer>@<machine>` |
+| Rate and size | As a local send: 32,768 bytes; 20 at once, then 60 a minute per `<from>@<machine>` on the receiving side |
+| Replies | The frame names no reply socket: reply with `splice peer send <from>@<machine>` |
+
+The full rules and the trust boundary are in [Message a session on another machine](../peers.md#message-a-session-on-another-machine).
 
 ### Attach a harness or wrapper
 

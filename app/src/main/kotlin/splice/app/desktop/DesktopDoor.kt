@@ -198,14 +198,14 @@ internal const val DESKTOP_ERROR_PREFIX = "splice desktop: "
  *  Mantle endpoint as AWS's and puts "AWS credentials expired or invalid" or "AWS authentication failed" before
  *  splice's words (seen on 2.1.328), which sent people to AWS for a key splice holds. That branch reads only those two
  *  statuses, so a 400 shows splice's words without it. Until Nov 18, 2026 the door answered 401 and 403. */
-private const val DOOR_REFUSAL_STATUS = HttpStatus.BAD_REQUEST
+internal const val DOOR_REFUSAL_STATUS = HttpStatus.BAD_REQUEST
 
-private const val NO_DOOR_KEY =
+internal const val NO_DOOR_KEY =
     "Splice credentials expired or invalid · this session's key is not one the door holds: a new `claude` session " +
         "carries the terminal's, and `splice desktop on` gives Claude Desktop its own"
 
 // The header a gateway client may present its key in, in place of Authorization.
-private const val DOOR_API_KEY_HEADER = "x-api-key"
+internal const val DOOR_API_KEY_HEADER = "x-api-key"
 
 private const val NOT_JSON = "the request body is not a JSON object"
 

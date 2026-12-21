@@ -69,6 +69,33 @@ class DesktopLaunchFilesTest {
         assertFalse(Files.readString(f.launch).contains("rotated"))
     }
 
+    // desktop-remote-door: the launcher restores the key for this machine's relay to another machine's door, and for
+    // nothing that names that door itself; the door's own windows and peers are that machine's, so none are added.
+    @Test
+    fun `the relay to another machine's door alone receives the key, without this door's settings`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            f.putIn(4567)
+            val prefix = listOf(
+                "--program",
+                "desktop",
+                "--harness-map",
+                "${f.state}/desktop-harnesses.json",
+                "--extra-settings",
+                "${f.state}/desktop-hooks.json",
+            )
+            val managed = mapOf("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST" to "1")
+            f.run(managed + ("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/remote-door"))
+            assertEquals("fixture", f.env("ANTHROPIC_AUTH_TOKEN"))
+            assertEquals("1h", f.env("CLAUDE_CODE_PROMPT_CACHE_TTL"))
+            assertEquals(prefix + f.words, f.args())
+            for (elsewhere in listOf("http://devbox.lan:3097/door", "http://127.0.0.1:4568/remote-door")) {
+                f.run(managed + ("ANTHROPIC_BASE_URL" to elsewhere))
+                assertEquals("", f.env("ANTHROPIC_AUTH_TOKEN"), elsewhere)
+                assertEquals(prefix + f.words, f.args(), elsewhere)
+            }
+        }
+
     @Test
     fun `native child receives switch targets and keeps smaller caps with or without the companion`() =
         UserHome.within(home) {

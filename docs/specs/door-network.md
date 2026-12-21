@@ -73,6 +73,32 @@ segment on the share listener is a 404 saying the machine shares its door alone,
 add` of one command's address is refused, and a `[remote.<command>]` left from the per-command days still loads: its
 launch reaches the box and prints that 404.
 
+### 6. Claude (Splice) on another machine's door (desktop-remote-door)
+
+`splice desktop on --door <address>` puts Claude (Splice), the isolated Desktop profile beside the regular Claude
+Desktop, on another machine's door. The regular Claude Desktop stays as it is. The address is read as `splice remote
+add` reads one: `devbox.lan`, `http://devbox.lan:3097` and `http://devbox.lan:3097/door` all name
+`http://devbox.lan:3097/door`. `GET <door>/launch` and `GET <door>/v1/models` are asked first. A machine that can't be
+reached, refuses, or answers no door is refused with its reason, and nothing changes.
+
+- **A relay on loopback, not the door's address.** Claude Desktop accepts an http gateway address only on loopback; any
+  other address must be https. It checks this when it reads `inferenceGatewayBaseUrl` (seen in Desktop 19.39161.4). So
+  the profile names `http://127.0.0.1:<control_port>/remote-door`, and this machine's daemon relays each request to the
+  recorded door at the same path under it.
+- **No key leaves the machine.** The credential helper and the launcher are unchanged. They give the desktop key to
+  the relay alone, on loopback, which checks it as the door does, holds it back, and sends `splice-lan` in its place
+  (decision 2). The launcher restores the key for the relay's address and for nothing that names the other machine.
+- **The record.** `<state>/desktop.json` keeps `remote_door: {url, machine}`. A daemon start, a policy publish and
+  `splice launch claude-desktop` keep the profile on the relay while it is there. `splice desktop --json` gives
+  `remote_door`, and `splice desktop` and `splice doctor` name the machine.
+- **Models.** The other door's list is written into `inferenceModels` at `on`, with discovery left on, so Desktop
+  follows that door at each launch. Claude's rows keep their tier. Another lab's model takes its Effort control from
+  that door's Claude Opus. The model its sessions start on, or `--model`, is listed first.
+- **The `x-splice-desktop: app` header stays.** It rides through the relay, and the other machine's door gives a
+  Desktop turn the app-mode window it gives its own Desktop.
+- **`--replace-default` is refused with `--door`.** The regular Claude Desktop never runs on another machine. `splice
+  desktop on` without `--door` puts Claude (Splice) back on this machine's own door, and `off` forgets the other door.
+
 ## Not in this change
 
 - Server mode's keys, ledger, budgets and metrics for whoever reaches this door. They stay on the server-mode listener.

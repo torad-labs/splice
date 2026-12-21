@@ -114,8 +114,8 @@ public class DesktopHarnessFile(public val file: Path) {
 internal const val HARNESS_FILE_VERSION: Int = 1
 
 internal const val HARNESS_KEY_VERSION: String = "version"
-public const val HARNESS_KEY_FAMILIES: String = "families"
+internal const val HARNESS_KEY_FAMILIES: String = "families"
 internal const val HARNESS_KEY_FAMILY: String = "family"
-public const val HARNESS_KEY_HARNESS: String = "harness"
-public const val HARNESS_KEY_ENABLED: String = "enabled"
+internal const val HARNESS_KEY_HARNESS: String = "harness"
+internal const val HARNESS_KEY_ENABLED: String = "enabled"
 internal const val HARNESS_KEY_SET_BY: String = "set_by"

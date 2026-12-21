@@ -4,6 +4,7 @@ package splice.accounts.pool
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import splice.core.topology.AuthKindRegistry
 
 // why: the label the edit routes name a command's first OAuth account by (OAuthAccountFiles reserves it).
 internal const val PRIMARY_ID = "primary"
@@ -25,7 +26,7 @@ internal class AccountRowManagement {
     private fun target(row: JoinedAccount, first: FirstAccountEdit?): RowEdit {
         val present = row.flags.credentialPresent
         return when {
-            row.heads.isEmpty() -> RowEdit(false, false, null)
+            !hasEditRoute(row) -> RowEdit(false, false, null)
             row.label != null && !row.primary -> RowEdit(present, true, row.label)
             first != null -> {
                 val owned = first.removable && (present || row.authExclusion.refusal != null)
@@ -33,6 +34,14 @@ internal class AccountRowManagement {
             }
             else -> RowEdit(false, false, row.label)
         }
+    }
+
+    /** A gateway pool can be served without a head. Only a file-backed OAuth login with one
+     *  unambiguous provider and selector can be addressed by the provider edit routes. */
+    private fun hasEditRoute(row: JoinedAccount): Boolean {
+        if (row.heads.isNotEmpty()) return true
+        if (row.credential.path.isNullOrBlank() || !AuthKindRegistry.isOAuth(row.credential.kind)) return false
+        return row.gatewayLabels.values.singleOrNull() == (row.label ?: PRIMARY_ID)
     }
 
     /** [verified]: the credential proved which account it is, its ref read from the vendor and not a stored label. */

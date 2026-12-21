@@ -8,6 +8,7 @@ package splice.accounts.pool
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -137,7 +138,7 @@ class AccountsRouteTest {
     }
 
     @Test
-    fun `without a head only a proved ref grants naming and no file may be removed`() = runBlocking {
+    fun `without a credential path a gateway row can only name a proved ref and cannot remove a file`() = runBlocking {
         val accounts = listOf("primary", "work").map { HeadAccountView(it, it == "primary", false, true, null) }
         val gateway = GatewayRoster(
             provider = "provider",
@@ -160,6 +161,33 @@ class AccountsRouteTest {
             assertEquals("false", it.getValue("can_remove").jsonPrimitive.content)
             assertEquals(JsonNull, it["edit_target"])
         }
+    }
+
+    @Test
+    fun `a gateway login needs one provider and a real selector for edits without a head`() = runBlocking {
+        val work = HeadAccountView("work", false, false, true, null)
+        val auth = AuthDescription(true, "grok-oauth", mapOf("auth_path" to "/pool/work.json"))
+        val roster = GatewayRoster(
+            provider = "first",
+            pool = HeadAccountPoolView(null, listOf(work), null),
+            descriptions = mapOf("work" to auth),
+            singleLogin = false,
+        )
+        suspend fun row(vararg sources: GatewayRoster): JsonObject {
+            val body = AccountsRoute(emptyMap()).accountsJson(
+                emptyMap(),
+                emptyList(),
+                emptyMap(),
+                gateway = sources.toList(),
+            )
+            return json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray.single().jsonObject
+        }
+        val unique = row(roster)
+        assertEquals("work", unique.getValue("edit_target").jsonObject.getValue("id").jsonPrimitive.content)
+        assertEquals("true", unique.getValue("can_remove").jsonPrimitive.content)
+        val ambiguous = row(roster, roster.copy(provider = "second"))
+        assertEquals(JsonNull, ambiguous.getValue("edit_target"))
+        assertEquals("false", ambiguous.getValue("can_remove").jsonPrimitive.content)
     }
 
     @Test

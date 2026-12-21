@@ -13,8 +13,7 @@ import splice.upstream.transport.UpstreamTransport
 import splice.upstream.transport.WriteBoundMs
 import java.nio.file.Path
 
-internal class UpstreamFactory {
-    internal var performance: splice.app.observability.PerfTelemetry? = null
+internal class UpstreamFactory(private val performance: splice.app.observability.PerfTelemetry? = null) {
     internal fun upstreamFor(
         ctx: ProviderBuild,
         cfg: SpliceConfig,

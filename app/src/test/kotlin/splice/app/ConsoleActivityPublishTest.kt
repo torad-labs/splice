@@ -230,6 +230,7 @@ class ConsoleActivityPublishTest {
             assertEquals(listOf("s-gpt"), await({ stores.edges.edges() }, 1).map { it.toSession })
         } finally {
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 
@@ -264,6 +265,7 @@ class ConsoleActivityPublishTest {
         } finally {
             srv.stop()
             plane.cancelProbes()
+            runBlocking { plane.performance.close() }
         }
     }
 

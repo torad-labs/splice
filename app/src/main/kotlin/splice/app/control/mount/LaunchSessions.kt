@@ -1,7 +1,7 @@
 // NEW: the launch hooks' session read/write contracts arrive together without widening the mount.
 package splice.app.control.mount
 
-import splice.app.control.ConsolePorts
+import splice.app.control.LaunchMountPorts
 import splice.app.desktop.DOOR_PATH
 import splice.client.desktop.GATEWAY_BASE_URL
 import splice.core.client.FOREGROUND_OWNER_ENV
@@ -12,7 +12,11 @@ import splice.sessions.registry.SessionSource
 import splice.sessions.teams.TeamRuleBinding
 import splice.storage.config.StatePaths
 
-internal class LaunchSessions(val source: SessionSource?, private val ports: ConsolePorts, val statePaths: StatePaths) {
+internal class LaunchSessions(
+    val source: SessionSource?,
+    private val ports: LaunchMountPorts,
+    val statePaths: StatePaths,
+) {
     /** Only this daemon's own door can receive a grant. Remote recipes and browser keys get no proof. */
     fun proof(guard: ControlGuard): LaunchProof = LaunchProof { call, recipe ->
         val door = "http://127.0.0.1:${call.request.local.localPort}$DOOR_PATH"

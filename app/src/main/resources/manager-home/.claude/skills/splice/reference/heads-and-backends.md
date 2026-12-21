@@ -127,7 +127,7 @@ Which auth kind each dialect accepts. A pairing outside this table refuses boot.
 `Authorization`, a new path or body, or a stream frame that is not server-sent events.
 
 Source: integrations/dialects/anthropic/src/main/kotlin/splice/dialect/anthropic/PassthroughProvider.kt (line 48,
-lines 99-103); integrations/providers/openai/src/main/kotlin/splice/provider/openai/OpenAiChatProvider.kt (line 40);
+lines 99-103); integrations/dialects/openai-chat/src/main/kotlin/splice/dialect/chat/OpenAiChatProvider.kt (line 26);
 integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/ResponsesProvider.kt (line 53);
 core/src/main/kotlin/splice/core/topology/Topology.kt (rosterUrl, lines 183-193; client header rule, lines 204-213);
 core/src/main/kotlin/splice/core/auth/Credentials.kt (lines 19-22, the Bearer default);

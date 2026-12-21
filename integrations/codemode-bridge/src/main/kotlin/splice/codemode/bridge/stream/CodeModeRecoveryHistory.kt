@@ -238,6 +238,6 @@ internal class CodeModeRecoveryHistory(baseline: CodeModeBody) {
             nativeBaseId = history.native.parent?.id,
             replayAnchors = history.boundary.replayAnchors,
             nativeAfterExec = history.continuity.nativeAfterExec,
-        ).restore().also { it.nativeParent = history.native.parent }
+        ).restore().also { it.live.nativeParent = history.native.parent }
     }
 }

@@ -3,7 +3,7 @@ package splice.app.control.api
 
 import splice.accounts.availability.RuntimeHealth
 import splice.accounts.availability.RuntimeReading
-import splice.app.cli.status.LocalRuntimeReach
+import splice.app.probe.LocalRuntimeReach
 import splice.app.provider.local.JdkHealthHttp
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply

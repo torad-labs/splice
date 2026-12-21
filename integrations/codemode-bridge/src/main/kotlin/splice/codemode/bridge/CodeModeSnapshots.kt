@@ -1,6 +1,7 @@
 // NEW: defines the durable form of code mode's state: the persisted file, record and expiry snapshots, and results.
 package splice.codemode.bridge
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
@@ -43,6 +44,46 @@ internal class CodeModeSnapshotLive {
 
     /** The heap lease this snapshot holds a share of. */
     var heapLease: HeapLease? = null
+}
+
+@Serializable
+internal enum class CodeModeDispatchStage {
+    @SerialName("prepared")
+    PREPARED,
+
+    @SerialName("dispatched")
+    DISPATCHED,
+
+    @SerialName("accepted")
+    ACCEPTED,
+
+    @SerialName("delivered")
+    DELIVERED,
+
+    @SerialName("settled")
+    SETTLED,
+
+    @SerialName("unknown")
+    UNKNOWN,
+}
+
+/** Dispatch is forced before crossing the worker boundary. No receipt after restart is not proof of failure. */
+@Serializable
+internal data class CodeModeDispatch(
+    val effectId: String,
+    val stage: CodeModeDispatchStage,
+) {
+    fun interrupted(): CodeModeDispatch =
+        if (stage == CodeModeDispatchStage.DISPATCHED) copy(stage = CodeModeDispatchStage.UNKNOWN) else this
+
+    fun delivered(): CodeModeDispatch =
+        if (stage == CodeModeDispatchStage.ACCEPTED) copy(stage = CodeModeDispatchStage.DELIVERED) else this
+
+    fun finished(batch: CodeModeNativeBatch?): CodeModeDispatch = when {
+        stage == CodeModeDispatchStage.UNKNOWN -> this
+        batch?.settled == false -> copy(stage = CodeModeDispatchStage.DELIVERED)
+        else -> copy(stage = CodeModeDispatchStage.SETTLED)
+    }
 }
 
 @Serializable
@@ -89,6 +130,8 @@ internal data class CodeModeRecordSnapshot(
 
     /** Verified model items after the sealed exec, before its runtime output. Older journals have none. */
     val nativeAfterExec: List<JsonElement>? = null,
+    val revision: Long = 0,
+    val dispatch: CodeModeDispatch? = null,
 ) {
     /** Heap charges and encoded sizes belong to this live snapshot, never to the durable value. */
     @Transient internal val live: CodeModeSnapshotLive = CodeModeSnapshotLive()

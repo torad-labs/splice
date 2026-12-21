@@ -5,9 +5,9 @@ import splice.app.cli.AdminSupport
 import splice.app.cli.peer.PEER_KEY_FILE_ENV
 import splice.app.cli.peer.PEER_NAME_ENV
 import splice.app.cli.peer.PeerAnswer
-import splice.app.cli.peer.PeerAttachNames
 import splice.app.cli.peer.PeerCall
-import splice.app.cli.peer.PeerRegistrationBody
+import splice.app.peer.PeerAttachNames
+import splice.app.peer.PeerRegistrationBody
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -35,6 +35,8 @@ internal class DesktopPeerIdentity(
     private val processes: PeerOwnerProcesses = PeerOwnerProcesses(),
     private val harness: String = McpHarness.AGY.definition.wire,
 ) {
+    private val names = PeerAttachNames()
+
     /** Best-effort child env variables (`SPLICE_PEER_NAME`, `SPLICE_PEER_KEY_FILE`) for the spawned `agy acp` process. */
     fun childEnv(args: List<String>, cwd: Path, pid: Long = ProcessHandle.current().pid()): Map<String, String> {
         val mgmtKey = (AdminSupport.readMgmtKey(env) as? MgmtKeyRead.Present)?.key
@@ -49,7 +51,7 @@ internal class DesktopPeerIdentity(
         owner: splice.sessions.peer.codex.NativeProcess,
     ): Map<String, String> {
         val native = harness == McpHarness.AGY.definition.wire || harness == McpHarness.CLAUDE.definition.wire
-        val body = PeerRegistrationBody.buildOwned(
+        val body = PeerRegistrationBody().buildOwned(
             name,
             mapOf("--cwd" to cwd.toString()),
             owner,
@@ -75,14 +77,14 @@ internal class DesktopPeerIdentity(
         if (explicit != null) return explicit
         val seed = flagValue(args, "--session-id")
             ?: flagValue(args, "--resume")
-        val suffix = seed?.let(PeerAttachNames::sanitize)?.take(ACP_SESSION_SEED_CHARS)?.takeIf(String::isNotEmpty)
+        val suffix = seed?.let(names::sanitize)?.take(ACP_SESSION_SEED_CHARS)?.takeIf(String::isNotEmpty)
             ?: pid.toString()
         val prefix = if (harness == McpHarness.AGY.definition.wire) {
             ACP_PEER_PREFIX
         } else {
             harness.take(ACP_HARNESS_NAME_CHARS)
         }
-        return PeerAttachNames.build(prefix, suffix)
+        return names.build(prefix, suffix)
     }
 
     private fun flagValue(args: List<String>, flag: String): String? {

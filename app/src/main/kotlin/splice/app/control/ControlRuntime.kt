@@ -20,8 +20,6 @@ public data class ControlRuntime(
     val mcpHost: McpHost? = null,
     val clientVersions: ClientVersionTracker = ClientVersionTracker(),
     val mcpServices: McpServiceRefresh? = null,
-    /** Created before the listeners so enrollment and every serving route share one grant registry. */
-    val ports: ConsolePorts = ConsolePorts(),
 ) {
     /** Blocking management handlers never occupy Netty's connection-affine application executors. */
     public val callDispatcher: CoroutineDispatcher = ProcessDispatchers().io()

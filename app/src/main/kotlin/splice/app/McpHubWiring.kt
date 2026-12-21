@@ -11,6 +11,8 @@
 package splice.app
 
 import kotlinx.coroutines.CoroutineDispatcher
+import splice.app.process.LinuxProc
+import splice.app.process.linuxProcRoot
 import splice.client.mcp.McpLaunchPlanner
 import splice.control.mcp.GlobalMcpServers
 import splice.control.mcp.McpHandshakeBudget
@@ -49,8 +51,9 @@ private const val NUL_SEPARATOR = '\u0000'
 internal class McpHubWiring(
     private val global: GlobalMcpServers,
     private val stateDir: Path,
-    private val procRoot: Path = Paths.get("/proc"),
+    procRoot: Path = linuxProcRoot,
 ) {
+    private val proc = LinuxProc(procRoot)
     private val owners = LaunchOwners(stateDir)
     private val environment = ProcessEnvironment(procRoot, owners)
     private val planner = McpLaunchPlanner(
@@ -121,7 +124,7 @@ internal class McpHubWiring(
     private fun folderOf(pid: Long): Path? {
         if (darwin.here) return DarwinCwd().of(pid)
         return try {
-            Files.readSymbolicLink(procRoot.resolve(pid.toString()).resolve("cwd"))
+            Files.readSymbolicLink(proc.cwd(pid))
         } catch (failure: IOException) {
             HandledFailures.record("mcp_hub_wiring.read_proc_cwd", failure)
             null
@@ -131,7 +134,7 @@ internal class McpHubWiring(
     private fun environ(pid: Long): Map<String, String> {
         if (darwin.here) return darwinEnviron(pid)
         return try {
-            String(Files.readAllBytes(procRoot.resolve(pid.toString()).resolve("environ")))
+            proc.environment(pid).decodeToString()
                 .split(NUL_SEPARATOR)
                 .filter { it.contains('=') }
                 .associate { it.substringBefore('=') to it.substringAfter('=') }

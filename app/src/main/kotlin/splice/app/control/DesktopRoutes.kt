@@ -8,9 +8,14 @@
 //                                                       behind the same two keys
 //   ... /desktop/v1/...                                 the same three routes at the door's path before it had two
 //                                                       callers, for a Desktop set up then
+//   ... /remote-door/v1/...                             the same three routes, relayed to another machine's door
+//                                                       for Claude (Splice) on it, behind Desktop's key alone
+//                                                       (RemoteDoorRelay, desktop-remote-door)
 //   GET  /api/desktop                                   what `splice desktop` says, behind the management key
-//   POST /api/desktop/on                                {"model"?}: `splice desktop on [--model]`, which puts
-//                                                       splice's configuration in Claude Desktop (desktop-full)
+//   POST /api/desktop/on                                {"model"?, "door"?}: `splice desktop on [--model]
+//                                                       [--door]`, which puts splice's configuration in Claude
+//                                                       Desktop (desktop-full), on another machine's door with
+//                                                       "door" (desktop-remote-door)
 //   POST /api/desktop/off                               `splice desktop off`
 //   POST /api/desktop/rotate-key                        `splice desktop rotate-key`
 //   POST /api/desktop/publish                           re-publish inferenceModels into every Desktop library on the
@@ -49,6 +54,7 @@ import splice.app.desktop.DESKTOP_ERROR_PREFIX
 import splice.app.desktop.DESKTOP_PATH
 import splice.app.desktop.DOOR_PATH
 import splice.app.desktop.DesktopService
+import splice.app.desktop.REMOTE_DOOR_PATH
 import splice.app.desktop.setup.DesktopAct
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
@@ -57,7 +63,7 @@ import splice.http.JsonReply
 import splice.http.RefusalVoice
 
 internal class DesktopRoutes(
-    private val ports: ConsolePorts,
+    private val ports: GatewayPorts,
     private val guard: ControlGuard,
     private val link: ClaudeLink,
     /** Where the Desktop policy routes find the daemon's Desktop part: the daemon's own, but a test's fixture. */
@@ -85,6 +91,9 @@ internal class DesktopRoutes(
                 desktop.door.models(call)
             }
         }
+        route.post("$REMOTE_DOOR_PATH/v1/messages") { atDoor(call)?.remote?.answer(call) }
+        route.post("$REMOTE_DOOR_PATH/v1/messages/count_tokens") { atDoor(call)?.remote?.answer(call) }
+        route.get("$REMOTE_DOOR_PATH/v1/models") { atDoor(call)?.remote?.answer(call) }
         route.get("/api/desktop") { guard.guarded(call) { state(call) } }
         route.post("/api/desktop/on") { guard.guarded(call) { on(call) } }
         route.post("/api/desktop/off") { guard.guarded(call) { act(call) { it.switch.off() } } }
@@ -132,7 +141,14 @@ internal class DesktopRoutes(
         val model = JsonScalars.str(body, "model")?.ifEmpty { null }
         val allowWithoutSeatd = JsonScalars.str(body, "allow_without_seatd") == "true"
         val replaceDefault = JsonScalars.str(body, "replace_default") == "true"
-        act(call) { it.switch.on(model, allowWithoutSeatd, replaceDefault) }
+        val door = JsonScalars.str(body, "door")?.ifEmpty { null }
+        act(call) {
+            if (door == null) {
+                it.switch.on(model, allowWithoutSeatd, replaceDefault)
+            } else {
+                it.switch.onRemote(door, model, allowWithoutSeatd, replaceDefault)
+            }
+        }
     }
 
     private suspend fun publish(call: ApplicationCall) {

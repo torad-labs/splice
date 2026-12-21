@@ -2,7 +2,6 @@
 // read live from the running daemon; no credential is retained or returned.
 package splice.app.modes
 
-import splice.app.control.ConsolePorts
 import splice.core.turn.NativePrincipal
 import splice.modes.api.ModeHost
 import splice.modes.api.ModeLaunchInfo
@@ -11,8 +10,11 @@ import splice.modes.api.ModeNativePrincipal
 import splice.server.caller.NativeKeyVerdict
 import splice.server.caller.NativeKeys
 
-internal class ModeHostServices(private val ports: ConsolePorts) : ModeHost {
-    private val keys: NativeKeys? get() = ports.serverMode?.mode()?.nativeKeys
+internal class ModeHostServices(
+    private val launches: splice.app.mods.sessions.ModLaunches?,
+    private val serverMode: splice.app.control.ServerModeSource? = null,
+) : ModeHost {
+    private val keys: NativeKeys? get() = serverMode?.mode()?.nativeKeys
 
     override val nativeChatAvailable: Boolean get() = keys != null
 
@@ -34,7 +36,7 @@ internal class ModeHostServices(private val ports: ConsolePorts) : ModeHost {
     }
 
     override fun launch(owner: String): ModeLaunchInfo? {
-        val stored = ports.modLaunches?.stored(owner) ?: return null
+        val stored = launches?.stored(owner) ?: return null
         val launch = stored.launch
         val off = launch.settings.modsOff
         return ModeLaunchInfo(owner, launch.pid, stored.isAlive(), off.all, off.names)

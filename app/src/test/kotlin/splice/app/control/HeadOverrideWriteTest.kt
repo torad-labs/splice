@@ -87,7 +87,7 @@ class HeadOverrideWriteTest {
             health = topologyHealthFor(emptyMap(), topologyStale = TopologyStale { true }),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        control.ports.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
+        control.fixture.topology = TopologyWriter(file, tmp.resolve("backups"), TopologyParse(TopologyLoader::parse))
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }

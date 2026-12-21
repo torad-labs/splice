@@ -35,10 +35,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.auth.EndpointModels
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
+import splice.app.control.FixturePorts
 import splice.app.control.mount.ModelsMount
 import splice.app.desktop.setup.DesktopAppLibrary
 import splice.app.models.PoolCatalogRosters
@@ -233,11 +233,12 @@ private class DriftDoor(tmp: Path) {
         paths,
         log = LogSink { logged += it },
         library = DesktopAppLibrary(app, managedPaths = emptyList()),
+        background = scope,
     )
     val xai = TurnedProvider("xai", ModelEntry("grok-4.7", contextWindow = 128_000, discovered = true))
     val alt = TurnedProvider("xai-alt", ModelEntry("grok-4.7", contextWindow = 96_000, discovered = true))
     private val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
-        val ports = ConsolePorts().also {
+        val ports = FixturePorts().also {
             it.desktop = daemon
             it.declaredHeads = DeclaredHeads { emptyMap() }
         }
@@ -255,7 +256,6 @@ private class DriftDoor(tmp: Path) {
         Files.createDirectories(app.library)
         Files.writeString(app.meta, """{"appliedId":"$CONFIG_ID","entries":[{"id":"$CONFIG_ID","name":"splice"}]}""")
         Files.writeString(configFile, """{"inferenceProvider":"gateway","inferenceGatewayBaseUrl":"$DOOR"}""")
-        daemon.background = scope
         val rosters = ModelRosters(
             paths,
             LogSink {},

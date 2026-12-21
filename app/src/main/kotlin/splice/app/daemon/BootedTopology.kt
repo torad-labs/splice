@@ -26,6 +26,7 @@ package splice.app.daemon
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.RemoteConfig
 import splice.models.roster.DeclaredHeads
+import splice.topology.TopologySnapshot
 import java.nio.file.Path
 
 /** The booted config's identity plus what it declared. Defaults are the same "not supplied" values
@@ -46,6 +47,7 @@ internal data class BootedTopology(
      *  ones. Empty when none is set. */
     val reservedPeerNames: Set<String> = emptySet(),
     val launches: LaunchTopology = LaunchTopology(),
+    val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }

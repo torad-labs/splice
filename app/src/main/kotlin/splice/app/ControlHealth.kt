@@ -29,8 +29,7 @@ internal class ControlHealth(
     /** JW-04 + V4-127: the booted config's identity and what it declared. */
     private val topology: BootedTopology,
     private val clientVersions: ClientVersionTracker,
-    /** The MCP wiring, whose hub verdict /health reports once the host is built. */
-    private val mcp: ControlMcpWiring,
+    private val hub: splice.app.control.api.McpHubVerdict,
 ) {
     /** The per-head readings the heads route and /health share, read from the daemon's probes per request. */
     /** [home] is where the wrap of plain `claude` is kept: the name a person types for the Claude head is read
@@ -69,7 +68,7 @@ internal class ControlHealth(
             topologyStale = running?.let { TopologyStale(it::stale) }
                 ?: TopologyStaleness.probe(topology.path, topology.digest),
             clientVersions = clientVersions,
-            mcpHub = mcp.hub,
+            mcpHub = hub,
             process = ServingProcess(ProcessHandle.current().pid(), Generations().launcher()),
         )
     }

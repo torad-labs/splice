@@ -7,7 +7,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.post
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
-import splice.app.control.ConsolePorts
+import splice.app.control.ModPorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
@@ -16,7 +16,7 @@ import splice.app.mods.handover.ModHandoverBatch
 import splice.core.util.HandledFailures
 import splice.http.JsonReply
 
-internal class ModHandoverMount(private val ports: ConsolePorts, private val guard: ControlGuard) {
+internal class ModHandoverMount(private val ports: ModPorts, private val guard: ControlGuard) {
     fun register(route: Route) {
         route.post(MOD_HANDOVER_PATH) { guard.guarded(call, Door.MANAGEMENT_KEY) { receive(call) } }
     }

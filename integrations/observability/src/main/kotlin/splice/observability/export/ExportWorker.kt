@@ -2,6 +2,7 @@ package splice.observability.export
 
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
+import splice.observability.DaemonThreadFactory
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -21,9 +22,7 @@ internal class ExportWorker(
     private val workerFailures = AtomicLong()
     private val finalizer = ExportFinalizer(engine, workerFailures)
     private val worker = if (config.enabled || config.prometheus) {
-        Executors.newSingleThreadScheduledExecutor { task ->
-            Executors.defaultThreadFactory().newThread(task).apply { name = "splice-telemetry-export"; isDaemon = true }
-        }
+        Executors.newSingleThreadScheduledExecutor(DaemonThreadFactory("splice-telemetry-export"))
     } else {
         null
     }

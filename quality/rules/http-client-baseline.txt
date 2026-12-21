@@ -1,15 +1,6 @@
 # Monotone baseline for kt-no-new-http-client (existing HttpClient constructions in src/main).
 # New occurrences are blocked at PreToolUse write time and in `bun tools/gate rules`. Reuse shared factories.
-app/src/main/kotlin/splice/app/cli/auth/ClaudeCliSignInHttp.kt	1
-app/src/main/kotlin/splice/app/cli/mcp/McpStdioCommand.kt	1
-app/src/main/kotlin/splice/app/cli/status/ModeLines.kt	1
-app/src/main/kotlin/splice/app/control/peer/LocalPeerDelivery.kt	1
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeHttpInterruptProbe.kt	1
-app/src/main/kotlin/splice/app/modes/ModDownload.kt	1
-app/src/main/kotlin/splice/app/mods/handover/ModHandover.kt	2
-app/src/main/kotlin/splice/app/probe/UpstreamPlaygroundProbe.kt	1
-app/src/main/kotlin/splice/app/provider/local/JdkLocalHttp.kt	2
-app/src/main/kotlin/splice/app/server/BoundedTextSource.kt	1
 features/onboarding/src/main/kotlin/splice/onboarding/AddHttp.kt	1
 features/onboarding/src/main/kotlin/splice/onboarding/DefinitionSource.kt	1
 features/lifecycle/src/main/kotlin/splice/lifecycle/prices/PriceRefresh.kt	1

@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.daemon.CONFIG_REFUSED_EXIT
+import splice.app.daemon.ConfigPreflight
 import splice.core.util.EnvReader
 import java.nio.file.Files
 import java.nio.file.Path

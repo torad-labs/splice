@@ -88,7 +88,7 @@ class TurnStopWiringTest {
 
     /** What a test sets on the server's ports before it serves. */
     private fun interface PortsSetup {
-        fun set(ports: ConsolePorts)
+        fun set(ports: FixturePorts)
     }
 
     /** A real control plane with one head keyed codex, its ports set by [ports]. */
@@ -101,7 +101,7 @@ class TurnStopWiringTest {
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
-        ports.set(control.ports)
+        ports.set(control.fixture)
         runBlocking { control.start() }
         val port = control.listeningPort
         val client = HttpClient(CIO) { expectSuccess = false }

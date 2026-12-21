@@ -102,7 +102,9 @@ public class TopologyWriter(
 
     /** The topology the file declares right now, as the canonical tree the console reads and edits.
      *  Throws what the parser throws when the file does not parse; the route answers that. */
-    public fun current(): JsonObject = tree(parse(Files.readString(path)))
+    public fun read(): Topology = parse(Files.readString(path))
+
+    public fun current(): JsonObject = tree(read())
 
     /** [topology] as its canonical tree: TOML key names, defaults omitted, key quoting removed. */
     public fun tree(topology: Topology): JsonObject =

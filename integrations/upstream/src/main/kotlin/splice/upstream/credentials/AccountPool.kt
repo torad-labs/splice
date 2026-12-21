@@ -55,15 +55,15 @@ public class AccountPool(
     @Volatile
     public var sharedAcrossRoutes: Boolean = false
 
-    /** Every read of the pool starts here, so a pin whose login read a new limit lets go before anything reads the pin
-     *  (Nov 3, 2026: a pin lets go at the first limit reading instead of pulling sessions back). */
-    private val liveMembership: AccountMembership
-        get() {
-            membershipRefresh?.refresh()
-            val current = membership.get()
-            pins.letGo(current.byLabel, now(), onPinsLetGo)
-            return current
-        }
+    private fun currentMembership(): AccountMembership = membership.get()
+
+    /** Reconcile native logins and release pins on the first new limit reading before consulting them. */
+    private fun refreshAndReapPins(): AccountMembership {
+        membershipRefresh?.refresh()
+        val current = currentMembership()
+        pins.letGo(current.byLabel, now(), onPinsLetGo)
+        return current
+    }
 
     /** The pool's word that a login became one a waiting turn may take, and who hears it: the head's held turns may
      *  move to that login (failure-handling slice 5). */
@@ -78,7 +78,7 @@ public class AccountPool(
      *  Nov 12, 2026 Claude Code was signed in to an account with room while eleven turns waited on a spent model, the
      *  label stayed native:claude, and no waiting turn moved. [joins] hears both. */
     public var members: List<PoolAccount>
-        get() = membership.get().accounts
+        get() = currentMembership().accounts
         set(accounts) {
             val updated = AccountMembership(accounts)
             joins.hears(accounts)
@@ -89,7 +89,7 @@ public class AccountPool(
 
     /** A forwarded caller alone is the legacy path, not a choice between stored logins. */
     public val active: Boolean
-        get() = liveMembership.let { it.accounts.size > 1 || it.primary.auth !is ClientAuthProvider }
+        get() = refreshAndReapPins().let { it.accounts.size > 1 || it.primary.auth !is ClientAuthProvider }
 
     private val stickiness = SessionStickiness()
     private val headSwitches = HeadSwitchTracker()
@@ -111,16 +111,16 @@ public class AccountPool(
 
     /** Operator priority, retained across runtime resets. Empty selects sticky, soonest-reset mode. */
     public var order: List<String>
-        get() = orderedLabels.get().filter(membership.get().byLabel::containsKey)
+        get() = orderedLabels.get().filter(currentMembership().byLabel::containsKey)
         set(labels) {
             require(labels.distinct().size == labels.size) { "account order contains duplicate labels" }
-            require(labels.all(membership.get().byLabel::containsKey)) { "account order names an unknown account" }
+            require(labels.all(currentMembership().byLabel::containsKey)) { "account order names an unknown account" }
             orderedLabels.set(java.util.List.copyOf(labels))
         }
 
     /** The exact candidate policy, including an explicit runtime pin and fallback accounts. */
     public fun effectiveOrder(): List<String> {
-        val current = liveMembership
+        val current = refreshAndReapPins()
         current.accounts.forEach { it.refreshCredentialEvidence() }
         return admission.candidates(null, current, pins.forSession(null)).map(PoolAccount::label)
     }
@@ -182,7 +182,7 @@ public class AccountPool(
                 ?: return pick(excluded) { CallerLogin(callerCredentialKey, sessionId, it, model, neverIn(it)) }
             while (true) {
                 loads.ensureActive()
-                val current = runInterruptible(loads.ioDispatcher) { liveMembership }
+                val current = runInterruptible(loads.ioDispatcher) { refreshAndReapPins() }
                 current.accounts.forEach { it.refreshCredentialEvidence(loads) }
                 val caller = runInterruptible(loads.ioDispatcher) {
                     CallerLogin(callerCredentialKey, sessionId, current.accounts, model, neverIn(current.accounts))
@@ -198,7 +198,8 @@ public class AccountPool(
          *  [caller] is the turn's caller login among the pool's accounts as they are at each try. */
         internal fun pick(excluded: Set<String>, caller: CallerLogin.Among): Selection {
             while (true) {
-                val current = liveMembership.also { live -> live.accounts.forEach { it.refreshCredentialEvidence() } }
+                val current = refreshAndReapPins()
+                current.accounts.forEach { it.refreshCredentialEvidence() }
                 val login = caller(current.accounts)
                 selectionCommit.select(login.session, excluded, current, login)?.let { return it }
             }
@@ -216,7 +217,7 @@ public class AccountPool(
             current: AccountMembership,
             caller: CallerLogin,
         ): Selection? = synchronized(membershipMonitor) {
-            if (membership.get() === current) commit(sessionId, excluded, current, caller) else null
+            if (currentMembership() === current) commit(sessionId, excluded, current, caller) else null
         }
 
         private fun commit(
@@ -297,7 +298,7 @@ public class AccountPool(
      *  each login as a turn of that model meets it (a turn moving on), null as the console shows the login. */
     public fun view(sessionId: String?, model: String? = null): AccountPoolView {
         val session = stickiness.load(sessionId)
-        val current = liveMembership
+        val current = refreshAndReapPins()
         val accounts = current.accounts
         accounts.forEach { it.refreshCredentialEvidence() }
         return views.view(
@@ -322,7 +323,7 @@ public class AccountPool(
      *  not a function: the class sits at detekt's 15-function ceiling (see [AccountAvailability]). */
     public val providerResetForMs: Long
         get() {
-            val accounts = liveMembership.accounts
+            val accounts = refreshAndReapPins().accounts
             if (accounts.none { it.cooldown.providerUnavailableForMs() > 0L }) return 0L
             accounts.forEach { it.refreshCredentialEvidence() }
             val at = now()
@@ -336,7 +337,7 @@ public class AccountPool(
 
     /** Independent product sends observe the captured login's actual cooldown, never a sibling's. */
     public val responseCooldowns: Map<String, splice.upstream.retry.RateLimitCooldown>
-        get() = liveMembership.byLabel.mapValues { it.value.cooldown }
+        get() = refreshAndReapPins().byLabel.mapValues { it.value.cooldown }
 
     /** Clears only runtime stickiness/cooldowns; persisted quota and credential files stay untouched. The operator's
      *  policy stays too: the saved order, and the pins, which the daemon saves and puts back when it builds the head.
@@ -346,7 +347,7 @@ public class AccountPool(
         stickiness.clear()
         synchronized(statelessLock) { statelessPrevious = null }
         headSwitches.clear()
-        membership.get().accounts.forEach {
+        currentMembership().accounts.forEach {
             it.cooldown.clear()
             it.cooldown.clearUnavailable()
             it.resetCredentialAvailability()
@@ -362,7 +363,7 @@ public class AccountPool(
      *  signed in again or not, until its hold ran out. The turns waiting on other logins hear it as a login that
      *  joined ([joins]). False when [label] names no account here. */
     public fun askAgain(label: String): Boolean {
-        val account = liveMembership.byLabel[label] ?: return false
+        val account = refreshAndReapPins().byLabel[label] ?: return false
         account.askCredentialAgain(now())
         joins.joined()
         return true
@@ -374,8 +375,8 @@ public class AccountPool(
     public fun pin(label: String, sessionId: String? = null): Boolean {
         // The login's own reading first, so a limit it read since the last read lets go of the pins already on it before
         // this press sets what the login is pinned over: a session's press must not carry the head's pin over a limit.
-        liveMembership.byLabel[label]?.refreshCredentialEvidence()
-        val account = liveMembership.byLabel[label] ?: return false
+        refreshAndReapPins().byLabel[label]?.refreshCredentialEvidence()
+        val account = refreshAndReapPins().byLabel[label] ?: return false
         pins.pin(account, sessionId, now())
         return true
     }
@@ -395,14 +396,14 @@ public class AccountPool(
     /** The currently pinned label, or null when nothing is pinned. Safe for an operator surface —
      *  no credential material, just the label [select] already exposes elsewhere. */
     public fun pinned(sessionId: String? = null): String? =
-        liveMembership.byLabel.let { known -> pins.forSession(sessionId)?.takeIf(known::containsKey) }
+        refreshAndReapPins().byLabel.let { known -> pins.forSession(sessionId)?.takeIf(known::containsKey) }
 
     /** The label [select] would choose next for [sessionId] (null = head-wide), without acquiring
      *  a credential lease — a read-only probe for an operator surface (GET /api/accounts "the next
      *  target by the real selector order"). Walks the exact same [candidates] order [choose] does,
      *  testing only [available]: [acquireIfAvailable] takes a probe lease, which this must not. */
     public fun nextTargetLabel(sessionId: String? = null, model: String? = null): String? {
-        val current = liveMembership
+        val current = refreshAndReapPins()
         current.accounts.forEach { it.refreshCredentialEvidence() }
         return views.nextTargetLabel(
             PoolNextTargetRequest(
@@ -426,7 +427,7 @@ public class AccountPool(
      *  row read the logins hundreds of times. [choices] reconciles once and reads only the per-session state. */
     public inner class SessionListing internal constructor() {
         public fun choices(sessionIds: Collection<String>): Map<String, AccountSessionChoice> {
-            val known = liveMembership.byLabel
+            val known = refreshAndReapPins().byLabel
             val held = stickiness.snapshot(sessionIds)
             return held.mapValues { (id, session) ->
                 AccountSessionChoice(

@@ -66,7 +66,7 @@ class CodeModeConversationRetentionTest {
         running: Boolean = false,
     ): CodeModeRecord {
         clock.now += 1.minutes.inWholeMilliseconds
-        val record = CodeModeRecord(
+        val record = CodeModeRecordState(
             id = "c$conversation-s$n",
             key = "conversation-$conversation",
             phase = CodeModePhase.LOST,
@@ -84,7 +84,7 @@ class CodeModeConversationRetentionTest {
             ),
             progress = CodeModeProgress(updatedAt = clock.now, lastDigest = "digest-$conversation-$n"),
             carry = CodeModeNativeContinuity(segments = emptyList(), continuity = emptyList(), replay = emptyList()),
-        )
+        ).live()
         assertTrue(add(record), "script $n of conversation $conversation was refused")
         if (!running) complete(record, "done $conversation/$n")
         return record

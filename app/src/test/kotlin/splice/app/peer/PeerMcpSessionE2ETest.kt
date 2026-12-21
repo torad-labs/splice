@@ -24,7 +24,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.cli.peer.PeerRegistrationBody
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
@@ -113,7 +112,7 @@ class PeerMcpSessionE2ETest {
 
     private suspend fun register(mgmt: String, name: String, harness: Harness) {
         val owner = checkNotNull(PeerOwnerProcesses().capture(harness.pid)) { "harness $name has no identity" }
-        val body = PeerRegistrationBody.buildOwned(
+        val body = PeerRegistrationBody().buildOwned(
             name = name,
             values = mapOf("--cwd" to harness.cwd.toString()),
             owner = owner,
@@ -148,7 +147,11 @@ class PeerMcpSessionE2ETest {
             deliver_cmd = ["/bin/sh", "-c", "cat >> \"$0\"", "$delivery"]
         """.trimIndent()
         Files.writeString(config.resolve("splice.toml"), toml)
-        val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
+        // Keep the real peer sockets alongside the fixture, not in another desktop user's /tmp/cc-socks.
+        val fixture = mapOf(
+            "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
+            "XDG_RUNTIME_DIR" to Files.createDirectories(tmp.resolve("runtime")).toString(),
+        )
         try {
             UserHome.within(home) {
                 runBlocking {

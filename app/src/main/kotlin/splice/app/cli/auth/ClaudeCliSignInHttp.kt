@@ -10,8 +10,8 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
 import splice.daemonclient.MgmtKeyRead
+import splice.http.HttpClients
 import java.net.URI
-import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
@@ -36,9 +36,7 @@ internal interface ClaudeCliSignInClient {
 
 internal class ClaudeCliSignInHttp : ClaudeCliSignInClient {
     private val json = SpliceJson.ignoreUnknown
-    private val http = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(SIGNIN_HTTP_TIMEOUT_S))
-        .build()
+    private val http = HttpClients().jdk(Duration.ofSeconds(SIGNIN_HTTP_TIMEOUT_S))
 
     override fun mgmtKey(): String? = when (val read = AdminSupport.readMgmtKey()) {
         is MgmtKeyRead.Present -> read.key

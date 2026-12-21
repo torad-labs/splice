@@ -248,13 +248,22 @@ class CodeModeItemCompletionTest : CodeModeItemCompletionSupport() {
         )
         val record = CodeModeRecords.of("joined-preface", 0).also {
             val call = outer(callId = it.origin.outerCallId)
-            it.phase = CodeModePhase.COMPLETED
-            it.origin.outer = call.raw
-            it.origin.source = call.input
-            it.progress.output = "saved output"
-            it.carry.continuity = prefaces
-            it.carry.replay = reasoning.mapIndexed { index, item -> CodeModeNativeSegment(index, listOf(item)) }
-            it.accepted.accept(mapOf("client-read" to CodeModeResult("client-read", "A")), emptyMap())
+            it.update { copy(phase = CodeModePhase.COMPLETED, origin = origin.copy(outer = call.raw)) }
+            it.update {
+                copy(
+                    origin = origin.copy(source = call.input),
+                    progress = progress.copy(output = "saved output"),
+                    carry = carry.copy(continuity = prefaces),
+                )
+            }
+            it.update {
+                val next = reasoning.mapIndexed { index, item -> CodeModeNativeSegment(index, listOf(item)) }
+                copy(carry = carry.copy(replay = next))
+            }
+            it.update {
+                val supplied = mapOf("client-read" to CodeModeResult("client-read", "A"))
+                copy(accepted = accepted.accepting(supplied, emptyMap()))
+            }
         }
         val expected = listOf(before, reasoning[0], prefaces[0], reasoning[1], prefaces[1]) + remainder +
             listOf(CodeModeCallReplay.item(record), codec.customOutput(record), after)

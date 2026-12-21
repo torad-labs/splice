@@ -24,10 +24,8 @@
 package splice.app.probe
 
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.java.Java
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.headers
 import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
@@ -61,6 +59,7 @@ import splice.head.usage.CompareSends
 import splice.head.usage.ProviderReply
 import splice.head.usage.ProviderReplyObserver
 import splice.head.usage.ProviderReplySender
+import splice.http.HttpClients
 import splice.launch.LaunchModelSelection
 import splice.upstream.BuiltTurn
 import splice.upstream.Provider
@@ -85,13 +84,7 @@ private const val MAX_RESPONSE_CHARS = 200_000
 
 internal class UpstreamPlaygroundProbe(
     private val providers: PlaygroundProviders,
-    private val client: HttpClient = HttpClient(Java) {
-        install(HttpTimeout) {
-            connectTimeoutMillis = CONNECT_TIMEOUT_MS
-            requestTimeoutMillis = REQUEST_TIMEOUT_MS
-            socketTimeoutMillis = REQUEST_TIMEOUT_MS
-        }
-    },
+    private val client: HttpClient = HttpClients().ktorJava(REQUEST_TIMEOUT_MS, CONNECT_TIMEOUT_MS),
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) : PlaygroundProbe {
     private val json = Json { ignoreUnknownKeys = true }

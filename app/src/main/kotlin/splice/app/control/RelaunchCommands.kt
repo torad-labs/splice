@@ -46,8 +46,7 @@ private const val UNREAD =
 private const val UNPLACED_WORD =
     "it was started with a word Claude Code does not list, so splice cannot tell its options from its prompt"
 
-/** How the daemon reads a running session's process, read at call time: ControlPlane wires it after construction, as
- *  it wires the session driver, so [ConsolePorts] can carry it without naming the registry itself. */
+/** Reads the current process for a relaunch without retaining an old PID mapping. */
 public fun interface ProcessReads {
     public fun current(): ProcessEnvironment?
 }

@@ -55,7 +55,16 @@ internal class ControlRouteClaims(private val env: EnvReader) {
             runtime.clientVersions,
         )
         val readings = ControlReadings(health, signals)
-        val server = ControlServer(ControlListen(0), emptyMap(), config, guard, quiet, readings, runtime)
+        val server = ControlServer(
+            ControlListen(0),
+            emptyMap(),
+            config,
+            guard,
+            quiet,
+            readings,
+            splice.app.control.RouteClaimPorts(),
+            runtime = runtime,
+        )
         return claims(server, catalog)
     }
 

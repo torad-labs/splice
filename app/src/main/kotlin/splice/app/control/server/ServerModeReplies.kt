@@ -7,12 +7,12 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respondText
-import splice.app.control.ConsolePorts
+import splice.app.control.GatewayPorts
 import splice.app.control.api.ControlBodies
 import splice.http.JsonReply
 import splice.server.profile.ServerMode
 import splice.server.routes.ServerAnswer
-internal class ServerModeReplies(private val ports: ConsolePorts) {
+internal class ServerModeReplies(private val ports: GatewayPorts) {
     /** The running server mode, or null with the 409 answered. */
     suspend fun running(call: ApplicationCall): ServerMode? {
         val source = ports.serverMode

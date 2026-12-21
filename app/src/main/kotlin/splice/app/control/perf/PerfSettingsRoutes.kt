@@ -4,12 +4,12 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.put
-import splice.app.control.ConsolePorts
+import splice.app.control.ObservationPorts
 import splice.app.control.mount.ControlGuard
 import splice.usage.perf.query.PerfQueryParser
 
 internal class PerfSettingsRoutes(
-    private val ports: ConsolePorts,
+    private val ports: ObservationPorts,
     private val guard: ControlGuard,
     private val work: PerfHttpWork,
 ) {

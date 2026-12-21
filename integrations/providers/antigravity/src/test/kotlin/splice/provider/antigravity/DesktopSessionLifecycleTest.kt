@@ -224,6 +224,41 @@ internal class DesktopSessionLifecycleTest {
     }
 
     @Test
+    fun `interrupted shutdown during open leaves cleanup with the opener and other waiters can join`() = runBlocking {
+        val opening = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val phases = Collections.synchronizedList(mutableListOf<ForegroundToolPhase>())
+        val hooks = AcpSessionHooks(
+            foreground = ForegroundToolActivity { call ->
+                phases += call.phase
+                if (call.phase == ForegroundToolPhase.SESSION_START) {
+                    opening.countDown()
+                    assertTrue(resume.await(5, TimeUnit.SECONDS))
+                }
+            },
+        )
+        val gate = SessionLifecycleGate(hooks)
+        val built = buildParts("s-interrupted", FakePeerInbox())
+        val opened = async(Dispatchers.IO) { gate.open(built, "s-interrupted", fresh = true) }
+        assertTrue(opening.await(5, TimeUnit.SECONDS))
+        val interrupted = async(Dispatchers.IO) {
+            Thread.currentThread().interrupt()
+            gate.close()
+            Thread.interrupted()
+        }
+        try {
+            assertTrue(interrupted.await())
+            assertTrue(Files.exists(recordPath()))
+        } finally {
+            resume.countDown()
+        }
+        gate.closeAndJoin()
+        assertFalse(Files.exists(recordPath()))
+        assertEquals(listOf(ForegroundToolPhase.SESSION_START, ForegroundToolPhase.SESSION_END), phases)
+        assertFalse(opened.await())
+    }
+
+    @Test
     fun `repeated lifecycle close calls after open emit SESSION_END exactly once`() = runBlocking {
         val phases = Collections.synchronizedList(mutableListOf<ForegroundToolPhase>())
         val inbox = FakePeerInbox()

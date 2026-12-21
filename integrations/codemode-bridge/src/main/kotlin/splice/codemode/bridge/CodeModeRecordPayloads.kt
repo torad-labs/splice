@@ -9,9 +9,9 @@ import kotlinx.serialization.json.JsonObject
 import splice.upstream.codemode.CodeModeResult
 /** The model's exec call that started the script: its raw item, call id and [source], and the [baseline] it sat on. */
 internal data class CodeModeOrigin(
-    var outer: JsonObject,
+    val outer: JsonObject,
     val outerCallId: String,
-    var source: String,
+    val source: String,
     val baseline: CodeModeBaseline,
 )
 
@@ -38,25 +38,24 @@ internal data class CodeModeClientStart(
 /** What the script is waiting on and how far it has run: its client calls still [pending], the [output] it has
  *  produced, the calls and rounds it has used, and when and under which request digest it last moved. */
 internal data class CodeModeProgress(
-    val pending: MutableList<CodeModePending> = mutableListOf(),
-    var output: String? = null,
-    var completionError: String? = null,
-    var totalCalls: Int = 0,
-    var rounds: Int = 0,
-    var updatedAt: Long,
-    var lastDigest: String,
-) {
-    var nativeOutput: JsonElement? = null
-    var nativeNotifications: List<JsonElement> = emptyList()
-}
+    val pending: List<CodeModePending> = emptyList(),
+    val output: String? = null,
+    val completionError: String? = null,
+    val totalCalls: Int = 0,
+    val rounds: Int = 0,
+    val updatedAt: Long,
+    val lastDigest: String,
+    val nativeOutput: JsonElement? = null,
+    val nativeNotifications: List<JsonElement> = emptyList(),
+)
 
 /** The model's own items a record carries: the native [segments] placed in the history, and the [continuity]
  *  items with their native [replay] that the next turn repeats. */
 internal data class CodeModeNativeContinuity(
-    var segments: List<CodeModeNativeSegment>,
-    var continuity: List<JsonElement>,
-    var replay: List<CodeModeNativeSegment>,
-    var nativeAfterExec: List<JsonElement>? = null,
+    val segments: List<CodeModeNativeSegment>,
+    val continuity: List<JsonElement>,
+    val replay: List<CodeModeNativeSegment>,
+    val nativeAfterExec: List<JsonElement>? = null,
 ) {
     fun source(): CodeModeContinuity = CodeModeContinuity(continuity, replay, nativeAfterExec)
 }
@@ -79,7 +78,7 @@ internal data class CodeModePending(
     val clientId: String,
     val name: String,
     val arguments: JsonObject,
-    var exposed: Boolean,
+    val exposed: Boolean,
 )
 
 /** The exact client-visible step this request digest already received. */

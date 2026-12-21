@@ -24,8 +24,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
+import splice.app.control.FixturePorts
 import splice.app.mods.ModsMount
 import splice.core.util.LogSink
 import splice.server.profile.KeyRequest
@@ -197,7 +197,7 @@ class ModInstallRouteTest {
             root.toString().takeIf { name == "HOME" }
         })
         val key = MgmtKey(paths, LogSink {})
-        val ports = ConsolePorts().apply { mods = InstalledMods(paths) }
+        val ports = FixturePorts().apply { mods = InstalledMods(paths) }
         return Rig(key.get(), ModsMount(ports, ControlAuth(key, LogSink {}).guard()))
     }
 

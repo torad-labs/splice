@@ -1,7 +1,7 @@
 // NEW: Dec 16, 2026 — every Claude Code, Claude Desktop and agy session starts `splice peer mcp` for its splice-peers
 // tools, and each one was a whole JVM: on Dec 16, 81 of them held 7.5 GiB together, 70 to 130 MB apiece, and the count
 // grew with every session left open. The launcher now relays its session's stdio here, one line per POST, and this
-// answers each line as that session's own bridge (PeerMcpStdio) would have answered it: the peer is picked from the
+// answers each line as that session's own bridge (PeerMcpBridge) would have answered it: the peer is picked from the
 // relay process's kernel ancestry, never from anything the line or the form says, and a tool call goes on to the
 // peer's own route with the peer's own key, as it did from the bridge's own process.
 package splice.app.control.peer
@@ -13,12 +13,11 @@ import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.respondText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import splice.app.cli.peer.LivePeerStdioProcesses
-import splice.app.cli.peer.PeerMcpPost
-import splice.app.cli.peer.PeerMcpStdio
-import splice.app.cli.peer.PeerStdioPlace
-import splice.app.cli.peer.StdioMgmtKey
-import splice.core.util.EnvReader
+import splice.app.peer.LivePeerStdioProcesses
+import splice.app.peer.PeerMcpBridge
+import splice.app.peer.PeerMcpPost
+import splice.app.peer.PeerStdioPlace
+import splice.app.peer.StdioMgmtKey
 import splice.daemonclient.ControlPlaneClient
 import splice.sessions.peer.codex.NativeProcess
 import splice.sessions.peer.store.PeerOwnerProcesses
@@ -40,7 +39,7 @@ internal class PeerMcpRelay(
     private val processes: PeerOwnerProcesses = PeerOwnerProcesses(),
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {
-    private val bridges = ConcurrentHashMap<NativeProcess, PeerMcpStdio>()
+    private val bridges = ConcurrentHashMap<NativeProcess, PeerMcpBridge>()
 
     /** 200 with the JSON-RPC reply, 202 for a line that has none, 409 when the form names no live relay. */
     suspend fun answer(call: ApplicationCall) {
@@ -56,15 +55,13 @@ internal class PeerMcpRelay(
         if (!bridges.containsKey(identity)) bridges.keys.removeIf { !processes.live(it) }
         val bridge = bridges.computeIfAbsent(identity) {
             val place = PeerStdioPlace(
-                env = EnvReader { null },
                 settings = settings,
                 controlBase = "http://127.0.0.1:${call.request.local.localPort}",
                 mgmtKey = mgmtKey,
                 cwd = Path.of(form["cwd"].orEmpty()),
                 codexThread = form["thread"]?.takeIf(String::isNotEmpty),
             )
-            PeerMcpStdio(
-                env = EnvReader { null },
+            PeerMcpBridge(
                 processes = LivePeerStdioProcesses(PeerOwnerProcesses(caller = caller)),
                 post = PeerMcpPost(ControlPlaneClient::post),
                 place = place,

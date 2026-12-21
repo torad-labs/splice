@@ -53,13 +53,18 @@ internal class CodeModeNotificationRecords(
             changes.save(
                 record,
                 undo = {
-                    it.deliveredOnly = delivered
-                    it.progress.nativeNotifications = notifications
+                    it.update {
+                        copy(deliveredOnly = delivered, progress = progress.copy(nativeNotifications = notifications))
+                    }
                 },
                 growthBytes = CodeModeWeight.STORED.json(receipt) + CodeModeWeight.STORED.json(output),
             ) {
-                it.deliveredOnly = delivered + receipt
-                it.progress.nativeNotifications = notifications + output
+                it.update {
+                    copy(
+                        deliveredOnly = delivered + receipt,
+                        progress = progress.copy(nativeNotifications = notifications + output),
+                    )
+                }
             }
             record
         }

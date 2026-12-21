@@ -1,0 +1,28 @@
+# Topology reads
+
+The daemon boots through `Main` and `TopologyLoader.loadForBoot`: validate the file and
+the settings beside it before binding. The booted declaration still supplies the
+serving configuration. A single `TopologySnapshot` for that file is shared by account
+management, native login setup, local model probes, MCP synchronization, upgrade
+and price policies, the topology writer and the live-window reader.
+
+The snapshot caches one parsed revision by digest, not by time or file size. Reads
+observe the current bytes, including external edits. A bad or missing file is a
+failed read, not permission to serve a previous declaration or create a new file.
+Writer candidates are parsed against their own bytes; the locked write still checks
+the original bytes. Reading a declaration never hot-applies it: `TopologyWindows`
+retains its own live-key checks, local probes and running digest. Restart preflight
+validates the current candidate and its external dependencies anew.
+
+## Without a running daemon
+
+The following commands need to read or create configuration independently:
+
+- `Command`, `StatusCommand`, `LoginCommand`, `LaunchOwnerCommand`, `LaunchCatalogs`,
+  `DesktopLaunchEnv` and `ShareTopologyFile` resolve the current installation.
+- `SetupCommand`, `SetupHeads`, `SetupModes`, `SetupAutoUpdate`, `SetupMcpShare`
+  and `DesktopOfferCommand` inspect or edit a candidate before starting it.
+- The CLI paths in `InstallWiring`, `ModelsWiring.run`, `TraceWiring` and `PerfWiring`
+  support installation and offline inspection.
+- `BootCanary`, `ConfigPreflight` and `ConfigFixOffer` must inspect the file even when
+  it cannot boot. They use the findings reader rather than accepting a cached verdict.

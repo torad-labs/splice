@@ -96,7 +96,7 @@ class CompactionInstructionsRouteTest {
     @Test
     fun `an unwired daemon answers a named failure, never an empty list`() = runBlocking {
         awaitPort()
-        control.ports.compaction = null
+        control.fixture.compaction = null
         val response = get(HEAD_KEY)
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
         val body = response.bodyAsText()
@@ -110,7 +110,7 @@ class CompactionInstructionsRouteTest {
     @Test
     fun `an unknown head is a 400 naming it, never a 404`() = runBlocking {
         awaitPort()
-        control.ports.compaction = CompactionInstructions(config = CompactionConfig(instructions = "x"), log = { })
+        control.fixture.compaction = CompactionInstructions(config = CompactionConfig(instructions = "x"), log = { })
         val response = get("no-such-head")
         assertEquals(
             HttpStatusCode.BadRequest,
@@ -123,7 +123,7 @@ class CompactionInstructionsRouteTest {
     @Test
     fun `a wired daemon reports the scope, the source label and a live length, never the text`() = runBlocking {
         awaitPort()
-        control.ports.compaction =
+        control.fixture.compaction =
             CompactionInstructions(config = CompactionConfig(instructions = "global text"), log = { })
         val response = get(HEAD_KEY)
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())

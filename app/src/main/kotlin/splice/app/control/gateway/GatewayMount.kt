@@ -24,7 +24,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.control.ConsolePorts
+import splice.app.control.GatewayPorts
 import splice.app.control.mount.ControlGuard
 import splice.app.desktop.DaemonDesktop
 import splice.app.desktop.DesktopService
@@ -43,7 +43,7 @@ internal fun interface GatewayDesktopSource {
 }
 
 internal class GatewayMount(
-    private val ports: ConsolePorts,
+    private val ports: GatewayPorts,
     private val guard: ControlGuard,
     private val config: ConfigService,
     private val desktopSource: GatewayDesktopSource = GatewayDesktopSource { ports.desktop },

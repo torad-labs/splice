@@ -74,7 +74,9 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `marker expiry does not decode a cold conversation that is still within TTL`() {
-        val fresh = record("fresh").also { it.progress.updatedAt += 10.hours.inWholeMilliseconds }
+        val fresh = record("fresh").also {
+            it.update { copy(progress = progress.copy(updatedAt = progress.updatedAt + 10.hours.inWholeMilliseconds)) }
+        }
         seed(listOf(fresh), listOf(CodeModeExpiredSnapshot("fresh", "older", emptySet(), clock.millis())))
         val registry = registry()
         val saved = Files.readString(path("fresh"))
@@ -92,10 +94,9 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `a cross-model completed read survives concurrent cache trimming`(cold: Boolean) {
-        val prior = record("prior").also { it.conversationId = "conversation" }
+        val prior = record("prior").also { it.update { copy(conversationId = "conversation") } }
         val current = record("current").also {
-            it.phase = CodeModePhase.ACTIVE
-            it.conversationId = "conversation"
+            it.update { copy(phase = CodeModePhase.ACTIVE, conversationId = "conversation") }
         }
         seed(listOf(prior, current))
         val writing = CountDownLatch(1)
@@ -114,7 +115,9 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         block.set(true)
         val failure = AtomicReference<Throwable?>()
         val found = AtomicReference<List<String>>()
-        val save = thread(failure) { registry.changes.save(active) { it.origin.source = "changed" } }
+        val save = thread(failure) {
+            registry.changes.save(active) { it.update { copy(origin = origin.copy(source = "changed")) } }
+        }
         val read = thread(failure) {
             found.set(registry.completed("current", "conversation").map(CodeModeRecord::id))
         }
@@ -162,10 +165,9 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
 
     @Test
     fun `a conversation pinned during the cooling write keeps its prior native cell visible`() {
-        val prior = record("prior").also { it.conversationId = "conversation" }
+        val prior = record("prior").also { it.update { copy(conversationId = "conversation") } }
         val current = record("current").also {
-            it.phase = CodeModePhase.ACTIVE
-            it.conversationId = "conversation"
+            it.update { copy(phase = CodeModePhase.ACTIVE, conversationId = "conversation") }
         }
         seed(listOf(prior, current))
         val writing = mapOf("prior" to CountDownLatch(1), "current" to CountDownLatch(1))
@@ -183,11 +185,13 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         val hot = registry.recordsFor("prior").single()
         val active = registry.recordsFor("current").single()
         // Like beginTurn's used timestamp: cooling must write this changed snapshot while releasing the monitor.
-        hot.progress.updatedAt++
+        hot.update { copy(progress = progress.copy(updatedAt = progress.updatedAt + 1)) }
         block.set(true)
         val failure = AtomicReference<Throwable?>()
         val found = AtomicReference<List<String>>()
-        val save = thread(failure) { registry.changes.save(active) { it.origin.source = "changed" } }
+        val save = thread(failure) {
+            registry.changes.save(active) { it.update { copy(origin = origin.copy(source = "changed")) } }
+        }
         val trim = thread(failure) { registry.cache.trim() }
         val read = thread(failure) {
             found.set(registry.completed("current", "conversation").map(CodeModeRecord::id))
@@ -222,8 +226,7 @@ class CodeModeCacheLifecycleTest : CodeModeBridgeTestSupport() {
         CodexCodeModeRegistry(config, json, 1.hours, writer)
 
     private fun record(key: String) = CodeModeRecords.of(key, 0, clock.millis()).also {
-        it.phase = CodeModePhase.COMPLETED
-        it.progress.output = "accepted $key"
+        it.update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "accepted $key")) }
     }
 
     private fun complete(registry: CodexCodeModeRegistry, key: String): CodeModeRecord =

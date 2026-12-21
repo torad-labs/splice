@@ -201,7 +201,7 @@ class TurnEndingAccountingTest {
     @Test
     fun `accepted or committed work cannot move to another login`() = runBlocking {
         val fixture = HandoffFixture("committed")
-        val drive = EndingRig("committed").drive(clientGone = false).also { it.account = fixture.initial }
+        val drive = EndingRig("committed").drive(clientGone = false).also { it.adopt(fixture.initial, it.quota) }
         try {
             fixture.hold(0)
             fixture.route.commit()
@@ -216,7 +216,7 @@ class TurnEndingAccountingTest {
     @Test
     fun `handoff changes quota together and never revisits a refused login even after its hold lifts`() = runBlocking {
         val fixture = HandoffFixture("visited")
-        val drive = EndingRig("visited").drive(clientGone = false).also { it.account = fixture.initial }
+        val drive = EndingRig("visited").drive(clientGone = false).also { it.adopt(fixture.initial, it.quota) }
         try {
             fixture.hold(0)
             assertTrue(fixture.route.moveAwaitingEvidence(drive))

@@ -16,12 +16,12 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.http.HttpClients
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
-import java.net.http.HttpClient
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Path
 import java.time.Duration
@@ -56,7 +56,7 @@ internal class McpStdioCommand(
 
     private suspend fun bridge(name: String, target: McpStdioTarget): Int {
         val io = ProcessDispatchers().io()
-        val client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(STDIO_CONNECT_MS)).build()
+        val client = HttpClients().jdk(Duration.ofMillis(STDIO_CONNECT_MS))
         val transport = if (target.legacySse) {
             McpLegacySse(target, client, io)
         } else {

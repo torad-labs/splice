@@ -13,10 +13,14 @@
 // splice writes nothing into `~/.claude/settings.json`, which every terminal session hot-reloads, and changes nothing
 // in the terminal's environment. What an older splice's `on` wrote into the settings file is taken out at each start,
 // and by `on` and `off`.
+//
+// desktop-remote-door (docs/specs/door-network.md, decision 6): `on --door <address>` puts Claude (Splice) on another
+// machine's door instead (RemoteDoorOn), and any other `on` puts it back on this machine's own.
 package splice.app.desktop.setup
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import splice.app.cli.share.ShareAddress
 import splice.app.desktop.catalog.DesktopLineup
 import splice.app.desktop.catalog.DesktopProviders
 import splice.app.desktop.catalog.DoorCatalog
@@ -63,9 +67,10 @@ internal class DesktopSwitch(
     /** What an older splice's `on` wrote into `~/.claude/settings.json`, taken out. */
     private val settingsTidy: DesktopSettingsTidy,
     private val log: LogSink,
+    /** How another machine's door is asked before `on --door` changes anything (desktop-remote-door). */
+    private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors(),
+    private val seatdInstalled: SeatdPresence = SeatdPresence { true },
 ) {
-    /** Whether `seatd` is installed; defaults to true for isolated unit tests and wired to SeatdInstaller in production. */
-    internal var seatdInstalled: SeatdPresence = SeatdPresence { true }
     private val lock = Mutex()
     private val starting = StartingModel({ records.get().defaultModel }, picker = false)
 
@@ -74,34 +79,59 @@ internal class DesktopSwitch(
         allowWithoutSeatd: Boolean = false,
         replaceDefault: Boolean = false,
     ): DesktopAct = lock.withLock {
-        if (!allowWithoutSeatd && !seatdInstalled()) {
-            return@withLock DesktopAct.Refused(
-                status = HttpStatus.CONFLICT,
-                reason = SEATD_MISSING_REASON,
-                code = SEATD_MISSING_CODE,
-                remediation = SEATD_MISSING_REMEDIATION,
-            )
-        }
+        seatdMissing(allowWithoutSeatd)?.let { return@withLock it }
         val lineup = providers.lineup()
         val named = model?.let { picked(lineup, it) ?: it }
         refusal(lineup, named, replaceDefault)?.let { return@withLock it }
         val (chosen, why) = starting.of(lineup, named)
         chosen?.let { picked(lineup, it) } ?: return@withLock DesktopAct.Refused(HttpStatus.CONFLICT, NO_MODEL)
         val tidied = settingsTidy.tidied()
+        // Every `on` without --door puts Desktop on this machine's own door, Claude (Splice) included.
         val said = if (replaceDefault) {
             val replaced = app.putIn(door)
-            records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
+            records.update { it.copy(on = true, defaultModel = chosen, replaced = null, remoteDoor = null) }
             app.publish(door, lineup, chosen)
             "Claude Desktop is set up on splice: all of it (Chat, Cowork and the Code tab) runs on the door " +
                 "at $door, with nothing to paste.$replaced $REOPEN$tidied"
         } else {
             app.putInIsolated(door)
-            records.update { it.copy(on = true, defaultModel = chosen, replaced = null) }
+            records.update { it.copy(on = true, defaultModel = chosen, replaced = null, remoteDoor = null) }
             app.publish(door, lineup, chosen)
             "$ISOLATED_ON_SAID$tidied"
         }
         DesktopAct.Done(said, "$chosen ($why)")
     }
+
+    /** desktop-remote-door: `on --door`, Claude (Splice) put on [remote], another machine's door (RemoteDoorOn). The
+     *  regular Claude Desktop is never put on another machine: with [replaceDefault] it is refused, nothing changed. */
+    suspend fun onRemote(
+        remote: String,
+        model: String?,
+        allowWithoutSeatd: Boolean = false,
+        replaceDefault: Boolean = false,
+    ): DesktopAct = lock.withLock {
+        seatdMissing(allowWithoutSeatd)?.let { return@withLock it }
+        if (replaceDefault) return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, REMOTE_BESIDE_ONLY)
+        // Read as `splice remote add` reads an address, whoever sent it: the command reads it so already.
+        val address = ShareAddress().door(remote)
+            ?: return@withLock DesktopAct.Refused(HttpStatus.BAD_REQUEST, "$remote $NOT_A_DOOR")
+        val done = RemoteDoorOn(records, app, remoteDoors, door).on(address, model)
+        if (done !is DesktopAct.Done) return@withLock done
+        done.copy(said = "${done.said}${settingsTidy.tidied()}")
+    }
+
+    /** Why `on` is refused when `seatd` is missing and [allowWithoutSeatd] does not let it go on without it. */
+    private fun seatdMissing(allowWithoutSeatd: Boolean): DesktopAct.Refused? =
+        if (allowWithoutSeatd || seatdInstalled()) {
+            null
+        } else {
+            DesktopAct.Refused(
+                status = HttpStatus.CONFLICT,
+                reason = SEATD_MISSING_REASON,
+                code = SEATD_MISSING_CODE,
+                remediation = SEATD_MISSING_REMEDIATION,
+            )
+        }
 
     /** The selector [model] stands for when it is the id Claude Desktop lists a model under (a Claude model's own id,
      *  or the name Claude's clients keep for another lab's): the person's own pick from Desktop's list, never dropped
@@ -116,7 +146,8 @@ internal class DesktopSwitch(
         if (lineup.models.isEmpty()) {
             val empty = noProviders(lineup)
             val next = if (empty) {
-                "Connect a local provider with splice setup. Remote commands are terminal-only; see splice remote."
+                "Connect a local provider with splice setup, or put Claude (Splice) on another machine's door with " +
+                    "splice desktop on --door <address>."
             } else {
                 "Check the provider details with splice status."
             }
@@ -149,7 +180,7 @@ internal class DesktopSwitch(
         val beside = app.hasBeside()
         val tidied = settingsTidy.tidied()
         val tookOut = app.takeOut(includeIsolated = beside)
-        records.update { it.copy(on = false, replaced = null) }
+        records.update { it.copy(on = false, replaced = null, remoteDoor = null) }
         val said = when {
             tookOut -> "Desktop is off: splice's configuration was taken out of Claude Desktop. $OFF_APP"
             was && beside -> OFF_SIDE_BY_SIDE
@@ -234,6 +265,14 @@ private const val OFF_OLD = "Desktop is off: the door refuses the Code tab's tur
 private const val ISOLATED_ON_SAID =
     "Claude (Splice) gateway mode is on. Open Claude (Splice) in Applications (or `splice launch claude-desktop`); " +
         "your regular Claude Desktop stays untouched"
+
+// Why `on --door` is refused beside --replace-default: another machine's door is for Claude (Splice) alone.
+internal const val REMOTE_BESIDE_ONLY = "--door puts Claude (Splice) on another machine's door and leaves your " +
+    "regular Claude Desktop as it is, so it does not go with --replace-default"
+
+// Why an address `on --door` can't use is refused, after the address.
+internal const val NOT_A_DOOR = "is not the address of a machine's door: name the machine, as in devbox.lan, " +
+    "http://devbox.lan:3097 or http://devbox.lan:3097/door"
 
 // What `off` says when the door was opened for isolated Claude (Splice) gateway mode.
 private const val OFF_SIDE_BY_SIDE =

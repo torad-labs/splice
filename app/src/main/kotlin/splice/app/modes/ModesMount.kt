@@ -17,7 +17,7 @@ import io.ktor.server.routing.put
 import io.ktor.server.routing.route
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
-import splice.app.control.ConsolePorts
+import splice.app.control.ModeMountPorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.ControlReplies
@@ -32,8 +32,7 @@ import splice.modes.api.ModeStore
 
 private const val MODES_NOT_LOADED = "this daemon has not loaded its modes"
 
-/** [ports] is read at call time: ControlPlane assigns [ConsolePorts.modes] after construction. */
-internal class ModesMount(private val ports: ConsolePorts, private val guard: ControlGuard) {
+internal class ModesMount(private val ports: ModeMountPorts, private val guard: ControlGuard) {
     private val paths = ModeRoutePaths()
 
     fun register(route: Route) {
@@ -52,7 +51,7 @@ internal class ModesMount(private val ports: ConsolePorts, private val guard: Co
         if (claims.isNotEmpty()) throw TopologyRefusal(claims)
         // Keep Ktor's selectors (including parameterized visual feeds and pages) for permanent routes.
         val folder = modes.folder
-        val host = ModeHostServices(ports)
+        val host = ModeHostServices(ports.modLaunches, ports.serverMode)
         modes.catalog.modes.filterNot { folder?.discovered(it) == true }.forEach { mode ->
             mode.handler.routes.forEach { declared ->
                 val served = ModeRouteCall(mode.name, declared, modes.store(mode.name))

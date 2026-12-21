@@ -8,6 +8,11 @@ import { declaredProjectDeps } from "./project-deps.ts";
 /** CI must include test/fixture consumers and unrestricted modules such as App. */
 export function ciSelection(root: string, changed: readonly string[]) {
   const modules = gradleModules(root);
+  // Ordinary test classes are private to their project. Test fixtures are exported;
+  // keep the complete dependency graph for them and any mixed or unknown diff.
+  const privateTestsOnly = changed.every(file =>
+    modules.some(module => file.startsWith(module.dir + "/src/test/kotlin/")),
+  );
   const declared = readModuleGraph(root);
   const graph = new Map(modules.map((module) => [module.path, [...new Set([
     ...(declared.get(module.path) ?? []),
@@ -18,6 +23,6 @@ export function ciSelection(root: string, changed: readonly string[]) {
   return prePushScope({
     scope: { ...scope, full: [...scope.full, ...executionInputs.map((glob) => ({ glob, why: "changes how CI executes module checks" }))] },
     legs: readLadder(root), modules: modules.map((module) => module.path),
-    moduleOf: (file) => moduleOf(modules, file), changed, graph,
+    moduleOf: (file) => moduleOf(modules, file), changed, graph: privateTestsOnly ? undefined : graph,
   });
 }

@@ -5,9 +5,9 @@
 // door, naming a selector of the head that holds its waiting turn, so the door sends the gatherer there.
 package splice.harness.workers
 
-import splice.client.ClaudeTiers
 import splice.core.auth.LoginAnswer
 import splice.core.capability.CapabilityWorker
+import splice.core.client.ClaudeTiers
 import splice.core.failure.LoginOwner
 import splice.core.turn.GATHERS_FOR_HEADER
 import splice.harness.capabilities.CallFor

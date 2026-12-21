@@ -63,10 +63,12 @@ internal class HarnessStep(
         holding.texts = end.texts
         if (placing.chars > 0 || end.sending != null) drive.place(placing.turn.requestBody)
         end.rounds?.let(drive::answering)
-        drive.held = drive.held.copy(
-            textChars = placing.chars,
-            unplaced = placing.unplaced,
-            skipped = end.skipped.joinToString("; ").ifEmpty { null },
+        drive.recordHeld(
+            drive.held.copy(
+                textChars = placing.chars,
+                unplaced = placing.unplaced,
+                skipped = end.skipped.joinToString("; ").ifEmpty { null },
+            ),
         )
         return null
     }
@@ -179,7 +181,7 @@ internal class HarnessStep(
             val before = drive.held
             val on = (listOfNotNull(before.on) + held.on).joinToString(",").ifEmpty { null }
             val failed = (listOfNotNull(before.failed) + held.failed).joinToString("; ").ifEmpty { null }
-            drive.held = before.copy(on = on, ms = before.ms + held.ms, failed = failed)
+            drive.recordHeld(before.copy(on = on, ms = before.ms + held.ms, failed = failed))
             synchronized(this) {
                 heldNow = false
                 liveTurns.quiet(drive.slot)

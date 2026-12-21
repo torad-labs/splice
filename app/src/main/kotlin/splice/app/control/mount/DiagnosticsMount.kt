@@ -6,9 +6,10 @@ import io.ktor.server.request.receiveText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import splice.app.control.ConsolePorts
+import splice.app.control.GatewayPorts
 import splice.app.control.ManagedHead
 import splice.app.control.PlaygroundHeadAdapter
+import splice.app.control.SetupPorts
 import splice.app.control.api.ControlHealthReport
 import splice.app.control.api.HeadResolver
 import splice.app.control.gateway.GatewaySnapshot
@@ -31,7 +32,7 @@ internal class DaemonSelfAnswers(
     private val health: ControlHealthReport,
     private val fleet: FleetMount,
     private val accounts: AccountsMount,
-    private val ports: ConsolePorts,
+    private val ports: GatewayPorts,
 ) : DaemonAnswersSource {
     private val gateway = GatewaySnapshot()
 
@@ -53,12 +54,11 @@ internal class DaemonSelfAnswers(
     }
 }
 
-/** [ports] is read at CALL time: ControlPlane assigns [ConsolePorts.doctor] and
- *  [ConsolePorts.playground] after the server is constructed. [answers] is the daemon's own /health,
+/** [answers] is the daemon's own /health,
  *  /api/heads and /api/auth, which its doctor reads in process (V4-230). */
 internal class DiagnosticsMount(
     resolver: HeadResolver,
-    private val ports: ConsolePorts,
+    private val ports: SetupPorts,
     private val guard: ControlGuard,
     log: LogSink,
     private val answers: DaemonAnswersSource,

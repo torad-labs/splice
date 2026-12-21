@@ -20,17 +20,13 @@ app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsTypes.kt::ManagedSetti
 app/src/main/kotlin/splice/app/cli/hook/StreamDevice.kt::StdinKind
 app/src/main/kotlin/splice/app/cli/launch/LaunchOutput.kt::LaunchOutput
 app/src/main/kotlin/splice/app/cli/launch/LaunchSupport.kt::DefaultLaunchDependencies
-app/src/main/kotlin/splice/app/cli/peer/AgyDesktopInbox.kt::AgyDesktopInbox
 app/src/main/kotlin/splice/app/cli/peer/PeerArgs.kt::PeerSendFlags
-app/src/main/kotlin/splice/app/cli/peer/PeerAttachVerb.kt::PeerAttachNames
 app/src/main/kotlin/splice/app/cli/peer/PeerExit.kt::PeerExit
-app/src/main/kotlin/splice/app/cli/peer/PeerRegistrationBody.kt::PeerRegistrationBody
 app/src/main/kotlin/splice/app/cli/session/SessionFormatting.kt::SessionFormatting
 app/src/main/kotlin/splice/app/cli/setup/SetupAgyProbe.kt::AgyProbeDefaults
 app/src/main/kotlin/splice/app/cli/setup/SetupPlan.kt::UpdateFooter
 app/src/main/kotlin/splice/app/cli/setup/SetupUpdateDesktop.kt::DefaultUpdateChecks
 app/src/main/kotlin/splice/app/cli/status/StatusTable.kt::Mebibytes
-app/src/main/kotlin/splice/app/control/ConsolePortsWiring.kt::ConsolePortsWiring
 app/src/main/kotlin/splice/app/control/LaunchHeadAdapter.kt::LaunchHeadAdapter
 app/src/main/kotlin/splice/app/control/PlaygroundHeadAdapter.kt::PlaygroundHeadAdapter
 app/src/main/kotlin/splice/app/control/RosterHeadAdapter.kt::RosterHeadAdapter
@@ -213,7 +209,7 @@ core/src/main/kotlin/splice/core/perf/observation/PerfLegacyMetrics.kt::PerfLega
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricRegistry.kt::PerfMetricRegistry
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricSchema.kt::PerfMetricSchema
 core/src/main/kotlin/splice/core/perf/observation/PerfObjectives.kt::PerfObjectives
-integrations/observability/src/main/kotlin/splice/observability/aggregate/PerfObservationBudget.kt::PerfObservationBudget
+integrations/observability/src/main/kotlin/splice/observability/aggregate/PerfMemoryBudget.kt::PerfObservationBudget
 core/src/main/kotlin/splice/core/perf/observation/PerfProvenance.kt::PerfProvenance
 core/src/main/kotlin/splice/core/perf/observation/PerfRecorders.kt::PerfRecorders
 core/src/main/kotlin/splice/core/perf/observation/PerfRequestMetrics.kt::PerfRequestMetrics
@@ -373,7 +369,7 @@ features/sessions/src/main/kotlin/splice/sessions/registry/SessionRouteWire.kt::
 features/sessions/src/main/kotlin/splice/sessions/transcript/AskedQuestions.kt::AskedQuestions
 features/sessions/src/main/kotlin/splice/sessions/transcript/CallSummary.kt::CallSummary
 features/sessions/src/main/kotlin/splice/sessions/transcript/SessionActivity.kt::SessionActivity
-features/share/src/main/kotlin/splice/share/server/AnsweredStatus.kt::AnsweredStatus
+integrations/http/src/main/kotlin/splice/http/relay/AnsweredStatus.kt::AnsweredStatus
 features/share/src/main/kotlin/splice/share/server/ShareErrors.kt::ShareErrors
 features/turns/src/main/kotlin/splice/head/ClientAuth.kt::HeldLoginVerdict
 features/turns/src/main/kotlin/splice/head/GatewayTurn.kt::GatewayBody
@@ -469,7 +465,7 @@ integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Said
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Words
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeModelLists.kt::ClaudeModelLists
-integrations/claude-code/src/main/kotlin/splice/client/ClaudeTiers.kt::ClaudeTiers
+core/src/main/kotlin/splice/core/client/ClaudeTiers.kt::ClaudeTiers
 integrations/claude-code/src/main/kotlin/splice/client/HeadFolderLayout.kt::HeadFolderLayout
 integrations/claude-code/src/main/kotlin/splice/client/HookSettings.kt::HookSettings
 integrations/claude-code/src/main/kotlin/splice/client/ManagedReading.kt::PathAbsence
@@ -517,7 +513,7 @@ integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeRequests.
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeTiming.kt::NativeTiming
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeToolInputs.kt::NativeToolInputs
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeUnaryOperations.kt::NativeUnaryOperations
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcContent.kt::NativeGrpcContent
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcFields.kt::NativeGrpcContent
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcDeadlines.kt::NativeGrpcDeadlines
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcErrors.kt::NativeGrpcErrors
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcFields.kt::NativeGrpcFields
@@ -525,11 +521,11 @@ integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpc
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcInvocations.kt::NativeGrpcInvocations
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcRequests.kt::NativeGrpcRequests
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcResponses.kt::NativeGrpcResponses
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcToolNames.kt::NativeGrpcToolNames
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcValues.kt::NativeGrpcValues
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcFields.kt::NativeGrpcToolNames
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcWire.kt::NativeGrpcValues
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/NativeGrpcWire.kt::NativeGrpcWire
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcAbandonedCells.kt::NativeGrpcAbandonedCells
-integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcCallbackIds.kt::NativeGrpcCallbackIds
+integrations/codemode/src/main/kotlin/splice/codemode/nativehost/grpc/state/NativeGrpcExecutionRecord.kt::NativeGrpcCallbackIds
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativePerfContext.kt::NativePerfContext
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeRuntimeMeasurements.kt::NativeRuntimeMeasurements
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeStartMeasurements.kt::NativeStartTiming
@@ -585,7 +581,6 @@ integrations/observability/src/main/kotlin/splice/observability/export/Prometheu
 integrations/observability/src/main/kotlin/splice/observability/profile/ProfileAdmission.kt::ProfileAdmission
 integrations/observability/src/main/kotlin/splice/observability/profile/ProfileCopy.kt::ProfileCopy
 integrations/observability/src/main/kotlin/splice/observability/profile/ProfileReplies.kt::ProfileReplies
-integrations/observability/src/main/kotlin/splice/observability/profile/ProfileThreads.kt::ProfileThreads
 integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeOwnerSampling.kt::RuntimeOwnerSampling
 integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeUnknowns.kt::RuntimeUnknowns
 integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/AgyLaunch.kt::AgyStartFailure

@@ -5,6 +5,7 @@ package splice.app.provider.local
 
 import splice.app.server.HealthHttp
 import splice.core.util.HandledFailures
+import splice.http.HttpClients
 import splice.upstream.transport.LocalHttp
 import splice.upstream.transport.LocalHttpReply
 import java.io.IOException
@@ -29,9 +30,8 @@ private const val LIVE_PATH = "/chat/completions"
  *  that guards /v1/models (vLLM --api-key) answers the probe the way it answers a turn. */
 internal class JdkLocalHttp(
     private val headers: Map<String, String> = emptyMap(),
-    private val client: HttpClient = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(LocalRuntimeTiming().connectTimeoutSeconds()))
-        .build(),
+    private val client: HttpClient =
+        HttpClients().jdk(Duration.ofSeconds(LocalRuntimeTiming().connectTimeoutSeconds())),
     /** How long one request may take to answer; null bounds it by its URL, as every probe always was. */
     private val timeout: Duration? = null,
     private val unreachableEndpoints: MutableSet<String> = ConcurrentHashMap.newKeySet(),
@@ -128,10 +128,8 @@ internal class JdkHealthHttp(
 ) : HealthHttp {
     private val unreachableEndpoints: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val client by lazy {
-        val builder = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(LocalRuntimeTiming().connectTimeoutSeconds()))
-        if (trust != null) builder.sslContext(SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) })
-        builder.build()
+        val tls = trust?.let { manager -> SSLContext.getInstance("TLS").apply { init(null, arrayOf(manager), null) } }
+        HttpClients().jdk(Duration.ofSeconds(LocalRuntimeTiming().connectTimeoutSeconds()), sslContext = tls)
     }
 
     override fun with(headers: Map<String, String>): LocalHttp =

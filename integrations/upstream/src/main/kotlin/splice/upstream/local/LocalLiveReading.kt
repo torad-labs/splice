@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import splice.upstream.transport.LocalHttpReply
+import splice.core.wire.ProbeHttpReply
 
 // V4-103: the five error statuses this file classifies come from splice.core.wire.HttpStatus, the
 // single declaration site (kt-http-status-single-source). This file MOVED here from :app carrying
@@ -27,7 +27,7 @@ private const val SSE_DONE = "[DONE]"
 internal class LocalLiveReading {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun read(reply: LocalHttpReply): LocalLiveProbe {
+    fun read(reply: ProbeHttpReply): LocalLiveProbe {
         if (reply.status != HTTP_OK) {
             val detail = "HTTP ${reply.status} (${statusClass(reply.status)}, ${reply.body.length} bytes, not shown)"
             return LocalLiveProbe(false, false, detail)

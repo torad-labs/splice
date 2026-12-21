@@ -34,10 +34,10 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.QuirksConfig
 import splice.core.turn.WatchdogBudget
 import splice.dialect.anthropic.PassthroughProvider
+import splice.dialect.chat.OpenAiChatProvider
 import splice.oauth.OAuthAccountFiles
 import splice.provider.muse.MuseKeyMintCall
 import splice.provider.muse.MuseMintAttempt
-import splice.provider.openai.OpenAiChatProvider
 import splice.provider.openai.OpenAiResponsesProvider
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths

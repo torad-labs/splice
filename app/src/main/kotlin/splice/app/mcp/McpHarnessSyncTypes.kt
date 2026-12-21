@@ -6,6 +6,7 @@ import splice.client.mcp.HUB_FRONT_CONNECT_MS
 import splice.core.mcp.McpBearer
 import splice.core.mcp.McpHarness
 import splice.core.util.HandledFailures
+import splice.topology.TopologySnapshot
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -71,4 +72,5 @@ internal data class McpHarnessSyncSeams(
     val codexRpc: CodexRpcSync? = null,
     val bearerOverride: McpBearer? = null,
     val controlPortOverride: Int? = null,
+    val snapshot: TopologySnapshot? = null,
 )

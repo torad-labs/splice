@@ -13,7 +13,7 @@
 // never escapes twice. With no user bus to reach, it never tries, and the session runs here as before.
 package splice.app.cli.desktop
 
-import splice.app.desktop.setup.PROC_STATUS
+import splice.app.desktop.setup.procStatus
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.io.PathProbe
@@ -25,7 +25,7 @@ import java.nio.file.Path
  *  [env]'s PATH, and applies only where [linux]. */
 internal class PrivilegeEscape(
     private val env: EnvReader,
-    private val status: Path = Path.of(PROC_STATUS),
+    private val status: Path = procStatus,
     private val linux: Boolean = System.getProperty(OS_NAME).orEmpty().lowercase().startsWith(LINUX),
 ) {
     /** systemd-run's command line that runs [self] again as user unit [unit], given every one of [names] it can pass

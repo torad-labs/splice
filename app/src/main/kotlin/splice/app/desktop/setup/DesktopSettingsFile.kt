@@ -8,6 +8,7 @@ package splice.app.desktop.setup
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.app.process.LinuxProc
 import splice.client.desktop.DESKTOP_SETTINGS_FILE
 import splice.client.desktop.DesktopSettingsRead
 import splice.client.desktop.SettingsRead
@@ -21,7 +22,7 @@ import java.nio.file.attribute.PosixFilePermissions
 internal class DesktopSettingsFile(
     val path: Path = UserHome.claudeDir().resolve(DESKTOP_SETTINGS_FILE),
     /** Where the process's own umask is read on Linux; elsewhere there is none to read. */
-    private val status: Path = Path.of(PROC_STATUS),
+    private val status: Path = procStatus,
 ) {
     private val json = Json {
         prettyPrint = true
@@ -87,7 +88,7 @@ private const val POSIX_VIEW = "posix"
 
 // The status file of this process on Linux: its `Umask:` line holds the umask, its `NoNewPrivs:` line the bit
 // `splice desktop launch` escapes (PrivilegeEscape).
-internal const val PROC_STATUS: String = "/proc/self/status"
+internal val procStatus: Path = LinuxProc().self.resolve("status")
 private const val UMASK_FIELD = "Umask:"
 
 // why: the kernel writes the umask in octal (`Umask:\t0002`), so it is read in base 8.

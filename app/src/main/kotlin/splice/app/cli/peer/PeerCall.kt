@@ -3,6 +3,7 @@ package splice.app.cli.peer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.cli.AdminSupport
+import splice.app.peer.CALL_TIMEOUT_MS
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -18,10 +19,6 @@ import splice.storage.config.KeyStorePath
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
-
-// why: register waits up to 10 s for the helper's record (spec 3.2), and revoke up to 5 s before SIGKILL; a webhook
-// test waits on the receiver's 10 s timeout. 20 s covers each with room for a loaded machine.
-internal const val CALL_TIMEOUT_MS = 20_000
 
 internal const val PEER_KEY_FILE_ENV: String = "SPLICE_PEER_KEY_FILE"
 internal const val PEER_NAME_ENV: String = "SPLICE_PEER_NAME"

@@ -83,3 +83,17 @@ internal object PerfMemoryBudget {
     // why: Bound weak-owner accounting itself even when individual accumulators retain almost no observations.
     private const val MAX_ACCUMULATOR_OWNERS = 256
 }
+
+/** Pure scalar inspection; does not collect released owners, generate a snapshot, or reserve memory. */
+public object PerfObservationBudget {
+    public fun status(): PerfMemoryStatus = PerfMemoryBudget.status()
+}
+
+public data class PerfMemoryStatus(
+    val reservedBytes: Long,
+    val allocatableLimitBytes: Long,
+    val totalLimitBytes: Long,
+    val snapshotActive: Boolean,
+    val snapshotReserveBytes: Long,
+    val headroomBytes: Long,
+)

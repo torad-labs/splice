@@ -4,6 +4,9 @@ import com.google.protobuf.DynamicMessage
 import io.grpc.ClientCall
 import io.grpc.Metadata
 import io.grpc.Status
+import io.grpc.StatusRuntimeException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 
 internal const val NATIVE_GRPC_ROUTE_HEADER: String = "x-code-mode-route"
 internal const val NATIVE_GRPC_BUFFERED_HEADER: String = "codex-code-mode-result-buffered-for-ns"
@@ -35,5 +38,46 @@ internal interface NativeGrpcListener {
 internal class NativeGrpcCall(private val call: ClientCall<DynamicMessage, DynamicMessage>) {
     fun cancel(reason: String) {
         call.cancel(reason, null)
+    }
+}
+
+/** Independent response stream; dropping it retires this RPC without closing the session lease. */
+internal class NativeGrpcStream(
+    channel: NativeGrpcChannel,
+    request: NativeGrpcRequest,
+) : NativeGrpcListener, AutoCloseable {
+    private val messages = Channel<DynamicMessage>(Channel.UNLIMITED)
+    private val headers = CompletableDeferred<Unit>()
+    private val call = channel.stream(request, this)
+
+    override fun onHeaders(headers: Metadata) {
+        this.headers.complete(Unit)
+    }
+
+    override fun onMessage(message: DynamicMessage) {
+        messages.trySend(message)
+    }
+
+    override fun onClose(status: Status, trailers: Metadata) {
+        val failure = if (status.isOk) null else StatusRuntimeException(status, trailers)
+        if (failure == null) headers.complete(Unit) else headers.completeExceptionally(failure)
+        messages.close(failure)
+    }
+
+    suspend fun opened(): Unit = headers.await()
+
+    suspend fun next(endedDiagnostic: String): DynamicMessage {
+        val received = messages.receiveCatching()
+        return received.getOrNull() ?: throw (
+            received.exceptionOrNull() ?: NativeGrpcProtocolException(
+                endedDiagnostic,
+            )
+            )
+    }
+
+    override fun close() {
+        call.cancel("CodeMode observation retired")
+        headers.cancel()
+        messages.cancel()
     }
 }

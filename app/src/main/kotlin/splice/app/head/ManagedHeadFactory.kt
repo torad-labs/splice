@@ -60,12 +60,11 @@ internal class ManagedHeadFactory(
     /** The head's turn history: the rows every store folds from, and the window they are kept
      *  under, which [splice.app.sources.PerfSourceFiles] reads live. */
     private val perfSources: splice.app.sources.PerfSourceFiles = splice.app.sources.PerfSourceFiles(statePaths),
+    sessionFallbacks: SessionFallbacks = SessionFallbacks { null },
+    traceStores: HeadTraceStores = HeadTraceStores(statePaths),
+    probes: QuotaProbes? = null,
 ) {
-    internal var quotaProbes: QuotaProbes = QuotaProbes(AuthHttpClientFactory().create())
-
-    /** The model each session named to fall back to while the one it asks for is held on every login: the daemon's one
-     *  store, read at each turn. Unassigned, no session has one. */
-    internal var sessionFallbacks: SessionFallbacks = SessionFallbacks { null }
+    private val quotaProbes = probes ?: QuotaProbes(AuthHttpClientFactory().create())
     private val accountPools = HeadAccountPools(HeadAccountPools.EvidenceLoadFactory(quotaSeams::evidenceLoads))
     private val accountOrders = AccountOrderStore(statePaths.stateDir.resolve(ACCOUNT_ORDER_FILE))
     private val accountPins = AccountPinStore(statePaths.stateDir.resolve(ACCOUNT_PINS_FILE))
@@ -75,9 +74,9 @@ internal class ManagedHeadFactory(
         log,
         perfSources,
         accountPools,
-        SessionFallbacks { session -> sessionFallbacks.of(session) },
+        sessionFallbacks,
+        traceStores,
     )
-    internal var traceStores by providerStores::traceStores
     private val keptFiles = HeadKeptFiles(
         statePaths,
         log,

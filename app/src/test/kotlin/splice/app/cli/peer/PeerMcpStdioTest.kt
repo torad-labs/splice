@@ -11,6 +11,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.peer.DESKTOP_PEER_BRIDGE
+import splice.app.peer.LivePeerStdioProcesses
+import splice.app.peer.PeerMcpPost
+import splice.app.peer.PeerStdioProcesses
 import splice.app.peer.owner.PeerOwnerRetirement
 import splice.core.mcp.McpHarness
 import splice.core.util.EnvReader

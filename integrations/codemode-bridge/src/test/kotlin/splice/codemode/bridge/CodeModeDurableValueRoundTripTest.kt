@@ -72,6 +72,8 @@ class CodeModeDurableValueRoundTripTest {
     fun `every formerly mutable snapshot field participates in equality and copy`() {
         val original = fullSnapshot()
         val changed = listOf(
+            "dispatch" to original.copy(dispatch = null),
+            "revision" to original.copy(revision = 43),
             "completionError" to original.copy(completionError = "other"),
             "issued" to original.copy(issued = emptyList()),
             "sessionId" to original.copy(sessionId = "other-session"),
@@ -139,36 +141,48 @@ class CodeModeDurableValueRoundTripTest {
 
     @Test
     fun `retention snapshot preserves every durable field while inheriting a parent's history`() {
-        val parent = CodeModeRecords.of("alpha", 1).apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "parent"
-            carry.segments = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("p0"))))
+        val parent = CodeModeRecords.of("alpha", 1)
+        parent.update {
+            copy(
+                phase = CodeModePhase.COMPLETED,
+                progress = progress.copy(output = "parent"),
+                carry = carry.copy(segments = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("p0"))))),
+            )
         }
-        val child = CodeModeRecords.of("alpha", 2).apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "child"
-            carry.segments = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("c0"))))
-            carry.continuity = listOf(JsonPrimitive("continuity"))
-            carry.replay = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("replay"))))
-            carry.nativeAfterExec = listOf(JsonPrimitive("after"))
-            nativeBaseId = parent.id
-            nativeParent = parent
-            sessionId = "session-1"
-            conversationId = "conversation-1"
-            issued += CodeModeIssuedStep("digest", emptyList())
-            sourceState = CodeModeSourceState(complete = true, consumed = true)
-            postedOn = 42
-            nativeCellId = "cell-1"
-            nativeCompleted = true
-            dispatchStarted = true
-            replayAnchors = CodeModeReplayAnchors(CodeModeHistoryAnchor("base", 1), emptyMap())
-            deliveredOnly = listOf(JsonPrimitive("receipt"))
-            nativeBatch = CodeModeNativeBatch(ownerId = "alpha-s2", ordinal = 0, settled = true)
-            progress.completionError = "completion"
-            progress.nativeOutput = JsonPrimitive("native-out")
-            progress.nativeNotifications = listOf(JsonPrimitive("notif"))
+        val child = CodeModeRecords.of("alpha", 2)
+        child.live.nativeParent = parent
+        child.update {
+            copy(
+                phase = CodeModePhase.COMPLETED,
+                progress = progress.copy(
+                    output = "child",
+                    completionError = "completion",
+                    nativeOutput = JsonPrimitive("native-out"),
+                    nativeNotifications = listOf(JsonPrimitive("notif")),
+                ),
+                carry = carry.copy(
+                    segments = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("c0")))),
+                    continuity = listOf(JsonPrimitive("continuity")),
+                    replay = listOf(CodeModeNativeSegment(0, listOf(JsonPrimitive("replay")))),
+                    nativeAfterExec = listOf(JsonPrimitive("after")),
+                ),
+                nativeBaseId = parent.id,
+                sessionId = "session-1",
+                conversationId = "conversation-1",
+                issued = listOf(CodeModeIssuedStep("digest", emptyList())),
+                sourceState = CodeModeSourceState(complete = true, consumed = true),
+                postedOn = 42,
+                nativeCellId = "cell-1",
+                nativeCompleted = true,
+                dispatchStarted = true,
+                dispatch = CodeModeDispatch(child.id, CodeModeDispatchStage.SETTLED),
+                replayAnchors = CodeModeReplayAnchors(CodeModeHistoryAnchor("base", 1), emptyMap()),
+                deliveredOnly = listOf(JsonPrimitive("receipt")),
+                nativeBatch = CodeModeNativeBatch(ownerId = "alpha-s2", ordinal = 0, settled = true),
+            )
         }
         val expected = child.snapshot().copy(
+            revision = child.state.revision + 1,
             nativeSegments = CodeModeNativeChain.replay(child),
             nativeBaseId = null,
         )
@@ -181,8 +195,7 @@ class CodeModeDurableValueRoundTripTest {
     @Test
     fun `live handle keeps runtime state and heap accounting out of the durable value`() {
         val record = CodeModeRecords.of("alpha", 1).apply {
-            phase = CodeModePhase.COMPLETED
-            progress.output = "done"
+            update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = "done")) }
         }
         val before = record.snapshot()
         record.live.saveGeneration = 7
@@ -223,6 +236,8 @@ class CodeModeDurableValueRoundTripTest {
         val pending = pending()
         return CodeModeRecordSnapshot(
             id = "alpha-s1",
+            revision = 42,
+            dispatch = CodeModeDispatch("alpha-s1", CodeModeDispatchStage.SETTLED),
             key = "alpha",
             outer = buildJsonObject {
                 put("type", "custom_tool_call")

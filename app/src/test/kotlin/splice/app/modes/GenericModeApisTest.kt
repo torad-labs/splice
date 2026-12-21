@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.control.ConsolePorts
 import splice.app.mods.sessions.InstalledModNames
 import splice.app.mods.sessions.ModLaunches
 import splice.core.turn.DisallowedToolCallMode
@@ -490,7 +489,6 @@ class GenericModeApisTest {
 
     @Test
     fun `host services expose live launch state and refuse native checks without server mode`() {
-        val ports = ConsolePorts()
         val launches = ModLaunches(
             root.resolve("mods"),
             LogSink {},
@@ -498,8 +496,7 @@ class GenericModeApisTest {
                 override fun names(): Set<String> = emptySet()
             },
         )
-        ports.modLaunches = launches
-        val host = ModeHostServices(ports)
+        val host = ModeHostServices(launches)
         val owner = "11111111-1111-1111-1111-111111111111"
         val pid = ProcessHandle.current().pid()
         launches.launched(

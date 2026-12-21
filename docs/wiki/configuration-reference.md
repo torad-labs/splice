@@ -508,6 +508,19 @@ Set it when Desktop inherits a `CLAUDE_CONFIG_DIR` that is not meant for door se
 
 Desktop's own readers are not moved: it still looks for earlier Claude Code sessions to import under the folder it inherited.
 
+### The seatd group of Desktop seats
+
+`seat_group` names the seatd group that Desktop Code sessions start their seats in. Unset, the launcher passes no group and seatd places each seat as it always has.
+
+```toml
+[desktop]
+seat_group = "agents"
+```
+
+Set it on a machine that caps CPU and memory per seatd group, so Desktop's sessions run under the same caps as the group's other seats. Give the group its caps with seatd (`seatd group-set agents --cpu-quota 400% --memory-max 32G`). A group seatd has no caps for still works: seatd makes it, without caps. The name must be one seatd accepts, lower-case letters, digits and `_` in runs joined by single dashes, at most 64 characters; the daemon refuses to start on any other, since seatd would start the session without a seat.
+
+splice reads the setting each time it lays the launcher. Run `splice desktop on` (or restart the daemon) to lay it again; new Code sessions take the group, and sessions already running stay where they started. `splice desktop wrapper --check` reports a launcher that does not carry the group splice.toml names.
+
 ## Modes and capabilities
 
 `[modes.<name>]` ([ModeSetting.kt](../../core/src/main/kotlin/splice/core/mode/ModeSetting.kt)) takes:

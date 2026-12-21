@@ -16,11 +16,11 @@ import splice.app.mcp.McpHarnessCliArgs
 import splice.app.mcp.McpHarnessDiscovery
 import splice.app.mcp.McpHarnessSync
 import splice.app.mcp.McpHarnessSyncSeams
+import splice.app.mcp.McpTransport
 import splice.client.mcp.McpServiceRegistry
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
-import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
@@ -41,6 +41,7 @@ internal class McpHarnessCli(
     private val homeOverride: Path? = null,
     private val seams: McpHarnessSyncSeams = McpHarnessSyncSeams(),
 ) {
+    private val transport = McpTransport()
     private val argParser = McpHarnessCliArgs()
 
     suspend fun run(args: List<String>): Int = when (args.firstOrNull()) {
@@ -102,7 +103,7 @@ internal class McpHarnessCli(
             registry.merge(selected.map { it.toRecord(now) })
             out.line("Imported ${selected.size} MCP server(s) into Splice MCP (${registry.file}):")
             selected.forEach { srv ->
-                out.line("  ${srv.name} (${transportOf(srv.entry)}, from ${srv.source.wire})")
+                out.line("  ${srv.name} (${transport.transportOf(srv.entry)}, from ${srv.source.wire})")
             }
             out.line("Run `splice mcp sync --to agy,codex` to connect your harnesses.")
             0
@@ -180,7 +181,7 @@ internal class McpHarnessCli(
         } else {
             active.entries.sortedBy { it.key }.forEach { (name, entry) ->
                 val obj = entry as? JsonObject
-                out.line("  $name (${obj?.let(::transportOf) ?: "unknown"})")
+                out.line("  $name (${obj?.let(transport::transportOf) ?: "unknown"})")
             }
         }
         val connectedList = connected.sortedBy { it.wire }.joinToString(", ") { it.wire }.ifEmpty { "none" }
@@ -191,7 +192,7 @@ internal class McpHarnessCli(
         if (unimported.isNotEmpty()) {
             out.line("Available to import (${unimported.size}):")
             unimported.forEach { srv ->
-                out.line("  ${srv.name} (${transportOf(srv.entry)}, in ${srv.source.wire})")
+                out.line("  ${srv.name} (${transport.transportOf(srv.entry)}, in ${srv.source.wire})")
             }
         }
     }
@@ -209,7 +210,7 @@ internal class McpHarnessCli(
                     val obj = entry as? JsonObject
                     addJsonObject {
                         put("name", name)
-                        put("transport", obj?.let(::transportOf) ?: "unknown")
+                        put("transport", obj?.let(transport::transportOf) ?: "unknown")
                     }
                 }
             },
@@ -229,7 +230,7 @@ internal class McpHarnessCli(
                     addJsonObject {
                         put("name", srv.name)
                         put("source", srv.source.wire)
-                        put("transport", transportOf(srv.entry))
+                        put("transport", transport.transportOf(srv.entry))
                     }
                 }
             },
@@ -241,9 +242,6 @@ internal class McpHarnessCli(
         items.forEach { item -> seen.putIfAbsent(item.name, item) }
         return seen.values.sortedBy { it.name }
     }
-
-    private fun transportOf(entry: JsonObject): String =
-        JsonScalars.str(entry, "type") ?: if (JsonScalars.str(entry, "url") != null) "http" else "stdio"
 
     private fun resolveHome(): Path = homeOverride ?: AdminSupport.home()
 

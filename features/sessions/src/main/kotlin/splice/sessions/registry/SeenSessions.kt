@@ -3,8 +3,8 @@
 // WHY A RECORD OF OUR OWN. Claude Code deletes a session's registration once its process is gone (a real machine
 // held 33 registrations and not one dead pid, Oct 10), so a listing read only from those files has no ended
 // sessions: Sessions' Ended fold stays empty and Requests cannot name the session a row came from. This keeps
-// what a card needs to name one, and nothing else: its id, name, folder, head and last activity. Never a word of
-// its transcript.
+// what a card needs to name one, and nothing else: its id, name, folder, head (or door) and last activity. Never a
+// word of its transcript.
 //
 // IT IS HISTORY. One file per session, written with its last activity as the file's own time, so the one history
 // window ages it like every other store (HistoryWiring through KeptHistoryStores): a read leaves out what the
@@ -12,6 +12,7 @@
 package splice.sessions.registry
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.memory.HeapCategory
@@ -19,6 +20,7 @@ import splice.core.memory.HeapOwnerState
 import splice.core.memory.HeapOwners
 import splice.core.memory.HeapReservations
 import splice.core.perf.KeptHistory
+import splice.core.topology.LaunchDoor
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -47,6 +49,11 @@ private const val MAX_SEEN_BYTES = 8L shl 10
 // why: 32 estimates fixed overhead for an escaped list; its records have separate ownership tickets.
 private const val SEEN_LIST_BYTES = 32L
 
+// The door a gone door session ran on, kept beside its head.
+private const val DOOR_COMMAND = "door_command"
+private const val DOOR_ADDRESS = "door_address"
+private const val DOOR_MACHINE = "door_machine"
+
 // why: budget 8 bytes per list reference to allow full-width JVM references.
 private const val SEEN_LIST_REFERENCE_BYTES = 8L
 
@@ -57,6 +64,9 @@ internal data class SeenSession(
     val cwd: String?,
     val head: String?,
     val lastActivityMs: Long,
+    /** The door a session no head was its own ran on (door-sessions): a gone door session read "unknown head" without
+     *  it (Dec 20, 2026). */
+    val door: LaunchDoor? = null,
 )
 
 /** Every session splice has listed, kept by its last activity under the history window [kept] reads now. */
@@ -136,6 +146,7 @@ public class SeenSessions(
             cwd = record.process.cwd ?: earlier?.cwd,
             head = record.head ?: earlier?.head,
             lastActivityMs = maxOf(at, earlier?.lastActivityMs ?: at),
+            door = (record.route as? SessionRoute.Door)?.door ?: earlier?.door,
         )
     }
 
@@ -146,6 +157,11 @@ public class SeenSessions(
             seen.name?.let { put("name", it) }
             seen.cwd?.let { put("cwd", it) }
             seen.head?.let { put("head", it) }
+            seen.door?.let { door ->
+                put(DOOR_COMMAND, door.command)
+                put(DOOR_ADDRESS, door.address)
+                door.machine?.let { put(DOOR_MACHINE, it) }
+            }
             put("last_activity_ms", seen.lastActivityMs)
         }
         SecureFile.writeAtomic0600(file, body.toString())
@@ -164,8 +180,22 @@ public class SeenSessions(
         return if (id == null || at == null) {
             null
         } else {
-            SeenSession(id, JsonScalars.str(obj, "name"), JsonScalars.str(obj, "cwd"), JsonScalars.str(obj, "head"), at)
+            SeenSession(
+                id,
+                JsonScalars.str(obj, "name"),
+                JsonScalars.str(obj, "cwd"),
+                JsonScalars.str(obj, "head"),
+                at,
+                door(obj),
+            )
         }
+    }
+
+    /** The door [obj] keeps, or null when it keeps none. */
+    private fun door(obj: JsonObject): LaunchDoor? {
+        val command = JsonScalars.str(obj, DOOR_COMMAND) ?: return null
+        val address = JsonScalars.str(obj, DOOR_ADDRESS) ?: return null
+        return LaunchDoor(command, address, JsonScalars.str(obj, DOOR_MACHINE))
     }
 
     /** A record file's text, or null when it is missing, unreadable or larger than any record. */

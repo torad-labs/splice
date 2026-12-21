@@ -11,8 +11,8 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import splice.app.control.ConsolePorts
 import splice.app.control.ServerLifecycleOutcome
+import splice.app.control.ServerMountPorts
 import splice.app.control.mount.ControlGuard
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
@@ -21,13 +21,11 @@ import splice.core.util.Cancellables
 import splice.core.util.SafeFailureText
 import splice.http.JsonBody
 import splice.topology.TopologyFindings
-import splice.topology.TopologyLoader
 import splice.topology.TopologyWriter
-import java.nio.file.Files
 import java.nio.file.Path
 
 internal class ServerLifecycleRoutes(
-    private val ports: ConsolePorts,
+    private val ports: ServerMountPorts,
     private val guard: ControlGuard,
 ) {
     private val jsonBody = JsonBody()
@@ -64,7 +62,7 @@ internal class ServerLifecycleRoutes(
 
     private suspend fun applyConfigure(call: ApplicationCall, writer: TopologyWriter, input: ServerConfigureInput) {
         val stored = Cancellables.runCatchingCancellable {
-            TopologyLoader.parse(Files.readString(writer.path))
+            writer.read()
         }.fold(
             onSuccess = { it },
             onFailure = { failure ->
@@ -143,7 +141,7 @@ internal class ServerLifecycleRoutes(
         val writer = ports.topology
             ?: return LoadedTopology(ports.serverMode?.configuredTopology() ?: Topology(), readError = null)
         return Cancellables.runCatchingCancellable {
-            TopologyLoader.parse(Files.readString(writer.path))
+            writer.read()
         }.fold(
             onSuccess = { LoadedTopology(it, readError = null) },
             onFailure = { failure ->

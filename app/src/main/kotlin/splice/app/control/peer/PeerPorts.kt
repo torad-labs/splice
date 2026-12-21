@@ -91,9 +91,10 @@ internal data class PeerServices(
     val helpers: PeerHelpers? = null,
     val mail: PeerMail? = null,
     val harnesses: HarnessCatalog = HarnessCatalog(),
+    /** The daemon's one subscription to seatd's events, which every seat reader shares while it holds. */
+    val seats: SeatdSeatEvents? = null,
 )
 
-/** Where the routes read [PeerServices] at each request: the daemon sets them after the server is built. */
 internal fun interface PeerServiceSource {
     fun services(): PeerServices
 }

@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.modes.DaemonModes
 import splice.app.modes.ModeMcp
 import splice.core.mode.ModeSetting
@@ -65,7 +66,7 @@ class FeedCommandTest {
             ConfigService(paths, envReader = { null }),
             ControlAuth(MgmtKey(paths), {}),
         )
-        control.ports.modes = modes
+        control.fixture.modes = modes
         runBlocking { control.start() }
     }
 

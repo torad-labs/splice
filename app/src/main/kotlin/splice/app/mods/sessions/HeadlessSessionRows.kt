@@ -1,6 +1,6 @@
 package splice.app.mods.sessions
 
-import splice.app.control.ConsolePorts
+import splice.app.control.ModPorts
 import splice.core.util.HandledFailures
 import splice.sessions.registry.ServedLaunchRows
 import splice.sessions.registry.SessionAvailability
@@ -12,7 +12,7 @@ import splice.sessions.registry.SessionStatus
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
-internal class HeadlessSessionRows(private val ports: ConsolePorts) : ServedLaunchRows {
+internal class HeadlessSessionRows(private val ports: ModPorts) : ServedLaunchRows {
     override fun rows(): List<SessionRecord> {
         val launches = ports.modLaunches?.servingLaunches().orEmpty()
         val processes = HashMap<String, SessionAvailability>()

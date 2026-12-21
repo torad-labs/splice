@@ -68,8 +68,7 @@ class CodeModeSupersededCellTest : CodeModeBridgeTestSupport() {
     fun `pre-conversation-field state loads as an independent key and never closes its parked instance`() {
         val location = stateLocation()
         val saved = CodeModeRecords.of("synthetic-legacy", 0, 1_000).also {
-            it.phase = CodeModePhase.STARTING
-            it.sessionId = "synthetic-shared-session"
+            it.update { copy(phase = CodeModePhase.STARTING, sessionId = "synthetic-shared-session") }
         }.snapshot()
         val json = Json { encodeDefaults = true }
         CodexCodeModeStore(location, json, {}).save(listOf(saved.restore()), emptyList())
@@ -85,8 +84,12 @@ class CodeModeSupersededCellTest : CodeModeBridgeTestSupport() {
         registry.retainedCells.acquire(loaded)
         registry.retainedCells.release(loaded)
         val incoming = CodeModeRecords.of("synthetic-current", 0, 1_000).also {
-            it.sessionId = "synthetic-shared-session"
-            it.conversationId = "synthetic-current-conversation"
+            it.update {
+                copy(
+                    sessionId = "synthetic-shared-session",
+                    conversationId = "synthetic-current-conversation",
+                )
+            }
         }
         try {
             assertTrue(registry.add(incoming))
@@ -110,13 +113,12 @@ class CodeModeSupersededCellTest : CodeModeBridgeTestSupport() {
             closeSession = CodeModeSessionEnd(closed::add),
         )
         val completed = CodeModeRecords.of("synthetic-first-model", 0, 1_000).also {
-            it.conversationId = "synthetic-conversation"
+            it.update { copy(conversationId = "synthetic-conversation") }
         }
         assertTrue(registry.add(completed))
         registry.complete(completed, "done")
         val busy = CodeModeRecords.of(completed.key, 1, 1_000).also {
-            it.phase = CodeModePhase.STARTING
-            it.conversationId = completed.conversationId
+            it.update { copy(phase = CodeModePhase.STARTING, conversationId = completed.conversationId) }
         }
         assertTrue(registry.add(busy))
         val cell = ScriptedCell(ArrayDeque())
@@ -125,7 +127,7 @@ class CodeModeSupersededCellTest : CodeModeBridgeTestSupport() {
             registry.retainedCells.acquire(busy)
         }
         val incoming = CodeModeRecords.of("synthetic-other-model", 0, 1_000).also {
-            it.conversationId = completed.conversationId
+            it.update { copy(conversationId = completed.conversationId) }
         }
         try {
             assertTrue(registry.add(incoming))

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.app.peer.PeerMcpLaunch
 import splice.core.util.EnvReader
 
 class PeerMcpLaunchTest {

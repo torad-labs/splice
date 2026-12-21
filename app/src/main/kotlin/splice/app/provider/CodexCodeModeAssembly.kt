@@ -54,9 +54,9 @@ internal class CodexCodeModeAssembly(
     ),
     private val sessionIdle: CodeModeSessionIdle =
         (sessionAlive as? CodeModeSessionLiveness)?.idle ?: CodeModeSessionIdle { false },
+    private val performance: splice.app.observability.PerfTelemetry? = null,
 ) {
     internal val controls: HeadCodeModeControls = HeadCodeModeControls(sessionAlive as? CodeModeSessionLiveness)
-    internal var performance: splice.app.observability.PerfTelemetry? = null
     internal val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs()
 
     private val owners = ConcurrentHashMap<String, CodeModeBridgeRoutes>()
@@ -120,7 +120,8 @@ internal class CodexCodeModeAssembly(
                         memoryBudgetMb = ctx.providerCfg.quirks.codeModeMemoryMb ?: DEFAULT_POOL_MEMORY_MB,
                     ),
                     cellHeapMb = ctx.providerCfg.quirks.codeModeHeapMb ?: DEFAULT_HEAP_MB,
-                ).also { it.performance = performance },
+                    performance = performance,
+                ),
                 state = CodeModeStateLocation(
                     dir = statePaths.headsDir.resolve(ctx.key).resolve(CODE_MODE_DIR),
                     legacyFile = statePaths.stateDir.resolve("${ctx.key}$CODE_MODE_STATE_SUFFIX"),

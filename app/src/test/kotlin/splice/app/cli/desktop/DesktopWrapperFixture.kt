@@ -62,7 +62,7 @@ abstract class DesktopWrapperFixture(protected val tmp: Path) {
 
     protected fun layLauncher() {
         Files.createDirectories(state)
-        DesktopPrograms(state).lay()
+        DesktopPrograms(state, env).lay()
     }
 
     protected fun dropIn(text: String = """{"parentSettingsBehavior":"merge"}"""): Path {

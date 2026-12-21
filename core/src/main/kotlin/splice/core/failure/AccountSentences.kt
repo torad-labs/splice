@@ -10,20 +10,28 @@ internal object AccountSentences {
         val head = facts.head
         val block = cause.block ?: return Said("$head's account may not use this model", cause.said)
         val whose = block.login?.let { "$head's login $it" } ?: "$head's account"
-        val terms = facts.providerName?.let { "$it's updated terms" } ?: "updated terms"
         return when (block.step) {
-            OwnerStep.ACCEPT_TERMS -> Said(
-                "$whose is blocked until its owner accepts $terms",
-                next = Next.Then("Accept them in ${block.where} with that account, then send the message again."),
-            )
+            OwnerStep.ACCEPT_TERMS -> acceptTerms(whose, block.where, facts.providerName)
             OwnerStep.ALLOW_SUBSCRIPTION_ACCESS -> Said(
                 "$whose is blocked until its organization allows subscription access",
                 next = Next.Then("An admin allows it in ${block.where} first, then send the message again."),
+            )
+            OwnerStep.ADD_CREDIT -> Said(
+                "$whose has insufficient balance",
+                next = Next.Then("Add credit in ${block.where} first, then send the message again."),
             )
             OwnerStep.CHANGE_PLAN -> Said(
                 "$whose has no access on its current plan",
                 next = Next.Then("Its owner changes the plan in ${block.where} first, then send the message again."),
             )
         }
+    }
+
+    private fun acceptTerms(whose: String, where: String, provider: String?): Said {
+        val terms = provider?.let { "$it's updated terms" } ?: "updated terms"
+        return Said(
+            "$whose is blocked until its owner accepts $terms",
+            next = Next.Then("Accept them in $where with that account, then send the message again."),
+        )
     }
 }

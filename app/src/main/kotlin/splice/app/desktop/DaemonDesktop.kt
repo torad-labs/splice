@@ -41,7 +41,6 @@ import splice.app.desktop.setup.DesktopPrograms
 import splice.app.desktop.setup.DesktopSettingsFile
 import splice.app.desktop.setup.DesktopSettingsTidy
 import splice.app.desktop.setup.DesktopSwitch
-import splice.app.desktop.setup.SeatdPresence
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.CredentialBeat
 import splice.app.provider.CredentialChanged
@@ -57,13 +56,18 @@ import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.head.HeadModels
+import splice.http.RefusalVoice
+import splice.http.relay.RelaySpeaker
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.share.relay.AuthenticatedRelay
 import splice.share.server.ShareMachine
+import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.storage.speed.SessionSpeeds
 import splice.upstream.codemode.ProcessDispatchers
+import splice.upstream.codemode.ProcessWaiter
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -80,6 +84,8 @@ internal class DaemonDesktop(
     private val library: DesktopAppLibrary = DesktopAppLibrary(),
     private val turnKey: TurnKey? = null,
     private val sessionSpeeds: SessionSpeeds? = null,
+    private val background: CoroutineScope? = null,
+    private val onDemandDesktopRefresh: DesktopRosterRefresh? = null,
 ) : DesktopPolicyTarget, HarnessTarget {
     private val key = DesktopKey(statePaths.desktopKeyFile, log)
     private val records = DesktopRecords(statePaths.desktopFile, log)
@@ -142,10 +148,6 @@ internal class DaemonDesktop(
     @Volatile
     private var rosters: ModelRosters? = null
 
-    /** Wired by Daemon once Antigravity is set up so on-demand refreshes also re-read agy. */
-    @Volatile
-    internal var onDemandDesktopRefresh: DesktopRosterRefresh? = null
-
     @Volatile
     private var door: String? = null
     private val io = ProcessDispatchers().io()
@@ -154,10 +156,6 @@ internal class DaemonDesktop(
     /** A republish a drifted lineup asked for is on its way: a drift read meanwhile asks for none, and a read after it
      *  asks again if the door still differs. */
     private val drifting = AtomicBoolean(false)
-
-    /** The daemon's own scope, wired by Daemon before [open]: a door whose lineup drifted republishes on it. */
-    @Volatile
-    internal var background: CoroutineScope? = null
 
     /** Each thing that can fail at every beat or read, said once until it succeeds again. */
     private val failures = FailureSaidOnce(log)
@@ -200,8 +198,8 @@ internal class DaemonDesktop(
         val tiers = AnthropicTiers()
         val selectors = DoorSelectors { model -> tiers.tierOf(model) == null && aliases.of(model) != null }
         val tidy = DesktopSettingsTidy(DesktopSettingsFile(), records, selectors, log)
-        val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log).also {
-            it.seatdInstalled = SeatdPresence { SeatdInstaller(statePaths.envReader).ready() }
+        val switch = DesktopSwitch(lineups, records, key, door, app, tidy, log) {
+            SeatdInstaller(statePaths.envReader).ready()
         }
         switch.tidy()
         // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written
@@ -219,11 +217,18 @@ internal class DaemonDesktop(
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
-        val callers = listOf(DesktopCaller(key, records, log), terminal)
+        val desktopCaller = DesktopCaller(key, records, log)
+        val callers = listOf(desktopCaller, terminal)
         val doorway = DesktopDoor(callers, lineups, sessionSpeeds = sessionSpeeds, desktop = topology.desktop)
         team.open(lineups, topology)
         network.open(doorway, NetworkCaller(lane, machine), lane, PickerRows(claude::rows), machine)
-        opened = DesktopService(doorway, switch, lane, lineups, records)
+        // desktop-remote-door: Claude (Splice) on another machine's door, through a relay that sends no key there.
+        val speaker = RelaySpeaker(RefusalVoice(DESKTOP_ERROR_PREFIX), "desktop")
+        val relay = AuthenticatedRelay(
+            turnKey ?: TurnKey(MgmtKey(statePaths)),
+        ).open(machine, log, speaker, ProcessWaiter())
+        val remote = RemoteDoorRelay(desktopCaller, records, relay)
+        opened = DesktopService(doorway, switch, lane, remote, lineups, records)
     }
 
     /** The model catalog built again from the providers signed in now and served from here on: a provider's credential
@@ -316,7 +321,12 @@ internal class DaemonDesktop(
         val at = door ?: return@withLock null
         withContext(io) {
             val written = (listOf(library) + library.beside()).count { desktop ->
-                Cancellables.runCatchingCancellable { desktop.publish(at, reset = reset) }.fold(
+                // Claude (Splice) on another machine's door names the relay beside this door (desktop-remote-door).
+                val doors = listOf(at, app.relay(at))
+                val wrote = Cancellables.runCatchingCancellable {
+                    doors.map { desktop.publish(it, reset = reset) }.any { it }
+                }
+                wrote.fold(
                     onSuccess = { it },
                     onFailure = {
                         log("[desktop] the policy was not written: ${SafeFailureText.render(it)}\n")

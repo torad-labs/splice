@@ -5,10 +5,10 @@
 package splice.app.control.server
 
 import io.ktor.server.routing.Route
-import splice.app.control.ConsolePorts
+import splice.app.control.ServerMountPorts
 import splice.app.control.mount.ControlGuard
 
-internal class ServerMount(ports: ConsolePorts, guard: ControlGuard) {
+internal class ServerMount(ports: ServerMountPorts, guard: ControlGuard) {
     private val replies = ServerModeReplies(ports)
     private val lifecycle = ServerLifecycleRoutes(ports, guard)
     private val mode = ServerModeRoutes(replies, guard)

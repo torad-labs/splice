@@ -44,8 +44,12 @@ internal class CodeModeNativeSteps(
             request.record,
             growthBytes = CodeModeWeight.STORED.json(receipt) + CodeModeWeight.STORED.json(notification),
         ) {
-            it.deliveredOnly = it.deliveredOnly + receipt
-            it.progress.nativeNotifications = it.progress.nativeNotifications + notification
+            it.update {
+                copy(
+                    deliveredOnly = deliveredOnly + receipt,
+                    progress = progress.copy(nativeNotifications = progress.nativeNotifications + notification),
+                )
+            }
         }
         observation(cell)?.notification(step.text)
         request.sink.addTextBlock(step.text)
@@ -74,7 +78,7 @@ internal class CodeModeNativeSteps(
             NativeCodeModeOutput.FormatOptions(observation.toolPolicy.showCellOverhead, elapsed),
         )
         val output = CodeModeFunctionOutput.body(content)
-        if (step is CodeModeStep.Completed) registry.changes.edit(record) { it.nativeCompleted = true }
+        if (step is CodeModeStep.Completed) registry.changes.edit(record) { it.update { copy(nativeCompleted = true) } }
         if (step is CodeModeStep.Yielded) observation.handOff()
         registry.complete(record, JsonWire.string(output), output)
         return CodeModeLocalOutcome.success()

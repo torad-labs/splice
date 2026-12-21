@@ -132,7 +132,9 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
         // A store an older splice wrote, which abandoned the record and went on upstream on its client calls.
         val record = manager.registry.recordsFor(stateFiles.records().single().getValue("key").jsonPrimitive.content)
             .single()
-        manager.registry.changes.save(record) { it.error = "$CODE_MODE_ABANDONED: synthetic; source was not rerun" }
+        manager.registry.changes.save(record) {
+            it.update { copy(error = "$CODE_MODE_ABANDONED: synthetic; source was not rerun") }
+        }
         val stored = stateFiles.text()
         assertTrue("code-mode history no longer places the running script" in stored, "the store keeps the detail")
 
@@ -161,7 +163,9 @@ class CodeModeHistoryPlacementTest : CodeModeBridgeTestSupport() {
         // yet the client keeps its reasoning ahead of the second script's.
         val key = stateFiles.records().first().getValue("key").jsonPrimitive.content
         val first = manager.registry.recordsFor(key).single { it.origin.outerCallId == "outer-1" }
-        manager.registry.changes.save(first) { it.error = "$CODE_MODE_ABANDONED: synthetic; source was not rerun" }
+        manager.registry.changes.save(first) {
+            it.update { copy(error = "$CODE_MODE_ABANDONED: synthetic; source was not rerun") }
+        }
 
         val restored = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("must not run")))))
         var posted = ""

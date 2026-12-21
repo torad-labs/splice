@@ -7,11 +7,9 @@ import splice.core.topology.Topology
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.storage.config.StatePaths
-import splice.topology.TopologyLoader
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.usage.quota.ClientUserAgent
-import java.nio.file.Path
 
 /** One daemon's Claude login machinery: the [owner] of each command's own login, and the [accounts] port the
  *  `client` arm serves a head's added subscriptions through. Both sign in through the same [ClaudeAccountSignIn], so
@@ -27,9 +25,8 @@ internal class ClaudeLoginWiring(
     private val identityRefresh: ClaudeIdentityRefresh? = null,
     private val poolChanges: ClaudePoolChanges? = null,
 ) {
-    fun create(topologyPath: Path?): ClaudeLoginArm {
+    fun create(topology: Topology): ClaudeLoginArm {
         val home = paths.rootDir.parent ?: paths.rootDir
-        val topology = topologyPath?.let(TopologyLoader::loadOrMaterialize) ?: Topology()
         val places = ClaudeLoginLocations(home, paths).read(topology)
         val dispatcher = ProcessDispatchers().io()
         val native = NativeClaudeAuth(wrap, mapOf("HOME" to home.toString()), dispatcher)

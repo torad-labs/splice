@@ -172,8 +172,8 @@ internal abstract class SessionRelaunchRig {
                 auth = ControlAuth(mgmtKey = mgmt, log = { }),
                 runtime = ControlRuntime(launchService = launch, sessions = registry()),
             )
-            control.ports.sessionDriver = SessionDriver(terminal, panes)
-            control.ports.processes = ProcessReads { processes }
+            control.fixture.sessionDriver = SessionDriver(terminal, panes)
+            control.fixture.processes = ProcessReads { processes }
             runBlocking { control.start() }
             val client = HttpClient(CIO) { expectSuccess = false }
             try {

@@ -24,7 +24,7 @@ private const val SINGLE_LOGIN_LABEL = "primary"
  *  CALL time, the SessionsWiring rule. */
 internal class SessionAccountLabels(
     private val heads: Map<String, ManagedHead>,
-    private val ports: ConsolePorts,
+    private val ports: AccountPorts,
 ) : SessionAccountOf {
     override fun forRecords(records: List<SessionRecord>): SessionAccountOf {
         val byHead = records.groupBy { it.head }

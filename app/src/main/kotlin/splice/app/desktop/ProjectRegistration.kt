@@ -3,6 +3,7 @@ package splice.app.desktop
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.app.process.LinuxProc
 import splice.client.ClaudeFolderGrant
 import splice.client.mcp.ClaudeCodeVersionsDir
 import splice.client.wrap.UNWRAPPED_CLAUDE
@@ -28,6 +29,7 @@ private const val TRUST_BYTES = 16_777_216
 
 // why: Desktop writes a small installation receipt, never the executable or its archive.
 private const val DESKTOP_RECEIPT_BYTES = 65_536
+private val proc = LinuxProc()
 private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 
 /** Folder trust is Claude Code's own grant for the session's canonical working directory, read from the operator's
@@ -37,9 +39,9 @@ private val privatePermissions = PosixFilePermissions.fromString("rwx------")
 internal class ProjectRegistration(home: Path) {
     // The real home: macOS reports a process's executable by its real path, so /tmp homes compare as /private/tmp.
     private val home = PathProbe.real(home)
-    private val linux = Files.isDirectory(Path.of("/proc/self"))
+    private val linux = Files.isDirectory(proc.self)
     private val user = if (linux) {
-        Files.getOwner(Path.of("/proc/self"))
+        Files.getOwner(proc.self)
     } else {
         home.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
     }
@@ -152,9 +154,9 @@ internal class ProjectRegistration(home: Path) {
 private class LiveProcess(pid: Long, linux: Boolean, lookup: UserPrincipalLookupService) {
     private val handle = if (linux) null else ProcessHandle.of(pid).orElse(null)?.info()
     val owner: UserPrincipal? = if (linux) {
-        Files.getOwner(Path.of("/proc/$pid"))
+        Files.getOwner(proc.process(pid))
     } else {
         handle?.user()?.orElse(null)?.let(lookup::lookupPrincipalByName)
     }
-    val running: Path? = if (linux) Path.of("/proc/$pid/exe") else handle?.command()?.orElse(null)?.let(Path::of)
+    val running: Path? = if (linux) proc.executable(pid) else handle?.command()?.orElse(null)?.let(Path::of)
 }

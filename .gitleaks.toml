@@ -44,8 +44,8 @@ regexes = [
 # Vetted single-file fixtures already triaged in .gitleaksignore, scoped with condition = "AND"
 # (exact file path AND exact secret value) so `gitleaks detect --no-git --source <abs-dir>`
 # (used by `rig run` snapshot scanning without `.git`) passes without relaxing any rule globally
-# or allowing new secrets in those files. Sync these entries to torad-labs/github-operator
-# policy/gitleaks/splice.toml so `operator sync` preserves them.
+# or allowing new secrets in those files. splice PR #1159 added these to the repo copy; the
+# 2026-12 sync (splice #1202) overwrote them, so they live here, where `operator sync` keeps them.
 
 [[rules.allowlists]]
 description = "Claude Code public OAuth PKCE client id (vetted 2026-10-04)"

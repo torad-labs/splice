@@ -42,7 +42,7 @@ internal class PeerManagementRoutes(
         val matchedSeats = mutableSetOf<String>()
         val snap = store.snapshot
         val registered = snap.peers.values.sortedBy { it.name }.map { config ->
-            val seat = matchSeat(snap, config, liveSeats)
+            val seat = parts.registeredSeat(snap, config, liveSeats)
             seat?.let { matchedSeats += it.seat }
             describe(snap, config, seat, records)
         }
@@ -136,7 +136,7 @@ internal class PeerManagementRoutes(
 
     private suspend fun staleOwnerCandidates(): List<String> {
         val snap = store.snapshot
-        val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }?.map { it.seat }?.toSet()
+        val liveSeats = parts.seatd?.liveSeatNames()
         return snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
             val owner = snap.nativeOwners[peer.name]
             val deadOwner = owner != null && !ownerProcesses.live(owner)
@@ -157,13 +157,6 @@ internal class PeerManagementRoutes(
         }
     }
 
-    private fun matchSeat(snap: PeerSnapshot, config: PeerConfig, liveSeats: List<SeatdSeat>): SeatdSeat? {
-        if (liveSeats.isEmpty()) return null
-        val label = snap.labels[config.name]
-        val ownerPid = snap.nativeOwners[config.name]?.pid
-        return parts.seatd?.matchSeat(liveSeats, config.name, ownerPid, config.sessionId, label?.seat)
-    }
-
     private fun describe(
         snap: PeerSnapshot,
         config: PeerConfig,
@@ -176,7 +169,7 @@ internal class PeerManagementRoutes(
         val seatName = seat?.seat ?: label?.seat
         val displayName = label?.displayName ?: seatName ?: config.name
         val limit = limits.of(config.name)
-        val transport = Describe.transportOf(
+        val transport = PeerMcpWire.transportOf(
             seat = seat,
             isCodex = config.name in snap.codexes,
             isNative = config.name in snap.nativeInboxes,
@@ -223,13 +216,6 @@ internal class PeerManagementRoutes(
     }
 
     private object Describe {
-        fun transportOf(seat: SeatdSeat?, isCodex: Boolean, isNative: Boolean): String = when {
-            isCodex -> "codex"
-            isNative && seat?.isPipe == true -> "native-pipe"
-            isNative -> "native"
-            else -> "helper"
-        }
-
         fun webhook(config: PeerConfig, lastOutcome: String?) = config.webhook?.let { webhook ->
             buildJsonObject {
                 put("url", webhook.url)

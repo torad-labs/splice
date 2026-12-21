@@ -107,12 +107,15 @@ internal class ControlStores(
         daemon.log,
     )
 
+    val activity = ConsoleWiring.activityStores(daemon.statePaths, daemon.config)
+    val spending = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log, webhooks)
+
     /** V4-134: the daemon's ONE console publisher, which every head reports through. */
     val console = ConsoleEventPublisher(
-        ConsoleWiring.activityStores(daemon.statePaths, daemon.config),
+        activity,
         slots = TeamSlotInstructions(teams, ConsoleWiring.sessionAddress(daemon.statePaths)),
         // V4-133 review: the budgets and alerts above, enforced on every head's turns (BudgetWiringPinTest).
-        budgets = ConsoleWiring.budgetEnforcement(perfRows, budgets, alerts, probeScope, daemon.log, webhooks),
+        budgets = spending,
         // V4-252: a SendMessage name is stored with the session holding it then (ConsoleActivityPublishTest).
         names = ConsoleWiring.nameHolders(daemon.statePaths),
         // 2026-10-19: the tools a session is inside, read from the wire, feed the registry's heard-from time.

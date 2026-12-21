@@ -20,6 +20,7 @@ import splice.control.mcp.McpRoutes
 import splice.control.mcp.hub.McpHubRoutes
 import splice.core.util.LogSink
 import splice.storage.config.StatePaths
+import splice.topology.TopologySnapshot
 
 /** The /mcp/{name} rows are the only ones that also admit the MCP access key ([Door.MCP]). The host's sweeper
  *  and its open sessions belong to this mount: the server starts and stops them through [start] and [stop]. */
@@ -31,11 +32,14 @@ internal class McpMount(
     statePaths: StatePaths? = null,
     log: LogSink = LogSink {},
     harnessesOverride: McpHarnessRoutes? = null,
+    snapshot: TopologySnapshot? = null,
 ) : ControlMount, BoundResource {
     private val routes = McpRoutes(host)
     private val hub = host.hub?.let(::McpHubRoutes)
     private val access = McpAccessRoutes(guard.mcpAccessKey)
-    private val harnesses = harnessesOverride ?: statePaths?.let { McpHarnessRoutes(it, log = log) }
+    private val harnesses = harnessesOverride ?: statePaths?.let {
+        McpHarnessRoutes(it, log = log, seams = splice.app.mcp.McpHarnessSyncSeams(snapshot = snapshot))
+    }
 
     /** Shared mutex serializing `/api/mcp/harnesses/{import,sync}` with daemon background auto-sync. */
     internal val harnessSyncLock: Mutex? get() = harnesses?.mutation

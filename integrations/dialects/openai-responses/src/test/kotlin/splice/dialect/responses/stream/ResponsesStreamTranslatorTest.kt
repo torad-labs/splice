@@ -317,11 +317,6 @@ class ResponsesStreamTranslatorTest {
         assertTrue(sink.calls.contains("text#0:still read"))
     }
 
-    // DR-130: a compact turn takes the single-round path (fold/reanchor/toolSearch are all null
-    // when meta.compact), and partialOrNull returned null for compact — so the usage this very
-    // reducer harvests from response.failed "so the salvage is not permanently zero" was thrown
-    // away on the ONE turn class the cost doctrine is written about. The buffer copies stay
-    // skipped (nothing re-anchors a compaction); only the billed burn rides.
     @Test
     fun `a failed compact turn still carries its billed usage`() = runTest {
         val sink = RecordingSink()
@@ -337,7 +332,20 @@ class ResponsesStreamTranslatorTest {
         val failure = outcome as TurnOutcome.Failure
         assertEquals(9000, failure.partial?.usage?.inputTokens, "the compaction's billed input must survive")
         assertEquals(120, failure.partial?.usage?.outputTokens, "the compaction's billed output must survive")
-        assertEquals("", failure.partial?.text?.bodyText, "no buffer copies for a turn that never re-anchors")
+        assertEquals("", failure.partial?.text?.bodyText)
+    }
+
+    @Test
+    fun `a torn compact turn preserves streamed summary text for mid-stream continuation`() = runTest {
+        val delta =
+            """{"type":"response.output_text.delta","output_index":0,"delta":"<summary>\n1. Primary Request"}"""
+        val outcome = ResponsesStreamTranslator(ctx(compact = true)).driveTurn(
+            listOf(ev(delta)).asFlow(),
+            RecordingSink(),
+        )
+        val failure = outcome as TurnOutcome.Failure
+        assertEquals("<summary>\n1. Primary Request", failure.partial?.text?.bodyText)
+        assertTrue(failure.partial?.text?.emittedText == true)
     }
 
     @Test

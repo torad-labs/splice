@@ -14,9 +14,9 @@ internal class CodeModeNativeRuntimes(
     private val enabled: Boolean,
     private val limits: PoolLimits,
     private val cellHeapMb: Int,
+    private val performance: splice.app.observability.PerfTelemetry? = null,
 ) : CodeModeRuntimes {
     private val artifact = NativeHostArtifact()
-    internal var performance: splice.app.observability.PerfTelemetry? = null
 
     override fun availability(): CodeModeAvailability = if (enabled) {
         artifact.availability()

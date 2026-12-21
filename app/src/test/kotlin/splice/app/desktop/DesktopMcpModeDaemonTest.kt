@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
+import splice.app.DaemonStartup
 import splice.app.cli.mcp.McpStdioCommand
 import splice.app.cli.mcp.McpStdioPipes
 import splice.app.desktop.setup.DesktopManagedPolicy
@@ -333,8 +334,8 @@ class DesktopMcpModeDaemonTest {
                             log = {},
                             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
                             topologyPath = config,
+                            startup = DaemonStartup(modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)),
                         )
-                        daemon.modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)
                         daemon.start()
                         try {
                             awaitListening(controlPort)

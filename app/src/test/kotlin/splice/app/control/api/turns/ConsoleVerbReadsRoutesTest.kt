@@ -38,6 +38,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.sources.PerfRowsFileSource
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
@@ -170,7 +171,7 @@ class ConsoleVerbReadsRoutesTest {
 
         val unknown = req { get("$url/api/heads/nope/trace") { auth() } }
         assertEquals(HttpStatusCode.BadRequest, unknown.status)
-        control.ports.wires = WireTaps()
+        control.fixture.wires = WireTaps()
         val off = req { get("$url/api/heads/$HEAD_KEY/wire") { auth() } }
         assertEquals(HttpStatusCode.Conflict, off.status)
         assertTrue(off.bodyAsText().contains("wire tap is off for head $HEAD_KEY"), off.bodyAsText())
@@ -179,8 +180,8 @@ class ConsoleVerbReadsRoutesTest {
     @Test
     fun `an unwired port answers a named 503, never an empty payload`() = runBlocking {
         awaitPort()
-        control.ports.traceDir = null
-        control.ports.wires = null
+        control.fixture.traceDir = null
+        control.fixture.wires = null
         reads.forEach { read ->
             val response = req { get(read) { auth() } }
             assertEquals(HttpStatusCode.ServiceUnavailable, response.status, read)
@@ -193,10 +194,10 @@ class ConsoleVerbReadsRoutesTest {
     /** The three ports, as ConsoleWiring.wireVerbReads assigns them: a provider that needs no network
      *  (the client's own login publishes no list), an empty trace dir, and a tap holding two bodies. */
     private fun wireAll() {
-        control.ports.traceDir = traceDir
+        control.fixture.traceDir = traceDir
         val tap = WireTap(keep = 4)
         listOf("""{"n":0}""", """{"n":1}""").forEach { tap.record(meta(), it, null) }
-        control.ports.wires = WireTaps().apply { put(HEAD_KEY, tap) }
+        control.fixture.wires = WireTaps().apply { put(HEAD_KEY, tap) }
     }
 
     private fun meta() = TurnMeta(

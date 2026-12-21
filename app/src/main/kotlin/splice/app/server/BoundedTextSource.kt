@@ -8,12 +8,12 @@ import splice.app.provider.local.JdkLocalHttp
 import splice.app.provider.local.LocalHttpBodyTooLarge
 import splice.core.process.ProcessTree
 import splice.core.util.MonoClock
+import splice.http.HttpClients
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection.HTTP_MULT_CHOICE
 import java.net.HttpURLConnection.HTTP_OK
-import java.net.http.HttpClient
 import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -37,7 +37,7 @@ internal class BoundedTextSource(
     private val configDir: Path,
 ) {
     private val http = lazy {
-        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(spec.timeoutSeconds)).build()
+        HttpClients().jdk(Duration.ofSeconds(spec.timeoutSeconds))
     }
     private val oversized = "${spec.noun} output is too large"
     private val httpTimeout = "${spec.noun} HTTP request timed out"

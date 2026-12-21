@@ -446,6 +446,11 @@ All of these are named constants, each with a `// why:` line, as the silent-cons
 - **The supervisor** runs in the daemon, owned by B and wired by D. At daemon start, for each
   `peers/<name>/peer.json`, it adopts a helper whose `helper.json` pid is alive with a matching procStart.
   Otherwise it starts one. Every 10 s it reconciles, restarting a dead helper after `min(60 s, 2^(n-1) s)`.
+  While any peer is registered it holds the daemon's one `seatd subscribe --all` (when seatd is installed and
+  takes it): a seat seatd says ended reconciles at once, revoking the peer bound to it, and every reader of seats
+  (the tick, `GET /api/peers`, `list_peers`) answers from that subscription instead of running `seatd list`.
+  Without seatd, or with one whose `subscribe` takes no `--all`, seats are listed as before. The tick stays for what
+  sends no event: a helper or a native owner is a process the daemon did not start, whose end it sees only by looking.
   It exposes `start`, `stop`, `reload` and `status`. `reload` sends SIGHUP to the host, and every peer looks at its
   `peer.json` at once; a peer whose files are unchanged keeps running as it was.
 - **Helper start,** in this order:

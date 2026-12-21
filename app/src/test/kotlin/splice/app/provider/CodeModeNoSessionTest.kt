@@ -65,6 +65,11 @@ class CodeModeNoSessionTest {
 
                 assertEquals(200, answer.status, answer.describe())
                 assertEquals(ANSWER, answer.text, answer.describe())
+                // The client's own tool is the one that reaches the model, as an ordinary function: code mode
+                // declaring its own `exec` beside it would leave the client's unreachable without saying so.
+                val sent = ledger.reads().single().body
+                assertTrue("\"name\":\"exec\"" in sent, "the client's own exec reaches the model: $sent")
+                assertFalse("\"type\":\"custom\"" in sent, "no code-mode surface beside the client's exec: $sent")
             }
         }
 }

@@ -73,11 +73,12 @@ public object ClaudeReplies : ProviderDeviation {
         return blocked(message, ErrorMessage.said(reply.body))
     }
 
-    /** Anthropic's bare refusal of a subscription login's request: a 429 naming no reason, no wait and no window. */
+    /** Anthropic's bare refusal of a subscription login's request: a 429 naming no reason, no wait, and nothing from
+     *  the provider's own rate limiter — a limiter that says it rejected the request is a limit, whatever it claims. */
     private fun notClaudeCode(reply: FailedReply, message: String?): Boolean =
         reply.status == HttpStatus.TOO_MANY_REQUESTS && message == BARE_ERROR &&
             reply.header(ReplyFacts.RETRY_AFTER_HEADER) == null &&
-            PlanLimits.rejectedClaim { reply.header(it) } == null
+            !PlanLimits.rejected { reply.header(it) }
 
     override fun event(event: FailedEvent): FailureCause.Provider? {
         if (event.type != ERROR_EVENT) return null

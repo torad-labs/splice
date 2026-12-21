@@ -175,4 +175,20 @@ class ClaudeBareRefusalTest {
 
         assertNull(cause, "a spent window is that limit, not a refusal")
     }
+
+    /** A spend bucket and a claim this build does not know yet are the provider's own limiter speaking: reading
+     *  either as a refusal would end the turn where another login of the same head would have served it. */
+    @Test
+    fun `a bare 429 the provider's own limiter rejected is left to the standard reader whatever it claims`() {
+        for (claim in listOf("overage", "a_window_this_build_does_not_know", null)) {
+            val headers = buildMap {
+                put("anthropic-ratelimit-unified-status", "rejected")
+                claim?.let { put("anthropic-ratelimit-unified-representative-claim", it) }
+            }
+
+            val cause = ClaudeReplies.http(bareRefusal(headers, LoginOwner.SPLICE))
+
+            assertNull(cause, "claim $claim: the limiter refused, so this is a limit, not a refusal")
+        }
+    }
 }

@@ -39,10 +39,11 @@ internal class PeerTailnetVerbs(
     private val err: TerminalOutput,
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {
+    private val identity by lazy { TailnetIdentity(TailscaleCli(env)) }
     private val destinations by lazy {
-        PeerDestinations(TailnetIdentity(TailscaleCli(env)), ShareMachine(LogSink { }).name())
+        PeerDestinations(identity, ShareMachine(LogSink { }).name())
     }
-    private val client by lazy { TailnetPeerClient(io) }
+    private val client by lazy { TailnetPeerClient(io, names = identity) }
     private val machineName = Regex(MACHINE_NAME_PATTERN)
 
     /** Where [to] sends; a target with no `@` is local at once. */

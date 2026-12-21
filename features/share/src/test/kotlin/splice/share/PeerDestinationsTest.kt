@@ -20,6 +20,7 @@ import splice.share.client.TailnetPeerClient
 import splice.share.client.TailnetPeerReply
 import splice.share.server.HostLookup
 import splice.share.server.TailnetIdentity
+import splice.share.server.TailnetNames
 import splice.share.server.TailscaleCommand
 import splice.share.server.TailscaleReply
 import java.net.InetAddress
@@ -77,5 +78,36 @@ internal class PeerDestinationsTest {
         val unavailable = assertInstanceOf(TailnetPeerReply.Unavailable::class.java, reply)
         assertEquals(503, unavailable.status)
         assertTrue(unavailable.reason.contains("build-box resolves to no tailnet address here"), unavailable.reason)
+    }
+
+    @Test
+    fun `a peer DNS does not know is found by the name Tailscale lists it under`() {
+        val status = """{"BackendState":"Running","Self":{"UserID":7,"DNSName":"laptop.example-tailnet.ts.net."},
+            "Peer":{"k1":{"DNSName":"build-box.example-tailnet.ts.net.","HostName":"Box","TailscaleIPs":
+            ["100.101.7.8","fd7a:115c:a1e0::7"]},"k2":{"DNSName":"phone.example-tailnet.ts.net.","HostName":"build-box",
+            "TailscaleIPs":["100.101.7.9"]}}}"""
+        val identity =
+            TailnetIdentity(TailscaleCommand { TailscaleReply.Answered(Json.parseToJsonElement(status).jsonObject) })
+        assertEquals(
+            listOf(InetAddress.getByName("100.101.7.8"), InetAddress.getByName("fd7a:115c:a1e0::7")),
+            identity.addressesOf("build-box"),
+            "matched by MagicDNS name, never by another peer's host name",
+        )
+        assertEquals(emptyList<InetAddress>(), identity.addressesOf("nowhere"))
+        val absent = TailnetIdentity(TailscaleCommand { TailscaleReply.Failed("no Tailscale here") })
+        assertEquals(emptyList<InetAddress>(), absent.addressesOf("build-box"))
+    }
+
+    @Test
+    fun `an address Tailscale lists off the tailnet is never sent to either`() = runBlocking {
+        val unknown = HostLookup { throw java.net.UnknownHostException("build-box") }
+        val off = TailnetNames { listOf(InetAddress.getByName("192.168.1.9")) }
+        val reply = TailnetPeerClient(
+            Dispatchers.IO,
+            unknown,
+            off,
+        ).send("build-box", 1, buildJsonObject { put("to", "x") })
+        val unavailable = assertInstanceOf(TailnetPeerReply.Unavailable::class.java, reply)
+        assertTrue(unavailable.reason.contains("Tailscale lists no peer by that name"), unavailable.reason)
     }
 }

@@ -31,10 +31,11 @@ internal class ShareTailnetSends(
     private val parts: PeerParts,
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) : TailnetPeerSends {
+    private val identity by lazy { TailnetIdentity(TailscaleCli(EnvReader(System::getenv))) }
     private val destinations by lazy {
-        PeerDestinations(TailnetIdentity(TailscaleCli(EnvReader(System::getenv))), ShareMachine(parts.log).name())
+        PeerDestinations(identity, ShareMachine(parts.log).name())
     }
-    private val client by lazy { TailnetPeerClient(io) }
+    private val client by lazy { TailnetPeerClient(io, names = identity) }
 
     /** A target with no `@` is local at once; one with an `@` may ask Tailscale this machine's name, off the caller's
      *  thread. */

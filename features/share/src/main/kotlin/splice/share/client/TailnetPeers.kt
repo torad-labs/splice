@@ -2,7 +2,7 @@
 // "Message a session on another machine"). The sending half: a peer address `<peer>@<machine>` read, where `<machine>`
 // is another machine's Tailscale name, and the message posted to that machine's share listener. A target with no `@`,
 // or whose machine is this one, stays a local send. The machine is reached only at a tailnet address its name
-// resolves to, by that address (so its listener admits the Host whatever the machine's OS calls itself), with no
+// resolves to (or, where this machine's DNS does not know it, the address Tailscale lists for it), by that address (so its listener admits the Host whatever the machine's OS calls itself), with no
 // proxy and no redirect: a name that resolves off the tailnet is not sent to at all.
 package splice.share.client
 
@@ -21,6 +21,7 @@ import splice.share.server.HostLookup
 import splice.share.server.LOCALHOST
 import splice.share.server.MACHINE_NAME_PATTERN
 import splice.share.server.TailnetIdentity
+import splice.share.server.TailnetNames
 import splice.share.server.TailnetRead
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -87,6 +88,8 @@ public sealed class TailnetPeerReply {
 public class TailnetPeerClient(
     private val io: CoroutineDispatcher,
     private val lookup: HostLookup = HostLookup(InetAddress::getAllByName),
+    /** Asked when DNS gives the name no tailnet address: Tailscale's own list of its peers (TailnetIdentity). */
+    private val names: TailnetNames = TailnetNames { emptyList() },
 ) {
     private val http = ShareHttp(io)
     private val tailnet = listOfNotNull(IpLiterals.prefix(TAILNET_IPV4_RANGE), IpLiterals.prefix(TAILNET_IPV6_RANGE))
@@ -112,7 +115,9 @@ public class TailnetPeerClient(
                 emptyList()
             }
         }
-        val onTailnet = addresses.filter { address -> tailnet.any { it.holds(address) } }
+        val onTailnet = addresses.filter(::onTailnet).ifEmpty {
+            withContext(io) { names.addressesOf(machine) }.filter(::onTailnet)
+        }
         val chosen = onTailnet.firstOrNull { it is Inet4Address } ?: onTailnet.firstOrNull { it is Inet6Address }
         return chosen?.let { address ->
             val host = if (address is Inet6Address) "[${address.hostAddress}]" else address.hostAddress
@@ -120,10 +125,12 @@ public class TailnetPeerClient(
         }
     }
 
+    private fun onTailnet(address: InetAddress): Boolean = tailnet.any { it.holds(address) }
+
     private fun unresolved(machine: String): TailnetPeerReply = TailnetPeerReply.Unavailable(
         HttpStatus.SERVICE_UNAVAILABLE,
-        "$machine resolves to no tailnet address here: is it on your tailnet, with MagicDNS on? " +
-            "(`tailscale status` lists the names)",
+        "$machine resolves to no tailnet address here, and Tailscale lists no peer by that name: is it on " +
+            "your tailnet? (`tailscale status` lists the names)",
     )
 
     /** [answer] as the peer routes' answer: their JSON passed on as it is, and anything else said in words. */

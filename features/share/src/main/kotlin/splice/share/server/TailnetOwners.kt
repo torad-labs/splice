@@ -9,6 +9,7 @@ package splice.share.server
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.core.listen.IpLiterals
 import splice.core.util.ElapsedClock
 import splice.core.util.JsonScalars
@@ -18,6 +19,11 @@ import java.net.InetAddress
 /** One machine of the tailnet as Tailscale reports it: the [userId] that logged it in, its MagicDNS short name
  *  ([machine], null when Tailscale gives none splice can show), and whether it is [tagged]. */
 public data class TailnetNode(val userId: String?, val machine: String?, val tagged: Boolean)
+
+/** The addresses Tailscale holds for one machine of the tailnet, by its MagicDNS short name. Blocking. */
+public fun interface TailnetNames {
+    public fun addressesOf(machine: String): List<InetAddress>
+}
 
 /** What asking Tailscale about one machine came to. */
 public sealed class TailnetRead {
@@ -32,7 +38,7 @@ public sealed class TailnetRead {
 public class TailnetIdentity(
     private val command: TailscaleCommand,
     private val clock: ElapsedClock = ElapsedClock(MonoClock::nowMs),
-) {
+) : TailnetNames {
     private val lock = Any()
     private val machineName = Regex(MACHINE_NAME_PATTERN)
     private var self: Held? = null
@@ -71,6 +77,19 @@ public class TailnetIdentity(
             }
         }
         return read
+    }
+
+    /** The tailnet addresses Tailscale holds for the peer whose MagicDNS short name is [machine], whatever this
+     *  machine's own DNS knows: a machine with Tailscale's DNS turned off cannot resolve its peers' names, and Tailscale
+     *  still knows them. Matched by that name alone, which Tailscale keeps unique in a tailnet; a host name is not.
+     *  Empty when Tailscale names no such peer or cannot be asked. */
+    override fun addressesOf(machine: String): List<InetAddress> {
+        val reply = command(listOf("status", "--json")) as? TailscaleReply.Answered ?: return emptyList()
+        val peers = reply.json["Peer"] as? JsonObject ?: return emptyList()
+        return peers.values.filterIsInstance<JsonObject>()
+            .filter { peer -> machine(JsonScalars.str(peer, "DNSName")?.substringBefore('.')) == machine }
+            .flatMap { peer -> (peer["TailscaleIPs"] as? JsonArray).orEmpty() }
+            .mapNotNull { ip -> (ip as? JsonPrimitive)?.takeIf { it.isString }?.content?.let(IpLiterals::parse) }
     }
 
     /** This machine out of `status --json`: Self's user and the first label of its DNS name, while Tailscale runs. */

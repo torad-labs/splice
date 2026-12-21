@@ -31,27 +31,12 @@ public class ClaudeLoginWiring(
         val profiles = ClaudeCredentialProfiles(paths.stateDir, log)
         val identities = identityRefresh
             ?: ClaudeIdentityRefresh(scope, dispatcher, profiles, ClaudeProfileProbe(userAgent, log), log)
-        // A command's own login holds its account while it can send for it, or while its command renews it on its
-        // next run. Signing in the account of a login that is signed out adds that account, so the person has it again.
-        // A login the person removed from splice holds nothing either: splice neither lists nor serves it, so signing
-        // its account in adds it (Nov 21, 2026: a removed login's account answered Already added and was on no card).
-        val held = ClaudeHeldLogins { head, account ->
-            places.firstOrNull { place ->
-                place.target.head.key == head &&
-                    !ClaudeRemovedOwnLogins(place.storeDir, log).removedAccount(account) &&
-                    ClaudeNativeAuth(place.target.head.configDir, place.id, profiles, log).let { auth ->
-                        val evidence = auth.credentialEvidence()
-                        val sends = evidence.presence == CredentialPresence.PRESENT || evidence.renewable
-                        sends && auth.credentialAccount() == account
-                    }
-            }?.id?.wire
-        }
         // One store for both verbs: the sign-in files an account into it, and the arm's remove deletes from it.
         val folders = ClaudeAccountFolders(
             paths.stateDir,
             profileRefresh = identities,
             changes = poolChanges,
-            held = held,
+            held = NativeLoginHolders(places, profiles, log),
             log = log,
         )
         val signIn = ClaudeAccountSignIn(folders, native, scope, log)
@@ -64,5 +49,25 @@ public class ClaudeLoginWiring(
             ),
             accounts = ClaudeAccountsPort(signIn, folders),
         )
+    }
+}
+
+/** A native login holds its account while it can send or renew. Removing it releases the account
+ *  for both offline and daemon sign-in, without rewriting the client’s credentials. */
+public class NativeLoginHolders(
+    private val places: List<ClaudeLoginLocation>,
+    private val profiles: ClaudeCredentialProfiles,
+    private val log: LogSink,
+) : ClaudeHeldLogins {
+    public override fun label(head: String, account: String): String? = places.firstOrNull { place ->
+        place.target.head.key == head && !ClaudeRemovedOwnLogins(place.storeDir, log).removedAccount(account) &&
+            holds(place, account)
+    }?.id?.wire
+
+    private fun holds(place: ClaudeLoginLocation, account: String): Boolean {
+        val auth = ClaudeNativeAuth(place.target.head.configDir, place.id, profiles, log)
+        val evidence = auth.credentialEvidence()
+        val sends = evidence.presence == CredentialPresence.PRESENT || evidence.renewable
+        return sends && auth.credentialAccount() == account
     }
 }

@@ -5,32 +5,27 @@ import splice.auth.claude.ClaudeAccount
 import splice.auth.claude.ClaudeAccountFolders
 import splice.auth.claude.ClaudeAccountLanding
 import splice.auth.claude.ClaudeCredentialProfiles
-import splice.auth.claude.ClaudeHeldLogins
 import splice.auth.claude.ClaudeIdentityRefresh
 import splice.auth.claude.ClaudeLoginLocations
-import splice.auth.claude.ClaudeNativeAuth
 import splice.auth.claude.ClaudePendingAccount
 import splice.auth.claude.ClaudeProfileCall
 import splice.auth.claude.ClaudeProfileProbe
-import splice.auth.claude.ClaudeRemovedOwnLogins
 import splice.auth.claude.NativeAuthStart
 import splice.auth.claude.NativeClaudeAuth
 import splice.auth.claude.NativeClaudeAuthRun
+import splice.auth.claude.NativeLoginHolders
 import splice.auth.claude.NativeSignIn
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
-import splice.core.config.UserHome
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
-import splice.storage.config.StatePaths
 import splice.storage.io.SecureFile
+import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.ProcessDispatchers
-import splice.upstream.credentials.AccountCredentialIdentitySource.CredentialPresence
 import splice.usage.quota.ClientUserAgent
 import java.io.IOException
-import java.nio.file.Path
 
 private const val LOCAL_MINTED_PREFIX = "account-"
 
@@ -54,8 +49,7 @@ internal fun interface LocalClaudeSignIn {
 
 /** Runs native Claude sign-in locally when the daemon is unavailable and persists credentials into the real store. */
 internal class DefaultLocalClaudeSignIn(
-    private val homeOverride: Path? = null,
-    private val stateOverride: Path? = null,
+    private val installation: TopologyStatePaths = TopologyStatePaths(),
     private val wrapOverride: WrapStateRead? = null,
     private val start: NativeAuthStart = NativeAuthStart(ProcessBuilder::start),
     private val profileCall: ClaudeProfileCall? = null,
@@ -67,14 +61,14 @@ internal class DefaultLocalClaudeSignIn(
         label: String?,
     ): LocalSignInResult =
         coroutineScope {
-            val home = homeOverride ?: UserHome.dir()
-            val paths = StatePaths(baseOverride = stateOverride, homeDir = home)
+            val paths = installation.of(topology)
+            val home = paths.homeDir
             val dispatcher = ProcessDispatchers().io()
             val log = LogSink { }
             val profiles = ClaudeCredentialProfiles(paths.stateDir, log)
             val probe = profileCall ?: ClaudeProfileProbe(ClientUserAgent { null }, log)
             val identities = ClaudeIdentityRefresh(this, dispatcher, profiles, probe, log)
-            val held = heldLogins(paths, topology, profiles, log)
+            val held = NativeLoginHolders(ClaudeLoginLocations(paths).read(topology), profiles, log)
             val folders = ClaudeAccountFolders(paths.stateDir, profileRefresh = identities, held = held, log = log)
             val auth = NativeClaudeAuth(
                 wrapOverride ?: WrappedHead(home),
@@ -152,25 +146,5 @@ internal class DefaultLocalClaudeSignIn(
         var next = LOCAL_FIRST_ACCOUNT_INDEX
         while ("$LOCAL_MINTED_PREFIX$next" in taken) next++
         return "$LOCAL_MINTED_PREFIX$next"
-    }
-
-    private fun heldLogins(
-        paths: StatePaths,
-        topology: Topology,
-        profiles: ClaudeCredentialProfiles,
-        log: LogSink,
-    ): ClaudeHeldLogins {
-        val places = ClaudeLoginLocations(paths).read(topology)
-        return ClaudeHeldLogins { head, account ->
-            places.firstOrNull { place ->
-                place.target.head.key == head &&
-                    !ClaudeRemovedOwnLogins(place.storeDir, log).removedAccount(account) &&
-                    ClaudeNativeAuth(place.target.head.configDir, place.id, profiles, log).let { auth ->
-                        val evidence = auth.credentialEvidence()
-                        val sends = evidence.presence == CredentialPresence.PRESENT || evidence.renewable
-                        sends && auth.credentialAccount() == account
-                    }
-            }?.id?.wire
-        }
     }
 }

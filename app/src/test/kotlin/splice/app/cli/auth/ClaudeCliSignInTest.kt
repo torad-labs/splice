@@ -20,9 +20,12 @@ import splice.auth.claude.NativeAuthStart
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.DaemonConfig
 import splice.core.topology.Topology
+import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.oauth.BrowserOpener
+import splice.topology.TopologyStatePaths
 import splice.upstream.Ticker
 import java.io.BufferedReader
 import java.io.StringReader
@@ -36,6 +39,11 @@ class ClaudeCliSignInTest {
     private val noBrowser = BrowserOpener { true }
     private val immediateTicker = Ticker { true }
 
+    private fun installation(home: Path, state: Path) = TopologyStatePaths(
+        EnvReader { name -> state.toString().takeIf { name == "SPLICE_STATE_DIR" } },
+        homeDir = home,
+    )
+
     @Test
     fun `local fallback returns false when child exits 0 without persisting credentials`(@TempDir tmp: Path) =
         runBlocking {
@@ -45,8 +53,7 @@ class ClaudeCliSignInTest {
             val lines = mutableListOf<String>()
             val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
             val local = DefaultLocalClaudeSignIn(
-                homeOverride = home,
-                stateOverride = state,
+                installation = installation(home, state),
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { child },
                 profileCall = ClaudeProfileCall { null },
@@ -76,8 +83,7 @@ class ClaudeCliSignInTest {
             val lines = mutableListOf<String>()
             val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
             val local = DefaultLocalClaudeSignIn(
-                homeOverride = home,
-                stateOverride = state,
+                installation = installation(home, state),
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
                     val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
@@ -124,8 +130,7 @@ class ClaudeCliSignInTest {
             val lines = mutableListOf<String>()
             val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
             val local = DefaultLocalClaudeSignIn(
-                homeOverride = home,
-                stateOverride = state,
+                installation = installation(home, state),
                 wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
                 start = NativeAuthStart { builder ->
                     val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))
@@ -152,11 +157,14 @@ class ClaudeCliSignInTest {
                 localSignIn = local,
             )
 
-            val ok = cli.login("anthropic", Topology(), label = "work")
+            val declared = Topology(daemon = DaemonConfig(stateDir = tmp.resolve("selected").toString()))
+            val ok = cli.login("anthropic", declared, label = "work")
 
             assertTrue(ok, lines.toString())
-            assertEquals(listOf("work"), ClaudeAccountFolders(state).accounts("anthropic").map { it.label })
-            assertEquals("tok-local", ClaudeAccountFolders(state).token("anthropic", "work"))
+            val selected = ClaudeAccountFolders(tmp.resolve("selected"))
+            assertEquals(listOf("work"), selected.accounts("anthropic").map { it.label })
+            assertEquals("tok-local", selected.token("anthropic", "work"))
+            assertTrue(ClaudeAccountFolders(state).accounts("anthropic").isEmpty())
             assertTrue(lines.any { "signed in as work" in it }, lines.toString())
         }
 
@@ -168,8 +176,7 @@ class ClaudeCliSignInTest {
         val lines = mutableListOf<String>()
         val child = NativeLoginTestProcess("https://claude.com/cai/oauth/authorize?fixture=1\n").apply { finish(0) }
         val local = DefaultLocalClaudeSignIn(
-            homeOverride = home,
-            stateOverride = state,
+            installation = installation(home, state),
             wrapOverride = WrapStateRead { ClaudeToRun.Wrapped("fixture-claude") },
             start = NativeAuthStart { builder ->
                 val dir = Path.of(builder.environment().getValue("CLAUDE_CONFIG_DIR"))

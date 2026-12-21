@@ -66,6 +66,26 @@ public class LinuxProc(private val root: Path = linuxProcRoot) {
 
     private fun malformed(pid: Long): Nothing = throw IOException("malformed stat for PID $pid")
 
+    /** Verify a whole-file JVM lock without opening the locked file. A descriptor, a pid or a pathname
+     *  alone is not evidence: fdinfo must report this process holding the write lock on that inode. */
+    public fun holdsWriteLock(pid: Long, file: Path): Boolean = try {
+        val lock = Regex("""lock:\s+\d+:\s+POSIX\s+ADVISORY\s+WRITE\s+$pid\s+\S+\s+0\s+EOF""")
+        val directory = process(pid)
+        Files.newDirectoryStream(directory.resolve("fd")).use { descriptors ->
+            descriptors.any { fd ->
+                Files.isSameFile(fd, file) &&
+                    Files.readAllLines(directory.resolve("fdinfo").resolve(fd.fileName)).any(lock::matches) &&
+                    Files.isSameFile(fd, file)
+            }
+        }
+    } catch (failure: IOException) {
+        HandledFailures.record("proc.lock_unavailable", failure)
+        false
+    } catch (failure: SecurityException) {
+        HandledFailures.record("proc.lock_denied", failure)
+        false
+    }
+
     public fun socketInodes(pid: Long): Set<String> =
         Files.newDirectoryStream(process(pid).resolve("fd")).use { descriptors ->
             descriptors.mapNotNull(::socketInode).toSet()

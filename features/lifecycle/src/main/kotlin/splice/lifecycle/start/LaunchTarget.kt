@@ -8,7 +8,7 @@ import java.nio.file.Path
 
 /** Locations, never authority to stop a listener. Both are derived from the same selected topology. */
 public class LaunchTarget internal constructor(paths: TopologyStatePaths, topology: Topology?) {
-    private val state = paths.of(topology)
+    internal val state = paths.of(topology)
     public val stateDir: Path = state.stateDir.toAbsolutePath()
     public val controlPort: Int = paths.controlPort(topology, state)
 }

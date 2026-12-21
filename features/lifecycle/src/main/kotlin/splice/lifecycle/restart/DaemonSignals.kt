@@ -9,10 +9,12 @@ import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.HealthProbe
 import splice.daemonclient.HealthProcess
+import splice.storage.process.LinuxProc
 import splice.storage.process.ProcessOutcome
 import splice.storage.process.ProcessRequest
 import splice.storage.process.ProcessRunner
 import splice.storage.process.ProcessStderr
+import java.nio.file.Path
 
 /**
  * Delivers one signal to the daemon process — `destroy()` (TERM) or `destroyForcibly()` (KILL).
@@ -36,6 +38,7 @@ internal data class StopTarget(
     val handle: ProcessHandle?,
     val sharedListener: Boolean,
     val cooperativeOnly: Boolean = false,
+    val legacyLock: Path? = null,
 ) {
     val pid: Long? = process?.pid ?: handle?.pid()
 }
@@ -66,6 +69,14 @@ internal class DaemonPortOwner(
 
     fun stillOnPort(target: StopTarget): ProcessHandle? =
         target.handle?.takeIf { it.isAlive && it == soleDaemon(pidsOnPort(target.port)) }
+
+    /** A 0.3.x daemon predates the health PID. Only its original, unshared socket owner holding the
+     *  selected installation’s daemon lock can receive a cooperative shutdown, never a signal. */
+    fun ownsLegacyLock(target: StopTarget, lock: Path): Boolean {
+        if (!target.version.startsWith("0.3.") || !target.process?.launcher.isNullOrBlank()) return false
+        val handle = stillOnPort(target) ?: return false
+        return LinuxProc().holdsWriteLock(handle.pid(), lock) && handle.isAlive
+    }
 
     private fun soleDaemon(owners: List<Long>): ProcessHandle? {
         val pid = owners.singleOrNull() ?: return null

@@ -14,6 +14,7 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.HealthProcess
 import splice.daemonclient.Reading
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /** A restart may only stop a standalone process. Its PID, when known, binds the POST to that generation. */
@@ -28,6 +29,9 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
     private val health = DaemonHealth()
 
     fun running(port: Int): StopTarget? = owner.running(port)
+
+    fun legacyTarget(target: StopTarget, lock: Path): StopTarget? =
+        target.copy(cooperativeOnly = true, legacyLock = lock).takeIf { owner.ownsLegacyLock(it, lock) }
 
     /** An isolated shell can still reach a managed port. Neither its launcher nor a later occupant is
      *  this standalone stop's to act on, even if it accepts the same management key. */
@@ -81,7 +85,15 @@ internal class DaemonStop(private val output: TerminalOutput, errors: TerminalOu
         drainSeconds: Int,
         turnsInFlight: Int?,
     ): Boolean {
-        if (refused(target, health.healthView(target.port)?.process) || !requestShutdown(target, key)) return false
+        val current = health.healthView(target.port)
+        if (refused(target, current?.process)) return false
+        target.legacyLock?.let { lock ->
+            if (current?.version != target.version || !owner.ownsLegacyLock(target, lock)) {
+                output.line("splice: legacy daemon ownership changed; nothing was stopped")
+                return false
+            }
+        }
+        if (!requestShutdown(target, key)) return false
         val extraPolls = if (drainSeconds > 0) {
             (TimeUnit.SECONDS.toMillis(drainSeconds.toLong() + SERVER_CLOSE_MARGIN_S) / POLL_INTERVAL_MS).toInt()
         } else {

@@ -412,6 +412,19 @@ internal class EnsureLaunchTest : UnitRestartRig() {
     }
 
     @Test
+    fun `a legacy version without proof of the installation lock cannot authorize a stop`(@TempDir dir: Path) {
+        val daemon = FakeDaemon("0.3.2")
+        val ctl = FakeSystemctl(active = false)
+        try {
+            assertEquals(null, command(dir, daemon.port, ctl).ensureLaunch(), lines.toString())
+            assertTrue(lines.any { "without its process id" in it }, lines.toString())
+            assertEquals(0, daemon.shutdowns.get())
+        } finally {
+            daemon.close()
+        }
+    }
+
+    @Test
     fun `a standalone listener of another installation that declines the shutdown is left as it is`(
         @TempDir tmp: Path,
     ) {

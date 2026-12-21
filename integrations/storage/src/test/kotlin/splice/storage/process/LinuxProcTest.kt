@@ -8,13 +8,32 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFileAttributeView
 
 class LinuxProcTest {
     @TempDir
     lateinit var root: Path
+
+    @Test
+    fun `an open descriptor is not a held lock and a lock on another installation is not ours`() {
+        assumeTrue(System.getProperty("os.name") == "Linux")
+        val proc = LinuxProc()
+        val pid = ProcessHandle.current().pid()
+        val file = Files.createFile(root.resolve("daemon.lock"))
+        val other = Files.createFile(root.resolve("other.lock"))
+        FileChannel.open(file, StandardOpenOption.WRITE).use { channel ->
+            assertEquals(false, proc.holdsWriteLock(pid, file))
+            channel.lock().use {
+                assertEquals(true, proc.holdsWriteLock(pid, file))
+                assertEquals(false, proc.holdsWriteLock(pid, other))
+            }
+            assertEquals(false, proc.holdsWriteLock(pid, file))
+        }
+    }
 
     @Test
     fun `a parent reading cannot stand in for a complete identity or process group`() {

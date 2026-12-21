@@ -134,7 +134,7 @@ public class Daemon internal constructor(
             boot.externalNames,
         ).also { live ->
             live.folder = boot.folder
-            live.projects = ProjectTools(statePaths, boot.loader, stores.modRunner, live, log)
+            live.projects = ProjectTools(statePaths, boot, stores.modRunner, live, log)
         }
     }
 

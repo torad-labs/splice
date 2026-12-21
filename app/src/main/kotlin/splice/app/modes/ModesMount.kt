@@ -79,8 +79,7 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
         if (folder != null || modes.projectModes != null) dynamic(route, modes, folder, host)
     }
 
-    /** Folder archives' routes: the operator's first, then each served project's. A project route never takes a path
-     *  splice, a pinned mode or the operator's folder already answers. */
+    /** A project route never takes a path splice, a pinned mode or the operator's folder already answers. */
     private fun dynamic(route: Route, modes: DaemonModes, folder: FolderModes?, host: ModeHostServices) {
         // A last-resort match, not a Ktor mutation on each reload. Select one immutable generation per call.
         route.route("/api/{modePath...}") {
@@ -89,14 +88,13 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
                 val method = call.request.httpMethod.value
                 val discovered = folder?.let { it.catalog.modes.filter(it::discovered) }.orEmpty()
                 val global = discovered.firstNotNullOfOrNull { mode ->
-                    declared(mode, modes.store(mode.name), path, method, host)
+                    declared(mode, path, method, host) { modes.store(mode.name) }
                 }
-                val jars = modes.projectModes
-                val served = global ?: jars?.served()?.firstNotNullOfOrNull { (root, mode) ->
-                    declared(mode, modes.store(jars.store(root, mode)), path, method, host)
-                }
-                when (served) {
+                when (val served = global ?: projectRoute(modes, path, method, host)) {
                     null -> call.respond(HttpStatusCode.NotFound)
+                    is ModeHandler.Ambiguous -> guard.guarded(call, Door.MANAGEMENT_KEY) {
+                        JsonReply(HttpStatusCode.Conflict, ControlBodies.errorJson(served.reason)).send(call)
+                    }
                     is ModeHandler.Exact -> guard.guarded(call) { served.served.answer(call) }
                     is ModeHandler.Raw -> guard.guarded(call, Door.MANAGEMENT_KEY) { served.served.answer(call) }
                 }
@@ -104,17 +102,30 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
         }
     }
 
-    private fun declared(
+    // Management requests name no project. Compare concrete matches, not pattern strings:
+    // /items/{id} and /items/latest collide only on the latter request. Never dispatch by root order.
+    private fun projectRoute(modes: DaemonModes, path: String, method: String, host: ModeHostServices): ModeHandler? {
+        val jars = modes.projectModes ?: return null
+        var match: ModeHandler? = null
+        for ((root, mode) in jars.served()) {
+            val next = declared(mode, path, method, host) { modes.store(jars.store(root, mode)) } ?: continue
+            if (match != null) return ModeHandler.Ambiguous(method)
+            match = next
+        }
+        return match
+    }
+
+    private inline fun declared(
         mode: FoundMode,
-        store: ModeStore,
         path: String,
         method: String,
         host: ModeHostServices,
+        store: () -> ModeStore,
     ): ModeHandler? {
         val exact = mode.handler.routes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
-        if (exact != null) return ModeHandler.Exact(ModeRouteCall(mode.name, exact, store))
+        if (exact != null) return ModeHandler.Exact(ModeRouteCall(mode.name, exact, store()))
         val raw = mode.rawRoutes.firstOrNull { matches(it.path, path) && it.method.equals(method, true) }
-        if (raw != null) return ModeHandler.Raw(ModeRawRouteCall(mode.name, raw, store, host))
+        if (raw != null) return ModeHandler.Raw(ModeRawRouteCall(mode.name, raw, store(), host))
         return null
     }
 
@@ -123,6 +134,11 @@ internal class ModesMount(private val ports: ModeMountPorts, private val guard: 
     private sealed class ModeHandler {
         class Exact(val served: ModeRouteCall) : ModeHandler()
         class Raw(val served: ModeRawRouteCall) : ModeHandler()
+
+        class Ambiguous(method: String) : ModeHandler() {
+            val reason = "ambiguous project route: multiple trusted project modes match $method at this path; " +
+                "give them distinct paths"
+        }
     }
 
     /** PUT /api/modes/<name>: the switch written, and the mode's row as it is after it. */

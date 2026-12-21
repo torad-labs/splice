@@ -17,7 +17,7 @@ public class ProjectModes(
     private val parent: ClassLoader,
     private val projects: ModProjects,
     private val log: LogSink,
-    private val claims: RouteClaimsCheck = RouteClaimsCheck { _, _ -> emptyList() },
+    private val claims: RouteClaimsCheck,
 ) {
     private val empty = ModeCatalog(emptyList(), emptyList(), emptyList())
     private val folders = ConcurrentHashMap<Path, Folder>()

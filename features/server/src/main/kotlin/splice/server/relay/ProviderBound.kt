@@ -21,12 +21,12 @@ import io.ktor.http.URLDecodeException
 import io.ktor.http.decodeURLQueryComponent
 import io.ktor.server.application.ApplicationCall
 import splice.core.client.LocalLaunchHeaders
+import splice.core.server.OutwardHeaders
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.server.caller.ON_BEHALF_OF_HEADER
 import splice.server.profile.ServerCredentials
 import splice.server.profile.ServerKeys
-import splice.share.relay.OutwardHeaders
 internal class ProviderBound(keys: ServerKeys, private val log: LogSink) {
     private val credentials = ServerCredentials(keys)
     private val bodyType = listOf(HttpHeaders.ContentType.lowercase())

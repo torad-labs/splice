@@ -22,9 +22,9 @@ import splice.core.topology.ProviderConfig
 import splice.core.topology.ServingSelection
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatReadinessProbe
+import splice.dialect.chat.OpenAiChatProvider
 import splice.dialect.chat.SlotAffinity
 import splice.oauth.grok.GrokRefresh
-import splice.provider.openai.OpenAiChatProvider
 import splice.server.relay.ChatBodyLimits
 import splice.server.relay.ChatEndpoint
 import splice.topology.TopologyLoader

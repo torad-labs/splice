@@ -1,12 +1,12 @@
 // NEW: server mode (docs/specs/server-mode.md, F4, openai-route). A request the relay sends to a server that is no
-// head of this machine, such as a provider's own API, as the listener that relays it describes it (ShareRelay.outward).
+// head of this machine, such as a provider's own API, as the listener describes it (HttpTurnRelay.outward).
 // A head decides what leaves the machine for the turns it is handed; such a server is already outside it, so the
 // listener says here, header by header, what of the caller's request rides on.
 //
 // A provider may be several servers, and which of them a request is asked of is the listener's to say as well, one
 // server at a time (OutwardWay): the relay asks the next only when the one before took no connection, and it does so
 // wherever the request stands by then, behind a stream it has already opened to keep its client alive included.
-package splice.share.relay
+package splice.core.server
 
 import splice.core.turn.TurnLifecycleObserver
 import java.net.URI

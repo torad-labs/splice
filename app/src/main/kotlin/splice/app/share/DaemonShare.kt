@@ -9,6 +9,9 @@ import splice.app.auth.claude.OWN_SIGN_IN_LABEL
 import splice.app.control.ManagedHead
 import splice.client.ClaudePolicy
 import splice.core.process.LaunchMarker
+import splice.core.server.SharedHead
+import splice.core.server.SharedHeads
+import splice.core.server.SharedLaunchRead
 import splice.core.topology.Topology
 import splice.core.util.Cancellables
 import splice.core.util.LogSink
@@ -22,8 +25,7 @@ import splice.share.server.ServerLogins
 import splice.share.server.ShareDoor
 import splice.share.server.ShareListener
 import splice.share.server.ShareMachine
-import splice.share.server.SharedHead
-import splice.share.server.SharedHeads
+import splice.share.server.SharedLaunches
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.upstream.codemode.ProcessDispatchers
@@ -95,6 +97,8 @@ internal class ManagedSharedHeads(
     private val config: ConfigService,
     override val machine: String,
 ) : SharedHeads {
+    private val launches = SharedLaunches(machine)
+
     override fun offered(): List<SharedHead> = heads.mapNotNull { (key, head) ->
         val spec = head.launchSpec?.takeIf { !it.gateway.forwardClientAuth || holdsEveryLogin(head) }
             ?: return@mapNotNull null
@@ -126,7 +130,8 @@ internal class ManagedSharedHeads(
 
         override fun running(): Boolean = head.head.healthSnapshot().running
 
-        override fun launch(): LaunchSpec? = spec.currentFor(head.statusline.catalog)
+        override fun launch(auth: String?, models: String?): SharedLaunchRead =
+            launches.of(this, spec.currentFor(head.statusline.catalog), auth, models)
 
         // A head with no catalog of its own launches every model on its one launch window.
         override fun windows(): Map<String, Long> {

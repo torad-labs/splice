@@ -5,14 +5,14 @@ import splice.core.model.ModelCatalog
 import splice.core.model.TurnPrice
 import splice.core.perf.PerfKeys
 import splice.core.server.ServedTokens
+import splice.core.server.StreamEdit
+import splice.core.server.WholeAnswer
+import splice.core.server.WholeEdit
 import splice.dialect.chat.ChatPassthrough
 import splice.dialect.chat.PassedChatStream
 import splice.server.relay.ChatAsk
 import splice.server.relay.ChatEndpoint
 import splice.server.relay.ChatServer
-import splice.share.relay.StreamEdit
-import splice.share.relay.WholeAnswer
-import splice.share.relay.WholeEdit
 import java.util.concurrent.ConcurrentHashMap
 
 /** The provider's native endpoint, paired with the same live model catalog its runtime reads. */

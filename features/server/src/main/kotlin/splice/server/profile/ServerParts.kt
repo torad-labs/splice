@@ -4,13 +4,13 @@
 package splice.server.profile
 
 import splice.core.server.ServerModRoutes
+import splice.core.server.SharedHeads
+import splice.http.relay.HttpTurnRelay
 import splice.server.budget.BudgetGate
 import splice.server.caller.NativeChatAccess
 import splice.server.ledger.TurnLedger
 import splice.server.relay.TeamGateway
 import splice.server.relay.UpstreamApi
-import splice.share.relay.ShareRelay
-import splice.share.server.SharedHeads
 /** What the listener serves from: the keys it answers, each person's limits and commands, the heads
  *  `[server] commands` names, the carriers of their turns (the relay to those heads, the gateway to providers), each
  *  person's settings, the servers behind those heads' providers, and the server's books. */
@@ -26,7 +26,7 @@ internal data class ServerParts(
 
 /** What carries a turn once it is admitted: the relay that hands it to a head, and the gateway that serves it on a
  *  provider with no head, once the daemon opened it (null before). */
-internal data class TurnCarriers(val relay: ShareRelay, val gateway: TeamGateway? = null)
+internal data class TurnCarriers(val relay: HttpTurnRelay, val gateway: TeamGateway? = null)
 
 /** The server's books: the ledger every turn leaves its row in, the budgets each turn must be within (F5), and the
  *  tokens of each person's turns that ended in the last minute (F12). */

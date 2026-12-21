@@ -1,4 +1,4 @@
-package splice.provider.openai.deepseek
+package splice.provider.openai.compat
 
 import splice.core.failure.FailureCause
 import splice.core.wire.HttpStatus

@@ -3,7 +3,9 @@ package splice.server.routing
 import io.ktor.http.HttpMethod
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
+import splice.core.server.HEAD_API_ROOT
 import splice.core.server.SERVER_ROOT
+import splice.core.server.SharedHead
 import splice.core.wire.HttpStatus
 import splice.http.RefusalVoice
 import splice.server.caller.DelegationDenial
@@ -20,8 +22,6 @@ import splice.server.relay.ServedCommand
 import splice.server.routes.HeadCommandRoute
 import splice.server.routes.OpenAiRoute
 import splice.server.routes.TeamDoorRoute
-import splice.share.server.HEAD_API_ROOT
-import splice.share.server.SharedHead
 /** A delegation header never falls through to ordinary authentication, even on an open route. */
 internal class DelegatedTurnRoute(
     private val parts: ServerParts,

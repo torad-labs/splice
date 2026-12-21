@@ -11,18 +11,18 @@ import kotlinx.serialization.json.put
 import splice.core.pool.UpstreamPool
 import splice.core.server.AnswerReading
 import splice.core.server.ServedTokens
+import splice.core.server.SharedHead
+import splice.core.server.StreamEdit
 import splice.core.server.UpstreamRefusal
 import splice.core.server.UpstreamState
 import splice.core.server.UpstreamStatePolicy
 import splice.core.server.UpstreamStateReading
+import splice.core.server.WholeEdit
 import splice.core.topology.ServerState
 import splice.server.pool.PoolMemberObservation
 import splice.server.pool.PoolObservation
 import splice.server.pool.PoolReadinessEvidence
 import splice.server.routes.ServerAnswer
-import splice.share.relay.StreamEdit
-import splice.share.relay.WholeEdit
-import splice.share.server.SharedHead
 import java.time.Clock
 
 /** The daemon's pools: one for each provider that lists `[[providers.<p>.upstreams]]` and has a head. A daemon whose

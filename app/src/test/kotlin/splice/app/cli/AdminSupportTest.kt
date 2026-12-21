@@ -4,12 +4,23 @@
 package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 class AdminSupportTest {
+
+    @Test
+    fun `a broken credential link is an access problem rather than a missing login`(@TempDir home: Path) {
+        val file = home.resolve("login")
+        assertFalse(AdminSupport.authPresent(file.toString()))
+        Files.createSymbolicLink(file, home.resolve("absent"))
+        assertTrue(AdminSupport.authPresent(file.toString()))
+        assertTrue(AdminSupport.jarAccessFailure(file) is NoSuchFileException)
+    }
 
     // HD-18 review: `java.class.path` describes how the JVM was LAUNCHED, not which jar this class
     // came out of, and a single `.jar` entry is not proof of `java -jar splice.jar` — a pathing jar

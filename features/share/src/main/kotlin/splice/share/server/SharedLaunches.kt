@@ -6,74 +6,25 @@
 // is said when the command launches, never found out as a session on the wrong login or model.
 package splice.share.server
 
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import splice.core.server.SharedHead
+import splice.core.server.SharedLaunch
+import splice.core.server.SharedLaunchRead
+import splice.core.server.SharedModels
+import splice.core.server.SharedSignIn
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.launch.LaunchModels
 import splice.launch.LaunchSpec
-import splice.launch.ModelTiers
 import splice.launch.PICKER_VALUE
 
-/** One command's launch, as this machine hands it to another: the [machine] it runs on, the [command] and [head] it
- *  is there, its [models], Claude Code's request timeout for it, and where its logins are signed in. [clientModels]
- *  is a head whose client picks its own models (a Claude head, V4-449): the other machine's launch then plants none of
- *  [models] over the person's own settings, as a session here gets none. */
-@Serializable
-internal data class SharedLaunch(
-    val machine: String,
-    val command: String,
-    val head: String,
-    val models: SharedModels,
-    val timeoutMs: Long,
-    val signIn: SharedSignIn,
-    val clientModels: Boolean = false,
-)
-
-/** LaunchModels on the wire, part for part. */
-@Serializable
-internal data class SharedModels(
-    val pinned: String,
-    val offered: List<String>,
-    val labels: Map<String, String>,
-    val window: Long,
-    val picker: JsonElement,
-    val byTier: Map<String, String> = emptyMap(),
-    val candidates: List<String>? = null,
-    val overrides: Map<String, String> = emptyMap(),
-    val spelled: Map<String, String> = emptyMap(),
-    val discoveryPrefix: String = "",
-) {
-    /** These models as the other machine's launch takes them. */
-    fun launchModels(): LaunchModels = LaunchModels(
-        pinned,
-        offered,
-        labels,
-        window,
-        picker,
-        ModelTiers(byTier, candidates, overrides, spelled),
-        discoveryPrefix,
-    )
-}
-
-/** The [command] that signs the head in on its machine (`claudex login`), and the sign-in's [label]. */
-@Serializable
-internal data class SharedSignIn(val command: String, val label: String)
-
-/** What asking for a launch came to: the launch, or the [status] and [why] it was refused with. */
-internal sealed class SharedLaunchRead {
-    data class Read(val launch: SharedLaunch) : SharedLaunchRead()
-
-    data class Refused(val status: Int, val why: String) : SharedLaunchRead()
-}
-
-internal class SharedLaunches(private val machine: String) {
+public class SharedLaunches(private val machine: String) {
     /** [head]'s launch for an address that named login [auth] and models [models] (`a,b`), each when it did. */
-    fun of(head: SharedHead, auth: String?, models: String?): SharedLaunchRead {
-        val spec = head.launch()
-            ?: return SharedLaunchRead.Refused(HttpStatus.NOT_FOUND, "${head.command} on $machine launches nothing")
+    public fun of(head: SharedHead, spec: LaunchSpec?, auth: String?, models: String?): SharedLaunchRead {
+        if (spec == null) {
+            return SharedLaunchRead.Refused(HttpStatus.NOT_FOUND, "${head.command} on $machine launches nothing")
+        }
         val wanted = models?.split(',')?.map(String::trim)?.filter(String::isNotEmpty).orEmpty().distinct()
         val why = auth?.takeIf { it !in head.logins() }?.let { noLogin(head, it, head.logins()) }
             ?: wanted.firstOrNull { it !in spec.models.availableModelIds }?.let { noModel(head, it, spec) }
@@ -94,7 +45,7 @@ internal class SharedLaunches(private val machine: String) {
     }
 
     /** What an address naming [login], which [head] lacks, is told. */
-    fun noLogin(head: SharedHead, login: String, logins: List<String>): String {
+    private fun noLogin(head: SharedHead, login: String, logins: List<String>): String {
         val has = logins.joinToString(", ").ifEmpty { "none" }
         return "${head.command} on $machine has no login named '$login'; it has $has"
     }

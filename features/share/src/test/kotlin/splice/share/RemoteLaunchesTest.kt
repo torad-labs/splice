@@ -13,14 +13,14 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudePolicy
+import splice.core.server.SharedLaunch
+import splice.core.server.SharedModels
+import splice.core.server.SharedSignIn
 import splice.core.topology.RemoteConfig
 import splice.launch.HeadTrees
 import splice.launch.RemoteLaunch
 import splice.share.client.RemoteLaunches
 import splice.share.client.RemoteTrees
-import splice.share.server.SharedLaunch
-import splice.share.server.SharedModels
-import splice.share.server.SharedSignIn
 import java.net.InetSocketAddress
 import java.nio.file.Path
 

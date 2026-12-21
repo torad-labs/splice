@@ -12,8 +12,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.server.RemoteAnswer
 import splice.core.util.JsonScalars
-import splice.share.client.Asked
 import splice.share.client.ShareHttp
 import java.net.URI
 
@@ -44,13 +44,13 @@ public class ServerSignins(io: CoroutineDispatcher) {
     private val json = Json { ignoreUnknownKeys = true }
 
     /** [server]'s sign-in config. */
-    public suspend fun config(server: String): Asked<ServerSigninConfig> =
+    public suspend fun config(server: String): RemoteAnswer<ServerSigninConfig> =
         http.read(server, http.get(URI.create("$server/server/signin")), not = "not with a splice server's sign-in") {
             http.decoded(it, ServerSigninConfig.serializer())
         }
 
     /** The key [server] mints for [trade], or why it would not. */
-    public suspend fun trade(server: String, trade: SigninTrade): Asked<ServerSignedIn> {
+    public suspend fun trade(server: String, trade: SigninTrade): RemoteAnswer<ServerSignedIn> {
         val body = buildJsonObject {
             put("code", trade.code)
             put("code_verifier", trade.verifier)

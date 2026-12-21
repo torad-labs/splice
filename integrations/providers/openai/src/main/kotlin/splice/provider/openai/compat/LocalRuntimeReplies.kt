@@ -8,9 +8,8 @@
 // is the 503 served while the weights load (server-http.cpp:258). Ollama's own "try pulling it first" is its
 // answer for a model it does not hold yet (FailureRules.kt:69-75 before slice 3). Provenance over wording: the
 // first two are read by their structured type, so a reworded message keeps its reading.
-package splice.provider.openai.local
+package splice.provider.openai.compat
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.failure.FailureCause
 import splice.core.failure.Lift
@@ -19,6 +18,7 @@ import splice.core.util.JsonScalars
 import splice.upstream.failure.ErrorMessage
 import splice.upstream.failure.FailedEvent
 import splice.upstream.failure.FailedReply
+import splice.upstream.failure.OpenAiErrorEnvelope
 import splice.upstream.failure.ProviderDeviation
 import splice.upstream.failure.ReplyFacts
 
@@ -38,10 +38,10 @@ import splice.upstream.failure.ReplyFacts
  */
 public object LocalRuntimeReplies : ProviderDeviation {
     override fun http(reply: FailedReply): FailureCause.Provider? =
-        row(errorObject(reply.body), ReplyFacts.retryAfterLift(reply) ?: Lift.Unstated)
+        row(OpenAiErrorEnvelope.nested(reply.body), ReplyFacts.retryAfterLift(reply) ?: Lift.Unstated)
 
     override fun event(event: FailedEvent): FailureCause.Provider? =
-        row(event.payload["error"] as? JsonObject, Lift.Unstated)
+        row(OpenAiErrorEnvelope.nested(event.payload), Lift.Unstated)
 
     private fun row(error: JsonObject?, lift: Lift): FailureCause.Provider? {
         val type = JsonScalars.str(error, "type").orEmpty()
@@ -61,9 +61,6 @@ public object LocalRuntimeReplies : ProviderDeviation {
             else -> null
         }
     }
-
-    private fun errorObject(raw: String): JsonObject? =
-        JsonScalars.objectOrNull(bodies, raw)?.get("error") as? JsonObject
 }
 
 /** llama-server's type for the 503 it serves while the model loads. */
@@ -74,9 +71,3 @@ private const val RUNTIME_OVERFLOW = "exceed_context_size_error"
 
 /** Ollama's answer for a model it does not hold yet. */
 private val PULL_FIRST = Regex("try pulling it first", RegexOption.IGNORE_CASE)
-
-/** A local runtime's bodies are read as leniently as any other provider's. */
-private val bodies = Json {
-    isLenient = true
-    ignoreUnknownKeys = true
-}

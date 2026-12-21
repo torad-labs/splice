@@ -187,8 +187,7 @@ internal class TurnAccountHandoff(
         if (pool.members.none { it === next.account }) return false
         val quota = quotas.forSession(drive.meta.scope.sessionId, next)
         previous.releaseCredentialProbe()
-        drive.account = next
-        drive.quota = quota
+        drive.adopt(next, quota)
         return true
     }
 }

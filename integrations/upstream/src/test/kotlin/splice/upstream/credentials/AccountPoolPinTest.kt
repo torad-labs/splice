@@ -245,6 +245,9 @@ class AccountPoolPinTest {
             RetryNotice {},
         )
 
+        val saved = pool.savedPins
+        assertEquals(listOf(limited, healthy), pool.members)
+        assertEquals(saved, pool.savedPins, "reading the roster must not change the saved operator choice")
         assertNull(pool.pinned(), "Use now lets go on the first provider limit reading")
         assertSame(healthy, pool.chosen("new-session").account)
     }

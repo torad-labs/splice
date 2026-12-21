@@ -166,7 +166,8 @@ private fun selectedAnswers(inputs: WsRoundInputs, answers: MutableList<Pair<Boo
         AccountQuotaSource { null },
         RateLimitCooldown(ElapsedClock { 0L }),
     )
-    inputs.drive.account = (AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen).account
+    val selected = (AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen).account
+    inputs.drive.adopt(selected, inputs.drive.quota)
     return StreamAnswerObserver { accepted, at, owner, key ->
         assertSame(sender, owner, "the selected pool sender, not the head login, owns this reply")
         assertEquals(CredentialKey.fromHeaders(inputs.drive.turnHeaders), key, "effective headers win")
@@ -2222,8 +2223,8 @@ class WsPlanHoldTest(@param:TempDir private val tmp: Path) {
             AccountQuotaSource { null },
             RateLimitCooldown(ElapsedClock { 0L }),
         )
-        inputs.drive.account =
-            (AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen).account
+        val chosen = AccountPool(listOf(account), WallClock { 999L }).select(null) as Selection.Chosen
+        inputs.drive.adopt(chosen.account, inputs.drive.quota)
         account.cooldown.planHold.hold(spentWeek(), RetryNotice { })
         assertTrue(account.cooldown.providerUnavailableForMs() > 0L, "the premise: the week's reset is named")
         return inputs to account

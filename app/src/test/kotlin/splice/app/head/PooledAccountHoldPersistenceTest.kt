@@ -17,8 +17,8 @@ import splice.core.turn.ReasoningDisplayNow
 import splice.core.turn.WatchdogBudget
 import splice.core.util.LogSink
 import splice.dialect.chat.ChatQuirks
+import splice.dialect.chat.OpenAiChatProvider
 import splice.head.usage.QuotaTracker
-import splice.provider.openai.OpenAiChatProvider
 import splice.storage.config.StatePaths
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName

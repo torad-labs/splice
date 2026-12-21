@@ -38,7 +38,7 @@ public class PoolReadiness(
      *  [configured] except that header, which the credential always wins, then the identity answer encoding. Read as
      *  a turn reads its login, which may renew it first. A provider with no credential now sends [configured] alone,
      *  and its server's refusal is what the probe reads. */
-    internal suspend fun headers(): Map<String, String> {
+    public suspend fun headers(): Map<String, String> {
         val creds = auth.credentials() ?: return configured
         val carriers = CredentialKey.headers(creds, emptyMap()).keys
         val beside = configured.filterKeys { name -> carriers.none { it.equals(name, ignoreCase = true) } }

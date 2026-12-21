@@ -3,6 +3,7 @@ package splice.codemode.nativehost
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -94,9 +95,8 @@ internal class NativeConnection(
         )
     }
 
-    suspend fun send(frame: JsonObject, operation: NativeOperation? = null) {
+    suspend fun send(frame: JsonObject, operation: NativeOperation? = null): Job? =
         transport.send(frame, operation)
-    }
 
     fun cancelObservation(operation: Long) = transport.cancelObservation(operation)
 

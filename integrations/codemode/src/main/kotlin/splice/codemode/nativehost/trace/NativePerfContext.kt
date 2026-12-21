@@ -38,7 +38,7 @@ internal object NativePerfContext {
     }
 
     fun tool(name: String, span: Span, parent: Context): PerfToolRecorder? {
-        if (name !in setOf("code_mode.grpc.execute", "code_mode.grpc.callback")) return null
+        if (name !in setOf("code_mode.grpc.execute", "code_mode.grpc.callback", "code_mode.grpc.wait")) return null
         val context = span.spanContext
         val links = if (span.isRecording && context.spanId != Span.fromContext(
                 parent,

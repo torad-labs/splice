@@ -51,7 +51,12 @@ import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+import java.nio.file.StandardWatchEventKinds.ENTRY_DELETE
+import java.nio.file.StandardWatchEventKinds.ENTRY_MODIFY
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** An Anthropic Messages provider whose `/v1/models` lists one model, so the door has something to serve. */
 private class ModeDesktopProvider {
@@ -81,7 +86,13 @@ private const val FEEDS_MODE = "[modes.visual]\non = true\nserver_routes = true"
 private const val FEED_PATH = "/api/visual/feeds/wire"
 
 /** The fixture's folders and the daemon's key, as a check reads them. */
-private data class ModeDesktopFixture(val tmp: Path, val env: EnvReader, val statePaths: StatePaths, val mgmt: String) {
+private data class ModeDesktopFixture(
+    val tmp: Path,
+    val env: EnvReader,
+    val statePaths: StatePaths,
+    val mgmt: String,
+    val handover: suspend () -> Unit,
+) {
     val home: Path get() = tmp.resolve("home")
 
     /** Desktop's isolated Claude (Splice) gateway profile, where its `claude_desktop_config.json` is written. */
@@ -189,6 +200,72 @@ class DesktopMcpModeDaemonTest {
                 var read = get(fixture.mgmt, FEED_PATH).getValue("data")
                 repeat(depth) { read = read.jsonArray.single() }
                 assertEquals("0", read.jsonPrimitive.content)
+            }
+        }
+    }
+
+    @Test
+    fun `an open Desktop project bridge survives daemon handover without another launch`(@TempDir tmp: Path) {
+        daemon(tmp, "") { fixture ->
+            val project = Files.createDirectory(tmp.resolve("work")).toRealPath()
+            val mod = Files.createDirectories(project.resolve(".splice/mods/harbor"))
+            Files.setPosixFilePermissions(fixture.home, PosixFilePermissions.fromString("rwx------"))
+            val trust = fixture.home.resolve(".claude.json")
+            fun grant(value: Boolean) {
+                Files.writeString(trust, """{"projects":{"$project":{"hasTrustDialogAccepted":$value}}}""")
+            }
+            grant(true)
+            Files.setPosixFilePermissions(trust, PosixFilePermissions.fromString("rw-------"))
+            Files.writeString(
+                Files.createDirectory(mod.resolve(".splice-mod")).resolve("mod.json"),
+                """{"name":"harbor","version":"1.0.0","description":"Harbor","tools":["dock"]}""",
+            )
+            val tools = Files.createDirectory(mod.resolve("tools"))
+            Files.writeString(tools.resolve("dock.json"), """{"type":"object"}""")
+            Files.writeString(tools.resolve("dock.md"), "Dock a boat")
+            val hooks = Files.createDirectory(mod.resolve("hooks"))
+            Files.writeString(hooks.resolve("hooks.json"), """{"modules":["./register.ts"]}""")
+            Files.writeString(
+                hooks.resolve("register.ts"),
+                """
+                export function register(on) {
+                  on("tool.call", { server: "harbor", tool: "dock" }, async () =>
+                    ({ content: [{ type: "text", text: "docked" }] }));
+                }
+                """.trimIndent(),
+            )
+            post(fixture.mgmt, "/api/desktop/on")
+            launch(fixture, project)
+            awaitHarbor(fixture, present = true)
+
+            ProjectBridge(fixture).use { bridge ->
+                bridge.initialize()
+                bridge.dock()
+                fixture.handover()
+                bridge.dock()
+                assertTrue("harbor" in servers(fixture))
+                ProjectBridge(fixture).use { it.initialize() }
+                grant(false)
+                bridge.refused()
+                grant(true)
+                bridge.dock()
+                Files.move(mod, tmp.resolve("removed"))
+                awaitHarbor(fixture, present = false)
+                bridge.refused()
+            }
+        }
+    }
+
+    private fun awaitHarbor(fixture: ModeDesktopFixture, present: Boolean) {
+        fixture.profile.fileSystem.newWatchService().use { changes ->
+            fixture.profile.register(changes, ENTRY_CREATE, ENTRY_DELETE, ENTRY_MODIFY)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15)
+            while (("harbor" in servers(fixture)) != present) {
+                val key = checkNotNull(changes.poll(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+                    "Desktop did not publish harbor presence=$present"
+                }
+                key.pollEvents()
+                check(key.reset())
             }
         }
     }
@@ -316,6 +393,7 @@ class DesktopMcpModeDaemonTest {
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         val fixture = mapOf(
             "HOME" to home.toString(),
+            "SPLICE_BUN" to splice.mods.install.ModBun().atInstall()?.toString(),
             "XDG_CONFIG_HOME" to tmp.resolve("config").toString().takeIf { xdg },
             "SPLICE_STATE_DIR" to state.toString(),
             "SPLICE_CONFIG" to config.toString(),
@@ -329,7 +407,7 @@ class DesktopMcpModeDaemonTest {
                     runBlocking {
                         val statePaths = StatePaths(baseOverride = state, envReader = env)
                         val mgmt = MgmtKey(statePaths).get()
-                        val daemon = Daemon(
+                        fun boot() = Daemon(
                             topology = TopologyLoader.loadOrMaterialize(config),
                             statePaths = statePaths,
                             log = {},
@@ -337,10 +415,24 @@ class DesktopMcpModeDaemonTest {
                             topologyPath = config,
                             startup = DaemonStartup(modeBoot = ModeBoot(Thread.currentThread().contextClassLoader)),
                         )
+                        var daemon = boot()
                         daemon.start()
                         try {
                             awaitListening(controlPort)
-                            check(ModeDesktopFixture(tmp, env, statePaths, mgmt))
+                            check(
+                                ModeDesktopFixture(tmp, env, statePaths, mgmt) {
+                                    val old = daemon
+                                    old.retire()
+                                    try {
+                                        daemon = boot()
+                                        daemon.start()
+                                        awaitListening(controlPort)
+                                        old.finish(5_000)
+                                    } finally {
+                                        old.stop()
+                                    }
+                                },
+                            )
                         } finally {
                             daemon.stop()
                         }
@@ -400,11 +492,11 @@ class DesktopMcpModeDaemonTest {
     }
 
     /** The argv a launch of `claude` on the door answers, asked as the shim asks. */
-    private suspend fun launch(fixture: ModeDesktopFixture): List<String> {
+    private suspend fun launch(fixture: ModeDesktopFixture, cwd: Path = fixture.home): List<String> {
         val response = client.post("http://127.0.0.1:$controlPort/launch/claude") {
             header("Authorization", "Bearer ${fixture.mgmt}")
             header("Content-Type", "application/json")
-            setBody("""{"cwd":${JsonPrimitive(fixture.home.toString())}}""")
+            setBody("""{"cwd":${JsonPrimitive(cwd.toString())}}""")
         }
         val body = response.bodyAsText()
         assertEquals(200, response.status.value, body)
@@ -467,6 +559,70 @@ class DesktopMcpModeDaemonTest {
             |
             |$modes
         """.trimMargin()
+    }
+}
+
+/** The actual CLI subprocess, kept open exactly as Desktop keeps it across the daemon swap. */
+private class ProjectBridge(fixture: ModeDesktopFixture) : AutoCloseable {
+    private val process = ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin/java").toString(),
+        "-Duser.home=${fixture.home}",
+        "-cp",
+        System.getProperty("java.class.path"),
+        "splice.app.MainKt",
+        "mcp",
+        "stdio",
+        "harbor",
+    ).apply {
+        directory(fixture.home.toFile())
+        environment().clear()
+        for (key in listOf("HOME", "XDG_CONFIG_HOME", "SPLICE_CONFIG", "SPLICE_CONTROL_PORT", "SPLICE_STATE_DIR")) {
+            environment()[key] = checkNotNull(fixture.env(key))
+        }
+        redirectError(ProcessBuilder.Redirect.INHERIT)
+    }.start()
+    private val input = process.outputStream.bufferedWriter()
+    private val output = process.inputStream.bufferedReader()
+    private val reading = Executors.newSingleThreadExecutor()
+    private var id = 0
+
+    fun initialize() {
+        val result = ask("initialize", """{"protocolVersion":"2025-06-18","capabilities":{}}""")
+        assertTrue("result" in result, result.toString())
+        input.write("""{"jsonrpc":"2.0","method":"notifications/initialized"}""" + "\n")
+        val list = ask("tools/list", "{}")
+        val tools = list["result"]?.jsonObject?.get("tools")?.jsonArray
+        assertEquals("dock", tools?.single()?.jsonObject?.get("name")?.jsonPrimitive?.content, list.toString())
+    }
+
+    fun dock() {
+        val answer = ask("tools/call", """{"name":"dock","arguments":{}}""")
+        val content = answer["result"]?.jsonObject?.get("content")?.jsonArray
+        assertEquals("docked", content?.single()?.jsonObject?.get("text")?.jsonPrimitive?.content, answer.toString())
+    }
+
+    fun refused() {
+        val answer = ask("tools/list", "{}")
+        assertTrue("error" in answer, answer.toString())
+    }
+
+    private fun ask(method: String, params: String): JsonObject {
+        input.write("""{"jsonrpc":"2.0","id":${++id},"method":"$method","params":$params}""" + "\n")
+        input.flush()
+        val line = reading.submit<String?> { output.readLine() }.get(30, TimeUnit.SECONDS)
+        val answer = Json.parseToJsonElement(checkNotNull(line) { "bridge exited" }).jsonObject
+        assertEquals(id.toString(), answer["id"].toString())
+        return answer
+    }
+
+    override fun close() {
+        try {
+            input.close()
+            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor()
+        } finally {
+            reading.shutdownNow()
+            output.close()
+        }
     }
 }
 

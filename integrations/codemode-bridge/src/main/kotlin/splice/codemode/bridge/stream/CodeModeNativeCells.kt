@@ -7,7 +7,9 @@ import splice.upstream.codemode.CodeModeCell
 import splice.upstream.codemode.CodeModeInvocationAction
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NATIVE_POST_CALLBACK_MIN_OBSERVE_MS
 import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeYieldBuffer
 import java.math.BigInteger
 import java.util.concurrent.ConcurrentHashMap
 
@@ -26,12 +28,14 @@ internal class CodeModeNativeCells : AutoCloseable {
         val selected = synchronized(ownership) {
             if (services.owns(key, clientSessionId)) interrupts.snapshot(key) else null
         } ?: return splice.codemode.bridge.CodeModeInterruptOutcome.Unavailable
-        val cells = interrupts.interrupt(selected).map { interrupted ->
-            if (interrupted.completed) {
-                val held = interrupted.owner
-                completed(key, held.cell.cellId, held.notificationCallId)
+        val cells = interrupts.interrupt(selected).mapNotNull { interrupted ->
+            val held = interrupted.owner
+            // A late receipt for an old engine cannot retire the new engine's records either.
+            if (interrupted.completed && !completed(key, held.cell, held.notificationCallId)) {
+                null
+            } else {
+                interrupted.result
             }
-            interrupted.result
         }
         return splice.codemode.bridge.CodeModeInterruptOutcome.Interrupted(cells)
     }
@@ -40,6 +44,7 @@ internal class CodeModeNativeCells : AutoCloseable {
         val held = CodeModeHeldNativeCell(cell, notificationCallId)
         val previous = cells.putIfAbsent(key to cell.cellId, held)
         check(previous == null || previous.cell === cell) { "Native cell identity is already owned" }
+        completed.remove(key to cell.cellId)
         owned += key to cell.cellId
     }
 
@@ -48,14 +53,21 @@ internal class CodeModeNativeCells : AutoCloseable {
 
     fun takeRetained(key: String, id: String): CodeModeHeldNativeCell? = cells.remove(key to id)
 
-    fun take(key: String, id: String): CodeModeHeldNativeCell = takeRetained(key, id)
-        ?: CodeModeHeldNativeCell(CodeModeMissingNativeCell(id), completed[key to id].orEmpty())
+    fun missing(key: String, id: String, notificationCallId: String? = null): CodeModeHeldNativeCell =
+        CodeModeHeldNativeCell(
+            CodeModeMissingNativeCell(id),
+            notificationCallId ?: completed[key to id].orEmpty(),
+        )
 
-    fun completed(key: String, id: String, notificationCallId: String) {
-        completed[key to id] = notificationCallId
-        interrupts.completed(key, id)
-        cells.remove(key to id)
-    }
+    /** Only a live owner may retire a cell. Journal entries and stale controls have no such capability. */
+    fun completed(key: String, cell: NativeCodeModeCell, notificationCallId: String): Boolean =
+        synchronized(ownership) {
+            if (!interrupts.release(key, cell)) return@synchronized false
+            val id = key to cell.cellId
+            completed[id] = notificationCallId
+            cells[id]?.takeIf { it.cell === cell }?.let { cells.remove(id, it) }
+            true
+        }
 
     fun closeSession(recordKey: String) = synchronized(ownership) {
         val key = services.nativeSession(recordKey)
@@ -90,6 +102,8 @@ internal class CodeModeNativeObservation(
     private var handedOff = false
     private var initial = true
     private var deferred: CodeModeStep.Yielded? = null
+    private val bufferedYield = NativeYieldBuffer()
+    private var reobservingDeferred = false
     private val notifications = StringBuilder()
     val cellId: String get() = cell.cellId
 
@@ -105,14 +119,35 @@ internal class CodeModeNativeObservation(
         initial = false
         val queued = deferred
         deferred = null
-        val step = queued ?: invocation.options.unsignedYieldTimeMs?.let { cell.observe(it) }
-            ?: cell.observe(invocation.options.yieldTimeMs)
+        val step = queued ?: observeCell()
         return observed(step)
     }
 
+    private suspend fun observeCell(): CodeModeStep {
+        val reobserving = reobservingDeferred
+        reobservingDeferred = false
+        val unsigned = invocation.options.unsignedYieldTimeMs
+        return if (unsigned != null) {
+            val budget = if (reobserving) {
+                unsigned.max(BigInteger.valueOf(NATIVE_POST_CALLBACK_MIN_OBSERVE_MS))
+            } else {
+                unsigned
+            }
+            cell.observe(budget)
+        } else {
+            val budget = if (reobserving) {
+                maxOf(invocation.options.yieldTimeMs, NATIVE_POST_CALLBACK_MIN_OBSERVE_MS)
+            } else {
+                invocation.options.yieldTimeMs
+            }
+            cell.observe(budget)
+        }
+    }
+
     private fun observed(step: CodeModeStep): CodeModeStep {
-        if (step is CodeModeStep.Completed) retained.completed(key, cellId, notificationCallId)
-        return step
+        val merged = bufferedYield.drainInto(step)
+        if (merged is CodeModeStep.Completed) retained.completed(key, cell, notificationCallId)
+        return merged
     }
 
     fun notification(text: String) {
@@ -128,6 +163,14 @@ internal class CodeModeNativeObservation(
     fun defer(step: CodeModeStep.Yielded) {
         check(deferred == null) { "Native foreground observation was already deferred" }
         deferred = step
+    }
+
+    /** Once every pending callback has its result, absorb any deferred pre-callback yield and observe again. */
+    fun reobserveDeferred() {
+        val stale = deferred ?: return
+        deferred = null
+        bufferedYield.append(stale)
+        reobservingDeferred = true
     }
 
     fun handOff() {

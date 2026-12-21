@@ -2,6 +2,7 @@
 // reads what else the client sent while a script was parked.
 package splice.codemode.bridge
 
+import kotlinx.coroutines.withContext
 import splice.codemode.bridge.branch.CodeModeClientOutputDigests
 import splice.codemode.bridge.callbacks.CodeModeResumeResults
 import splice.codemode.bridge.callbacks.CodexCodeModeIncrementalOutcomes
@@ -9,6 +10,7 @@ import splice.codemode.bridge.stream.CodeModeRejection
 import splice.codemode.bridge.stream.CodeModeSourceReset
 import splice.codemode.bridge.stream.reader.CodeModeReaderTermination
 import splice.core.turn.TurnOutcome
+import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.sse.WireSink
@@ -184,16 +186,23 @@ internal class CodexCodeModeResume(
                     }
                 }
             }
-            machine.advance(
-                CodeModeAdvanceRequest(
-                    record,
-                    context.turn,
-                    context.disableParallel,
-                    batch,
-                    context.link.sink,
-                    driver.streams.find(record),
+            withContext(
+                CodeModePerfContext(
+                    context.link.post.perf?.observations,
+                    context.link.post.perf?.upstream?.observations?.links,
                 ),
-            ).also { outcome ->
+            ) {
+                machine.advance(
+                    CodeModeAdvanceRequest(
+                        record,
+                        context.turn,
+                        context.disableParallel,
+                        batch,
+                        context.link.sink,
+                        driver.streams.find(record),
+                    ),
+                )
+            }.also { outcome ->
                 CodeModeSourceReset.note(driver.streams.find(record), outcome, context.link.post.perf)
             }
         }

@@ -72,7 +72,8 @@ public object ClientCandidate {
     }
 
     private suspend fun initial(cell: Cell): JsonElement {
-        val frame = cell.observations.response(BigInteger.valueOf(INITIAL_OBSERVE_MS)).await()
+        val initial = cell.observations.response(BigInteger.valueOf(INITIAL_OBSERVE_MS))
+        val frame = initial.response.await()
         cell.observations.consumed()
         return NativeFrames.value(frame)
     }
@@ -290,7 +291,7 @@ public object ClientCandidate {
                     delay(delayMs.toLong()); existing.observations.yieldObservation()
                 }
             }
-            val future = existing.observations.response(budget)
+            val future = existing.observations.response(budget).response
             val frame = input.number("cancel_after_ms")?.let { timeout ->
                 withTimeoutOrNull(timeout.toLong()) { future.await() }
             } ?: if (input.containsKey("cancel_after_ms")) null else future.await()

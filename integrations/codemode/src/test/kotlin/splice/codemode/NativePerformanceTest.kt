@@ -26,6 +26,7 @@ import splice.core.util.WallClock
 import splice.upstream.codemode.CodeModePerfContext
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NativeCodeModeOptions
 import java.util.concurrent.CopyOnWriteArrayList
 
 class NativePerformanceTest {
@@ -140,6 +141,42 @@ class NativePerformanceTest {
         assertTrue(events.any { it.values["tool_cold_start_ms"] == 0.0 })
         assertFalse(events.toString().contains("private-value"))
         assertFalse(exporter.closed)
+    }
+
+    @Test
+    fun `native waits emit linked code_mode grpc wait spans`() = nativeProcessTest {
+        val events = CopyOnWriteArrayList<PerfObservation>()
+        val published = CompletableDeferred<Unit>()
+        val exporter = NativePerformanceExporter()
+        val request = recorder(events, published, 2)
+            .request(PerfScope(head = "codex"), MonoClock.nowMs(), System.currentTimeMillis())
+        val attempt = request.attempt("sse")
+        NativeCodeModeRuntime(traceExporter = exporter).use { runtime ->
+            val cell = withContext(CodeModePerfContext(request, attempt.links)) {
+                runtime.startNativeSession(
+                    "wait-span",
+                    "text('before'); yield_control(); text('after');",
+                    emptySet(),
+                    emptyMap(),
+                    NativeCodeModeOptions(),
+                )
+            }
+            assertEquals("before", (cell.observe(1_000) as CodeModeStep.Yielded).output)
+            val completed = withContext(CodeModePerfContext(request, attempt.links)) {
+                cell.observe(1_000) as CodeModeStep.Completed
+            }
+            assertEquals("after", completed.output)
+            request.finish("good")
+        }
+        published.await()
+        val finished = events.filter { it.kind == PerfEventKind.TOOL_FINISHED }
+        assertPublishedSpans(finished, exporter)
+        val waitSpan = exporter.spans.single { it.name == "code_mode.grpc.wait" }
+        val waitTerminal = finished.single { it.links.spanId == waitSpan.spanId }
+        assertEquals(OutcomeTag.OK.wire, waitTerminal.outcome)
+        assertEquals(request.links.requestId, waitTerminal.links.requestId)
+        assertEquals(attempt.links.attemptId, waitTerminal.links.attemptId)
+        assertTrue(waitTerminal.values.containsKey("tool_execution_ms"))
     }
 
     private fun observer(

@@ -18,7 +18,7 @@ internal class NativeGrpcRouter(
     private val delegates = NativeGrpcDelegates(channel, scope, this, connection.tracing)
     private val executions = NativeGrpcExecutions(delegates, this)
     private val running = NativeGrpcExecutionsRun(channel, scope, executions, this, connection.tracing)
-    private val waits = NativeGrpcWaits(channel, scope, this)
+    private val waits = NativeGrpcWaits(channel, scope, this, connection.tracing)
     private val controls = NativeGrpcControls(channel, running, waits, executions, this)
     val operations = NativeGrpcOperationsBridge(channel, scope, sessions, controls, delegates, this)
 

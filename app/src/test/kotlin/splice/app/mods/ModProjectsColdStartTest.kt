@@ -93,13 +93,13 @@ class ModProjectsColdStartTest {
         assertEquals(setOf(realProject), restarted.active())
 
         // Revoking trust immediately hides the remembered server and refuses wake.
-        now.addAndGet(10_000L)
         writeTrust(home, realProject, trusted = false)
+        assertFalse(restarted.served(realProject))
+        assertFalse(restarted.serve(realProject))
         assertTrue(restarted.rememberedServers(excluding = emptySet()).isEmpty())
         assertNull(restarted.ownerOf("research"))
 
         // Restoring trust brings it back; removing `.splice/mods` hides it again.
-        now.addAndGet(10_000L)
         writeTrust(home, realProject, trusted = true)
         assertEquals(setOf("research"), restarted.rememberedServers(excluding = emptySet()))
         Files.delete(modsDir)

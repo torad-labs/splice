@@ -7,6 +7,7 @@ import splice.codemode.nativehost.sessions.STALE_NATIVE_CELL_ERROR
 import splice.codemode.nativehost.trace.NativeStartTiming
 import splice.upstream.failure.CodeModeCapacityException
 import splice.upstream.failure.CodeModeToolException
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -112,11 +113,14 @@ internal data class NativePreparedSession(
 }
 
 internal data class NativeSessionBinding(val host: NativeConnection, val id: String, val generation: ULong = 1uL) {
-    fun publicCellId(cellId: String): String = if (generation == 1uL) cellId else "g$generation:$cellId"
+    // Both the host counter and generation restart at one, even on a logical session reopen.
+    // The model sees an opaque handle; the host and its callbacks still use the original wire id.
+    private val prefix = "g$generation:${UUID.randomUUID()}:"
+
+    fun publicCellId(cellId: String): String = prefix + cellId
 
     fun remoteCellId(cellId: String): String {
-        if (generation == 1uL) return cellId
-        return cellId.removePrefix("g$generation:").takeIf { cellId.startsWith("g$generation:") }
-            ?: throw CodeModeToolException(STALE_NATIVE_CELL_ERROR)
+        if (!cellId.startsWith(prefix)) throw CodeModeToolException(STALE_NATIVE_CELL_ERROR)
+        return cellId.removePrefix(prefix)
     }
 }

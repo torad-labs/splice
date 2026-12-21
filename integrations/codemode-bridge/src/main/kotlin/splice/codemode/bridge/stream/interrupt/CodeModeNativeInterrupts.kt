@@ -18,13 +18,11 @@ internal class CodeModeNativeInterrupts {
         active.putIfAbsent(key to held.cell.cellId, held)
     }
 
-    fun completed(key: String, id: String) {
-        active.remove(key to id)
-    }
-
-    fun release(key: String, cell: splice.upstream.codemode.NativeCodeModeCell) {
+    /** Public ids can be reused. An old observer must never release its replacement. */
+    fun release(key: String, cell: splice.upstream.codemode.NativeCodeModeCell): Boolean {
         val id = key to cell.cellId
-        active[id]?.takeIf { it.cell === cell }?.let { active.remove(id, it) }
+        val held = active[id] ?: return false
+        return held.cell === cell && active.remove(id, held)
     }
 
     fun closeSession(key: String) {
@@ -35,22 +33,13 @@ internal class CodeModeNativeInterrupts {
         active.clear()
     }
 
-    fun snapshot(key: String): List<CodeModeNativeInterruptTarget> =
-        active.entries.filter {
-            it.key.first == key
-        }.map { CodeModeNativeInterruptTarget(it.key.first, it.key.second, it.value) }
+    fun snapshot(key: String): List<CodeModeHeldNativeCell> =
+        active.entries.filter { it.key.first == key }.map { it.value }
 
-    suspend fun interrupt(selected: List<CodeModeNativeInterruptTarget>): List<CodeModeNativeInterruptedCell> {
-        return supervisorScope {
-            selected.map { target ->
-                async {
-                    val result = terminate(target.owner)
-                    if (result.completed) active.remove(target.key to target.cellId, target.owner)
-                    result
-                }
-            }.awaitAll()
+    suspend fun interrupt(selected: List<CodeModeHeldNativeCell>): List<CodeModeNativeInterruptedCell> =
+        supervisorScope {
+            selected.map { target -> async { terminate(target) } }.awaitAll()
         }
-    }
 
     private suspend fun terminate(owner: CodeModeHeldNativeCell): CodeModeNativeInterruptedCell = try {
         when (val step = owner.cell.terminate()) {
@@ -83,12 +72,6 @@ internal class CodeModeNativeInterrupts {
             completed = false,
         )
 }
-
-internal data class CodeModeNativeInterruptTarget(
-    val key: String,
-    val cellId: String,
-    val owner: CodeModeHeldNativeCell,
-)
 
 internal data class CodeModeNativeInterruptedCell(
     val owner: CodeModeHeldNativeCell,

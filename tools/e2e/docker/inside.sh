@@ -383,6 +383,8 @@ restart_step() {
   wait_health 60
 }
 step "splice restart: healthy again" restart_step
+step "restarted gateway serves performance, mods and terminal models" \
+  bun "$TOPOLOGY_CHECKS" restarted-gateway "$CONTROL_PORT" "$(resolve_state_dir)"
 # Exit status alone is not a verdict for reporting commands (a status that reports a dead daemon
 # still exits 0): assert the content the step name promises.
 logs_step() {

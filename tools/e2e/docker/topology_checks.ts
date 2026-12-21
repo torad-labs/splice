@@ -321,14 +321,33 @@ async function exampleHeads(example: string, headsFile: string, port: string, ho
   check(failed.length === 0, `login verb did not reach its provider flow for: ${JSON.stringify(failed)}`);
 }
 
+async function restartedGateway(port: string, state: string): Promise<void> {
+  const read = async (path: string, file: "terminal-key" | "mgmt-key") => {
+    const key = readFileSync(join(state, file), "utf8").trim();
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      headers: { Authorization: `Bearer ${key}` },
+      redirect: "error",
+    });
+    check(response.ok, `${path}: HTTP ${response.status}`);
+    return obj(await response.json());
+  };
+  const { heads } = await read("/api/perf/summary?window=1h", "mgmt-key");
+  check(Array.isArray(heads) && heads.some((h) => h.key === "claudex"), "missing claudex performance summary");
+  const { mods } = await read("/api/mods", "mgmt-key");
+  check(Array.isArray(mods), "missing installed mod catalog");
+  const { data } = await read("/door/v1/models", "terminal-key");
+  check(Array.isArray(data) && data.some((m) => m.id === "claude-codex--gpt-5-codex"), "missing Codex door row");
+}
+
 if (import.meta.main) {
   const [verb = "", ...a] = process.argv.slice(2);
   try {
     if (verb === "count-tokens") countTokens();
+    else if (verb === "restarted-gateway") await restartedGateway(a[0] ?? "", a[1] ?? "");
     else if (verb === "launch-recipe") launchRecipe(a[0] ?? "");
     else if (verb === "example-heads") await exampleHeads(a[0] ?? "", a[1] ?? "", a[2] ?? "", a[3] ?? "");
     else {
-      console.log(`topology_checks.ts: unknown verb '${verb}' (count-tokens, launch-recipe, example-heads)`);
+      console.log(`topology_checks.ts: unknown verb '${verb}' (count-tokens, launch-recipe, example-heads, restarted-gateway)`);
       process.exit(2);
     }
   } catch (e) {

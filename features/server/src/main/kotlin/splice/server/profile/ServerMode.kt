@@ -7,11 +7,14 @@ package splice.server.profile
 import kotlinx.coroutines.CoroutineDispatcher
 import splice.core.server.ServedTurnBoard
 import splice.core.server.ServerModRoutes
+import splice.core.server.SharedHeads
 import splice.core.topology.ServerAddress
 import splice.core.topology.ServerConfig
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.listen.AdoptedBootstrap
+import splice.http.relay.HttpTurnRelay
+import splice.http.relay.RelaySpeaker
 import splice.server.audit.ServerAudit
 import splice.server.backup.BackupRun
 import splice.server.backup.ServerBackupStore
@@ -27,19 +30,22 @@ import splice.server.routes.AdminReads
 import splice.server.routes.KeyApi
 import splice.server.routes.PersonApi
 import splice.server.routes.TeamApi
-import splice.share.server.SharedHeads
-import splice.storage.config.TurnKey
 import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessWaiter
 import java.nio.file.Path
 import java.time.Clock
 
-/** How the listener reaches this machine's heads: the turn key they admit, and the board they say on how each turn the
+/** The daemon supplies the authenticated transport; the listener supplies its own voice and clock. */
+public fun interface ServerRelay {
+    public fun open(machine: String, log: LogSink, speaker: RelaySpeaker, waiter: Waiter): HttpTurnRelay
+}
+
+/** How the listener reaches this machine's heads: the relay, and the board they say on how each turn the
  *  listener handed them went (F5); the environment a bucket export's key is read from (F5); the [gateway] that
  *  serves a team's turns at `/door` on the providers, with no head, once the daemon opened it; and the [mods] that
  *  answer key holders under `/server/mod/<name>/...`, when the daemon carries modes. */
 public data class ServerReach(
-    val turnKey: TurnKey,
+    val relay: ServerRelay,
     val served: ServedTurnBoard = ServedTurnBoard(),
     val env: EnvReader = EnvReader { null },
     val gateway: TeamGateway? = null,

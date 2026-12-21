@@ -29,6 +29,7 @@ import splice.diagnostics.doctor.codemode.CodeModeHostReading
 import splice.diagnostics.doctor.codemode.CodeModePreflight
 import splice.storage.config.RunningJar
 import splice.topology.TopologyStatePaths
+import splice.upstream.codemode.availability.CodeModeAvailability
 
 internal object DoctorWiring {
     private val probeInputs = LocalProbeInputs()
@@ -36,7 +37,8 @@ internal object DoctorWiring {
     // Code mode's host in THIS build, asked of the artifact a turn opens it from, so the doctor and a turn agree.
     private val codeModeHost = CodeModeHostRead {
         val artifact = NativeHostArtifact()
-        CodeModeHostReading(artifact.availability(), anotherBuildHolds = artifact.pinnedForThisMachine())
+        val missing = (artifact.availability() as? CodeModeAvailability.Unavailable)?.reason
+        CodeModeHostReading(missing, anotherBuildHolds = artifact.pinnedForThisMachine())
     }
 
     // One doctor for the console's /api/doctor polls, built on the first one.

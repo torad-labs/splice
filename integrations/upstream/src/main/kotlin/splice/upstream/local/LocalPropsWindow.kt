@@ -9,9 +9,9 @@ import kotlinx.serialization.json.jsonObject
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
-import splice.upstream.transport.LocalHttp
+import splice.core.wire.ProbeHttp
 
-public class LocalPropsWindow(baseUrl: String, private val http: LocalHttp) {
+public class LocalPropsWindow(baseUrl: String, private val http: ProbeHttp) {
     private val json = Json { ignoreUnknownKeys = true }
     private val root = baseUrl.trimEnd('/').removeSuffix("/v1")
 

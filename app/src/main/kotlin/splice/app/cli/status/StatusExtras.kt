@@ -13,11 +13,8 @@ import splice.core.util.SafeFailureText
 import splice.daemonclient.gateway.GatewayLineup
 import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
-import splice.diagnostics.doctor.accounts.AccountPoolText
 
 internal class StatusExtras(private val accountPools: AccountPoolRead) {
-    private val accountText = AccountPoolText()
-
     /** v0.4.0 (FEATURES.md §11): a provider holding more than one account says which one it is on; a projection this
      *  process could not read says so rather than passing for "one account". Each line names the provider of [lineup]
      *  whose books the pool is kept in (Nov 30, 2026); a pool no provider of the lineup claims is not said. */
@@ -28,10 +25,8 @@ internal class StatusExtras(private val accountPools: AccountPoolRead) {
             )
             is AccountPoolsRead.Read -> {
                 val lines = lineup.providers.mapNotNull { provider ->
-                    val key = listOfNotNull(provider.key, provider.booksKey).firstOrNull(read.pools::containsKey)
+                    val text = read.summary(provider.key) ?: provider.booksKey?.let(read::summary)
                         ?: return@mapNotNull null
-                    val view = read.pools.getValue(key)
-                    val text = accountText.summary(view, read.accountNames[key].orEmpty())
                     "  accounts  $BOLD${provider.key}$RESET $text"
                 }
                 if (lines.isNotEmpty()) {

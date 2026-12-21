@@ -2,12 +2,12 @@ package splice.server.routing
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import splice.core.server.SharedHead
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.ServerConfig
 import splice.server.profile.ServerParts
 import splice.server.relay.ChatEndpoint
 import splice.server.relay.ProviderCommand
-import splice.share.server.SharedHead
 /** A keyed command path after aliases have been expanded, before any dialect handles it. */
 internal sealed class ServerTarget {
     data object Door : ServerTarget()

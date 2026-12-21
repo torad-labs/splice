@@ -10,6 +10,8 @@
 package splice.app.cli.server
 
 import splice.app.cli.peer.PeerExit
+import splice.core.server.ProfileKey
+import splice.core.server.RemoteAnswer
 import splice.core.terminal.CYAN
 import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
@@ -19,9 +21,7 @@ import splice.core.util.LogSink
 import splice.oauth.BrowserOpener
 import splice.oauth.OAuthLoginFlow
 import splice.oauth.SystemBrowserOpener
-import splice.share.client.Asked
 import splice.share.server.LaptopLogins
-import splice.share.server.ProfileKey
 import splice.share.server.ServerProfiles
 import splice.share.server.ServerSignedIn
 import splice.share.server.ServerSignins
@@ -45,8 +45,8 @@ internal class ServerLogin(
         val origin = logins.origin(server) ?: return refused(notServer(server), LOGIN)
         val device = device(origin)
         val signedIn = when (val read = signIn(origin, device)) {
-            is Asked.Refused -> return refused(read.why, LOGIN)
-            is Asked.Had -> read.value
+            is RemoteAnswer.Refused -> return refused(read.why, LOGIN)
+            is RemoteAnswer.Had -> read.value
         }
         logins.signedIn(origin, device, signedIn)
         val until = signedIn.expiresAt?.let { ", until ${it.substringBefore('T')}" }.orEmpty()
@@ -62,8 +62,8 @@ internal class ServerLogin(
         val origin = logins.origin(server) ?: return refused(notServer(server), LOGIN)
         val key = given.trim()
         val holder = when (val read = holder(origin, key)) {
-            is Asked.Refused -> return refused(read.why, LOGIN)
-            is Asked.Had -> read.value
+            is RemoteAnswer.Refused -> return refused(read.why, LOGIN)
+            is RemoteAnswer.Had -> read.value
         }
         val device = device(origin)
         logins.signedIn(origin, device, ServerSignedIn(holder.person, key, holder.prefix, holder.expiresAt))
@@ -74,23 +74,25 @@ internal class ServerLogin(
     }
 
     /** Whose [key] is, as [origin]'s profile answers it; or why it is no key that server accepts. */
-    private suspend fun holder(origin: String, key: String): Asked<ProfileKey> {
-        if (key.isEmpty()) return Asked.Refused("no key arrived on stdin; pipe in the one the server's operator issued")
+    private suspend fun holder(origin: String, key: String): RemoteAnswer<ProfileKey> {
+        if (key.isEmpty()) {
+            return RemoteAnswer.Refused("no key arrived on stdin; pipe in the one the server's operator issued")
+        }
         return when (val read = profiles.read(origin, key)) {
-            is Asked.Refused -> Asked.Refused("${read.why}; nothing of the key was kept")
-            is Asked.Had -> Asked.Had(read.value.key)
+            is RemoteAnswer.Refused -> RemoteAnswer.Refused("${read.why}; nothing of the key was kept")
+            is RemoteAnswer.Had -> RemoteAnswer.Had(read.value.key)
         }
     }
 
     /** The key [origin] mints [device] once its person signs in at the identity provider the server names. */
-    private suspend fun signIn(origin: String, device: String): Asked<ServerSignedIn> {
+    private suspend fun signIn(origin: String, device: String): RemoteAnswer<ServerSignedIn> {
         val config = when (val read = signins.config(origin)) {
-            is Asked.Refused -> return read
-            is Asked.Had -> read.value
+            is RemoteAnswer.Refused -> return read
+            is RemoteAnswer.Had -> read.value
         }
         val authorization = ProviderAuthorization(origin, config)
         val code = OAuthLoginFlow(out, PrintingBrowser(out, browser)).code(port = 0, signInAt = authorization::at)
-            ?: return Asked.Refused("the identity provider sent no code back, so $origin minted no key")
+            ?: return RemoteAnswer.Refused("the identity provider sent no code back, so $origin minted no key")
         return signins.trade(origin, authorization.trade(code, device))
     }
 

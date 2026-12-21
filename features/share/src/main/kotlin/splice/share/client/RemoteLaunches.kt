@@ -19,6 +19,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import splice.client.ClaudePolicy
+import splice.core.server.SharedLaunch
+import splice.core.server.SharedModels
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.RemoteAddress
 import splice.core.topology.RemoteAddressRead
@@ -32,15 +34,16 @@ import splice.core.wire.HttpStatus
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
 import splice.launch.LaunchGateway
+import splice.launch.LaunchModels
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.LaunchTelemetry
+import splice.launch.ModelTiers
 import splice.launch.RemoteCommands
 import splice.launch.RemoteLaunch
 import splice.launch.TeamServerLaunch
 import splice.share.server.KeyHelpers
 import splice.share.server.ServerLogins
-import splice.share.server.SharedLaunch
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -155,11 +158,22 @@ public class RemoteLaunches(
             remote = address.turns,
             remoteClaude = shared.clientModels,
         )
-        val served = shared.models.launchModels()
+        val served = launchModels(shared.models)
         val models = window?.let { served.copy(contextWindow = it) } ?: served
         val teamServer = helpers?.let { teamServer(address.server, it) }
         return LaunchSpec(trees.of(command), models, signIn, gateway, policy, teamServer = teamServer)
     }
+
+    /** These models as the other machine's launch takes them. */
+    private fun launchModels(models: SharedModels): LaunchModels = LaunchModels(
+        models.pinned,
+        models.offered,
+        models.labels,
+        models.window,
+        models.picker,
+        ModelTiers(models.byTier, models.candidates, models.overrides, models.spelled),
+        models.discoveryPrefix,
+    )
 
     /** What a launch of a command on [server], a team's server this laptop signed in to, carries for it: the relay
      *  its profile named when this laptop last linked from it, with the one of [helpers] that sends the key there (F8). */

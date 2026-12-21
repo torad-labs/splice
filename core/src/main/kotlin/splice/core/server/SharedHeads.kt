@@ -1,8 +1,6 @@
 // NEW: LAN share (docs/specs/lan-share.md). The heads this machine offers its other machines, as the share listener
 // reads them at each request. app implements it over its running heads; the listener never sees ManagedHead.
-package splice.share.server
-
-import splice.launch.LaunchSpec
+package splice.core.server
 
 /** One head this machine offers: every head that serves only on logins it holds itself. */
 public interface SharedHead {
@@ -21,8 +19,8 @@ public interface SharedHead {
 
     public fun running(): Boolean
 
-    /** Its launch as a session here gets it now, live windows and all; null for a head that launches nothing. */
-    public fun launch(): LaunchSpec?
+    /** Only the launch data a remote client may see, filtered by the requested login and models. */
+    public fun launch(auth: String? = null, models: String? = null): SharedLaunchRead
 
     /** Every model its launch offers, in that order, with the context window this head declares for each now; empty
      *  for a head that launches nothing. What a server's profile tells a laptop (server mode, F7). */

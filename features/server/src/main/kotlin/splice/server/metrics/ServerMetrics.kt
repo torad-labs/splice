@@ -10,12 +10,12 @@ import splice.core.server.MetricLabels
 import splice.core.server.MetricPoint
 import splice.core.server.MetricSnapshot
 import splice.core.server.ServedMetricSource
+import splice.core.server.SharedHeads
 import splice.core.topology.ServerTeams
 import splice.server.ledger.LedgerRow
 import splice.server.profile.PersonLimits
 import splice.server.profile.ServerKeys
 import splice.server.profile.ServerPeople
-import splice.share.server.SharedHeads
 import java.time.Clock
 
 /** Whose metrics are kept and how each one reads now: the keys that say who is live, each person's team and caps. */

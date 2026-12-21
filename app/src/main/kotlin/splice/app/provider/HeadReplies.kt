@@ -12,8 +12,8 @@ import splice.provider.codex.failure.CodexReplies
 import splice.provider.grok.GrokReplies
 import splice.provider.kimi.KimiReplies
 import splice.provider.muse.MuseReplies
-import splice.provider.openai.deepseek.DeepSeekReplies
-import splice.provider.openai.local.LocalRuntimeReplies
+import splice.provider.openai.compat.DeepSeekReplies
+import splice.provider.openai.compat.LocalRuntimeReplies
 import splice.upstream.failure.Replies
 
 /** The reading each head serves with. A head whose vendor declared nothing reads its API type's standard alone. */

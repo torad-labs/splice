@@ -6,11 +6,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.server.StreamEdit
+import splice.core.server.StreamRefusal
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.wire.HttpStatus
-import splice.share.relay.StreamEdit
-import splice.share.relay.StreamRefusal
 private const val CHAT_DELTA = "delta"
 private const val CHAT_INDEX = "index"
 private const val CHAT_SSE_DATA = "data:"

@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.server.RemoteAnswer
 import splice.core.topology.ServerSignin
 import splice.core.util.Cancellables
 import splice.core.util.FormEncoding
@@ -17,7 +18,6 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.wire.HttpStatus
-import splice.share.client.Asked
 import java.math.BigInteger
 import java.net.URI
 import java.net.http.HttpClient
@@ -67,8 +67,8 @@ internal class SigninIssuer(
     private var keysReadAt = 0L
 
     /** The provider's discovery document, read once and kept; asked again only after a read that failed. */
-    suspend fun doc(): Asked<IssuerDoc> {
-        doc?.let { return Asked.Had(it) }
+    suspend fun doc(): RemoteAnswer<IssuerDoc> {
+        doc?.let { return RemoteAnswer.Had(it) }
         return get("$issuer$DISCOVERY_PATH").then { body ->
             val read = JsonScalars.objectOrNull(json, body)
             val found = IssuerDoc(
@@ -78,10 +78,10 @@ internal class SigninIssuer(
             )
             val endpoints = listOf(found.authorizationEndpoint, found.tokenEndpoint, found.jwksUri)
             if (endpoints.any { SigninRedirects.provider(it, issuer) == null }) {
-                Asked.Refused("the identity provider's discovery did not supply safe OpenID Connect endpoints")
+                RemoteAnswer.Refused("the identity provider's discovery did not supply safe OpenID Connect endpoints")
             } else {
                 doc = found
-                Asked.Had(found)
+                RemoteAnswer.Had(found)
             }
         }
     }
@@ -89,7 +89,7 @@ internal class SigninIssuer(
     /** Trades [code] for an ID token at the provider's token endpoint, proving the laptop's PKCE [verifier] and
      *  naming the [redirect] the code was sent to. The provider's error body is never repeated: it may echo what it
      *  was sent. */
-    suspend fun trade(code: String, verifier: String, redirect: String): Asked<String> {
+    suspend fun trade(code: String, verifier: String, redirect: String): RemoteAnswer<String> {
         val form = FormEncoding.formEncode(
             "grant_type" to "authorization_code",
             "code" to code,
@@ -106,14 +106,14 @@ internal class SigninIssuer(
         val fresh = clock.millis() - keysReadAt < JWKS_REREAD_MS && keys.isNotEmpty()
         if (known != null || fresh) return known
         val read = doc().then { get(it.jwksUri) }
-        if (read is Asked.Had) {
+        if (read is RemoteAnswer.Had) {
             keysReadAt = clock.millis()
             keys = published(read.value)
         }
         return keyNamed(kid)
     }
 
-    private suspend fun posted(endpoint: String, form: String): Asked<HttpResponse<String>> {
+    private suspend fun posted(endpoint: String, form: String): RemoteAnswer<HttpResponse<String>> {
         val request = request(endpoint) ?: return unaskable()
         return send(
             request.header("content-type", "application/x-www-form-urlencoded")
@@ -124,15 +124,15 @@ internal class SigninIssuer(
     }
 
     /** The provider's error body is not trusted to keep the code or client secret out of a refusal. */
-    private fun idToken(answered: HttpResponse<String>): Asked<String> {
+    private fun idToken(answered: HttpResponse<String>): RemoteAnswer<String> {
         val body = JsonScalars.objectOrNull(json, answered.body())
         val token = JsonScalars.str(body, "id_token")
         return when {
-            answered.statusCode() != HttpStatus.OK -> Asked.Refused(
+            answered.statusCode() != HttpStatus.OK -> RemoteAnswer.Refused(
                 "the identity provider refused the code (HTTP ${answered.statusCode()})",
             )
-            token == null -> Asked.Refused("the identity provider sent no ID token")
-            else -> Asked.Had(token)
+            token == null -> RemoteAnswer.Refused("the identity provider sent no ID token")
+            else -> RemoteAnswer.Had(token)
         }
     }
 
@@ -164,14 +164,14 @@ internal class SigninIssuer(
         }
     }
 
-    private suspend fun get(uri: String): Asked<String> {
+    private suspend fun get(uri: String): RemoteAnswer<String> {
         val request = request(uri) ?: return unaskable()
         return when (val sent = send(request.GET().build())) {
-            is Asked.Refused -> sent
-            is Asked.Had -> if (sent.value.statusCode() == HttpStatus.OK) {
-                Asked.Had(sent.value.body())
+            is RemoteAnswer.Refused -> sent
+            is RemoteAnswer.Had -> if (sent.value.statusCode() == HttpStatus.OK) {
+                RemoteAnswer.Had(sent.value.body())
             } else {
-                Asked.Refused("the identity provider answered HTTP ${sent.value.statusCode()}")
+                RemoteAnswer.Refused("the identity provider answered HTTP ${sent.value.statusCode()}")
             }
         }
     }
@@ -184,18 +184,18 @@ internal class SigninIssuer(
         null
     }
 
-    private fun unaskable(): Asked.Refused =
-        Asked.Refused("the identity provider did not supply an address the server can ask")
+    private fun unaskable(): RemoteAnswer.Refused =
+        RemoteAnswer.Refused("the identity provider did not supply an address the server can ask")
 
-    private suspend fun send(request: HttpRequest): Asked<HttpResponse<String>> {
+    private suspend fun send(request: HttpRequest): RemoteAnswer<HttpResponse<String>> {
         val sent = withContext(io) {
             Cancellables.runCatchingCancellable { http.send(request, HttpResponse.BodyHandlers.ofString()) }
         }
         return sent.fold(
-            onSuccess = { Asked.Had(it) },
+            onSuccess = { RemoteAnswer.Had(it) },
             onFailure = {
                 val where = "${request.uri().scheme}://${request.uri().authority}"
-                Asked.Refused("the identity provider at $where can't be reached: ${SafeFailureText.render(it)}")
+                RemoteAnswer.Refused("the identity provider at $where can't be reached: ${SafeFailureText.render(it)}")
             },
         )
     }

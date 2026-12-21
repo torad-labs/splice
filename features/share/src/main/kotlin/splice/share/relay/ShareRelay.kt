@@ -39,6 +39,10 @@ import kotlinx.coroutines.coroutineScope
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.LocalLaunchHeaders
 import splice.core.pool.PREFERRED_UPSTREAM_HEADER
+import splice.core.server.HeadTurn
+import splice.core.server.OutwardAsk
+import splice.core.server.OutwardWay
+import splice.core.server.WholeEdit
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.turn.ASKED_MODEL_HEADER
 import splice.core.turn.SERVED_NOTICE_HEADER
@@ -51,45 +55,26 @@ import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.http.CappedBodies
 import splice.http.RefusalVoice
+import splice.http.relay.HttpTurnRelay
+import splice.http.relay.RelaySpeaker
 import splice.share.server.AnswerBody
 import splice.share.server.ClientWait
 import splice.share.server.HeadAnswers
 import splice.share.server.Sent
-import splice.share.server.ShareErrors
-import splice.share.server.SharedHead
 import splice.storage.config.TurnKey
 import splice.upstream.transport.TransportFailures
 import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
-import kotlin.time.Duration
 
-/** Whose words a relay refuses in, and the name its log lines carry. */
-public data class RelaySpeaker(val errors: RefusalVoice, val tag: String)
-
-/** One request for a head: its [path] under the head (`/v1/messages?beta=true`), what the listener that relays it
- *  says about it in headers of its own ([named]), such as the upstream the caller's person prefers, how often its
- *  client is sent a [keepalive] while a streamed answer is silent (null: never, and the client waits on the head),
- *  the caller's headers the listener keeps to itself ([held], lowercase names), which the head is never handed, and
- *  how long a streamed answer may fall silent after its first word before it is ended with an error event
- *  ([streamIdleMs]; 0: however long). */
-public data class HeadTurn(
-    val head: SharedHead,
-    val path: String,
-    val named: Map<String, String> = emptyMap(),
-    val keepalive: Duration? = null,
-    val held: Set<String> = emptySet(),
-    val streamIdleMs: Long = 0L,
-)
-
-public class ShareRelay(
+internal class ShareRelay(
     private val turnKey: TurnKey,
     private val machine: String,
     private val log: LogSink,
-    private val speaker: RelaySpeaker = RelaySpeaker(ShareErrors.voice, "share"),
+    private val speaker: RelaySpeaker,
     /** What a kept-alive client's silences are timed on. */
-    private val clock: RelayClock = RelayClock(),
-) {
+    private val clock: RelayClock,
+) : HttpTurnRelay {
     private val errors get() = speaker.errors
     private val answers = HeadAnswers(speaker, clock, log)
     private val client = RelayClient()
@@ -98,12 +83,12 @@ public class ShareRelay(
 
     /** This relay with [voice] for its refusals: the same machine and the same heads, for a client that reads errors
      *  in another shape. */
-    public fun speaking(voice: RefusalVoice): ShareRelay =
+    override fun speaking(voice: RefusalVoice): ShareRelay =
         ShareRelay(turnKey, machine, log, speaker.copy(errors = voice), clock)
 
     /** [ask] asked the way [call] asked it, of the first server of [way] that takes a connection, and that server's
      *  answer given to [call]; or, once none of them took one, what [way] says of that. */
-    public suspend fun outward(call: ApplicationCall, ask: OutwardAsk, way: OutwardWay) {
+    override suspend fun outward(call: ApplicationCall, ask: OutwardAsk, way: OutwardWay) {
         val wait = ClientWait(ask.keepalive, ask.edit, ask.whole, outside = true, idleMs = ask.streamIdleMs)
         answered(call, wait) { held -> taken(call, ask, way, held) }
     }
@@ -152,7 +137,7 @@ public class ShareRelay(
     }
 
     /** [turn] on its head, under the head's own body limits. */
-    public suspend fun turn(call: ApplicationCall, turn: HeadTurn) {
+    override suspend fun turn(call: ApplicationCall, turn: HeadTurn) {
         val head = turn.head
         val body = body(call, head.maxRequestBytes(), head.requestReadTimeoutMs()) ?: return
         turn(call, turn, body)
@@ -160,7 +145,7 @@ public class ShareRelay(
 
     /** [turn] on its head with [body], read already and perhaps rewritten by the listener, in place of what
      *  the caller sent; an answer that is no stream is given as [whole] reads it (null: as it is). */
-    public suspend fun turn(call: ApplicationCall, turn: HeadTurn, body: ByteArray, whole: WholeEdit? = null) {
+    private suspend fun turn(call: ApplicationCall, turn: HeadTurn, body: ByteArray, whole: WholeEdit? = null) {
         val head = turn.head
         val who = "${head.command} on $machine"
         // A head that takes the caller's own login refuses this machine's turn key as a credential to send upstream.

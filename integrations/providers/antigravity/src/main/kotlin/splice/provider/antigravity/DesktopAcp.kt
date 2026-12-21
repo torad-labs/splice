@@ -8,10 +8,12 @@ package splice.provider.antigravity
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
@@ -132,7 +134,7 @@ public class DesktopAcp(
             try {
                 loop(session, lines, deferredLines, started)
             } finally {
-                session.lifecycle.close()
+                withContext(NonCancellable) { session.lifecycle.closeAndJoin() }
                 unhook(stop)
             }
         }

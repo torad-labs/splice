@@ -8,6 +8,9 @@ import io.ktor.server.request.httpMethod
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import splice.core.pool.UpstreamPool
+import splice.core.server.HEAD_API_ROOT
+import splice.core.server.OutwardAsk
+import splice.core.server.OutwardHeaders
 import splice.core.util.LogSink
 import splice.core.wire.ANTHROPIC_VERSION_HEADER
 import splice.core.wire.HttpStatus
@@ -36,10 +39,6 @@ import splice.server.relay.TurnAdmission
 import splice.server.relay.TurnPreparation
 import splice.server.relay.WatchedRelay
 import splice.server.relay.ordinaryPreparation
-import splice.share.relay.OutwardAsk
-import splice.share.relay.OutwardHeaders
-import splice.share.server.HEAD_API_ROOT
-import splice.share.server.ShareCatalog
 internal class OpenAiRoute(
     private val parts: ServerParts,
     private val io: CoroutineDispatcher,

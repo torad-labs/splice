@@ -2,11 +2,14 @@
 package splice.server.profile
 
 import kotlinx.coroutines.CoroutineDispatcher
+import splice.core.server.SharedHead
+import splice.core.server.SharedHeads
 import splice.core.topology.ServerConfig
 import splice.core.topology.ServerSignin
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.http.RefusalVoice
+import splice.http.relay.RelaySpeaker
 import splice.server.caller.NativeChatAccess
 import splice.server.load.DrainGate
 import splice.server.metrics.ServerMetrics
@@ -18,11 +21,6 @@ import splice.server.signin.IdTokens
 import splice.server.signin.SigninClient
 import splice.server.signin.SigninIssuer
 import splice.server.signin.SigninParts
-import splice.share.relay.RelayClock
-import splice.share.relay.RelaySpeaker
-import splice.share.relay.ShareRelay
-import splice.share.server.SharedHead
-import splice.share.server.SharedHeads
 import splice.upstream.Waiter
 import java.nio.file.Path
 import java.time.Clock
@@ -62,7 +60,7 @@ internal class ServerListenerWiring(
             limits = stores.limits,
             heads = served,
             carriers = TurnCarriers(
-                ShareRelay(reach.turnKey, heads.machine, log, speaker, RelayClock(waiter)),
+                reach.relay.open(heads.machine, log, speaker, waiter),
                 reach.gateway,
             ),
             people = stores.people,

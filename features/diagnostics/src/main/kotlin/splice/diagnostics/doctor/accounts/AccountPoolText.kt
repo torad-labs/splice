@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
-public class AccountPoolText(private val now: WallClock = WallClock { System.currentTimeMillis() }) {
+internal class AccountPoolText(private val now: WallClock = WallClock { System.currentTimeMillis() }) {
     // A model's name on a usage row is the provider's text and goes to a terminal: letters, digits, spaces, dots and
     // hyphens only.
     private val plainModel = Regex("[A-Za-z0-9][A-Za-z0-9 .-]{0,39}")
@@ -27,7 +27,7 @@ public class AccountPoolText(private val now: WallClock = WallClock { System.cur
     /** `on Work (1 of 2 open) · pinned to Work · 5h 12% · 7d 40%; switched from Max to Work 3m ago: 7d window exhausted`.
      *  [names] are the logins' Accounts names by pool label; a label with none is printed as it is. A command nobody
      *  has signed in to Claude Code for reads `not signed in to Claude Code yet`, in status and doctor alike. */
-    public fun summary(view: HeadAccountPoolView, names: Map<String, String> = emptyMap()): String {
+    fun summary(view: HeadAccountPoolView, names: Map<String, String> = emptyMap()): String {
         val safe = safeView(view)
         return if (neverSignedIn(safe)) NOT_SIGNED_IN else standing(safe, names)
     }
@@ -91,7 +91,7 @@ public class AccountPoolText(private val now: WallClock = WallClock { System.cur
     /** A command that runs on Claude Code's own logins with none on this host: nobody has signed in yet, which is
      *  one thing to do and no limit to wait out. Until Nov 11, 2026 a new install read "every account is out (no reset
      *  time reported)" with "Wait for the earliest reset above", beside one "Sign in again" warning per login place. */
-    public fun neverSignedIn(view: HeadAccountPoolView): Boolean = view.accounts.isNotEmpty() &&
+    fun neverSignedIn(view: HeadAccountPoolView): Boolean = view.accounts.isNotEmpty() &&
         view.accounts.all { it.label.startsWith(NATIVE_LABEL) && !it.credential.present }
 
     /** Rendering also accepts directly constructed views, so decoding is not the only label gate. */

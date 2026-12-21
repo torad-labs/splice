@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.core.server.RemoteAnswer
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -34,21 +35,6 @@ internal sealed class ShareAnswer {
 
     /** No answer at all: [why] is the connection's own reason (refused, timed out, no route). */
     data class Unreachable(val why: String) : ShareAnswer()
-}
-
-/** What asking another machine over HTTP came to: what it answered, read, or why it could not be had, in words
- *  naming that machine. A laptop asking a sharing machine or a team's server ([ShareHttp.read]) and a server asking
- *  its identity provider (server mode's SigninIssuer) all answer this one shape. */
-public sealed class Asked<out T> {
-    public data class Had<T>(val value: T) : Asked<T>()
-
-    public data class Refused(val why: String) : Asked<Nothing>()
-
-    /** What [next] makes of what was had, or this refusal as it is. */
-    public inline fun <R> then(next: (T) -> Asked<R>): Asked<R> = when (this) {
-        is Refused -> this
-        is Had -> next(value)
-    }
 }
 
 /** What an ask makes of the body of a 200: the value it asked for, or null when the body is not one. */
@@ -129,17 +115,17 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
         not: String,
         unauthorized: String = "",
         reader: BodyReader<T>,
-    ): Asked<T> {
+    ): RemoteAnswer<T> {
         val answered = when (answer) {
-            is ShareAnswer.Unreachable -> return Asked.Refused("$server can't be reached: ${answer.why}")
+            is ShareAnswer.Unreachable -> return RemoteAnswer.Refused("$server can't be reached: ${answer.why}")
             is ShareAnswer.Answered -> answer
         }
         val read = answered.takeIf { it.status == HttpStatus.OK }?.let { reader(it.body) }
         val more = unauthorized.takeIf { answered.status == HttpStatus.UNAUTHORIZED }.orEmpty()
         return when {
-            answered.status != HttpStatus.OK -> Asked.Refused("$server refused: ${said(answered.body)}$more")
-            read == null -> Asked.Refused("$server answered, but $not")
-            else -> Asked.Had(read)
+            answered.status != HttpStatus.OK -> RemoteAnswer.Refused("$server refused: ${said(answered.body)}$more")
+            read == null -> RemoteAnswer.Refused("$server answered, but $not")
+            else -> RemoteAnswer.Had(read)
         }
     }
 

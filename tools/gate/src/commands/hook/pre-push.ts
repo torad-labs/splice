@@ -21,7 +21,7 @@ import {
 import {
   type HookDeps, type Judged, judgedRun, redNote, failureLines, absentMachine, keptOffHere, slotRunner,
 } from "./gradle.ts";
-import { seconds, readLadder, runDirectLegs, errorText } from "./legs.ts";
+import { seconds, readLadder, runDirectLegs, runLegsElsewhere, errorText } from "./legs.ts";
 
 /** How often the branch is looked at while gradle runs: a push whose branch moved is refused at the end, so its run stops. */
 const MOVED_POLL_MS = 20_000;
@@ -34,6 +34,10 @@ const NO_CODE_LEGS: ReadonlySet<string> = new Set(["prTitle", "attribution", "no
  *  hub's binaries are there. They run on any machine. Every other leg builds, tests, type-checks or audits, and on a
  *  machine whose runs go elsewhere it is not run (elsewhere.ts, keptOffThisMachine). */
 const READS_THE_COMMIT: ReadonlySet<string> = new Set([...NO_CODE_LEGS, "secretScanAllowlist", "moduleLawRead", "mcpHubBinaries"]);
+/** Of those, the legs that read what only this machine has, and so run here even where every other leg goes through the runner:
+ *  the title and the attribution trailers are read from .git, which the tree a runner receives does not carry, and the hub's
+ *  binaries are this machine's own build output. Each is a git read or a file test. */
+const NEEDS_THIS_MACHINE: ReadonlySet<string> = new Set(["prTitle", "attribution", "mcpHubBinaries"]);
 
 /** The ktlint tasks a module's `check` runs, by name. The plugin wires `check` to one task per source set and to the script task,
  *  never to the `ktlintCheck` aggregate (the dry run of the pre-push task list shows no aggregate in the graph), so excluding the
@@ -50,6 +54,8 @@ const KTLINT_TASKS = [
 ];
 /** The batched ktlint, as a failed leg is named in the verdict. */
 const KTLINT_LEG: Leg = { task: "ktlint", command: ["ktlint"] };
+/** The runner, as a failed leg is named in the verdict when it ended before the legs it took reported: they have no verdict. */
+const RUNNER_LEG: Leg = { task: "runner", command: ["runner"] };
 
 /** Why a push cannot take the batched ktlint, or undefined when it can. ktlint's verdict on a file is a function of the file's
  *  bytes, the rule file and ktlint's version, so a file the push did not change keeps the verdict it had when it last passed,
@@ -227,19 +233,26 @@ export async function judgeIn(
     const names = unrunLegs.map((leg) => leg.task).join(", ");
     console.error(`── not run on this machine, which runs no builds, checks or tests: ${names}. The pull request's checks run them ──`);
   }
-  const noCodeLegs = directLegs.filter((leg) => NO_CODE_LEGS.has(leg.task));
-  const codeLegs = directLegs.filter((leg) => !NO_CODE_LEGS.has(leg.task));
+  // There, the legs that read the commit and need nothing of this machine go through its runner too, in one job before
+  // gradle starts: the walls and the no-Python scan are ast-grep over the whole tree, and a few pushes at once took every core here.
+  const sentLegs = offHere ? directLegs.filter((leg) => !NEEDS_THIS_MACHINE.has(leg.task)) : [];
+  const noCodeLegs = directLegs.filter((leg) => NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
+  const codeLegs = directLegs.filter((leg) => !NO_CODE_LEGS.has(leg.task) && !sentLegs.includes(leg));
   // Every other direct leg runs alongside gradle, so a leg never waits for the slot. The verdict reads both.
   if (codeLegs.length > 0) console.error("── direct legs (no gradle) ──");
   const direct = runDirectLegs(root, codeLegs, (leg) => stopGradle(`${leg.task} failed`));
   const linted =
     deps.ktlint === undefined || ktlintFiles.length === 0 ? Promise.resolve(false) : ktlintLeg(deps.ktlint, root, ktlintFiles, () => stopGradle("ktlint failed"));
   let failedNoCode: Leg[] = [];
-  if (noCodeLegs.length > 0) {
-    console.error(`── ${noCodeLegs.map((leg) => leg.task).join(", ")}: they read no code, so they pass before gradle starts ──`);
-    failedNoCode = await runDirectLegs(root, noCodeLegs);
-    if (failedNoCode.length > 0) stopGradle(`${failedNoCode.map((leg) => leg.task).join(", ")} failed`);
+  if (noCodeLegs.length > 0 || sentLegs.length > 0) {
+    if (noCodeLegs.length > 0) console.error(`── ${noCodeLegs.map((leg) => leg.task).join(", ")}: they read no code, so they pass before gradle starts ──`);
+    if (sentLegs.length > 0) console.error(`── ${sentLegs.map((leg) => leg.task).join(", ")}: sent off this machine, and they pass before gradle starts ──`);
+    const [here, sent] = await Promise.all([runDirectLegs(root, noCodeLegs), runLegsElsewhere(root, sentLegs)]);
+    failedNoCode = [...here, ...sent.failed, ...(sent.broken === undefined ? [] : [RUNNER_LEG])];
+    if (sent.broken !== undefined) stopGradle(sent.broken);
+    else if (failedNoCode.length > 0) stopGradle(`${failedNoCode.map((leg) => leg.task).join(", ")} failed`);
   }
+  const judgedLegs = directLegs.length;
   let judged: Judged | undefined;
   let movedWhile: string[] = [];
   let gradleSeconds: number | null = null;
@@ -321,16 +334,16 @@ export async function judgeIn(
     record(unrunLegs.length === 0 ? "sent:gradle-unrun" : "sent:gradle-legs-unrun");
     console.log(`PRE-PUSH: SENT, GRADLE NOT RUN — judged ${judgedWhat} by its direct legs alone${scopeClause}`);
     console.error(
-      `pre-push: ✓ ${directLegs.length} direct leg(s). Gradle did not run: no machine was there to take it, and it never runs on this one.${legsLeft} ` +
+      `pre-push: ✓ ${judgedLegs} direct leg(s). Gradle did not run: no machine was there to take it, and it never runs on this one.${legsLeft} ` +
         `The pull request's checks run the same suites on GitHub, and main takes nothing they have not passed — ${elapsed}`,
     );
     return 0;
   }
   if (red.length === 0 && unrunLegs.length > 0) {
     record("sent:legs-unrun");
-    console.log(`PRE-PUSH: SENT, ${unrunLegs.length} CHECK(S) NOT RUN — judged ${judgedWhat} by ${directLegs.length} direct leg(s)${judged ? " and gradle" : ""}${scopeClause}`);
+    console.log(`PRE-PUSH: SENT, ${unrunLegs.length} CHECK(S) NOT RUN — judged ${judgedWhat} by ${judgedLegs} direct leg(s)${judged ? " and gradle" : ""}${scopeClause}`);
     console.error(
-      `pre-push: ✓ ${directLegs.length} direct leg(s)${judged ? " and gradle" : ", no gradle"}.${legsLeft} ` +
+      `pre-push: ✓ ${judgedLegs} direct leg(s)${judged ? " and gradle" : ", no gradle"}.${legsLeft} ` +
         `The pull request's checks run them on GitHub, and main takes nothing they have not passed — ${elapsed}`,
     );
     return 0;
@@ -339,7 +352,7 @@ export async function judgeIn(
     record("pass");
     const rerun = judged?.reran ? "; passed on the rerun after a collision" : "";
     console.log(`PRE-PUSH: PASS — judged ${judgedWhat}${rerun}${scopeClause}`);
-    console.error(`pre-push: ✓ ${directLegs.length} direct leg(s)${judged ? " and gradle" : ", no gradle"} — ${elapsed}`);
+    console.error(`pre-push: ✓ ${judgedLegs} direct leg(s)${judged ? " and gradle" : ", no gradle"} — ${elapsed}`);
     return 0;
   }
   record(`fail:${[...red, ...(moved.length > 0 ? ["moved"] : [])].join(",")}`);

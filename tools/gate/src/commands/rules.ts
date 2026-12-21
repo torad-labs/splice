@@ -15,7 +15,7 @@
 //      code is walled — the detekt posture, the rule severities, and the Dependabot Kotlin scope.
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
-import { runAstGrep } from "../lib/astgrep.ts";
+import { runAstGrep, SCAN_THREADS } from "../lib/astgrep.ts";
 import { configGuardProblems } from "../lib/configguard.ts";
 import { LIFECYCLES, hook, isLifecycle } from "../lib/hook.ts";
 import { layout } from "../lib/repo.ts";
@@ -35,7 +35,7 @@ export const usage =
 export const ROUTED_CONFIG = "sgconfig.yml";
 
 const LEGS: readonly (readonly string[])[] = [
-  ["scan"],
+  ["scan", ...SCAN_THREADS],
   ["test", "--skip-snapshot-tests"],
 ];
 

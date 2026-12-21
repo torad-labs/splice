@@ -21,13 +21,13 @@ export function isGitCheckout(root: string): boolean {
   return existsSync(join(root, ".git"));
 }
 
-/** Whether [root] is a gitless Splice source snapshot (such as `rig run` streams without `.git`). */
+/** Whether [root] is a gitless Splice source snapshot (such as a remote runner streams without `.git`). */
 export function isSnapshotRoot(root: string): boolean {
   return existsSync(join(root, "settings.gradle.kts")) && existsSync(join(root, "tools", "gate", "index.ts"));
 }
 
 /** Walk up from `from` until a `.git` entry appears. In a worktree `.git` is a FILE, not a dir.
- *  When no `.git` exists (a gitless remote snapshot such as `rig run`), fall back to the nearest
+ *  When no `.git` exists (a gitless remote snapshot a remote runner makes), fall back to the nearest
  *  ancestor holding both `settings.gradle.kts` and `tools/gate/index.ts`. */
 export function findRepoRoot(from: string): string {
   const start = resolve(from);
@@ -48,7 +48,7 @@ export function findRepoRoot(from: string): string {
 
 const SKIP = new Set(["node_modules", ".git", "build", ".gradle", ".kotlin", "dist", ".cache", ".idea"]);
 
-/** Repo-relative file list for a gitless Splice snapshot (where `rig run` already excluded ignored paths
+/** Repo-relative file list for a gitless Splice snapshot (where the remote runner already excluded ignored paths
  *  except any worker-installed dependencies or build outputs). */
 export function snapshotTreeFiles(repoRoot: string): string[] {
   const out: string[] = [];

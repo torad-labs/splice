@@ -48,7 +48,10 @@
 // a push apart from a pass. On such a machine the hook also runs none of its other builds, checks and tests: only the legs
 // that read the commit run there (READS_THE_COMMIT), and every test suite, type check and lint is left to the pull
 // request's checks, named in the verdict. (Nov 21, 2026: with Gradle gone, a push still ran the gate's tests, which
-// start Gradle, the console's, which start a browser, and the release tests on the machine the sessions share.)
+// start Gradle, the console's, which start a browser, and the release tests on the machine the sessions share.) Of the legs that
+// read the commit, those that need nothing of the machine (the ast-grep walls, the no-Python scan, the allowlist, the module
+// law) go through the same runner in one job; only the title, the attribution trailers and the hub-binaries test, which read
+// .git or this machine's build output, run there. A runner that ends before those legs report fails the push and says so.
 // The hook owns remote dispatch: an older pushed commit may still carry a slot that builds in place.
 
 import { resolve } from "node:path";

@@ -14,7 +14,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { astGrepBin } from "./astgrep.ts";
+import { astGrepBin, SCAN_THREADS } from "./astgrep.ts";
 import { errorMessage } from "./handled-error.ts";
 
 /** `runtime target`: a command line that runs a script file. "py" is the interpreter, "bun" is bun. */
@@ -212,7 +212,7 @@ function commandsOf(repoRoot: string, snippets: readonly string[], labels: reado
   const dir = mkdtempSync(join(tmpdir(), "no-python-shell-"));
   try {
     snippets.forEach((text, i) => writeFileSync(join(dir, `${i}.sh`), text));
-    const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", "--inline-rules", COMMANDS_RULE, "--json=compact", dir], {
+    const r = Bun.spawnSync([astGrepBin(repoRoot), "scan", ...SCAN_THREADS, "--inline-rules", COMMANDS_RULE, "--json=compact", dir], {
       stdout: "pipe",
       stderr: "pipe",
     });

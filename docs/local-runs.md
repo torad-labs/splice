@@ -16,10 +16,11 @@ These runner settings apply to builds, not ordinary feature-branch publication.
 A checkout can send its Gradle runs to another machine. Name a runner command in the checkout's git config:
 `git config splice.gradleRunnerLinux <command>` for Linux work, `git config splice.gradleRunnerMacos <command>` for macOS
 work, and optionally `git config splice.gradleRunnerPortable <command>` for platform-agnostic work (each value may
-carry leading arguments, such as `rig run --`, `rig run --kind mac --`, or `rig run --kind portable --`). A runner runs
+carry leading arguments, such as `ssh build-host --` or `my-runner --platform linux --`). A runner runs
 its trailing arguments on that platform (`<command> sh -c …`); for platform-specific work the slot verifies both the
 remote OS and architecture. The runner copies the current
-tree, serializes runs in its remote checkout, and needs Bun and JDK 21 there. Pre-push sends the clean pushed
+tree, serializes runs in its remote checkout, and needs Bun, Node and JDK 21 there, with access to the package registry
+when the copied tree carries no `node_modules`. Pre-push sends the clean pushed
 commit, not the live checkout. Do not put credentials in the tree you send to a build runner.
 
 A standalone fat-jar build can use either platform (using `splice.gradleRunnerPortable` when set, else preferring this
@@ -41,7 +42,11 @@ one runner. Either platform can judge this exact set. Install the locked Playwri
 (`bunx --no-install playwright install --only-shell chromium` after installing the locked Bun dependencies).
 A missing browser fails the push. In PR CI the browser worker installs Chromium and runs the same browser task.
 
-Pre-push runs commit-reading direct legs locally. It names any other direct checks it leaves to the PR
+Pre-push runs the direct legs that read the commit. On a checkout that names a runner, the ones that need nothing of
+this machine (the ast-grep walls, the no-Python scan, the secret-scan allowlist and the module-law read) go through the
+runner in one job; only a complete result from it is a verdict, so a runner that is missing, ends early or returns an
+unreadable result fails the push and is named as the cause. With no runner named they run here. Pre-push names any other
+direct checks it leaves to the PR
 (`PRE-PUSH: SENT, n CHECK(S) NOT RUN`); Chromium travels with Gradle rather than being deferred.
 
 ## The pre-push gate

@@ -176,23 +176,23 @@ describe("Gradle on another machine", () => {
   });
 
   test("parseRunnerCommand splits multi-word commands and quotes, rejecting unclosed quotes", () => {
-    expect(parseRunnerCommand("rig run --")).toEqual(["rig", "run", "--"]);
-    expect(parseRunnerCommand("rig run --kind mac --")).toEqual(["rig", "run", "--kind", "mac", "--"]);
-    expect(parseRunnerCommand('"/opt/my bin/rig" run --kind \'portable\' --')).toEqual([
-      "/opt/my bin/rig", "run", "--kind", "portable", "--",
+    expect(parseRunnerCommand("remote-run run --")).toEqual(["remote-run", "run", "--"]);
+    expect(parseRunnerCommand("remote-run run --kind mac --")).toEqual(["remote-run", "run", "--kind", "mac", "--"]);
+    expect(parseRunnerCommand('"/opt/my bin/remote-run" run --kind \'portable\' --')).toEqual([
+      "/opt/my bin/remote-run", "run", "--kind", "portable", "--",
     ]);
-    expect(parseRunnerCommand('rig "unclosed')).toEqual([]);
+    expect(parseRunnerCommand('remote-run "unclosed')).toEqual([]);
   });
 
   test("multi-word runner commands and optional portable runner route through a single CLI without stdin", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "gate-elsewhere-rig-"));
+    const dir = mkdtempSync(join(tmpdir(), "gate-elsewhere-runner-"));
     folders.push(dir);
     Bun.spawnSync(["git", "init", "-q", dir]);
     const matchingKind = type() === "Darwin" ? "mac" : "build";
     const otherKind = matchingKind === "build" ? "mac" : "build";
-    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(matching), `rig-stub run --kind ${matchingKind} --`]);
-    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(other), `rig-stub run --kind ${otherKind} --`]);
-    Bun.spawnSync(["git", "-C", dir, "config", "--local", "splice.gradleRunnerPortable", "rig-stub run --kind portable --"]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(matching), `runner-stub run --kind ${matchingKind} --`]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", keyOf(other), `runner-stub run --kind ${otherKind} --`]);
+    Bun.spawnSync(["git", "-C", dir, "config", "--local", "splice.gradleRunnerPortable", "runner-stub run --kind portable --"]);
 
     const bin = join(dir, "bin");
     const remote = join(dir, "remote");
@@ -211,8 +211,8 @@ describe("Gradle on another machine", () => {
       }
       process.exit(Number(Bun.env.GRADLE_STATUS ?? "0"));
     `);
-    // Simulate `rig run`: consumes `run --kind <k> --`, closes remote stdin (/dev/null), and passes UTF-8 stdout.
-    writeFileSync(join(bin, "rig-stub"), [
+    // Simulate a daemon-backed runner: consumes `run --kind <k> --`, closes remote stdin (/dev/null), and passes UTF-8 stdout.
+    writeFileSync(join(bin, "runner-stub"), [
       "#!/bin/sh",
       'if [ "$1" != "run" ] || [ "$2" != "--kind" ]; then exit 64; fi',
       'kind=$3; shift 3',

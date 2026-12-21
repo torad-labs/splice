@@ -27,7 +27,7 @@ public fun interface ConsoleAccountsTopology {
 
 /** Console account operations delegate long-running sign-in to [LoginSessions]. */
 public class ConsoleAccountsImpl(
-    private val sessions: LoginSessions = LoginSessions(),
+    private val sessions: LoginSessions,
     private val files: OAuthAccountFiles = OAuthAccountFiles(),
     private val first: OAuthPrimaryAccount = OAuthPrimaryAccount(files),
     private val topologies: ConsoleAccountsTopology,

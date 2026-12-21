@@ -4,10 +4,12 @@
 package splice.app
 
 import splice.app.cli.AdminSupport
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DaemonUp
 import splice.app.cli.desktop.DoorLiveTurn
 import splice.auth.AddSignInSessions
+import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginAttempt
 import splice.auth.LoginSessions
 import splice.auth.SignInResult
@@ -69,7 +71,7 @@ internal object AddWiring {
     fun console(log: LogSink): AddConsole {
         val lines = TerminalOutput { line -> log("[control] add: ${LogSafe.str(line)}\n") }
         return AddConsole(
-            signIn = AddSignInSessions(LoginSessions(log = log)),
+            signIn = AddSignInSessions(LoginSessions(log = log, flow = ConsoleLoginFlow(ProviderLoginSpecs()))),
             env = EnvReader(System::getenv),
             output = lines,
             localRows = RuntimeRows(),

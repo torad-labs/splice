@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.accounts.signin.LoginStatus
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.HeadSources
@@ -54,6 +55,8 @@ import splice.app.provider.ServedTarget
 import splice.app.provider.ServedTargets
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
+import splice.auth.LoginSessions
 import splice.auth.claude.ClaudeAccount
 import splice.auth.claude.ClaudeAccountFolders
 import splice.auth.claude.ClaudeAccountsArm
@@ -410,7 +413,10 @@ private class Rig(
         control.fixture.claudeLogins = arm.owner
         // the accounts port as ControlPlane wraps it: a Claude login's add and remove go to the arm
         control.fixture.accounts = ClaudeAccountsArm(
-            ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { parsed }),
+            ConsoleAccountsImpl(
+                LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+                topologies = ConsoleAccountsTopology { parsed },
+            ),
             ClaudeAccountsSource { arm.accounts },
         )
         runBlocking { control.start() }

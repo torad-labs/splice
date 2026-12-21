@@ -10,14 +10,24 @@ import splice.core.process.ProcessTree
 import splice.core.terminal.TerminalOutput
 import splice.oauth.LoginAnnouncement
 import splice.oauth.LoginObserver
+import splice.upstream.codemode.ProcessDispatchers
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
+/** Resolve browser and device flows with the same provider specs as the terminal. */
+public class ConsoleLoginFlow(private val specs: OAuthLoginSpecs) : LoginFlow {
+    override suspend fun run(attempt: LoginAttempt, observer: LoginObserver): SignInResult {
+        val channel = ConsoleSignIn(observer, ProcessDispatchers().io(), specs)
+        return SignInService(channel).signIn(attempt)
+    }
+}
+
 internal class ConsoleSignIn(
     override val observer: LoginObserver,
     private val io: CoroutineDispatcher,
+    override val specs: OAuthLoginSpecs,
 ) : SignInChannel {
     override val output = TerminalOutput { }
 

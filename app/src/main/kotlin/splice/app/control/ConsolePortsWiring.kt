@@ -3,9 +3,11 @@ package splice.app.control
 import splice.app.AddWiring
 import splice.app.DoctorWiring
 import splice.app.LifecycleWiring
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.console.DrainingRestartAdapter
 import splice.app.daemon.BootedTopology
 import splice.auth.ConsoleAccountsImpl
+import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginSessions
 import splice.core.model.HeadDiscoveredModels
 import splice.core.util.EnvReader
@@ -28,7 +30,7 @@ internal class ConsolePortsWiring(
     private val log: LogSink,
 ) {
     fun accounts() = ConsoleAccountsImpl(
-        LoginSessions(log = log),
+        LoginSessions(log = log, flow = ConsoleLoginFlow(ProviderLoginSpecs())),
         topologies = splice.auth.ConsoleAccountsTopology {
             topology.snapshot?.read() ?: splice.core.topology.Topology()
         },

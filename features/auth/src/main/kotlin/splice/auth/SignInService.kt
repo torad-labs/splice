@@ -57,7 +57,6 @@ public interface SignInChannel {
     public val output: TerminalOutput
     public val observer: LoginObserver?
     public val specs: OAuthLoginSpecs
-        get() = error("host must supply OAuthLoginSpecs")
 
     public fun apiKey(attempt: LoginAttempt): SignInResult
     public suspend fun command(attempt: LoginAttempt, login: String): SignInResult

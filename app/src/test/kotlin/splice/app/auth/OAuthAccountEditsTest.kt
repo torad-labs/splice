@@ -25,10 +25,13 @@ import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.signin.HeadRestart
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.control.AccountRoster
 import splice.app.control.RosterAccountNames
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
+import splice.auth.LoginSessions
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.topology.AuthConfig
@@ -53,7 +56,10 @@ class OAuthAccountEditsTest {
             providers = mapOf("team" to provider),
             heads = mapOf("team" to HeadConfig("team", 3099, "team--")),
         )
-        return ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { topology })
+        return ConsoleAccountsImpl(
+            LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+            topologies = ConsoleAccountsTopology { topology },
+        )
     }
 
     private fun head(paths: Map<String, Path>): AccountHead {

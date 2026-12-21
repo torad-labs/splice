@@ -55,9 +55,8 @@
  *       (128+signum, tools/gate/src/lib/status.ts).
  */
 
-import { homedir } from "node:os";
 import { layout } from "../../../gate/src/lib/repo.ts";
-import { liveStateDir as sharedLiveStateDir, readMgmtKey } from "../../../lib/state.ts";
+import { readMgmtKey } from "../../../lib/state.ts";
 import { HARNESS_EXIT, FatalError, note, Report, authed, reachable, type Context } from "./heads/context.ts";
 import { receiptDir, parseHeads, tier1 } from "./heads/wire.ts";
 import { perfGate } from "./heads/perf.ts";
@@ -79,19 +78,6 @@ export {
 export const usage =
   "heads [--tier 1|2|all|perf-oracle|mcp-oracle|plant-oracle] [--head KEY] [--list] [--probe reasoning-cache]   " +
   "full-stack e2e over every configured head; `heads reasoning-cache` is the gateway-held reasoning-cache wire probe";
-
-// ── the state root ───────────────────────────────────────────────────────────
-/** V4-177: the same state-root rule as StatePaths.kt and app/src/main/dist/bin/splice-launch —
- *  SPLICE_STATE_DIR, then the pre-0.4 CLAUDEX_STATE_DIR, then ~/.splice/state, adopting
- *  ~/.claude-codex/state in place when that is the only root on the box.
- *
- *  Exported under this name because StateLayoutDoctorTest drives EVERY copy of the rule through
- *  production and pins this file by path: a copy that picks the other root reports "mgmt-key not
- *  found" on a healthy install, or cold-starts a second daemon against an empty state dir while
- *  the real one is serving. */
-export function liveStateDir(home: string = homedir(), env: Record<string, string | undefined> = process.env): string {
-  return sharedLiveStateDir(home, env);
-}
 
 // ── the heads run ────────────────────────────────────────────────────────────
 function required(name: string, what: string): string {

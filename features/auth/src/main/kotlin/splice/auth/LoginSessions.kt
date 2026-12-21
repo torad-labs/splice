@@ -61,9 +61,7 @@ private const val RESTART_READ_WAIT_MS = 5_000L
 public class LoginSessions(
     private val scope: LifecycleScope = LifecycleScope(ProcessDispatchers().io()),
     private val log: LogSink = LogSink { },
-    private val flow: LoginFlow = LoginFlow { attempt, observer ->
-        SignInService(ConsoleSignIn(observer, ProcessDispatchers().io())).signIn(attempt)
-    },
+    private val flow: LoginFlow,
 ) {
     private val lock = Any()
     private val sessions = object : LinkedHashMap<String, Session>(
@@ -285,7 +283,7 @@ private fun interface LoginStatusUpdate {
 /** V4-220 item 3: the add's sign-in over this file's flows, for a head that is not in splice.toml yet.
  *  Its own [LoginSessions]: an add polls through GET /api/add/{id}, never /api/auth/{head}/login/{id},
  *  whose head resolution a candidate head would fail. */
-public class AddSignInSessions(private val sessions: LoginSessions = LoginSessions()) : AddSignIn {
+public class AddSignInSessions(private val sessions: LoginSessions) : AddSignIn {
     override fun start(key: String, provider: ProviderConfig, topology: Topology): LoginStatus =
         sessions.start(LoginAttempt(key, provider), restart = null)
 

@@ -2,18 +2,12 @@ package splice.app.cli.auth
 
 import splice.accounts.signin.LoginFailure
 import splice.auth.LoginAttempt
-import splice.auth.OAuthLoginChoice
 import splice.auth.OAuthLoginSpecs
 import splice.auth.SignInChannel
 import splice.auth.SignInResult
 import splice.auth.SignInService
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.AuthKind
 import splice.oauth.LoginObserver
-import splice.oauth.codex.LoginCodex
-import splice.oauth.grok.LoginGrok
-import splice.oauth.kimi.LoginKimi
-import splice.oauth.muse.LoginMuse
 import splice.upstream.codemode.ProcessDispatchers
 
 /** Terminal interaction shared by explicit login and setup's confirmed sign-ins. */
@@ -22,14 +16,7 @@ internal class TerminalSignIn(
 ) : SignInChannel {
     private val cli = CliSignIn()
     override val observer: LoginObserver? = null
-    override val specs: OAuthLoginSpecs = OAuthLoginSpecs { kind, head, file, label, out ->
-        when (kind) {
-            AuthKind.ChatgptOAuth -> OAuthLoginChoice.Browser(LoginCodex().spec(head, file, label))
-            AuthKind.GrokOAuth -> OAuthLoginChoice.Browser(LoginGrok().spec(head, file, label))
-            AuthKind.KimiOAuth -> OAuthLoginChoice.Device(LoginKimi().spec(head, file, label))
-            AuthKind.MuseOAuth -> OAuthLoginChoice.Device(LoginMuse(out).spec(head, file, label))
-        }
-    }
+    override val specs: OAuthLoginSpecs = ProviderLoginSpecs()
 
     suspend fun login(attempt: LoginAttempt): Boolean {
         val result = run(attempt)

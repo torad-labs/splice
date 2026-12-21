@@ -279,7 +279,9 @@ class ModMcpTest {
         val modDir = Files.createDirectories(wtA.resolve(".splice/mods/toolkit"))
         val hook = "export function register(on) { " +
             """on("tool.call", { server: "toolkit", tool: "ping" }, async () => ({ content: [] })); }"""
-        Files.writeString(modDir.resolve("mod.ts"), hook)
+        val hooks = Files.createDirectory(modDir.resolve("hooks"))
+        Files.writeString(hooks.resolve("hooks.json"), """{"modules":["./register.ts"]}""")
+        Files.writeString(hooks.resolve("register.ts"), hook)
         val manifestPath = modDir.resolve(".splice-mod/mod.json")
         Files.createDirectories(manifestPath.parent)
         Files.writeString(
@@ -303,7 +305,8 @@ class ModMcpTest {
         runner.start()
         try {
             assertTrue(projects.serve(wtA))
-            rig.eventually { runner.surfaces().firstOrNull { it.name == "toolkit" } }
+            val surface = rig.eventually { runner.surfaces().firstOrNull { it.name == "toolkit" } }
+            assertTrue("tool.call" in surface.events, "the project mod must register its tool handler")
             val argv = listOf("claude", "--print", "question")
             fun launched(owner: String, cwd: String?): List<String> {
                 launches.launched(LaunchNotice(owner, null, cwd, LaunchModSettings()))

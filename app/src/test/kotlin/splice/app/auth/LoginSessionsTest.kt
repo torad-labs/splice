@@ -14,8 +14,10 @@ import splice.accounts.signin.AccountMutation
 import splice.accounts.signin.LoginFailure
 import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginState
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginFlow
 import splice.auth.LoginSessions
 import splice.auth.SignInResult
@@ -36,9 +38,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class LoginSessionsTest {
+    private val consoleFlow = ConsoleLoginFlow(ProviderLoginSpecs())
+
     @Test
     fun `polling an unknown login id answers null, never throws`() {
-        assertNull(LoginSessions().loginStatus("no-such-login-id"))
+        assertNull(LoginSessions(flow = consoleFlow).loginStatus("no-such-login-id"))
     }
 
     @Test
@@ -55,7 +59,7 @@ class LoginSessionsTest {
             loginCommand = "echo https://example.invalid/sign-in",
             credentialCommand = "echo synthetic",
         )
-        val accounts = accounts(auth, LoginSessions(scope))
+        val accounts = accounts(auth, LoginSessions(scope, flow = consoleFlow))
         val login = accounts.startLogin("team", null) { error("command credentials are live") } as LoginStart.Started
         scope.coroutineContext.job.children.toList().joinAll()
 
@@ -70,7 +74,7 @@ class LoginSessionsTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
         for ((command, expected) in listOf("exit 7" to LoginFailure.NOT_COMPLETED, null to LoginFailure.CONFIG)) {
             val auth = AuthConfig("command", loginCommand = command, credentialCommand = "echo synthetic")
-            val accounts = accounts(auth, LoginSessions(scope))
+            val accounts = accounts(auth, LoginSessions(scope, flow = consoleFlow))
             val login = accounts.startLogin("team", null) { } as LoginStart.Started
             scope.coroutineContext.job.children.toList().joinAll()
             assertEquals(expected, accounts.pollLogin(login.status.id)?.failureKind)
@@ -86,7 +90,7 @@ class LoginSessionsTest {
             loginCommand = "echo https://example.invalid/private-address >&2; echo private-text >&2; exit 7",
             credentialCommand = "echo synthetic",
         )
-        val accounts = accounts(auth, LoginSessions(scope, log = { log.append(it) }))
+        val accounts = accounts(auth, LoginSessions(scope, log = { log.append(it) }, flow = consoleFlow))
         val login = accounts.startLogin("team", null) { } as LoginStart.Started
         scope.coroutineContext.job.children.toList().joinAll()
 
@@ -99,7 +103,7 @@ class LoginSessionsTest {
     @Test
     fun `replacement and cancel close pending logins even before they announce a page`() = runTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
-        val accounts = accounts(AuthConfig("custom-oauth"), LoginSessions(scope))
+        val accounts = accounts(AuthConfig("custom-oauth"), LoginSessions(scope, flow = consoleFlow))
         val first = accounts.startLogin("team", "work") { } as LoginStart.Started
         val second = accounts.startLogin("team", "work") { } as LoginStart.Started
 
@@ -161,7 +165,8 @@ class LoginSessionsTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
         val file = home.resolve("account.json")
         val port = LoginCodex().spec("team", file).callback.port
-        val accounts = accounts(AuthConfig("chatgpt-oauth", file = file.toString()), LoginSessions(scope))
+        val auth = AuthConfig("chatgpt-oauth", file = file.toString())
+        val accounts = accounts(auth, LoginSessions(scope, flow = consoleFlow))
         ServerSocket().use { listener ->
             listener.bind(InetSocketAddress("127.0.0.1", port))
             val login = accounts.startLogin("team", null) { } as LoginStart.Started
@@ -179,7 +184,7 @@ class LoginSessionsTest {
     fun `an invalid OAuth label fails as configuration before prompting`(@TempDir home: Path) = runTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
         val auth = AuthConfig("chatgpt-oauth", file = home.resolve("account.json").toString())
-        val accounts = accounts(auth, LoginSessions(scope))
+        val accounts = accounts(auth, LoginSessions(scope, flow = consoleFlow))
         val login = accounts.startLogin("team", "Bad Label") { } as LoginStart.Started
         scope.coroutineContext.job.children.toList().joinAll()
 
@@ -192,7 +197,7 @@ class LoginSessionsTest {
     @Test
     fun `future OAuth kinds remain eligible but cannot open a browser without a supported flow`() = runTest {
         val scope = LifecycleScope(StandardTestDispatcher(testScheduler))
-        val accounts = accounts(AuthConfig("custom-oauth"), LoginSessions(scope))
+        val accounts = accounts(AuthConfig("custom-oauth"), LoginSessions(scope, flow = consoleFlow))
         val login = accounts.startLogin("team", null) { } as LoginStart.Started
         scope.coroutineContext.job.children.toList().joinAll()
         val result = requireNotNull(accounts.pollLogin(login.status.id))
@@ -200,7 +205,10 @@ class LoginSessionsTest {
         assertEquals(LoginFailure.NOT_COMPLETED, result.failureKind)
     }
 
-    private fun accounts(auth: AuthConfig, sessions: LoginSessions = LoginSessions()): ConsoleAccountsImpl {
+    private fun accounts(
+        auth: AuthConfig,
+        sessions: LoginSessions = LoginSessions(flow = consoleFlow),
+    ): ConsoleAccountsImpl {
         val provider = ProviderConfig(dialect = Dialect.OPENAI_CHAT, baseUrl = "https://example.invalid", auth = auth)
         val topology = Topology(
             heads = mapOf("team" to HeadConfig("login-test", 3099, "team--")),

@@ -11,8 +11,11 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.AccountMutation
 import splice.accounts.signin.HeadRestart
 import splice.accounts.signin.LoginStart
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
+import splice.auth.LoginSessions
 import splice.core.auth.CLIENT_AUTH_KIND
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
@@ -32,6 +35,7 @@ class ConsoleAccountsRefusalTest {
     /** One configured head on the `client` kind: the shape a Claude command has, whose added accounts live in
      *  folders splice owns rather than in the OAuth account file this port edits. */
     private fun port(): ConsoleAccountsImpl = ConsoleAccountsImpl(
+        LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
         topologies = ConsoleAccountsTopology {
             Topology(
                 providers = mapOf(

@@ -38,8 +38,10 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
 import splice.app.DaemonStartup
+import splice.app.cli.auth.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
+import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginFlow
 import splice.auth.LoginSessions
 import splice.auth.SignInResult
@@ -222,7 +224,10 @@ class ProviderActsDaemonTest {
             pinned_model = "solo-1"
         """.trimIndent()
         val topology = TopologyLoader.parse(config)
-        val accounts = ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { topology })
+        val accounts = ConsoleAccountsImpl(
+            LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+            topologies = ConsoleAccountsTopology { topology },
+        )
         running(config, accounts) {
             suspend fun signedIn(): Set<String> {
                 val auth = json.parseToJsonElement(get("/api/auth").second).jsonObject
@@ -282,7 +287,10 @@ class ProviderActsDaemonTest {
             val full = "${toml()}\n$claude\n"
             // the console's account port reads the same splice.toml the daemon runs, as an installed splice does
             val parsed = TopologyLoader.parse(full)
-            val accounts = ConsoleAccountsImpl(LoginSessions(), topologies = ConsoleAccountsTopology { parsed })
+            val accounts = ConsoleAccountsImpl(
+                LoginSessions(flow = ConsoleLoginFlow(ProviderLoginSpecs())),
+                topologies = ConsoleAccountsTopology { parsed },
+            )
             running(toml = full, accounts = accounts) {
                 assertEquals("5", retention("claude"), "`claude` reaches the provider forwarding Claude Code's login")
                 val signedOut = delete("/api/auth/claude/accounts/work")

@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
+import splice.app.DaemonStartup
 import splice.app.auth.ConsoleAccountsImpl
 import splice.app.auth.ConsoleAccountsTopology
 import splice.app.auth.LoginFlow
@@ -309,9 +310,8 @@ class ProviderLoginEditsDaemonTest {
             statePaths = statePaths,
             log = { logged.add(it) },
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
+            startup = DaemonStartup(accounts = accounts, traceStores = gatewayTraceStores(statePaths)),
         )
-        daemon.traceStores = gatewayTraceStores(statePaths)
-        daemon.accounts = accounts
         daemon.start()
         runCatching { awaitListening(controlPort) }
             .getOrElse { throw AssertionError("${it.message}; daemon log:\n${logged.joinToString("")}", it) }

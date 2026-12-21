@@ -7,7 +7,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import kotlinx.coroutines.withContext
-import splice.app.control.ConsolePorts
+import splice.app.control.ObservationPorts
 import splice.app.control.TurnsHeadAdapter
 import splice.app.control.api.HeadResolver
 import splice.app.head.RetiredTurnsHeads
@@ -25,7 +25,7 @@ import splice.upstream.codemode.ProcessDispatchers
 
 /** A turn's performance row still names the shared books. Only an explicitly registered split
  *  permits activity and transcript reads to consult the companion trace. Purges always name one store. */
-internal class TraceFiles(private val ports: ConsolePorts) : TraceDirPort {
+internal class TraceFiles(private val ports: ObservationPorts) : TraceDirPort {
     override fun invoke() = ports.traceDir
 
     override fun keysFor(key: String): List<String> {
@@ -34,12 +34,10 @@ internal class TraceFiles(private val ports: ConsolePorts) : TraceDirPort {
     }
 }
 
-/** Reads [ConsolePorts.traceDir] and [ConsolePorts.wires] at CALL time: ControlPlane assigns them after the server
- *  is constructed, so a route that captured the value would capture null forever. */
 internal class TraceMount(
     resolver: HeadResolver,
     config: ConfigService,
-    private val ports: ConsolePorts,
+    private val ports: ObservationPorts,
     private val guard: ControlGuard,
 ) {
     private val traces = TurnsHeadAdapter.traces(resolver, ports)

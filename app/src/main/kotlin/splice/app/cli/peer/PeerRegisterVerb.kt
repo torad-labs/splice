@@ -2,6 +2,7 @@
 // receive messages via splice peer): `splice peer register <name> [--cwd DIR] [--send-to A,B] [--owner PID]`.
 package splice.app.cli.peer
 
+import splice.app.peer.PeerRegistrationBody
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
@@ -17,7 +18,7 @@ internal class PeerRegisterVerb(
         val flags = setOf("--cwd", "--send-to", "--owner", "--display-name", "--seat")
         val parsed = PeerArgsParser(flags, emptySet()).parse(args)
         val name = parsed?.words?.singleOrNull() ?: return null
-        val body = PeerRegistrationBody.build(name, parsed.values, env) ?: return notRunning(parsed.values["--owner"])
+        val body = PeerRegistrationBody().build(name, parsed.values, env) ?: return notRunning(parsed.values["--owner"])
         return call.managementKey()?.let { registered(call.call("POST", "/api/peers", it, body)) } ?: PeerExit.REFUSED
     }
 

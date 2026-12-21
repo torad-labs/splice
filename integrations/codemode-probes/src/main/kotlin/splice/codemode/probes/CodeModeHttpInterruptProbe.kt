@@ -34,8 +34,7 @@ public class CodeModeHttpInterruptProbe(private val directory: Path) : CodeModeI
         val paths = StatePaths(baseOverride = directory.resolve("interrupt-control"))
         val management = MgmtKey(paths)
         val controls = HeadCodeModeControls().also { it.register(INTERRUPT_PROBE_HEAD, bridge) }
-        val server = CodeModeProbeControlServer.build(ConfigService(paths), management, INTERRUPT_PROBE_HEAD)
-        server.ports.turns.codeMode = controls
+        val server = CodeModeProbeControlServer.build(ConfigService(paths), management, INTERRUPT_PROBE_HEAD, controls)
         val body = buildJsonObject { put("conversation_key", conversationKey) }
         val path = "/api/heads/$INTERRUPT_PROBE_HEAD/sessions/${sessionId.encodeURLPathPart()}/interrupt"
         val client = HttpClient(Java) { expectSuccess = false }

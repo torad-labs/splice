@@ -17,8 +17,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.put
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import splice.app.control.ConsolePorts
 import splice.app.control.ManagedHead
+import splice.app.control.UsageMountPorts
 import splice.app.control.kept.CodeModeKept
 import splice.app.control.kept.CodeModeLiveStores
 import splice.app.control.kept.CompactionSummariesKept
@@ -45,7 +45,7 @@ import splice.storage.config.ConfigService
 /** Settings > Your data's history row: what is held, what a shorter window would delete, and the
  *  save that deletes exactly that. */
 internal class HistoryWiring(
-    private val ports: ConsolePorts,
+    private val ports: UsageMountPorts,
     private val config: ConfigService,
     private val guard: ControlGuard,
     private val fileIo: CoroutineDispatcher,

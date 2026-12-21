@@ -6,8 +6,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.peer.PeerMcpLaunch
 import splice.app.desktop.record.DesktopRecords
+import splice.app.peer.PeerMcpLaunch
 import splice.client.desktop.DesktopAppConfig
 import splice.core.config.UserHome
 import splice.core.util.EnvReader

@@ -100,13 +100,12 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
                 stdin = StreamTerminal { true },
                 confirm = DesktopConfirm { true },
                 seatd = installedSeatd(portEnv),
-            ).also {
-                it.hooks = DesktopCommandHooks(
+                hooks = DesktopCommandHooks(
                     recovery = recovery,
                     managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, failingInstaller),
                     agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
-                )
-            }
+                ),
+            )
             assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
             assertTrue(out.any { "Code-tab wrapper was not installed" in it }, out.toString())
             assertTrue(out.any { "splice desktop wrapper --install" in it }, out.toString())
@@ -185,13 +184,12 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
             stdin = StreamTerminal { isTerminal },
             confirm = DesktopConfirm { true },
             seatd = seatd,
-        ).also {
-            it.hooks = DesktopCommandHooks(
+            hooks = DesktopCommandHooks(
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
                 agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
-            )
-        }
+            ),
+        )
     }
 
     private fun installedSeatd(reader: EnvReader) = SeatdRehearsal(reader).installer().also {

@@ -10,7 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.buildJsonObject
 import splice.app.cli.peer.PEER_NAME_ENV
-import splice.app.cli.peer.PeerMcpLaunch
+import splice.app.peer.PeerMcpLaunch
 import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessDefinition

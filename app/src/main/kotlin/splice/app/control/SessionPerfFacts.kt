@@ -25,10 +25,9 @@ import splice.sessions.registry.SessionSource
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** [ports] is read at CALL time, the SessionsWiring rule. */
 internal class SessionPerfFacts(
     private val heads: Map<String, ManagedHead>,
-    private val ports: ConsolePorts,
+    private val ports: SessionMountPorts,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
     /** Add served launches to the HTTP listing, without adding them to the registry or durable history. */

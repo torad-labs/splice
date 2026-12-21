@@ -60,7 +60,7 @@ class ForegroundHookWiringTest {
                     val beforeWiring = callback(client, url, mgmt, START)
                     assertEquals(200, beforeWiring.status.value, beforeWiring.bodyAsText())
                     assertEquals(SessionAvailability.STALE, registry.read().single().availability)
-                    server.ports.turns.foreground = tools
+                    server.fixture.turns.foreground = tools
                     val door = "http://127.0.0.1:${server.listeningPort}/hooks/foreground/door"
                     val start = callback(client, "$door?phase=start", mgmt, toolEvent("PreToolUse"))
                     assertEquals(200, start.status.value)

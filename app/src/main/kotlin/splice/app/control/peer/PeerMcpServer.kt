@@ -61,7 +61,7 @@ internal class PeerMcpServer(
         val records = parts.registry.read()
         val matchedSeats = mutableSetOf<String>()
         val registered = snap.peers.values.sortedBy { it.name }.mapNotNull { peer ->
-            val seat = matchSeat(snap, peer, liveSeats)
+            val seat = parts.registeredSeat(snap, peer, liveSeats)
             seat?.let { matchedSeats += it.seat }
             val allowed = peer.name != caller.name && isReachableRegistered(snap, caller, peer, seat)
             registeredEntry(snap, peer, seat).takeIf { allowed }
@@ -80,13 +80,6 @@ internal class PeerMcpServer(
 
     private fun isSelfSeat(seat: SeatdSeat, callerPid: Long?, callerSeat: String?): Boolean =
         (callerPid != null && seat.pid == callerPid) || (callerSeat != null && seat.seat == callerSeat)
-
-    private fun matchSeat(snap: PeerSnapshot, peer: PeerConfig, liveSeats: List<SeatdSeat>): SeatdSeat? {
-        if (liveSeats.isEmpty()) return null
-        val label = snap.labels[peer.name]
-        val ownerPid = snap.nativeOwners[peer.name]?.pid
-        return parts.seatd?.matchSeat(liveSeats, peer.name, ownerPid, peer.sessionId, label?.seat)
-    }
 
     private fun isReachableRegistered(
         snap: PeerSnapshot,

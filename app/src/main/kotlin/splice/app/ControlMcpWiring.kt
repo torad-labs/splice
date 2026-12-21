@@ -31,10 +31,20 @@ import splice.launch.LaunchSpec
 import splice.storage.config.StateDirOrigin
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpToolResultStore
+import splice.topology.TopologySnapshot
 import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.time.Duration.Companion.milliseconds
+
+internal data class ControlMcp(
+    val host: McpHost,
+    val inventory: McpInventory,
+    val attached: McpAttached,
+    val verdict: McpHubVerdict,
+) {
+    val live = McpHubLive { verdict.offReason == null }
+}
 
 internal class ControlMcpWiring(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
@@ -43,29 +53,13 @@ internal class ControlMcpWiring(
     private val mcpHosting: McpHostingSettings,
     private val own: InProcessMcp,
     private val policies: splice.control.mcp.McpPolicyLookup,
+    private val snapshot: TopologySnapshot?,
+    private val observations: splice.control.mcp.observation.McpPerfRecorders,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
     private val config get() = daemon.config
     private val log get() = daemon.log
-    internal var observations = splice.control.mcp.observation.McpPerfRecorders { null }
-
-    /** The census the MCP host reports, kept for GET /api/mcp/memory, which names the copies it measures by it. */
-    var inventory: McpInventory? = null
-        private set
-    var sharing: McpSharing? = null
-        private set
-
-    /** The sessions the hub binds to each server, kept for GET /api/mcp/memory beside the census. */
-    var attached: McpAttached? = null
-        private set
-
-    /** Whether the MCP hub runs, decided once as [host] builds it; /health reports it for doctor. */
-    var hub: McpHubVerdict? = null
-        private set
-
-    /** The hub is live only on a verdict that says on: no verdict, as when MCP is not hosted, is off. */
-    val hubLive = McpHubLive { hub?.let { it.offReason == null } == true }
 
     /** The daemon's one MCP sharing planner. §8 8c: a server seen asking for roots stays per-session after a restart,
      *  so no session loses it mid-work; the verdicts live in the state dir. */
@@ -83,7 +77,7 @@ internal class ControlMcpWiring(
      *  one would double the "malformed"/"unreadable" diagnostics on the same file. Split out of
      *  ControlPlane.start to keep that budget; the census only WIDENS what `/api/mcp` can report, it never
      *  changes what [sharing] rewrites (see McpHostingWiring.kt's header). */
-    fun host(home: Path, sharing: McpSharing, launchSpecs: List<LaunchSpec>): McpHost {
+    fun host(home: Path, sharing: McpSharing, launchSpecs: List<LaunchSpec>): ControlMcp {
         val globalRead = McpGlobalRead(
             home,
             log,
@@ -91,8 +85,6 @@ internal class ControlMcpWiring(
             splice.storage.mcp.McpUserRegistry(statePaths),
         )
         val inventory = McpInventoryWiring(home, sharing, globalRead, launchSpecs).inventory
-        this.inventory = inventory
-        this.sharing = sharing
         val config = hostConfig()
         // MCP hub steps 3 and 4: the daemon half the hub front calls; the host's sweep stops ended sessions' copies.
         val wiring = McpHubWiring(globalRead, statePaths.stateDir)
@@ -103,9 +95,7 @@ internal class ControlMcpWiring(
             log,
             daemon.mcpAccess,
         )
-        this.hub = McpHubVerdict(wiring.offReason)
-        attached = McpAttached { hub.attached() }
-        return McpHost(
+        val host = McpHost(
             sharing,
             globalRead,
             config = config,
@@ -113,11 +103,12 @@ internal class ControlMcpWiring(
             inventory = inventory,
             hub = hub,
         ).also { it.inProcess = own }
+        return ControlMcp(host, inventory, McpAttached { hub.attached() }, McpHubVerdict(wiring.offReason))
     }
 
-    fun services(host: McpHost, home: Path): McpServiceRefresh = McpServiceRefresh {
-        val frontPort = McpHubPort().resolve().takeIf { hubLive.live() }
-        McpServiceStartup(statePaths, log).refresh(host, home, frontPort)
+    fun services(bound: ControlMcp, home: Path): McpServiceRefresh = McpServiceRefresh {
+        val frontPort = McpHubPort().resolve().takeIf { bound.live.live() }
+        McpServiceStartup(statePaths, log).refresh(bound.host, home, frontPort)
     }
 
     /** Refreshes registered MCP services and starts opt-in background harness sync once the control port is bound. */
@@ -130,7 +121,7 @@ internal class ControlMcpWiring(
     ) {
         services.refresh()
         val syncHome = if (statePaths.origin == StateDirOrigin.OVERRIDE) home else UserHome.dir(statePaths.envReader)
-        val seams = McpHarnessSyncSeams(controlPortOverride = controlPort.takeIf { it > 0 })
+        val seams = McpHarnessSyncSeams(controlPortOverride = controlPort.takeIf { it > 0 }, snapshot = snapshot)
         McpHarnessAutoSync(
             home = syncHome,
             paths = statePaths,

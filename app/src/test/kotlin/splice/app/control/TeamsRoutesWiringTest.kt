@@ -66,8 +66,8 @@ class TeamsRoutesWiringTest {
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
         if (wired) {
-            control.ports.teams = rig.store
-            control.ports.activity = rig.stores
+            control.fixture.teams = rig.store
+            control.fixture.activity = rig.stores
         }
         runBlocking { control.start() }
         val port = control.listeningPort

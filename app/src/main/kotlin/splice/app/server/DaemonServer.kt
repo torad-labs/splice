@@ -39,6 +39,8 @@ internal class DaemonServer(
     private val configDir: Path,
     /** The pools of the providers that list upstreams (F4), as the heads' providers hold them. */
     private val pools: UpstreamPools,
+    private val policyResolver: splice.app.modes.ModePolicyResolver? = null,
+    private val lifecycleSource: splice.app.modes.ModeLifecycleSource? = null,
 ) : ServerModeSource {
     private val lifecycleLock = Mutex()
     private val binding = DaemonServerBinding(config, turnKey, log, stateDir, configDir, pools)
@@ -74,10 +76,6 @@ internal class DaemonServer(
         // The pools hold server mode's per-upstream cap from their first turn, whoever sends it (#791).
         pools.capEach(topology.server.limits.inflightPerUpstream)
     }
-
-    /** Generic mode services captured before the first bind and shared by live listener restarts. */
-    internal var policyResolver: splice.app.modes.ModePolicyResolver? = null
-    internal var lifecycleSource: splice.app.modes.ModeLifecycleSource? = null
 
     override fun mode(): ServerMode? = running
 

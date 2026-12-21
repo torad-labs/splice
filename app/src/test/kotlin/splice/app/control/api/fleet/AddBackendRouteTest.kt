@@ -50,6 +50,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.GateHealth
@@ -135,7 +136,7 @@ class AddBackendRouteTest {
             runtime = ControlRuntime(shutdownDaemon = { drains.incrementAndGet() }),
             auth = ControlAuth(mgmtKey = mgmt, log = { logged += it }),
         )
-        control.ports.add = AddConsole(FakeSignIn(), env, TerminalOutput { })
+        control.fixture.add = AddConsole(FakeSignIn(), env, TerminalOutput { })
         runBlocking { control.start() }
     }
 
@@ -154,8 +155,8 @@ class AddBackendRouteTest {
         signIns.clear()
         vars.clear()
         vars["SPLICE_CONFIG"] = tempDir.resolve("splice.toml").toString()
-        control.ports.keys = KeyStore(KeyStorePath.defaultPath(env))
-        control.ports.lifecycle.supervised = DaemonSupervised { true }
+        control.fixture.keys = KeyStore(KeyStorePath.defaultPath(env))
+        control.fixture.lifecycle.supervised = DaemonSupervised { true }
     }
 
     private val fw: String
@@ -304,7 +305,7 @@ class AddBackendRouteTest {
     @Test
     fun `a daemon with no successor wired saves the provider and names restart refusal`() = runBlocking {
         vars["FW_API_KEY"] = "k"
-        control.ports.lifecycle.supervised = DaemonSupervised { false }
+        control.fixture.lifecycle.supervised = DaemonSupervised { false }
         val id = body(post("/api/add", fw))["id"]!!.jsonPrimitive.content
         val saved = post("/api/add/$id/save")
         assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())

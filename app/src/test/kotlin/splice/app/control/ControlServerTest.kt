@@ -627,9 +627,9 @@ class StandaloneShutdownTest {
 
                 val current = ProcessHandle.current().pid()
                 assertEquals(HttpStatusCode.Conflict, stop((current + 1).toString()))
-                server.ports.lifecycle.handOver = HandOver(retire = {}, next = { true })
+                server.fixture.lifecycle.handOver = HandOver(retire = {}, next = { true })
                 assertEquals(HttpStatusCode.Conflict, stop(""))
-                server.ports.lifecycle.handOver = null
+                server.fixture.lifecycle.handOver = null
                 assertEquals(1L, stopped.count)
                 assertEquals(HttpStatusCode.Accepted, stop(current.toString()))
                 assertTrue(stopped.await(10, TimeUnit.SECONDS))

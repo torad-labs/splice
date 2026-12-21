@@ -1,5 +1,5 @@
 // Builds `--mcp-config` launch arguments and canonical stdio entry for `splice-peers`.
-package splice.app.cli.peer
+package splice.app.peer
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject

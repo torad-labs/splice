@@ -95,7 +95,6 @@ internal data class PeerServices(
     val seats: SeatdSeatEvents? = null,
 )
 
-/** Where the routes read [PeerServices] at each request: the daemon sets them after the server is built. */
 internal fun interface PeerServiceSource {
     fun services(): PeerServices
 }

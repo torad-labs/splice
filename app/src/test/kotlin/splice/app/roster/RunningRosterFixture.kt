@@ -13,6 +13,7 @@ import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.ManagedHead
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.daemon.HeadCatalogs
 import splice.app.daemon.TopologyWindows
 import splice.app.head.HeadServerFactory
@@ -135,8 +136,8 @@ internal class RunningRosterFixture(tmp: Path, parent: CoroutineScope) {
             ),
             "synthetic-team-key",
         ).first.id
-        control.ports.teams = teams
-        control.ports.declaredHeads = DeclaredHeads { mapOf("synthetic" to DeclaredHead("synthetic", null)) }
+        control.fixture.teams = teams
+        control.fixture.declaredHeads = DeclaredHeads { mapOf("synthetic" to DeclaredHead("synthetic", null)) }
         control.start()
         rosters.start(scope, mapOf("synthetic" to provider))
         check(awaiting.receive() == 900_000L)

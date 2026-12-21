@@ -101,7 +101,7 @@ class KeysRouteTest {
             config = ConfigService(paths),
             auth = ControlAuth(mgmtKey = mgmt, log = log),
         )
-        control.ports.keys = store
+        control.fixture.keys = store
         runBlocking { control.start() }
     }
 

@@ -8,7 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.control.ConsolePorts
+import splice.app.control.ModPorts
 import splice.app.control.mount.ControlReplies
 import splice.app.mods.events.ModEventText
 import splice.app.mods.install.ModRefusal
@@ -19,7 +19,7 @@ import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionListing
 
 /** One normalized read. Mods see only their own host projection via next(e), never another mod's rows. */
-internal class ModSessionRows(private val ports: ConsolePorts) {
+internal class ModSessionRows(private val ports: ModPorts) {
     private val rows = linkedMapOf<String, JsonObject>()
     private val issues = mutableMapOf<String, MutableList<String>>()
 

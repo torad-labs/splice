@@ -6,6 +6,8 @@
 // argument can carry a secret.
 package splice.app.sources.mcp
 
+import splice.app.process.LinuxProc
+import splice.app.process.linuxProcRoot
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
@@ -15,7 +17,8 @@ import java.nio.file.Path
 private const val KIB = 1024L
 
 /** One look at the process table: every live process and its parent, read once per measurement. */
-internal class ProcTable(private val root: Path = Path.of("/proc")) {
+internal class ProcTable(root: Path = linuxProcRoot) {
+    private val proc = LinuxProc(root)
     private val parents: Map<Long, Long> = readParents()
     private val children: Map<Long, List<Long>> = parents.entries.groupBy({ it.value }, { it.key })
 
@@ -28,7 +31,7 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
     /** Whether [pid] runs in the systemd slice named [slice]: its cgroup path (cgroup v2, `0::/...`) holds the slice
      *  as one of its segments. A process that ended or can't be read is in none. */
     fun inSlice(pid: Long, slice: String): Boolean = try {
-        Files.readAllLines(root.resolve("$pid/cgroup")).any { line -> slice in line.substringAfterLast(':').split('/') }
+        proc.lines(pid, "cgroup").any { line -> slice in line.substringAfterLast(':').split('/') }
     } catch (failure: IOException) {
         HandledFailures.record("proc_table.in_slice", failure)
         false
@@ -48,7 +51,7 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
 
     /** The program a process runs, or null where it has ended or belongs to another user. */
     fun exe(pid: Long): String? = try {
-        Files.readSymbolicLink(root.resolve("$pid/exe")).toString()
+        Files.readSymbolicLink(proc.executable(pid)).toString()
     } catch (failure: IOException) {
         HandledFailures.record("proc_table.read_exe_io", failure)
         null
@@ -59,7 +62,7 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
 
     /** The command words joined by spaces, for matching against a declared server and nothing else. */
     fun words(pid: Long): String = try {
-        String(Files.readAllBytes(root.resolve("$pid/cmdline")), Charsets.UTF_8).replace('\u0000', ' ').trim()
+        proc.arguments(pid).replace('\u0000', ' ').trim()
     } catch (failure: IOException) {
         HandledFailures.record("proc_table.read_cmdline", failure)
         ""
@@ -74,25 +77,19 @@ internal class ProcTable(private val root: Path = Path.of("/proc")) {
     fun rss(pid: Long): Long? = kib(pid, "status", "VmRSS:")?.times(KIB)
 
     private fun kib(pid: Long, file: String, key: String): Long? = try {
-        Files.readAllLines(root.resolve("$pid/$file")).firstOrNull { it.startsWith(key) }
+        proc.lines(pid, file).firstOrNull { it.startsWith(key) }
             ?.removePrefix(key)?.trim()?.substringBefore(' ')?.toLongOrNull()
     } catch (failure: IOException) {
         HandledFailures.record("proc_table.read_kib", failure)
         null
     }
 
-    private fun readParents(): Map<Long, Long> {
-        val out = HashMap<Long, Long>()
-        Files.newDirectoryStream(root) { it.fileName.toString().all(Char::isDigit) }.use { dir ->
-            for (entry in dir) parentOf(entry)?.let { out[entry.fileName.toString().toLong()] = it }
-        }
-        return out
+    private fun readParents(): Map<Long, Long> = buildMap {
+        for (pid in proc.pids()) readParent(pid)?.let { put(pid, it) }
     }
 
-    /** stat reads `pid (comm) state ppid ...`, and a comm can hold spaces and parentheses, so the parent is read
-     *  after the last `)`. A process that ended between the listing and the read has none. */
-    private fun parentOf(dir: Path): Long? = try {
-        Files.readString(dir.resolve("stat")).substringAfterLast(')').trim().split(' ').getOrNull(1)?.toLongOrNull()
+    private fun readParent(pid: Long): Long? = try {
+        proc.stat(pid)?.parent
     } catch (failure: IOException) {
         HandledFailures.record("proc_table.read_stat", failure)
         null

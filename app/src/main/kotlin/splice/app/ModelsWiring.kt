@@ -25,11 +25,10 @@ import splice.models.list.ModelsCommand
 import splice.models.roster.DeclaredHead
 import splice.models.roster.DeclaredHeads
 import splice.topology.TopologyLoader
+import splice.topology.TopologySnapshot
 import splice.topology.TopologyStatePaths
 import splice.upstream.local.LocalRuntimeKind
 import splice.upstream.local.LocalRuntimeProbe
-import java.nio.file.Files
-import java.nio.file.Path
 
 internal object ModelsWiring {
     fun declaredHeads(topology: Topology): DeclaredHeads = DeclaredHeads {
@@ -73,7 +72,7 @@ internal object ModelsWiring {
     }
 
     /** §9i: each local provider in the file the daemon booted from ([path]), re-read per call like [reporter]. */
-    fun localRuntimes(path: Path): LocalRuntimes = ProbedLocalRuntimes(path)
+    fun localRuntimes(snapshot: TopologySnapshot): LocalRuntimes = ProbedLocalRuntimes(snapshot)
 }
 
 /** Boot's rule for an unlisted local row, asked of the runtime itself (LocalRuntimeProbe.detect): Ollama, LM Studio and
@@ -86,12 +85,12 @@ internal class AuthoritativeLocalList : LocalListAuthority {
 
 /** What each local runtime says about itself, read from the runtime the way doctor reads it (LocalRuntimeProbe): its
  *  kind and version, and per listed model the window it serves now, its ceiling and its tool answer. Lists only. */
-internal class ProbedLocalRuntimes(private val path: Path) : LocalRuntimes {
+internal class ProbedLocalRuntimes(private val snapshot: TopologySnapshot) : LocalRuntimes {
     override fun invoke(): List<LocalRuntimeReading> =
         // a provider on loopback that the key registry names, by its key or the family it declares, is that vendor through
         // a proxy, never a runtime of this computer (ProviderFamilyRule, Oct 10): OpenRouter pointed at a stand-in has no
         // Runtime row
-        TopologyLoader.parse(Files.readString(path)).providers.filter { (key, provider) ->
+        snapshot.read().providers.filter { (key, provider) ->
             provider.isLocal && ApiKeyProviderRegistry.row(provider.family ?: key) == null
         }.map { (key, provider) ->
             val probe = LocalRuntimeProbe(provider.baseUrl, JdkLocalHttp())

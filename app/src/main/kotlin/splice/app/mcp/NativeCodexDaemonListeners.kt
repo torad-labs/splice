@@ -1,8 +1,6 @@
 package splice.app.mcp
 
-import splice.core.util.HandledFailures
-import java.io.IOException
-import java.nio.file.Files
+import splice.app.process.LinuxProc
 import java.nio.file.Path
 
 // why: /proc reports the Unix-socket Flags column in hexadecimal, so parsing uses base 16.
@@ -36,32 +34,15 @@ private const val UNIX_SOCKET_PATH_FIELD = 7
 
 /** Reads the one kernel listener a recorded daemon process currently holds. */
 internal class NativeCodexDaemonListeners {
-    private val procRoot = Path.of("/proc")
-    private val socketDescriptor = Regex("""socket:\[(\d+)]""")
+    private val proc = LinuxProc()
 
     fun forDaemon(pid: Long): List<NativeCodexListener> {
-        val inodes = socketInodes(pid)
+        val inodes = proc.socketInodes(pid)
         return listenerPaths(pid, inodes)
     }
 
-    private fun socketInodes(pid: Long): Set<String> =
-        Files.newDirectoryStream(procRoot.resolve(pid.toString()).resolve("fd")).use { descriptors ->
-            descriptors.mapNotNull { descriptor -> descriptorInode(descriptor) }.toSet()
-        }
-
-    private fun descriptorInode(descriptor: Path): String? = try {
-        val target = Files.readSymbolicLink(descriptor).toString()
-        socketDescriptor.matchEntire(target)?.groupValues?.getOrNull(1)
-    } catch (failure: IOException) {
-        HandledFailures.record("native_codex_daemon_listeners.read_fd_io", failure)
-        null
-    } catch (failure: SecurityException) {
-        HandledFailures.record("native_codex_daemon_listeners.read_fd_security", failure)
-        null
-    }
-
     private fun listenerPaths(pid: Long, inodes: Set<String>): List<NativeCodexListener> =
-        Files.readAllLines(procRoot.resolve(pid.toString()).resolve("net/unix"))
+        proc.unixSockets(pid)
             .drop(UNIX_SOCKET_HEADER_ROWS)
             .mapNotNull { row -> listenerPath(row, inodes) }
             .distinct()

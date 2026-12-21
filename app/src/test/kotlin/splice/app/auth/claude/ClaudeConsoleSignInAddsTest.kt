@@ -51,6 +51,7 @@ import splice.app.control.ManagedHead
 import splice.app.control.UsageWarning
 import splice.app.control.UsageWarningSource
 import splice.app.control.controlServerServing
+import splice.app.control.fixture
 import splice.app.provider.ServedTarget
 import splice.app.provider.ServedTargets
 import splice.client.ClaudeHead
@@ -386,20 +387,20 @@ private class Rig(
             },
             {},
         )
+        val parsed = TopologyLoader.parse(topologyText)
         arm = ClaudeLoginWiring(
             paths,
             daemon,
             WrapStateRead { ClaudeToRun.Wrapped(claude.toString()) },
             {},
             identityRefresh = refresh,
-        ).create(topology)
+        ).create(parsed)
         val mgmt = MgmtKey(paths)
         key = mgmt.get()
         control = controlServerServing(served, ConfigService(paths), ControlAuth(mgmt, log = {}))
-        control.ports.claudeLogins = arm.owner
+        control.fixture.claudeLogins = arm.owner
         // the accounts port as ControlPlane wraps it: a Claude login's add and remove go to the arm
-        val parsed = TopologyLoader.parse(topologyText)
-        control.ports.accounts = ClaudeAccountsArm(
+        control.fixture.accounts = ClaudeAccountsArm(
             ConsoleAccountsImpl(topologies = ConsoleAccountsTopology { parsed }),
             ClaudeAccountsSource { arm.accounts },
         )

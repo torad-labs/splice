@@ -3,6 +3,7 @@ package splice.app.cli.session
 
 import splice.app.cli.accounts.AvailabilitySource
 import splice.app.cli.accounts.DaemonAvailabilitySource
+import splice.app.peer.SEATD_JSON_FLAG
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LocalTimeText

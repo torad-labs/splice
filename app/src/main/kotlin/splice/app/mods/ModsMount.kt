@@ -13,7 +13,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import splice.app.control.ConsolePorts
+import splice.app.control.ModPorts
 import splice.app.control.api.ControlBodies
 import splice.app.control.mount.ControlGuard
 import splice.app.control.mount.Door
@@ -31,7 +31,7 @@ import java.io.IOException
 internal const val MOD_CATALOG_PATH = "/api/mods"
 
 internal class ModsMount(
-    private val ports: ConsolePorts,
+    private val ports: ModPorts,
     private val guard: ControlGuard,
     private val io: CoroutineDispatcher = ProcessDispatchers().io(),
 ) {

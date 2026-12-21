@@ -20,6 +20,7 @@ import splice.app.cli.status.CONSOLE_NO_BROWSER
 import splice.app.cli.status.ConsoleCommand
 import splice.app.cli.status.ConsolePilotCommand
 import splice.app.cli.status.StatusCommand
+import splice.app.daemon.ConfigPreflight
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput

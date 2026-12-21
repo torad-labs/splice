@@ -15,7 +15,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.control.ConsolePorts
+import splice.app.control.FleetMountPorts
 import splice.app.control.ManagedHead
 import splice.app.control.api.ControlAudit
 import splice.app.control.api.HeadResolver
@@ -39,8 +39,7 @@ internal class FleetMount(
     private val resolver: HeadResolver,
     audit: ControlAudit,
     private val guard: ControlGuard,
-    /** Read at CALL time for the declared roster's families: ControlPlane assigns it after construction. */
-    private val ports: ConsolePorts,
+    private val ports: FleetMountPorts,
     /** daemon.log with no head filter, for /api/logs: the lines no head tag reaches, startup and the hub among them. */
     private val daemonLog: HeadLogSource,
 ) {

@@ -66,10 +66,10 @@ import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.diagnostics.logs.LogFileSource
 import splice.launch.recipe.LaunchService
-import splice.lifecycle.restart.DaemonSuccessor
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.sessions.registry.SessionSource
 import splice.storage.config.ConfigService
+import splice.topology.TopologySnapshot
 import splice.usage.alerts.WebhookClient
 import splice.usage.perf.NoProjectTags
 import splice.usage.perf.RequestProjects
@@ -96,6 +96,9 @@ internal class ControlServer(
     /** The /health body served on the liveness row, read per request, and the per-head readings the heads route
      *  and the doctor read. */
     private val readings: ControlReadings,
+    val ports: ConsolePorts,
+    peerServices: PeerServices = PeerServices(),
+    snapshot: TopologySnapshot? = null,
     /** The runtime collaborators the mounts share: launch, shutdown, the session registry, shared MCP
      *  hosting (null keeps the control plane exactly as before) and the client version tracker. */
     private val runtime: ControlRuntime = ControlRuntime(),
@@ -108,23 +111,12 @@ internal class ControlServer(
     private val sessions: SessionSource? get() = runtime.sessions
     private val clientVersions: ClientVersionTracker get() = runtime.clientVersions
 
-    /** The nine ports ControlPlane wires after construction — see [ConsolePorts], which carries the
-     *  discipline they share and why they left this file (V4-161). Read at CALL time, never captured. */
-    public val ports: ConsolePorts get() = runtime.ports
-
-    internal fun wirePerformance(performance: splice.app.observability.PerfTelemetry) {
-        projects.requestTags?.let { performance.inspection.projects = it }
-        performance.accounts(accounts.performanceNames())
-    }
-
     /** The roster /api/accounts serves, for the daemon's own reading of it (LoginAlerting). */
     internal fun accountRoster(): AccountRoster = AccountRoster { accounts.accountsJson() }
 
     private val resolver = readings.resolver(heads)
     private val audit = ControlAudit(log)
 
-    // One mount per capability. Every mount reads [ports] at CALL time, never at construction:
-    // ControlPlane assigns them after this server exists, so a captured port would be null forever.
     private val fleet = FleetMount(
         heads,
         resolver,
@@ -134,11 +126,6 @@ internal class ControlServer(
         LogFileSource(config.statePaths.logsDir.resolve("daemon.log")),
     )
     private val lifecycle = LifecycleMount(shutdownDaemon, ports, guard, heads, log)
-
-    /** The control plane arms the raw successor before binding; both Restart and add-save share it. */
-    public fun wireRestartSuccessor(successor: DaemonSuccessor) {
-        lifecycle.restarts.wireSuccessor(successor)
-    }
 
     // V4-220 item 3: the add's save restarts through lifecycle's own restarts, never a second path.
     private val add = AddMount(ports, guard, lifecycle.restarts, shutdownDaemon, log)
@@ -157,6 +144,13 @@ internal class ControlServer(
     private val sessionMount = SessionsMount(sessions, sessionWiring, heads, config, guard, ports, launchService)
     private val teams = TeamsMount(sessionWiring, sessions, heads, ports, guard)
     private val projects = ProjectsMount(sessionWiring, sessions, config, ports, guard)
+    init {
+        ports.performance?.let { telemetry ->
+            projects.requestTags?.let { telemetry.inspection.projects = it }
+            telemetry.accounts(accounts.performanceNames())
+        }
+    }
+
     private val ownedWebhooks: WebhookClient? = if (webhooks == null) WebhookClient() else null
     private val usage = UsageMount(
         heads,
@@ -202,11 +196,6 @@ internal class ControlServer(
         }
     }
 
-    /** The helper supervisor and the journal behind the peer routes, which ControlPlane sets once it has started them;
-     *  read at each request, and empty (503) until then. */
-    @Volatile
-    internal var peerServices: PeerServices = PeerServices()
-
     private val launchSessions = LaunchSessions(sessions, ports, config.statePaths)
     private val launch = LaunchMount(
         heads,
@@ -236,6 +225,7 @@ internal class ControlServer(
             runtime.mcpServices,
             config.statePaths,
             log,
+            snapshot = snapshot,
         )
     }
 

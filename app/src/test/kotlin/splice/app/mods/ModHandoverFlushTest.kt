@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ControlAuth
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.mods.handover.MOD_HANDOVER_PATH
 import splice.app.mods.handover.MOD_HANDOVER_RECEIPT_MS
 import splice.app.mods.handover.ModDelivery
@@ -349,8 +350,8 @@ private class ChainDaemon(dir: Path) : AutoCloseable {
         config = ConfigService(rig.runner.paths),
         auth = ControlAuth(mgmtKey = key, log = LogSink {}),
     ).apply {
-        ports.mods = rig.runner.mods
-        ports.modRunner = rig.runner.runner
+        fixture.mods = rig.runner.mods
+        fixture.modRunner = rig.runner.runner
     }
 
     suspend fun open() {

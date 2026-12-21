@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.app.Daemon
+import splice.app.DaemonStartup
 import splice.app.TopologyTraceHeads
 import splice.app.head.HeadTraceStores
 import splice.core.auth.RefreshAttempt
@@ -134,7 +135,8 @@ internal abstract class GatewayTraceSupport {
             paths,
             topologyPath = config,
             refreshCall = { _, _ -> RefreshAttempt.Denied("test-denied") },
-        ).also { it.traceStores = gatewayTraceStores(paths) }
+            startup = DaemonStartup(traceStores = gatewayTraceStores(paths)),
+        )
     }
 
     protected suspend fun turn(gateway: Boolean) {

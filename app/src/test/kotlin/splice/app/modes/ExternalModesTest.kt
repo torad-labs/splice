@@ -15,8 +15,8 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonProcess
-import splice.app.cli.CONFIG_REFUSED_EXIT
-import splice.app.cli.ConfigPreflight
+import splice.app.daemon.CONFIG_REFUSED_EXIT
+import splice.app.daemon.ConfigPreflight
 import splice.core.server.ModAnswer
 import splice.core.server.ModCaller
 import splice.core.server.ModRequest

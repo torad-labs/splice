@@ -16,6 +16,7 @@ import kotlinx.serialization.json.long
 import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.app.mods.handover.MOD_HANDOVER_PATH
 import splice.app.mods.handover.ModHandoverStarts
 import splice.core.testing.TestPorts
@@ -286,8 +287,8 @@ internal class ModHandoverTestRig(
         config = ConfigService(rig.runner.paths),
         auth = ControlAuth(mgmtKey = key, log = LogSink {}),
     ).apply {
-        ports.mods = rig.runner.mods
-        ports.modRunner = rig.runner.runner
+        fixture.mods = rig.runner.mods
+        fixture.modRunner = rig.runner.runner
     }
 
     private fun url(port: Int) = "http://127.0.0.1:$port"

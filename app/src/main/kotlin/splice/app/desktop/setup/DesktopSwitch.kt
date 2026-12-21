@@ -67,14 +67,12 @@ internal class DesktopSwitch(
     /** What an older splice's `on` wrote into `~/.claude/settings.json`, taken out. */
     private val settingsTidy: DesktopSettingsTidy,
     private val log: LogSink,
+    /** How another machine's door is asked before `on --door` changes anything (desktop-remote-door). */
+    private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors(),
+    private val seatdInstalled: SeatdPresence = SeatdPresence { true },
 ) {
-    /** Whether `seatd` is installed; defaults to true for isolated unit tests and wired to SeatdInstaller in production. */
-    internal var seatdInstalled: SeatdPresence = SeatdPresence { true }
     private val lock = Mutex()
     private val starting = StartingModel({ records.get().defaultModel }, picker = false)
-
-    /** How another machine's door is asked before Claude (Splice) is put on it (`on --door`). */
-    internal var remoteDoors: RemoteDoorAsk = SharedRemoteDoors()
 
     suspend fun on(
         model: String?,

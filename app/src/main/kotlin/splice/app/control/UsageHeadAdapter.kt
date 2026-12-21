@@ -39,7 +39,7 @@ internal object UsageHeadAdapter {
     }
 
     /** The console's providers: the gateway's books once the door has opened, none before it. */
-    fun consoleBooks(ports: ConsolePorts): GatewayBooksSource =
+    fun consoleBooks(ports: ObservationPorts): GatewayBooksSource =
         GatewayBooksSource { ports.gatewayBooks?.invoke().orEmpty() }
 
     /** The by-name lookup the usage readers share: a provider by the key its books are kept under, and the commands a

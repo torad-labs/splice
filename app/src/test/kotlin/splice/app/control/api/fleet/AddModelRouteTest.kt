@@ -36,6 +36,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlRuntime
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
+import splice.app.control.fixture
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.topology.ProviderConfig
@@ -121,8 +122,8 @@ class AddModelRouteTest {
             context_window = 1000000
             """.trimIndent() + "\n",
         )
-        control.ports.add = adds
-        control.ports.lifecycle.supervised = DaemonSupervised { true }
+        control.fixture.add = adds
+        control.fixture.lifecycle.supervised = DaemonSupervised { true }
     }
 
     @Test
@@ -180,7 +181,7 @@ class AddModelRouteTest {
         val stranger = withTimeout(TIMEOUT_MS) { client.post("$url/api/add-model") { setBody("{}") } }
         assertEquals(HttpStatusCode.Unauthorized, stranger.status)
         assertEquals(HttpStatusCode.Unauthorized, withTimeout(TIMEOUT_MS) { client.get("$url/api/add-model") }.status)
-        control.ports.add = null
+        control.fixture.add = null
         val unwired = get("/api/add-model")
         assertEquals(HttpStatusCode.ServiceUnavailable, unwired.status)
         assertEquals("Adding models is not wired on this daemon.", error(unwired))

@@ -8,7 +8,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
-import splice.app.control.ConsolePorts
+import splice.app.control.SetupPorts
 import splice.core.util.LogSink
 import splice.lifecycle.restart.DaemonRestarts
 import splice.lifecycle.restart.RestartPhase
@@ -21,10 +21,8 @@ import splice.onboarding.AddRestartTaken
 import splice.onboarding.AddRoutes
 import splice.onboarding.AddWaitingCompaction
 
-/** [ports] is read at CALL time: ConsoleWiring assigns [ConsolePorts.add] and [LifecyclePorts.supervised]
- *  after the server is constructed. */
 internal class AddMount(
-    private val ports: ConsolePorts,
+    private val ports: SetupPorts,
     private val guard: ControlGuard,
     restarts: DaemonRestarts,
     shutdown: ShutdownDaemon,
@@ -54,7 +52,7 @@ internal class AddMount(
 private class SaveRestart(
     private val restarts: DaemonRestarts,
     private val shutdown: ShutdownDaemon,
-    private val ports: ConsolePorts,
+    private val ports: SetupPorts,
 ) : AddDaemonRestart {
     override fun take(): AddRestartTaken = when (
         val taken = restarts.take(

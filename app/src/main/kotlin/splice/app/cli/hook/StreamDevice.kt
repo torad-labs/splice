@@ -2,10 +2,10 @@
 // on hook payload reading and exit-code policy).
 package splice.app.cli.hook
 
+import splice.app.process.LinuxProc
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.Path
 
 /** Whether one of this process's streams is a terminal. A hook's stdin is a pipe, so this is how a command tells a
  *  hook from an operator without also treating a piped stdout as one (System.console() is null then, and reading a real
@@ -29,7 +29,7 @@ internal object StdinKind {
 /** The production [StreamTerminal], for file descriptor [fd] (stdin by default). When the kernel will not say, a
  *  missing console is not a terminal: a hook has no console, and treating it as one would skip the payload and exit 2. */
 internal class StreamDevice(fd: Int = STDIN_FD) : StreamTerminal {
-    private val stream = Path.of("/proc/self/fd/$fd")
+    private val stream = LinuxProc().self.resolve("fd/$fd")
 
     override fun isTerminal(): Boolean {
         val link = if (!Files.isSymbolicLink(stream)) {

@@ -41,10 +41,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.ClaudeLink
-import splice.app.control.ConsolePorts
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
 import splice.app.control.DesktopRoutes
+import splice.app.control.FixturePorts
 import splice.app.desktop.harness.DesktopHarnessFile
 import splice.app.desktop.harness.DesktopHarnesses
 import splice.app.desktop.harness.HarnessTarget
@@ -81,7 +81,7 @@ class DesktopHarnessRoutesTest {
         mgmtKey = keys.get()
         val guard = ControlAuth(keys, log = {}).guard()
         val routes = DesktopRoutes(
-            ConsolePorts(),
+            FixturePorts(),
             guard,
             ClaudeLink(DaemonWrap { null }),
             harnessTargets = HarnessTargetSource { target },

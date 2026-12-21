@@ -7,8 +7,10 @@ package splice.http
 
 import io.ktor.client.engine.java.Java
 import io.ktor.client.plugins.HttpTimeout
+import java.net.ProxySelector
 import java.net.http.HttpClient
 import java.time.Duration
+import javax.net.ssl.SSLContext
 
 // why: ten seconds bounds one outbound request/response round trip for small non-streaming clients (webhooks, probes)
 // so a stalled endpoint never holds caller coroutines open indefinitely.
@@ -20,9 +22,13 @@ public class HttpClients {
     public fun jdk(
         connectTimeout: Duration? = null,
         redirects: HttpClient.Redirect = HttpClient.Redirect.NEVER,
+        proxy: ProxySelector? = null,
+        sslContext: SSLContext? = null,
     ): HttpClient {
         val builder = HttpClient.newBuilder().followRedirects(redirects)
         if (connectTimeout != null) builder.connectTimeout(connectTimeout)
+        if (proxy != null) builder.proxy(proxy)
+        if (sslContext != null) builder.sslContext(sslContext)
         return builder.build()
     }
 
@@ -32,12 +38,25 @@ public class HttpClients {
         connectTimeoutMs: Long = timeoutMs,
         socketTimeoutMs: Long = timeoutMs,
         followRedirects: Boolean = true,
+    ): io.ktor.client.HttpClient = javaEngine(followRedirects, timeoutMs, connectTimeoutMs, socketTimeoutMs)
+
+    /** For transports whose coroutine owns the entire deadline, including body processing. */
+    public fun javaEngine(followRedirects: Boolean): io.ktor.client.HttpClient =
+        javaEngine(followRedirects, null, null, null)
+
+    private fun javaEngine(
+        followRedirects: Boolean,
+        request: Long?,
+        connect: Long?,
+        socket: Long?,
     ): io.ktor.client.HttpClient = io.ktor.client.HttpClient(Java) {
         this.followRedirects = followRedirects
-        install(HttpTimeout) {
-            connectTimeoutMillis = connectTimeoutMs
-            requestTimeoutMillis = timeoutMs
-            socketTimeoutMillis = socketTimeoutMs
+        if (request != null) {
+            install(HttpTimeout) {
+                connectTimeoutMillis = connect
+                requestTimeoutMillis = request
+                socketTimeoutMillis = socket
+            }
         }
     }
 }

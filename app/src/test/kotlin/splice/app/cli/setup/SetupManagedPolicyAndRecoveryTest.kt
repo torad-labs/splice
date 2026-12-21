@@ -176,8 +176,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                 stdin = StreamTerminal { true },
                 confirm = DesktopConfirm { false },
                 seatd = SeatdRehearsal(portEnv).installer(),
-            ).also {
-                it.hooks = DesktopCommandHooks(
+                hooks = DesktopCommandHooks(
                     recovery = recovery,
                     managedPolicy = SetupManagedPolicy(
                         portEnv,
@@ -192,8 +191,8 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
                         seatd = SeatdRehearsal(portEnv).installer(),
                         managed = managed,
                     ),
-                )
-            }
+                ),
+            )
             assertEquals(0, cmd.run(listOf("on", "--yes")), out.toString())
             assertTrue(postedBodies.single().contains("\"allow_without_seatd\":true"), postedBodies.toString())
             assertTrue(Files.isRegularFile(platformDir.resolve("managed-settings.json")), out.toString())
@@ -340,7 +339,8 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             pickLaunchers = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(emptyList()) },
             spinner = Spinner(tty = false),
             hasConsole = { true },
-        ).also { it.readLine = LineReader { "1" } }
+            readLine = LineReader { "1" },
+        )
         val installer = SeatdRehearsal(env).installer()
         val runner = buildUpdateRunner(prompts, installer, launch, { desktopEnabled }, { desktopEnabled = true })
         assertTrue(runner.run())
@@ -426,13 +426,12 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
             stdin = StreamTerminal { true },
             confirm = DesktopConfirm { true },
             seatd = seatd,
-        ).also {
-            it.hooks = DesktopCommandHooks(
+            hooks = DesktopCommandHooks(
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, TerminalOutput { out += it }, recovery, managed),
                 agyCheck = SetupAgyCheck(portEnv, TerminalOutput { out += it }, recovery, managed = managed),
-            )
-        }
+            ),
+        )
     }
 
     private suspend fun withMockDesktopServer(

@@ -226,7 +226,7 @@ class ConsoleRoutesTest {
     @Test
     fun `an unwired roster is a named failure, never every model with no tier naming it`() = runBlocking {
         awaitPort()
-        control.ports.declaredHeads = null
+        control.fixture.declaredHeads = null
         val response = get("/api/models")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
         val body = response.bodyAsText()
@@ -241,7 +241,7 @@ class ConsoleRoutesTest {
     @Test
     fun `a head the roster does not name is a named failure, not a head with nothing declared`() = runBlocking {
         awaitPort()
-        control.ports.declaredHeads =
+        control.fixture.declaredHeads =
             DeclaredHeads { mapOf(HEAD_KEY to DeclaredHead("prov", listOf(HeadModel("m1", "fast")))) }
         val response = get("/api/models")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
@@ -251,7 +251,7 @@ class ConsoleRoutesTest {
     @Test
     fun `the join runs both ways, so a declared slot that resolved to nothing is its own row`() = runBlocking {
         awaitPort()
-        control.ports.declaredHeads = DeclaredHeads {
+        control.fixture.declaredHeads = DeclaredHeads {
             mapOf(
                 HEAD_KEY to DeclaredHead("prov-a", listOf(HeadModel("m1", "fast"), HeadModel("ghost", "slow"))),
                 "bare" to DeclaredHead("prov-b", emptyList()),
@@ -286,7 +286,7 @@ class ConsoleRoutesTest {
     @Test
     fun `the registry carries each head's family from the roster, and null where it names none`() = runBlocking {
         awaitPort()
-        control.ports.declaredHeads = DeclaredHeads {
+        control.fixture.declaredHeads = DeclaredHeads {
             mapOf(HEAD_KEY to DeclaredHead("deepseek", null, "deepseek"), "bare" to DeclaredHead("proxy", null))
         }
         val registry = json.parseToJsonElement(get("/api/status").bodyAsText()).jsonObject["registry"]!!.jsonArray
@@ -295,7 +295,7 @@ class ConsoleRoutesTest {
         assertEquals(JsonNull, registry["bare"], "a head with no family is an explicit null, not a guess")
 
         // The status read every page polls must answer without a roster: no families, never a 5xx.
-        control.ports.declaredHeads = null
+        control.fixture.declaredHeads = null
         val unwired = get("/api/status")
         assertEquals(HttpStatusCode.OK, unwired.status)
         val families = json.parseToJsonElement(unwired.bodyAsText()).jsonObject["registry"]!!.jsonArray
@@ -308,7 +308,7 @@ class ConsoleRoutesTest {
     @Test
     fun `an unwired doctor port answers a named failure, never an empty report`() = runBlocking {
         awaitPort()
-        control.ports.doctor = null
+        control.fixture.doctor = null
         val response = get("/api/doctor")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
         assertTrue(response.bodyAsText().contains("not wired on this daemon"), response.bodyAsText())
@@ -322,7 +322,7 @@ class ConsoleRoutesTest {
         // come back, because a second serving layer that reshaped it would be a second redaction
         // policy, and two implementations of redaction disagreeing is worse than none.
         val report = """{"heads":{"claude":{"running":true}},"notes":["a five word note here"]}"""
-        control.ports.doctor = DoctorReport { report }
+        control.fixture.doctor = DoctorReport { report }
         val response = get("/api/doctor")
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         assertEquals(report, response.bodyAsText(), "the route serves the port's own bytes")
@@ -335,7 +335,7 @@ class ConsoleRoutesTest {
     fun `a route that throws answers a 500 naming the failure's kind, and the daemon log names the route`() =
         runBlocking {
             awaitPort()
-            control.ports.doctor = DoctorReport { error("quotes /home/someone/.config/splice/secret") }
+            control.fixture.doctor = DoctorReport { error("quotes /home/someone/.config/splice/secret") }
             val response = get("/api/doctor")
             val body = response.bodyAsText()
             assertEquals(HttpStatusCode.InternalServerError, response.status, body)
@@ -346,13 +346,13 @@ class ConsoleRoutesTest {
                 logged.any { it.startsWith("[control] GET /api/doctor failed: IllegalStateException") },
                 "the daemon log names the route and the kind: $logged",
             )
-            control.ports.doctor = null
+            control.fixture.doctor = null
         }
 
     @Test
     fun `an unwired upgrade port answers a named failure, never a current-looking status`() = runBlocking {
         awaitPort()
-        control.ports.lifecycle.upgrade = null
+        control.fixture.lifecycle.upgrade = null
         val response = get("/api/upgrade")
         assertEquals(HttpStatusCode.ServiceUnavailable, response.status, response.bodyAsText())
         assertTrue(response.bodyAsText().contains("upgrade surface"), response.bodyAsText())
@@ -371,7 +371,7 @@ class ConsoleRoutesTest {
             """"latest_unavailable_reason":"no upgrade check has succeeded on this daemon",""" +
             """"rollback_target":null,"rollback_unavailable_reason":null,""" +
             """"checked_at_epoch_millis":null}"""
-        control.ports.lifecycle.upgrade = UpgradeStatus { status }
+        control.fixture.lifecycle.upgrade = UpgradeStatus { status }
         val response = get("/api/upgrade")
         assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
         assertEquals(status, response.bodyAsText(), "the route serves the port's own bytes")

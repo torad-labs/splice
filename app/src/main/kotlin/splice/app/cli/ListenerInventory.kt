@@ -8,6 +8,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.core.listen.LISTEN_FDNAMES
 import splice.core.listen.ListenerNames
 import splice.core.terminal.TerminalOutput

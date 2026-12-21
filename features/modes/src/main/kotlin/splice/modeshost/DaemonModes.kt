@@ -28,10 +28,10 @@ public class DaemonModes(
     private val theirs: McpNames? = null,
     /** The names of modes loaded from external mod archives. */
     private val externalNames: Set<String> = emptySet(),
+    public val folder: FolderModes? = null,
+    internal val projects: ProjectTools? = null,
 ) {
     private val fixed = catalog
-    public var folder: FolderModes? = null
-    public var projects: ProjectTools? = null
     public val projectModes: ProjectModes? get() = projects?.jars
     public val catalog: ModeCatalog get() = folder?.catalog ?: fixed
     private val switches = AtomicReference(settings)

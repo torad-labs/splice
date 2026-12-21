@@ -91,9 +91,14 @@ class ExternalModesTest {
         fixture.config("[modes.demo]\non = true\nserver_routes = true")
         val start = DaemonProcess().prepare(fixture.env)
         val boot = start.boot.modes
-        val modes = DaemonModes(boot.catalog, start.loaded.topology.modes, listOf("acme"), fixture.state)
         val watched = checkNotNull(boot.folder)
-        modes.folder = watched
+        val modes = DaemonModes(
+            boot.fixed,
+            start.loaded.topology.modes,
+            listOf("acme"),
+            fixture.state,
+            folder = watched,
+        )
         val caller = ModCaller("ada@team.example", "core", false)
         val request = ModRequest("GET", listOf("demo"), caller, emptyMap(), emptyMap(), ByteArray(0))
         val team = ModeServerRoutes(modes)

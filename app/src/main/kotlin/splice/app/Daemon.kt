@@ -132,10 +132,9 @@ public class Daemon internal constructor(
             statePaths.stateDir,
             stores.personMcpNames,
             boot.externalNames,
-        ).also { live ->
-            live.folder = boot.folder
-            live.projects = ProjectTools(statePaths, boot, stores.modRunner, live, log)
-        }
+            folder = boot.folder,
+            projects = ProjectTools(statePaths, boot, stores.modRunner, log),
+        )
     }
 
     /** `[server] drain_seconds` as booted, so [DaemonRun] scales its stop and handover deadlines to match (#885). */

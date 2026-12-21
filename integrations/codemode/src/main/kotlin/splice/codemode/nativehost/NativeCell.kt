@@ -21,10 +21,9 @@ import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NATIVE_POST_CALLBACK_MIN_OBSERVE_MS
 import splice.upstream.codemode.NativeCodeModeCell
-import splice.upstream.codemode.NativeCodeModeStepMerge
+import splice.upstream.codemode.NativeYieldBuffer
 import java.math.BigInteger
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /** Delegate results resume their original promises; observing a yield never cancels execution. */
 internal class NativeCell(
@@ -39,7 +38,7 @@ internal class NativeCell(
     override val cellId: String = "${connection.generation}:$wireCellId"
     private val closed = AtomicBoolean()
     private val advancing = Mutex()
-    private val bufferedYield = AtomicReference<CodeModeStep.Yielded?>()
+    private val bufferedYield = NativeYieldBuffer()
     private val readySteps = ArrayDeque<CodeModeStep>()
     private val observations = NativeObservations(connection, scope, sessionId, wireCellId, initial)
     private val delegates = NativeDelegatePump(connection, scope, sessionId, wireCellId, callbacks)
@@ -77,7 +76,7 @@ internal class NativeCell(
     private suspend fun observeLocked(yieldTimeMs: BigInteger): CodeModeStep {
         while (true) {
             if (readySteps.isEmpty()) awaitStep(yieldTimeMs)
-            if (readySteps.first() !is CodeModeStep.Calls) return mergeBuffered(readySteps.removeFirst())
+            if (readySteps.first() !is CodeModeStep.Calls) return bufferedYield.drainInto(readySteps.removeFirst())
             if (readySteps.all { it is CodeModeStep.Calls }) collectCallbackBurst()
 
             // A delegate/cancel in this burst can withdraw even the first buffered call.
@@ -131,7 +130,7 @@ internal class NativeCell(
         observations.consumed()
         val step = NativeOutput.decode(NativeFrames.value(frame))
         if (step is CodeModeStep.Yielded && observation.staleAfter(callbacks)) {
-            bufferYield(step.copy(cellId = cellId))
+            bufferedYield.append(step.copy(cellId = cellId))
             return true
         }
         readySteps.addLast(if (step is CodeModeStep.Yielded) step.copy(cellId = cellId) else step)
@@ -145,16 +144,6 @@ internal class NativeCell(
         } else {
             yieldTimeMs
         }
-
-    private fun bufferYield(step: CodeModeStep.Yielded) {
-        bufferedYield.updateAndGet { current -> NativeCodeModeStepMerge.combine(current, step) }
-    }
-
-    private fun mergeBuffered(step: CodeModeStep): CodeModeStep = when (step) {
-        is CodeModeStep.Yielded, is CodeModeStep.Completed ->
-            NativeCodeModeStepMerge.prepend(bufferedYield.getAndSet(null), step)
-        is CodeModeStep.Calls, is CodeModeStep.Notified, is CodeModeStep.WaitingForResults -> step
-    }
 
     override suspend fun yieldObservation(): Unit = observations.yieldObservation()
 
@@ -191,7 +180,7 @@ internal class NativeCell(
         check(!closed.get()) { "Native cell is closed" }
         val response = NativeUnaryOperations.response(connection, NativeRequests.terminate(sessionId, wireCellId))
         val decoded = NativeOutput.decode(NativeFrames.value(response))
-        val step = mergeBuffered(decoded)
+        val step = bufferedYield.drainInto(decoded)
         if (step !is CodeModeStep.Yielded) {
             closed.set(true)
             callbacks.close()

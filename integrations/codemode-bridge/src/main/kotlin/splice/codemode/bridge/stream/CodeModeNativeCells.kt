@@ -9,7 +9,7 @@ import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NATIVE_POST_CALLBACK_MIN_OBSERVE_MS
 import splice.upstream.codemode.NativeCodeModeCell
-import splice.upstream.codemode.NativeCodeModeStepMerge
+import splice.upstream.codemode.NativeYieldBuffer
 import java.math.BigInteger
 import java.util.concurrent.ConcurrentHashMap
 
@@ -102,7 +102,7 @@ internal class CodeModeNativeObservation(
     private var handedOff = false
     private var initial = true
     private var deferred: CodeModeStep.Yielded? = null
-    private var bufferedYield: CodeModeStep.Yielded? = null
+    private val bufferedYield = NativeYieldBuffer()
     private var reobservingDeferred = false
     private val notifications = StringBuilder()
     val cellId: String get() = cell.cellId
@@ -145,11 +145,7 @@ internal class CodeModeNativeObservation(
     }
 
     private fun observed(step: CodeModeStep): CodeModeStep {
-        val merged = when (step) {
-            is CodeModeStep.Yielded, is CodeModeStep.Completed ->
-                NativeCodeModeStepMerge.prepend(bufferedYield, step).also { bufferedYield = null }
-            is CodeModeStep.Calls, is CodeModeStep.Notified, is CodeModeStep.WaitingForResults -> step
-        }
+        val merged = bufferedYield.drainInto(step)
         if (merged is CodeModeStep.Completed) retained.completed(key, cell, notificationCallId)
         return merged
     }
@@ -165,14 +161,15 @@ internal class CodeModeNativeObservation(
     }
 
     fun defer(step: CodeModeStep.Yielded) {
-        deferred = NativeCodeModeStepMerge.combine(deferred, step)
+        check(deferred == null) { "Native foreground observation was already deferred" }
+        deferred = step
     }
 
     /** Once every pending callback has its result, absorb any deferred pre-callback yield and observe again. */
     fun reobserveDeferred() {
         val stale = deferred ?: return
         deferred = null
-        bufferedYield = NativeCodeModeStepMerge.combine(bufferedYield, stale)
+        bufferedYield.append(stale)
         reobservingDeferred = true
     }
 

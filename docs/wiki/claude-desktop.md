@@ -162,7 +162,7 @@ The default is the shipped policy with your Claude Code preferences laid over it
 | Surfaces | Skill creation (`skillCreationEnabled`) | Whether Desktop may write new skills | on/off (on) |
 | Code & models | Default effort (`defaultModelEffort`) | Effort a new session starts at | `low`, `medium`, `high`, `xhigh`, `max` (`high`, or your Claude Code `effortLevel`) |
 | Code & models | Prefer 1M context (`modelPrefer1mContext`) | Use the long window where a model has one | on/off (on) |
-| Code & models | Permission mode (`codeDefaultPermissionMode`) | How a Code session asks before acting | `manual`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` (your Claude Code default mode, else unset) |
+| Code & models | Permission mode (`codeDefaultPermissionMode`) | How a Code session asks before acting | `default` (Desktop: `manual`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` (your Claude Code default mode, else unset) |
 | Code & models | Auto mode (`autoModeEnabled`) | Whether Code sessions may run in auto mode | on/off (on) |
 | Code & models | Prompt suggestions (`promptSuggestionEnabled`) | Suggest the next prompt | on/off (on, or your Claude Code setting) |
 | MCP, extensions & plugins | Desktop extensions (`isDesktopExtensionEnabled`) | Installing `.mcpb` extensions | on/off (on) |
@@ -236,12 +236,14 @@ curl -fsS -X PATCH -H "Authorization: Bearer $(cat ~/.splice/state/mgmt-key)" \
 
 The group IDs are `surfaces`, `code`, `extensions`, `browser` and `experience`. `type` is `boolean`, `enum` (with `options`), `integer` (with `min` and `max`), `hosts`, `marketplaces` or `import`. `restart_required` is true while Desktop, on splice's configuration, hasn't been reopened since splice last wrote it.
 
-`PATCH /api/desktop/policy` takes an object of keys, each a value to keep or `null` to reset. It checks every key first and changes nothing if any fails:
+`PATCH /api/desktop/policy` takes an object of keys, each a value to keep or `null` to reset. Each key is checked independently. For `codeDefaultPermissionMode`, `"default"` and `"manual"` both mean **Ask first**. Splice saves and publishes `"manual"`, just as Desktop does. This is different from `null`, which removes the override and restores your own preference. GET lists accepted aliases separately from the picker options.
+
+When upgrading from a build that rejected `"default"`, resend the **whole original patch**. Earlier builds did not save any of its keys. Fully quit and reopen Desktop after saving.
 
 | Status | When |
 | --- | --- |
-| 200 | Saved and published. The body is the `GET` answer plus `published`, the number of Desktop configurations it rewrote (`null` before the door is open). |
-| 400 | The body isn't a JSON object, names no key, or holds a locked key, an unknown key or a value of the wrong kind. The body is `{"error": "...", "keys": {"<key>": "<why>"}}`. |
+| 200 | The `GET` answer plus `published` (configuration count, `null` before the door opens) and `applied` (accepted keys including resets). If some keys were rejected, `keys` names each one with its reason. Their old values are unchanged. |
+| 400 | Invalid JSON body, no keys, or no acceptable keys. Nothing changes. `error` explains why and `keys`, when present, maps rejected keys to reasons. |
 | 409 | The overrides file exists but can't be read as a JSON object. Fix it or move it aside. |
 | 500 | The overrides file couldn't be written. |
 | 503 | The daemon's door isn't up yet. |

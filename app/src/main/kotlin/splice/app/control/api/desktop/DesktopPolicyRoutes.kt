@@ -5,8 +5,8 @@
 //                               console's own; the keys splice holds itself; and whether Desktop has yet to read the
 //                               last change, which it does only at launch
 //   PATCH /api/desktop/policy   {"<key>": value | null, ...}: each value kept in the console's overrides, each null put
-//                               back to the default, then given to every Desktop on the door at once. Any key the
-//                               console does not set, or a value not of its kind, refuses the whole body with 400
+//                               back to the default. Name rejected keys alongside the applied ones. If none
+//                               are valid, return 400 without writing or publishing anything.
 //
 // One change at a time: the overrides file is read, changed, written and published under one lock, off the request
 // thread. No answer is kept by a cache.
@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -71,22 +72,27 @@ internal class DesktopPolicyRoutes(private val target: PolicyTargetSource) {
         return when (val read = store?.read()) {
             null -> Answer(HttpStatusCode.ServiceUnavailable, refused(POLICY_NOT_WIRED))
             is PolicyOverridesRead.Unreadable -> Answer(HttpStatusCode.Conflict, refused(read.why + UNREADABLE_FIX))
-            is PolicyOverridesRead.Held -> saved(desktop, ops.changed(read.values, patch), patch.reset)
+            is PolicyOverridesRead.Held -> saved(desktop, ops.changed(read.values, patch), patch)
         }
     }
 
-    /** [values] written as the console's overrides and given to Desktop, [reset] put back to the default. */
-    private suspend fun saved(desktop: DesktopPolicyTarget, values: JsonObject, reset: Set<String>): Answer {
+    /** Save and publish only the accepted changes, including explicit resets. */
+    private suspend fun saved(desktop: DesktopPolicyTarget, values: JsonObject, patch: PolicyPatch.Changes): Answer {
         try {
             desktop.policyLayers.overrides?.write(values)
         } catch (failure: IOException) {
             val why = "the Desktop policy was not saved: ${SafeFailureText.render(failure)}"
             return Answer(HttpStatusCode.InternalServerError, refused(why))
         }
-        val published = desktop.publishPolicy(reset)
+        val published = desktop.publishPolicy(patch.reset)
         val restart = (published ?: 0) > 0 || desktop.restartPending() == true
         val count = published?.let(::JsonPrimitive) ?: JsonNull
-        return Answer(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + ("published" to count)))
+        val result = buildJsonObject {
+            put("published", count)
+            put("applied", JsonArray((patch.set.keys + patch.reset).map(::JsonPrimitive)))
+            if (patch.refused.isNotEmpty()) put("keys", JsonObject(patch.refused.mapValues { JsonPrimitive(it.value) }))
+        }
+        return Answer(HttpStatusCode.OK, JsonObject(snapshot(desktop, restart) + result))
     }
 
     private suspend fun snapshot(desktop: DesktopPolicyTarget, restart: Boolean): JsonObject {

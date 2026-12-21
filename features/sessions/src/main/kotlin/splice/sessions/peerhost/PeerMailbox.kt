@@ -3,6 +3,7 @@
 // writes the outbox, because the send route is where a send happens.
 package splice.sessions.peerhost
 
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -13,6 +14,7 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.sessions.peer.helper.PeerStateFiles
 import splice.sessions.peer.journal.PeerJournal
 import splice.sessions.peer.journal.PeerOutboxLog
 import splice.sessions.peer.store.PeerStore
@@ -27,11 +29,16 @@ import splice.sessions.peercontrol.PriorSend
 import splice.sessions.peercontrol.SentRecord
 import splice.sessions.peercontrol.WebhookTestResult
 import splice.upstream.codemode.ProcessWaiter
+import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+// why: an anchor usually exits just before its host closes the helper. Yield between attempts to take its lock.
+private const val PURGE_RECHECK_MS = 25L
 private const val STATUS_UNAVAILABLE = "unavailable"
 
 private val RECEIPT_STATUS_MAP: Map<String, String> = mapOf(
@@ -141,10 +148,31 @@ public class PeerMailbox(
 
     override fun webhookUrlRefusal(url: String): String? = WebhookUrl.refusal(url)
 
-    override fun purge(name: String) {
+    // The helper PID is an anchor, not the host. Its exit starts the host's drain; only releasing
+    // helper.lock means the last log and journal writes are done. Hold that lock through removal.
+    override suspend fun purge(name: String) {
+        val files = PeerStateFiles(stateDir, name)
+        if (Files.isSymbolicLink(files.dir) || Files.notExists(files.lock, LinkOption.NOFOLLOW_LINKS)) {
+            removeMailbox(name, files.dir)
+            return
+        }
+        FileChannel.open(files.lock, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
+            val removed = withTimeoutOrNull(PEERS_CLOSE_WAIT_MS) {
+                var held = files.tryLock(channel)
+                while (held == null) {
+                    waiter.wait(PURGE_RECHECK_MS)
+                    held = files.tryLock(channel)
+                }
+                held.use { removeMailbox(name, files.dir) }
+            }
+            checkNotNull(removed) { "Peer revoked, but its helper is still closing; the mailbox was not purged" }
+        }
+    }
+
+    private fun removeMailbox(name: String, dir: Path) {
+        check(store.get(name) == null) { "Peer registered again; the new mailbox was not purged" }
         journals.remove(name)
-        val dir = dir(name)
-        if (!Files.exists(dir)) return
+        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return
         val paths = Files.walk(dir).use { stream -> stream.sorted(Comparator.reverseOrder()).toList() }
         paths.forEach { Files.deleteIfExists(it) }
     }
@@ -168,7 +196,7 @@ public class PeerMailbox(
             .maxOrNull()
     }
 
-    private fun dir(name: String): Path = stateDir.resolve("peers").resolve(name)
+    private fun dir(name: String): Path = PeerStateFiles(stateDir, name).dir
 
     private fun journal(name: String): PeerJournal = journals.computeIfAbsent(name) { PeerJournal(dir(name), log) }
 }

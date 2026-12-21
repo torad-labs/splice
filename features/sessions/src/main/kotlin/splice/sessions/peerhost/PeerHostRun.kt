@@ -42,8 +42,8 @@ private const val HOST_USAGE_EXIT = 64
 // why: the stop ends every peer, each removing four files and finishing the line in hand; past this the JVM ends.
 private const val STOP_WAIT_MS = 15_000L
 
-// why: bound peer teardown inside the shutdown hook window so host.json is deleted and host.lock is released promptly.
-private const val PEERS_CLOSE_WAIT_MS = 5_000L
+// why: bound peer teardown inside the shutdown hook window. Purge allows the same time for the host's final writes.
+internal const val PEERS_CLOSE_WAIT_MS = 5_000L
 
 // why: a host of an older build that is making way finishes its stop within this; past it this one leaves.
 private const val HOST_LOCK_WAIT_MS = 20_000L

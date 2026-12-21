@@ -19,6 +19,7 @@ import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerStore
 import splice.storage.io.SecureFile
 import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
@@ -36,6 +37,14 @@ public class PeerStateFiles(stateDir: Path, name: String) {
     public val helperJson: Path = dir.resolve("helper.json")
     public val helperLog: Path = dir.resolve("helper.log")
     internal val lock: Path = dir.resolve("helper.lock")
+
+    /** A competing helper or a purge in this JVM also counts as contention. */
+    internal fun tryLock(channel: FileChannel): FileLock? = try {
+        channel.tryLock()
+    } catch (failure: OverlappingFileLockException) {
+        HandledFailures.record("peer_helper.try_lock", failure)
+        null
+    }
 }
 
 /** Where a helper runs: its peer's name, the settings and state folders, the registry folders it registers in, the
@@ -142,14 +151,13 @@ internal class PeerHelper(
         } else {
             val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE)
             val channel = FileChannel.open(files.lock, options, mode)
-            val held = try {
-                channel.tryLock()
-            } catch (failure: OverlappingFileLockException) {
-                HandledFailures.record("peer_helper.try_lock", failure)
-                null
+            var held: FileLock? = null
+            try {
+                held = files.tryLock(channel)
+                held?.let { LockTry.Held(HelperLock(channel, it)) } ?: LockTry.Busy
+            } finally {
+                if (held == null) channel.close()
             }
-            if (held == null) channel.close()
-            held?.let { LockTry.Held(HelperLock(channel, it)) } ?: LockTry.Busy
         }
     }.getOrElse { LockTry.Refused("the peer's lock cannot be taken: ${SafeFailureText.render(it)}") }
 }

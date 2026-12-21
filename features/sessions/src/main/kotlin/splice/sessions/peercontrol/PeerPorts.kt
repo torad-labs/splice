@@ -83,8 +83,8 @@ public interface PeerMail {
     /** Why [url] may not be a webhook (https, or http to loopback only), or null when it may. */
     public fun webhookUrlRefusal(url: String): String?
 
-    /** Deletes `<state dir>/peers/<name>/`: the journal, the outbox and the cursors. */
-    public fun purge(name: String)
+    /** Deletes the revoked peer's journal, outbox and cursors after the host finishes closing its helper. */
+    public suspend fun purge(name: String)
 
     /** A webhook was set or cleared: the next pusher starts at the journal's end, not at an older cursor. */
     public fun webhookChanged(name: String)

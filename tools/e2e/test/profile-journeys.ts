@@ -30,7 +30,7 @@ export async function codexProfile(sb: EnvSandbox, selection: "blank" | "explici
     },
   });
   try {
-    await sb.startDaemon();
+    await sb.startDaemon({ XDG_RUNTIME_DIR: sb.box.dir });
     const options = {
       cwd: sb.box.work,
       env: sb.env({ CODEX_HOME: explicit ? join(sb.box.home, "wrong") : "" }),
@@ -43,8 +43,14 @@ export async function codexProfile(sb: EnvSandbox, selection: "blank" | "explici
     const record = JSON.parse(readFileSync(file, "utf8"));
     expect(record.codex.home).toBe(home);
     expect(record.codex.thread).toBe(thread);
+    // A saved registration alone can mean the helper is still starting. Exercise a live one.
+    const mailbox = join(sb.state, "peers", "codex-" + thread);
+    expect(existsSync(join(mailbox, "helper.json"))).toBe(true);
     const detach = await runQuiet([...peer, "detach", thread, "--purge"], options);
-    expect(detach.code).toBe(0);
+    const status = detach.text.match(/\(([45]\d{2})\)/)?.[1] ?? "no HTTP status";
+    expect(detach.code, `Codex detach (${selection} home): ${status}`).toBe(0);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(mailbox)).toBe(false);
   } finally {
     await app.stop(true);
   }

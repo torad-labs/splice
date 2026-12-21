@@ -91,14 +91,14 @@ internal class ProviderStores(
                 statePaths.economicsFile(ctx.key),
                 TurnPrice(ctx.catalog),
                 kept = perfSources.kept,
-                plans = planLookup(ctx, accountPools.source(shared.pool), shared.primaryQuota)
+                plans = planLookup(ctx, accountPools.source(shared.pool), shared.quota.primary)
                     .let { lookup -> AccountOnPlan { lookup.covers(it) } },
             ),
         ),
-        quota = shared.primaryQuota,
+        quota = shared.quota.primary,
         accounts = HeadAccountStores(
             pool = shared.pool,
-            quotas = shared.accountQuotas,
+            quotas = shared.quota.accounts,
             fallbacks = sessionFallbacks,
             upstreamCooldowns = shared.cooldowns,
         ),

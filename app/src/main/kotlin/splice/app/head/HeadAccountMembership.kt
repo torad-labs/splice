@@ -2,10 +2,9 @@
 package splice.app.head
 
 import splice.accounts.OWN_SIGN_IN_LABEL
-import splice.accounts.order.AccountOrderStore
+import splice.app.head.books.BooksQuota
 import splice.app.head.books.SharedPools
 import splice.app.provider.ProviderAssembly
-import splice.app.provider.ProviderBuild
 import splice.auth.ProviderHoldFiles
 import splice.auth.Wired
 import splice.auth.WiredAccount
@@ -25,21 +24,21 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 internal class HeadAccountMembership(
-    private val ctx: ProviderBuild,
+    private val key: String,
     private val wired: Wired,
     private val pool: AccountPool,
-    private val trackers: MutableMap<String, QuotaTracker>,
+    quota: BooksQuota,
     private val assembly: ProviderAssembly,
     private val holds: ProviderHoldFiles,
-    private val orders: AccountOrderStore,
+    private val sharedPools: SharedPools,
 ) : ClaudePoolChange, AccountMembershipRefresh {
+    private val trackers = quota.accounts
+    private val polling = quota.polling
     private val lock = ReentrantLock()
-    private val keys = CopyOnWriteArraySet<String>().apply { add(ctx.key) }
+    private val keys = CopyOnWriteArraySet<String>().apply { add(key) }
     private val withdrawn = mutableSetOf<String>()
     private val elapsed = ProcessElapsedNow()
-    private var polling: HeadQuotaPolling? = null
-    private var sharedPools: SharedPools? = null
-    private val isFollower: Boolean get() = assembly.claudeServingHeads(ctx.key).isNotEmpty()
+    private val isFollower: Boolean get() = assembly.claudeServingHeads(key).isNotEmpty()
 
     // A login that joins the running head writes its plan readings where the head's own sign-in does.
     private val ownHistory = trackers.getValue(OWN_SIGN_IN_LABEL).historyFor(OWN_SIGN_IN_LABEL)
@@ -51,11 +50,9 @@ internal class HeadAccountMembership(
         RateLimitCooldown(elapsed),
     )
 
-    fun bind(polling: HeadQuotaPolling, sharedPools: SharedPools? = null) {
-        this.polling = polling
-        this.sharedPools = sharedPools
-        assembly.claudePoolChanges.bind(ctx.key, this)
-        assembly.claudeServingHeads(ctx.key).forEach { source -> assembly.claudePoolChanges.follow(source, ctx.key) }
+    fun bind() {
+        assembly.claudePoolChanges.bind(key, this)
+        assembly.claudeServingHeads(key).forEach { source -> assembly.claudePoolChanges.follow(source, key) }
         pool.membershipRefresh = this
     }
 
@@ -74,12 +71,12 @@ internal class HeadAccountMembership(
     override fun withdraw(label: String) {
         lock.withLock {
             withdrawn.add(label)
-            polling?.remove(label)
+            polling.remove(label)
             if (!isFollower) {
                 pool.members.firstOrNull { it.label == label }?.let {
-                    sharedPools?.unregisterMember(it.label, it.auth)
+                    sharedPools.unregisterMember(it.label, it.auth)
                 }
-                holds.forget(ctx.key, label)
+                holds.forget(key, label)
             }
             dropTracker(label)
             pool.members = pool.members.filter { it.label != label }.ifEmpty { listOf(fallback) }
@@ -114,25 +111,25 @@ internal class HeadAccountMembership(
 
     private fun update() {
         lock.withLock {
-            val current = assembly.claudeAccounts(ctx.key, wired.auth).filterNot { it.label in withdrawn }
+            val current = assembly.claudeAccounts(key, wired.auth).filterNot { it.label in withdrawn }
             if (unchanged(current)) return
             val previous = pool.members.associateBy(PoolAccount::label)
             forgetNewHolds(current, previous)
-            val held = holds.forAccounts(ctx.key, wired.copy(accounts = current))
+            val held = holds.forAccounts(key, wired.copy(accounts = current))
             val labels = current.map { it.label }.toSet() + OWN_SIGN_IN_LABEL
             trackers.keys.filter { it !in labels }.forEach(::dropTracker)
             val next = current.map { memberFor(it, previous, held) }
             pool.members = next.ifEmpty { listOf(fallback) }
-            pool.order = orders.order(ctx.key).filter(pool.members.map(PoolAccount::label).toSet()::contains)
+            sharedPools.restoreOrder(key, pool, pool.members.map(PoolAccount::label))
             publishAccounts(current)
-            polling?.update(current, trackers)
+            polling.update(current, trackers)
         }
     }
 
     private fun forgetNewHolds(current: List<WiredAccount>, previous: Map<String, PoolAccount>) {
         // A label new to a head is a login just filed; a multi-head gateway follower must never forget a head's holds.
         if (isFollower) return
-        current.filter { it.nativePlace == null && it.label !in previous }.forEach { holds.forget(ctx.key, it.label) }
+        current.filter { it.nativePlace == null && it.label !in previous }.forEach { holds.forget(key, it.label) }
     }
 
     private fun dropTracker(label: String) {
@@ -141,7 +138,7 @@ internal class HeadAccountMembership(
     }
 
     private fun publishAccounts(current: List<WiredAccount>) {
-        keys.forEach { key -> assembly.claudePoolChanges.accounts(key, current) }
+        keys.forEach { alias -> assembly.claudePoolChanges.accounts(alias, current) }
     }
 
     private fun memberFor(
@@ -153,7 +150,7 @@ internal class HeadAccountMembership(
         dropTracker(account.label)
         val shareable = account.nativePlace == null && !account.primary
         if (shareable) {
-            sharedPools?.reuseMember(ctx.key, pool, account.label, account.auth)?.let { existing ->
+            sharedPools.reuseMember(key, pool, account.label, account.auth)?.let { existing ->
                 trackers[account.label] = existing.tracker
                 return existing.account
             }
@@ -185,7 +182,7 @@ internal class HeadAccountMembership(
             credentialPresent = account.credential.present,
             extraHeaders = account.extraHeaders,
         )
-        if (shareable) sharedPools?.registerMember(ctx.key, pool, member, tracker)
+        if (shareable) sharedPools.registerMember(key, pool, member, tracker)
         return member
     }
 }

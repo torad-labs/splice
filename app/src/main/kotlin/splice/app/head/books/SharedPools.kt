@@ -2,7 +2,8 @@
 // and credential owners (e.g. `[heads.claude]` + gateway `anthropic`, or `[heads.claudex]` + gateway `codex`).
 package splice.app.head.books
 
-import splice.app.head.HeadQuotaPolling
+import splice.accounts.order.AccountOrderStore
+import splice.app.head.HeadAccountMembership
 import splice.app.provider.ProviderBuild
 import splice.auth.PRIMARY_LABEL
 import splice.auth.Wired
@@ -13,7 +14,6 @@ import splice.head.usage.QuotaTracker
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.PoolAccount
 import splice.upstream.retry.UpstreamCooldowns
-import splice.usage.quota.QuotaPoller
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,10 +27,8 @@ internal data class SharedLiveMember(
 internal data class SharedPool(
     val ownerKey: String,
     val pool: AccountPool?,
-    val primaryQuota: QuotaTracker,
-    val accountQuotas: MutableMap<String, QuotaTracker>,
-    val pollers: List<QuotaPoller>,
-    val polling: HeadQuotaPolling,
+    val quota: BooksQuota,
+    val membership: HeadAccountMembership?,
     val cooldowns: UpstreamCooldowns,
 )
 
@@ -50,7 +48,7 @@ internal data class SharedAccountIdentity(
     override fun hashCode(): Int = java.util.Objects.hash(label, System.identityHashCode(auth))
 }
 
-internal class SharedPools(private val migration: SharedHoldMigration) {
+internal class SharedPools(private val migration: SharedHoldMigration, private val orders: AccountOrderStore) {
     @PublishedApi
     internal val pools: ConcurrentHashMap<SharedPoolKey, SharedPool> = ConcurrentHashMap()
     private val routeBindings: ConcurrentHashMap<UpstreamCooldowns, AtomicInteger> = ConcurrentHashMap()
@@ -88,7 +86,7 @@ internal class SharedPools(private val migration: SharedHoldMigration) {
         if (key == shared.ownerKey) return
         shared.pool?.sharedAcrossRoutes = true
         shared.cooldowns.sharedAcrossRoutes = true
-        shared.polling.membership?.attach(key)
+        shared.membership?.attach(key)
         migration.migrate(fromKey = key, toKey = shared.ownerKey, pool = shared.pool, cooldowns = shared.cooldowns)
     }
 
@@ -141,14 +139,24 @@ internal class SharedPools(private val migration: SharedHoldMigration) {
         liveMembers.remove(SharedAccountIdentity(label, auth))
     }
 
+    /** Keep the saved policy intact when a login is temporarily absent. */
+    fun restoreOrder(key: String, pool: AccountPool, labels: List<String>) {
+        val available = labels.toSet()
+        pool.order = orders.order(key).filter(available::contains)
+    }
+
+    fun prepare(owner: String, wired: Wired, pool: AccountPool?, trackers: MutableMap<String, QuotaTracker>) {
+        if (pool == null) return
+        if (wired.auth is ClientAuthProvider) syncInitialMembers(owner, pool, trackers)
+        restoreOrder(owner, pool, pool.effectiveOrder())
+    }
+
     /** Reuses already-registered live added-account members on [pool] or registers newly constructed ones. */
-    fun syncInitialMembers(
+    private fun syncInitialMembers(
         ownerKey: String,
-        wired: Wired,
-        pool: AccountPool?,
+        pool: AccountPool,
         trackers: MutableMap<String, QuotaTracker>,
     ) {
-        if (wired.auth !is ClientAuthProvider || pool == null) return
         var replaced = false
         val synced = pool.members.map { member ->
             if (member.primary || member.label.startsWith(NATIVE_LABEL_PREFIX)) {

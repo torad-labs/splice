@@ -4,6 +4,7 @@
 // credential" reads of the SAME wired.auth), and assembles the ManagedHead record.
 package splice.app.head
 
+import splice.accounts.OWN_SIGN_IN_LABEL
 import splice.accounts.order.ACCOUNT_ORDER_FILE
 import splice.accounts.order.ACCOUNT_PINS_FILE
 import splice.accounts.order.AccountOrderStore
@@ -101,7 +102,7 @@ internal class ManagedHeadFactory(
     /** Shared live account pools, quota trackers, holds, cooldowns and pollers keyed by provider + credential owners,
      *  so a legacy head and the gateway's provider runtime over the same accounts share one live pool while keeping
      *  their per-key usage/perf/economics books separate. */
-    private val sharedPools = SharedPools(SharedHoldMigration(providerHolds))
+    private val sharedPools = SharedPools(SharedHoldMigration(providerHolds), accountOrders)
 
     /** The keys whose kept files have been swept this daemon life, once each, before the first provider is built. */
     private val swept = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -131,12 +132,12 @@ internal class ManagedHeadFactory(
         } else {
             buildSharedPool(ctx, wired).also { firstStores = it.first }.second
         }
-        quotaSeams.primaryWired(shared.primaryQuota)
+        quotaSeams.primaryWired(shared.quota.primary)
         val stores = firstStores ?: providerStores.headStoresOf(ctx, shared)
         return ProviderBooks(
             ctx.head.provider,
             stores,
-            BooksQuota(shared.primaryQuota, shared.accountQuotas, shared.pollers, shared.polling),
+            shared.quota,
             providerStores.recordings(ctx),
         )
     }
@@ -153,29 +154,32 @@ internal class ManagedHeadFactory(
             ?.let { accountQuotas.getValue(it.label) }
             ?: providerStores.ownQuota(key, primaryCredential)
         val pool = accountPools.build(wired, accountQuotas, providerHolds.forPool(key, wired), primaryQuota)
-        sharedPools.syncInitialMembers(key, wired, pool, accountQuotas)
-        if (pool != null) {
-            val labels = pool.effectiveOrder().toSet()
-            pool.order = accountOrders.order(key).filter(labels::contains)
+        sharedPools.prepare(key, wired, pool, accountQuotas)
+        val polling = quotaSeams.pollingFor(ctx, quotaProbes)
+        val quota = BooksQuota(primaryQuota, accountQuotas, polling)
+        val membership = if (pool != null && wired.auth is ClientAuthProvider) {
+            accountQuotas.putIfAbsent(OWN_SIGN_IN_LABEL, primaryQuota)
+            HeadAccountMembership(key, wired, pool, quota, providerAssembly, providerHolds, sharedPools)
+        } else {
+            null
         }
-        val cooldowns = sharedPools.cooldownsFor(key)
-        val polling = quotaSeams.pollingFor(ctx, quotaProbes, accountOrders, sharedPools)
-        val seed = SharedPool(key, pool, primaryQuota, accountQuotas, emptyList(), polling, cooldowns)
-        val stores = providerStores.headStoresOf(ctx, seed)
-        val pollers = polling.start(wired, stores, accountQuotas, providerAssembly, providerHolds)
-        val accountSource = wired.accountSource
-        if (pool != null && accountSource != null) {
-            ProviderAccountMembership(
+        val shared = SharedPool(key, pool, quota, membership, sharedPools.cooldownsFor(key))
+        val stores = providerStores.headStoresOf(ctx, shared)
+        polling.start(wired, stores)
+        membership?.bind()
+        val source = wired.accountSource
+        if (pool != null && source != null) {
+            pool.membershipRefresh = ProviderAccountMembership(
                 ctx,
-                accountSource,
+                source,
                 pool,
-                accountQuotas,
+                quota,
                 providerStores,
                 providerHolds,
                 log,
-            ).bind(polling)
+            )
         }
-        return stores to seed.copy(pollers = pollers)
+        return stores to shared
     }
 
     /** Sweep each stored identity once. Each route gets its own provider, but shares the books and

@@ -157,9 +157,13 @@ public class RateLimitCooldown public constructor(
         }
     }
 
+    /** The relative backoff alone. A live plan carries its own absolute reset for reporting. */
+    internal val providerBackoffMs: Long
+        get() = maxOf(0L, providerUnavailableUntilMs.get() - clock())
+
     /** The provider's reset as a wall instant in epoch seconds, or null when none is pending. */
     private val providerResetAt: Long?
-        get() = maxOf(0L, providerUnavailableUntilMs.get() - clock()).takeIf { it > 0L }
+        get() = providerBackoffMs.takeIf { it > 0L }
             ?.let { (wallClock() + it) / MS_PER_S }
 
     /** Restart clears the translated horizon, retaining the provider's reporting facts.
@@ -217,7 +221,7 @@ public class RateLimitCooldown public constructor(
      *  V4-412: a held PLAN window is the provider naming its reset too (ChatGPT does it in the 429
      *  body, before any reset capture runs), so it counts: status and usage read the longer of the two. */
     public fun providerUnavailableForMs(): Long =
-        maxOf(0L, providerUnavailableUntilMs.get() - clock(), planHold.forMs())
+        maxOf(providerBackoffMs, planHold.forMs())
 
     /** V4-47: capture the provider's own reset from the 429 body, at ARM time and NOT gated on
      *  pooledAccount — markUnavailable is the only other writer and it fires only for pooled turns

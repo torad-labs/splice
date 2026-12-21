@@ -1,10 +1,14 @@
-// Dec 20, 2026, 9:46 PM CT: Campaign's workers call the door with their own tools and no session id, as any API client
-// that is not Claude Code does. Every such turn on a Codex model that runs code mode ended with 529 "This turn failed
+// Dec 20, 2026, 9:46 PM CT: an API client that is not Claude Code calls the door with its own tools and no session
+// id. Every such turn on a Codex model that runs code mode ended with 529 "This turn failed
 // because of a fault in splice": the code-mode bridge required a session id and threw. A plain message, with no tools,
 // was answered. This drives a codex head in code mode through /v1/messages the way such a client does.
 package splice.app.provider
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,6 +37,34 @@ class CodeModeNoSessionTest {
                 val sent = ledger.reads().single().body
                 assertTrue("\"Read\"" in sent, "the client's tool reaches the model: $sent")
                 assertFalse("\"name\":\"exec\"" in sent, "no code-mode surface without a session: $sent")
+            }
+        }
+
+    @Test
+    fun `a client whose own tool is named exec is answered, not failed as a fault in splice`(@TempDir tmp: Path) =
+        runBlocking {
+            withScriptedHeads(tmp) {
+                val gpt = ScriptedGpt()
+                val ledger = BackendLedger(this, gpt)
+                val rig = CodeModeRig.start(this, tmp, ledger, webSocket = false)
+                val ownExec = buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("name", "exec")
+                            put("description", "Runs a shell command on the client.")
+                            putJsonObject("input_schema") {
+                                put("type", "object")
+                                putJsonObject("properties") {}
+                            }
+                        },
+                    )
+                }
+                val talk = CodeModeConversation("client-session-with-own-exec", "List the files.", ownExec)
+
+                val answer = rig.turn(talk, gpt.answer(ANSWER))
+
+                assertEquals(200, answer.status, answer.describe())
+                assertEquals(ANSWER, answer.text, answer.describe())
             }
         }
 }

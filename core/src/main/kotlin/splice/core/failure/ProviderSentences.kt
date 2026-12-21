@@ -164,10 +164,11 @@ internal class ProviderSentences(private val spoken: Spoken) {
         RefusedBy.MONITOR ->
             Said("$head's safety monitor stopped this conversation", cause.said, Next.Then(AFTER_MONITOR_STOP))
         RefusedBy.CLIENT_APP -> Said(
-            "$head serves its subscription logins only to ${cause.app ?: "its own app"}, and refused this request " +
-                "because it did not come from there",
+            // Short enough that the line still fits the provider's own words beside it (SpliceLinesPropertyTest).
+            "$head refused this request without a reason, as it does for a request " +
+                "not from ${cause.app ?: "its own app"}",
             cause.said,
-            next = Next.Then("Choose a model on another provider, or connect $head with an API key."),
+            next = Next.Then("Use another provider, or connect $head with an API key."),
         )
     }
 

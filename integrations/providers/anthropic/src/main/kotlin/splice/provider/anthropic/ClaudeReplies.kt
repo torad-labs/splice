@@ -8,6 +8,7 @@ import splice.core.failure.OwnerStep
 import splice.core.failure.ProviderWords
 import splice.core.failure.ProviderWordsFilter
 import splice.core.failure.RefusedBy
+import splice.core.usage.PlanLimits
 import splice.core.wire.HttpStatus
 import splice.upstream.failure.ERROR_EVENT
 import splice.upstream.failure.ErrorMessage
@@ -48,13 +49,15 @@ private const val BARE_ERROR = "Error"
  * started, 20 of them in the 22 minutes after the start, each answered 403 before it was served elsewhere.
  * It is the same kind of answer as the terms one, about the account and not the request, and it carries its own block.
  *
- * On Dec 20, 2026, Anthropic answered every turn that Campaign's workers sent through the door to claude-haiku-5-5 and
- * claude-sonnet-5-5 with a 429 rate_limit_error whose whole message is "Error", with no Retry-After, while Claude Code
- * sessions on the same login were served. The same request with Claude Code's system prompt was served too: Anthropic
- * serves a subscription login only to Claude Code. The standard read it as a limit, so splice sent each turn four
+ * On Dec 20, 2026, Anthropic answered every turn that an API client other than Claude Code sent through the door to
+ * claude-haiku-5-5 and claude-sonnet-5-5 with a 429 rate_limit_error whose whole message is "Error", with no
+ * Retry-After and no plan-window headers, while Claude Code sessions on the same login were served. The same request
+ * with Claude Code's system prompt was served too. The standard read it as a limit, so splice sent each turn four
  * times, held the shared login for 20 s and told the client "anthropic is still limiting requests". It reads as a
- * refusal of this client: no re-send and no other login changes it, and the login stays open to Claude Code. Real
- * limits on these logins name the limit ("This request would exceed your account's rate limit").
+ * refusal of this request: no re-send and no other login changes it, and the login stays open. Splice sees only the
+ * bare answer, not why Anthropic gave it, so the line says what was answered and when Anthropic is known to answer so.
+ * An answer that names a wait (Retry-After) or a spent plan window (the unified rejected claim) is a limit and is left
+ * to the standard, whatever its message.
  */
 public object ClaudeReplies : ProviderDeviation {
     /** How Anthropic's answer names terms the account's owner has not accepted yet. */
@@ -70,10 +73,11 @@ public object ClaudeReplies : ProviderDeviation {
         return blocked(message, ErrorMessage.said(reply.body))
     }
 
-    /** Anthropic's refusal of a subscription login's request from a client other than Claude Code. */
+    /** Anthropic's bare refusal of a subscription login's request: a 429 naming no reason, no wait and no window. */
     private fun notClaudeCode(reply: FailedReply, message: String?): Boolean =
         reply.status == HttpStatus.TOO_MANY_REQUESTS && message == BARE_ERROR &&
-            reply.header(ReplyFacts.RETRY_AFTER_HEADER) == null
+            reply.header(ReplyFacts.RETRY_AFTER_HEADER) == null &&
+            PlanLimits.rejectedClaim { reply.header(it) } == null
 
     override fun event(event: FailedEvent): FailureCause.Provider? {
         if (event.type != ERROR_EVENT) return null

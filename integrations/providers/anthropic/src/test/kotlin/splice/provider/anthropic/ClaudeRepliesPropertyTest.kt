@@ -16,6 +16,8 @@ import splice.core.failure.FailureCause
 import splice.core.failure.LoginOwner
 import splice.core.failure.OwnerStep
 import splice.core.failure.ProviderWordsFilter
+import splice.core.failure.RefusedBy
+import splice.core.usage.FIVE_HOUR_CLAIM
 import splice.upstream.failure.FailedEvent
 import splice.upstream.failure.FailedReply
 import splice.upstream.failure.SentKey
@@ -140,5 +142,37 @@ class ClaudeRepliesPropertyTest {
             assertNull(ClaudeReplies.planLimit(reply), reply.toString())
             assertNull(ClaudeReplies.event(FailedEvent("error", body(TYPES.random(random), said), owner)), said)
         }
+    }
+}
+
+/** The bare 429 of Dec 20, 2026, with whatever headers the answer carried. */
+private fun bareRefusal(headers: Map<String, String>, owner: LoginOwner): FailedReply =
+    FailedReply(429, headers, body("rate_limit_error", "Error").toString(), owner, NEVER_SENT, Instant.EPOCH)
+
+class ClaudeBareRefusalTest {
+    @Test
+    fun `a bare 429 with no wait and no window is read as a refusal of this request`() {
+        val cause = ClaudeReplies.http(bareRefusal(emptyMap(), LoginOwner.SPLICE))
+
+        assertEquals(RefusedBy.CLIENT_APP, (cause as? FailureCause.Provider.Refused)?.by, "cause: $cause")
+    }
+
+    @Test
+    fun `a bare 429 that names a wait is left to the standard reader`() {
+        val cause = ClaudeReplies.http(bareRefusal(mapOf("Retry-After" to "30"), LoginOwner.SPLICE))
+
+        assertNull(cause, "a wait is a limit, not a refusal")
+    }
+
+    @Test
+    fun `a bare 429 that carries a spent plan window is left to the standard reader`() {
+        val headers = mapOf(
+            "anthropic-ratelimit-unified-status" to "rejected",
+            "anthropic-ratelimit-unified-representative-claim" to FIVE_HOUR_CLAIM,
+        )
+
+        val cause = ClaudeReplies.http(bareRefusal(headers, LoginOwner.SPLICE))
+
+        assertNull(cause, "a spent window is that limit, not a refusal")
     }
 }

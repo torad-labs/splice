@@ -1,4 +1,4 @@
-// Dec 20, 2026: Campaign's workers, an API client that is not Claude Code, sent claude-haiku-5-5 and claude-sonnet-5-5
+// Dec 20, 2026: an API client that is not Claude Code sent claude-haiku-5-5 and claude-sonnet-5-5
 // turns through the door. Anthropic answered each with a 429 whose whole message is "Error" and no Retry-After, while
 // Claude Code sessions on the same login were served: it serves a Claude subscription login only to Claude Code. Splice
 // read the answer as a rate limit, sent each turn four times, held the shared login for 20 s, and told the client
@@ -46,8 +46,8 @@ class ClaudeCodeOnlyThroughHeadsTest {
             assertEquals(BAD_REQUEST, answer.status, answer.describe())
             assertEquals("invalid_request_error", answer.error?.type, answer.describe())
             assertEquals("false", answer.shouldRetry, answer.describe())
-            assertTrue("only to Claude Code" in line, "says why: $line")
-            assertTrue("another provider" in line, "says what to do: $line")
+            assertTrue("without a reason" in line && "not from Claude Code" in line, "says what was answered: $line")
+            assertTrue("Use another provider" in line, "says what to do: $line")
             assertFalse("limit" in line, "no limit holds: $line")
         }
     }
@@ -85,7 +85,50 @@ class ClaudeCodeOnlyThroughHeadsTest {
             // A limit is waited on and asked again, where the refused client is answered after one send.
             assertTrue(provider.requests.size > 1, "a limit is asked again: ${answer.describe()}")
             val line = answer.error?.message.orEmpty()
-            assertFalse("only to Claude Code" in line, "not a refused client: ${answer.describe()}")
+            assertFalse("not from Claude Code" in line, "not a refused client: ${answer.describe()}")
+        }
+    }
+
+    @Test
+    fun `a bare answer that names a wait is a limit, asked again`(@TempDir tmp: Path) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(
+                reply {
+                    status(TOO_MANY_REQUESTS)
+                    header("retry-after", "1")
+                    anthropicErrorBody("rate_limit_error", "Error")
+                },
+            )
+            val head = anthropic(replies = HeadReplies.claude, says = CLAUDE)
+
+            val answer = head.client.send()
+
+            assertTrue(provider.requests.size > 1, "a limit is asked again: ${answer.describe()}")
+            assertFalse("not from Claude Code" in answer.error?.message.orEmpty(), answer.describe())
+        }
+    }
+
+    @Test
+    fun `a bare answer that carries a spent plan window is that limit, not a refused client`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(
+                reply {
+                    status(TOO_MANY_REQUESTS)
+                    header("anthropic-ratelimit-unified-status", "rejected")
+                    header("anthropic-ratelimit-unified-representative-claim", "five_hour")
+                    header("anthropic-ratelimit-unified-reset", "4102444800")
+                    anthropicErrorBody("rate_limit_error", "Error")
+                },
+            )
+            val head = anthropic(replies = HeadReplies.claude, says = CLAUDE)
+
+            val answer = head.client.send()
+
+            val line = answer.error?.message.orEmpty()
+            assertEquals("rate_limit_error", answer.error?.type, answer.describe())
+            assertFalse("not from Claude Code" in line, "the window is spent, the client is not refused: $line")
         }
     }
 

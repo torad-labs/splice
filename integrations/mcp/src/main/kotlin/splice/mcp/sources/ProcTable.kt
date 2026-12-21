@@ -89,7 +89,7 @@ internal class ProcTable(root: Path = linuxProcRoot) {
     }
 
     private fun readParent(pid: Long): Long? = try {
-        proc.stat(pid)?.parent
+        proc.parent(pid)
     } catch (failure: IOException) {
         HandledFailures.record("proc_table.read_stat", failure)
         null

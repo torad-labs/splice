@@ -43,23 +43,32 @@ public class LinuxProc(private val root: Path = linuxProcRoot) {
     /** A disappearing PID is normal. Other read failures and malformed records must not imply a
      *  complete process table: the mod supervisor cannot assume an unreadable process group is dead. */
     public fun stat(pid: Long): ProcessStat? {
+        val fields = statFields(pid) ?: return null
+        return parse(fields) ?: throw IOException("malformed stat for PID $pid")
+    }
+
+    /** A process tree needs only the parent. It cannot use that partial record to prove process identity. */
+    public fun parent(pid: Long): Long? = statFields(pid)?.getOrNull(1)?.toLongOrNull()
+
+    private fun statFields(pid: Long): List<String>? {
         val text = try {
             Files.readString(process(pid).resolve("stat"), Charsets.ISO_8859_1)
         } catch (gone: NoSuchFileException) {
             HandledFailures.record("proc.stat.exited", gone)
             return null
         }
-        return parse(pid, text) ?: throw IOException("malformed stat for PID $pid")
+        val end = text.lastIndexOf(") ")
+        if (!text.startsWith("$pid (") || end < 0) throw IOException("malformed stat for PID $pid")
+        val fields = text.substring(end + 2).trimEnd().split(spaces)
+        if (fields.first().length != 1) throw IOException("malformed state for PID $pid")
+        return fields
     }
 
-    private fun parse(pid: Long, text: String): ProcessStat? {
-        val end = text.lastIndexOf(") ")
-        if (!text.startsWith("$pid (") || end < 0) return null
-        val fields = text.substring(end + 2).trimEnd().split(spaces)
-        val state = fields.first().singleOrNull() ?: return null
+    private fun parse(fields: List<String>): ProcessStat? {
         val parent = fields.getOrNull(1)?.toLongOrNull() ?: return null
         val group = fields.getOrNull(2)?.toLongOrNull() ?: return null
-        return fields.getOrNull(START_TICKS)?.toLongOrNull()?.let { ProcessStat(state, parent, group, it) }
+        val start = fields.getOrNull(START_TICKS)?.toLongOrNull() ?: return null
+        return ProcessStat(fields.first().single(), parent, group, start)
     }
 
     public fun socketInodes(pid: Long): Set<String> =

@@ -17,6 +17,14 @@ class LinuxProcTest {
     lateinit var root: Path
 
     @Test
+    fun `a parent reading cannot stand in for a complete identity or process group`() {
+        val proc = LinuxProc(root)
+        Files.writeString(Files.createDirectory(root.resolve("42")).resolve("stat"), "42 (with ) name) S 7")
+        assertEquals(7L, proc.parent(42))
+        assertThrows<IOException> { proc.stat(42) }
+    }
+
+    @Test
     fun `a missing PID or one that exited after enumeration has no identity`() {
         val proc = LinuxProc(root)
         assertNull(proc.stat(42))

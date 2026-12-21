@@ -12,6 +12,11 @@
 // with no `@` that nothing here answers to is looked for among the sessions on this machine's owner's other machines:
 // one match is sent to over the tailnet as above, several are answered 409 with their `<name>@<machine>` to choose
 // from, and none is today's 404. The scope a plain name meets is the plain name's (or the whole address's).
+//
+// Dec 21, 2026 (docs/specs/door-network.md decision 8, addendum of Dec 21, 2026): a plain Claude Code session on
+// another machine is found by its session name, spaces and all, as a peer is by its plain name, and the message names
+// its session id as the `to` that machine reads, since a name need not be unique there; so does `<name>@<machine>`
+// when the directory holds one such session there by that name. The scope still meets the name a person wrote.
 package splice.app.control.peer
 
 import io.ktor.http.HttpStatusCode
@@ -79,7 +84,8 @@ internal class PeerSendRoute(
         return when (val destination = tailnet.destination(to)) {
             is PeerDestination.Malformed -> PeerReplies.refuse(HttpStatusCode.BadRequest, destination.reason)
             is PeerDestination.Here -> requested(principal, config, destination.target, text, body)
-            is PeerDestination.Machine -> requested(principal, config, destination.address, text, body, destination)
+            is PeerDestination.Machine ->
+                requested(principal, config, destination.address, text, body, onWire(destination))
         }
     }
 
@@ -130,7 +136,7 @@ internal class PeerSendRoute(
         val only = found.singleOrNull()
         return when {
             found.isEmpty() -> PeerReplies.unresolved(resolution.target)
-            only != null -> forward(config, PeerDestination.Machine(only.name, only.machine), sending, plain = to)
+            only != null -> forward(config, PeerDestination.Machine(only.name, only.machine, only.target), sending, to)
             else -> PeerReplies.choices(to, found)
         }
     }
@@ -151,7 +157,7 @@ internal class PeerSendRoute(
     private suspend fun located(to: String): PeerAnswer {
         val target = when (val destination = tailnet.destination(to)) {
             is PeerDestination.Malformed -> return PeerReplies.refuse(HttpStatusCode.BadRequest, destination.reason)
-            is PeerDestination.Machine -> return PeerReplies.ok(HttpStatusCode.OK, where(destination))
+            is PeerDestination.Machine -> return PeerReplies.ok(HttpStatusCode.OK, where(onWire(destination)))
             is PeerDestination.Here -> destination.target
         }
         val local = drivers.resolve(target).target
@@ -165,15 +171,27 @@ internal class PeerSendRoute(
         val only = found.singleOrNull()
         return when {
             found.isEmpty() -> PeerReplies.unresolved(local)
-            only != null -> PeerReplies.ok(HttpStatusCode.OK, where(PeerDestination.Machine(only.name, only.machine)))
+            only != null ->
+                PeerReplies.ok(HttpStatusCode.OK, where(PeerDestination.Machine(only.name, only.machine, only.target)))
             else -> PeerReplies.choices(target, found)
         }
     }
 
+    /** Where [remote] is, and the `to` a message to it names there (a plain session's id, else `peer`). */
     private fun where(remote: PeerDestination.Machine): JsonObject = buildJsonObject {
         put("where", "machine")
         put("peer", remote.peer)
         put("machine", remote.machine)
+        put("to", remote.to)
+    }
+
+    /** [remote] with the `to` its machine reads: the session id of the one plain session the directory holds there
+     *  that [remote]'s name answers to, else the name as written, which that machine resolves as it does any. */
+    private suspend fun onWire(remote: PeerDestination.Machine): PeerDestination.Machine {
+        val session = tailnet.directory()
+            .filter { it.machine == remote.machine && it.sessionId != null && it.answers(remote.peer) }
+            .singleOrNull()
+        return session?.let { remote.copy(to = it.target) } ?: remote
     }
 
     /** [block] under the lock [peer] and [id] pick, or at once for a send with no id, which waits on no other send. */
@@ -211,7 +229,7 @@ internal class PeerSendRoute(
         }
         val body = buildJsonObject {
             put("from", config.name)
-            put("to", remote.peer)
+            put("to", remote.to)
             put("text", sending.text)
             sending.request.id?.let { put("id", it) }
         }

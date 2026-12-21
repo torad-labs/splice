@@ -48,6 +48,16 @@ internal class PeerDestinationsTest {
     }
 
     @Test
+    fun `a session name with spaces goes before the at, and is what the message names until an id is known`() {
+        for (name in listOf("can we please check the storage", "fix Bob's bug")) {
+            val destination = destinations.route("$name@build-box")
+            assertEquals(PeerDestination.Machine(name, "build-box"), destination, name)
+            assertEquals(name, (destination as PeerDestination.Machine).to)
+        }
+        assertEquals("id-1", PeerDestination.Machine("fix Bob's bug", "build-box", to = "id-1").to)
+    }
+
+    @Test
     fun `peer at this machine is a local send to the peer`() {
         assertEquals(PeerDestination.Here("harbor"), destinations.route("harbor@laptop"), "Tailscale's name")
         assertEquals(PeerDestination.Here("harbor"), destinations.route("harbor@laptop-os"), "the OS's name")

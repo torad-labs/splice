@@ -49,10 +49,11 @@ internal class PeerTailnetVerbs(
     /** Where [to] sends; a target with no `@` is local at once. */
     fun destination(to: String): PeerDestination = if ('@' !in to) PeerDestination.Here(to) else destinations.route(to)
 
-    /** [text] to [remote] with no sender named: the other machine shows it as from `shell@<this machine>`. */
+    /** [text] to [remote] with no sender named: the other machine shows it as from `shell@<this machine>`. It names
+     *  [PeerDestination.Machine.to], a plain session's id where the daemon found one. */
     suspend fun send(remote: PeerDestination.Machine, text: String, id: String?, json: Boolean): Int {
         val body = buildJsonObject {
-            put("to", remote.peer)
+            put("to", remote.to)
             put("text", text)
             id?.let { put("id", it) }
         }

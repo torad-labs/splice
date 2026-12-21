@@ -13,6 +13,13 @@
 // answers to that name too; a shell stays `shell@<machine>`. The sender goes into the directory of the owner's other
 // machines at once, so a reply by the name it was shown goes back to it. The rate and the ids still count it by its
 // whole address.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"; docs/specs/door-network.md decision 8, addendum of
+// Dec 21, 2026): the list also holds this machine's plain Claude Code sessions (TailnetSessionRows). A message from
+// such a session on another machine carries `from`, its session name, with `fromSession`, its session id: the name
+// need be no peer name then (an envelope attribute must carry it as written), and the id must be one. It is shown by
+// that name (or `<name>@<machine>` on a collision), listed by its id at once, so a reply by name or through its
+// stand-in reaches that one session, and its rate and ids are counted by its id.
 package splice.app.control.peer
 
 import io.ktor.http.HttpStatusCode
@@ -27,9 +34,11 @@ import splice.core.topology.PEER_NAME_PATTERN
 import splice.core.util.LogSafe
 import splice.core.wire.HttpStatus
 import splice.sessions.note.PeerTarget
+import splice.sessions.note.PeerWire
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SendOutcome
 import splice.share.client.RemotePeer
+import splice.share.client.SessionNames
 import splice.share.server.SharePeerAnswer
 import splice.share.server.SharePeers
 
@@ -48,6 +57,8 @@ internal class TailnetPeerInbox(
     private val rate: PeerSendRate = PeerSendRate(),
 ) : SharePeers {
     private val peerName = Regex(PEER_NAME_PATTERN)
+    private val sessions = SessionNames()
+    private val sessionRows = TailnetSessionRows(parts.registry)
     private val idLocks = Array(REMOTE_ID_LOCKS) { Mutex() }
     private val lock = Any()
     private val answered = LinkedHashMap<String, Answered>()
@@ -55,20 +66,30 @@ internal class TailnetPeerInbox(
     /** A send under a caller's id that went: its text's digest, its target, and what it was answered. */
     private data class Answered(val digest: String, val to: String, val answer: PeerAnswer)
 
-    /** Who sent: the peer [name] its machine claims (null for a shell), and that [machine], as Tailscale names it. */
-    private data class Sender(val name: String?, val machine: String) {
-        /** The whole address, which the rate and the ids count the sender by. */
+    /** Who sent: the peer [name] its machine claims (null for a shell), or a plain session's name with its
+     *  [sessionId], and that [machine], as Tailscale names it. */
+    private data class Sender(val name: String?, val machine: String, val sessionId: String? = null) {
+        /** The whole address a session here is shown when no plain name will do. */
         val address: String get() = "${name ?: SHELL_SENDER}@$machine"
+
+        /** The sender as the directory of the owner's other machines lists it; null for a shell. */
+        val peer: RemotePeer? get() = name?.let { RemotePeer(it, machine, sessionId = sessionId) }
+
+        /** What the rate and the ids count the sender by: its whole address, or a plain session's id there. */
+        val key: String get() = peer?.key ?: address
     }
 
     override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer = shared(received(machine, body))
 
-    /** Only what a caller may address a session by, and whether it is up: never a socket, key, pid or webhook. */
+    /** Only what a caller may address a session by, and whether it is up: never a socket, key, pid or webhook. The
+     *  peers and seats, then each plain Claude Code session none of them stands for, by its name and session id. */
     override suspend fun list(machine: String): SharePeerAnswer {
-        val peers = manage.entries(sweep = false).map { entry ->
+        val entries = manage.entries(sweep = false)
+        val peers = entries.map { entry ->
             buildJsonObject { LISTED_FIELDS.forEach { key -> entry[key]?.let { put(key, it) } } }
         }
-        return SharePeerAnswer(HttpStatus.OK, buildJsonObject { put("peers", JsonArray(peers)) })
+        val all = peers + sessionRows.rows(entries)
+        return SharePeerAnswer(HttpStatus.OK, buildJsonObject { put("peers", JsonArray(all)) })
     }
 
     private suspend fun received(machine: String, body: JsonObject?): PeerAnswer {
@@ -80,34 +101,49 @@ internal class TailnetPeerInbox(
                 PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"to\": …, \"text\": …}")
             sender == null -> PeerReplies.refuse(
                 HttpStatusCode.BadRequest,
-                "from is the sending peer's name: a lowercase letter, then 1 to 31 of a-z, 0-9 or -",
+                "from is the sending peer's name: a lowercase letter, then 1 to 31 of a-z, 0-9 or -; or, beside " +
+                    "fromSession, the sending session's id, that session's name: at most 128 characters, with no " +
+                    "quote, <, >, @ or control character",
             )
             else -> PeerReplies.textRefusal(text) ?: checked(sender, to, text, body)
         }
     }
 
-    /** Who sent: the peer its machine names, or that machine's shell when [body] names no sender; null when its
-     *  `from` is not a peer name. */
+    /** Who sent: the peer its machine names, a plain session by its name and id, or that machine's shell when
+     *  [body] names no sender; null when its `from` is not a peer name, or, beside a `fromSession`, not a name that
+     *  may be shown, or that `fromSession` is not a session id. */
     private fun senderOf(machine: String, body: JsonObject?): Sender? {
-        if (body?.get("from") == null) return Sender(null, machine)
-        val from = PeerReplies.string(body, "from") ?: return null
-        return Sender(from, machine).takeIf { peerName.matches(from) }
+        val claimed = body ?: return Sender(null, machine)
+        val from = PeerReplies.string(claimed, "from")
+        return when {
+            claimed["from"] == null && claimed["fromSession"] == null -> Sender(null, machine)
+            from == null -> null
+            claimed["fromSession"] == null -> Sender(from, machine).takeIf { peerName.matches(from) }
+            else -> sessionSender(machine, from, PeerReplies.string(claimed, "fromSession"))
+        }
+    }
+
+    /** A plain session on [machine] by its name [from] and its id [session]: null when the id is none, or the name
+     *  is one an envelope attribute cannot carry as written or that may not be shown. */
+    private fun sessionSender(machine: String, from: String, session: String?): Sender? {
+        val id = session?.takeIf(sessions::id) ?: return null
+        return Sender(from, machine, id).takeIf { sessions.safe(from) && PeerWire.attributeSafe(from) }
     }
 
     /** The name the session here is told sent it: the name the lists show it by, which is its plain name unless a
      *  session here, or on another machine, has that name too; then, and for a shell, its whole address. */
     private suspend fun shown(sender: Sender): String {
-        val name = sender.name ?: return sender.address
-        val listed = rows.listed(rows.localNames(emptyList())).firstOrNull { it.peer.address == sender.address }
+        val peer = sender.peer ?: return sender.address
+        val listed = rows.listed(rows.localNames(emptyList())).firstOrNull { it.peer.key == peer.key }
         if (listed != null) return listed.label
-        return if (drivers.resolve(name).target is PeerTarget.None) name else sender.address
+        return if (drivers.resolve(peer.name).target is PeerTarget.None) peer.name else sender.address
     }
 
     /** Who the frame is from: [shown], at the socket of its stand-in here when there is one (so a native reply goes
      *  back over the tailnet), else with no inbox here, as a shell's message is. */
     private suspend fun from(sender: Sender): PeerSender {
         val shown = shown(sender)
-        val socket = sender.name?.let { name -> standIns.socketOf(RemotePeer(name, sender.machine), shown) }
+        val socket = sender.peer?.let { peer -> standIns.socketOf(peer, shown) }
         return if (socket == null) PeerSender(socket = "", name = shown, inbox = false) else PeerSender(socket, shown)
     }
 
@@ -116,9 +152,9 @@ internal class TailnetPeerInbox(
     private suspend fun checked(sender: Sender, to: String, text: String, body: JsonObject): PeerAnswer {
         val request = PeerSendRequests.of(body, text)
         request.refusal(body)?.let { return PeerReplies.refuse(HttpStatusCode.BadRequest, it) }
-        sender.name?.let { name -> tailnet.heard(sender.machine, name) }
+        sender.peer?.let(tailnet::heard)
         val id = request.id ?: return delivered(sender, to, text, request)
-        val key = "${sender.address}\n$id"
+        val key = "${sender.key}\n$id"
         return idLocks[key.hashCode().mod(REMOTE_ID_LOCKS)].withLock {
             val kept = synchronized(lock) { answered[key] }
             when {
@@ -154,7 +190,7 @@ internal class TailnetPeerInbox(
         PeerSendRequests.targetRefusal(target, request, IdTurn.Fresh)?.let {
             return PeerReplies.refuse(HttpStatusCode.Conflict, it)
         }
-        val wait = rate.take(sender.address)
+        val wait = rate.take(sender.key)
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }

@@ -148,6 +148,32 @@ machines appear, and are addressed, as if they ran on the machine at hand; `@<ma
 - **No loops.** `GET /peers` on the share listener lists only the machine's own sessions; splice's registry read skips
   every record marked `spliceStandIn`, so no stand-in is listed, resolved, or re-exported.
 
+**Addendum, Dec 21, 2026: plain Claude Code sessions.** A two-machine test found two gaps. A plain Claude Code session
+(Claude Desktop's Code-tab sessions are these) is neither a peer nor a seat, so `GET /peers` left it out and the other
+machine listed nothing, although a local send reaches it by its registry record. And such a session's message through
+a stand-in arrived as `shell@<machine>`, since its session name, free text with spaces, is no peer name, so nobody
+could reply to it.
+
+- **Listing.** `GET /peers` also gives each live registry session that has its own messaging socket and a well-formed
+  session id no other live record shares, and that no peer or seat row stands for (by session id or socket):
+  `name` (the registry name, or the first 8 characters of the session id when it has none, or none that may be shown),
+  `sessionId`, `alive`, `transport: "native"`, `source: "session"`. Never a socket, pid, path or working folder; never
+  a `spliceStandIn` record. A name may be shown when an envelope attribute carries it as written (no `"`, `<`, `>` or
+  line break), with no other control or format character, no `@`, no space at either end, and at most 128 characters.
+- **Addressing.** The directory keeps such a session by its session id at its machine. It is listed under its name, as
+  any remote session is (`<name>@<machine>` on a collision, `<short id>@<machine>` beside another of its name on its
+  own machine), and found by that name, its session id, or an 8-character prefix. A send to it, by plain name or by
+  `<name>@<machine>`, names its session id as `to`, which the receiving resolver matches exactly; `POST
+  /api/peers/locate` gives that `to` to a shell's `splice peer send`. A `<name>@<machine>` address may carry such a
+  name, spaces included. The stand-in's registry record shows the name.
+- **Sender.** A stand-in that a live registry session (not a named peer) writes to forwards `from`, its shown name,
+  with `fromSession`, its session id; the rate counts it by that id. The receiver accepts a `from` that is no peer
+  name only beside a `fromSession` that is a session id, and only a name that may be shown; anything else is 400. It
+  shows the sender by that name (or `<name>@<machine>` on a collision), adds it to the directory by its session id,
+  and names its stand-in socket as `from`, so a reply by name or a native reply reaches that session. Its rate and
+  `id`s count it by that id. A bound peer's `POST /api/peers/self/send` is unchanged, and an unbound CLI send from a
+  shell is still `shell@<machine>`.
+
 ## Not in this change
 
 - Server mode's keys, ledger, budgets and metrics for whoever reaches this door. They stay on the server-mode listener.

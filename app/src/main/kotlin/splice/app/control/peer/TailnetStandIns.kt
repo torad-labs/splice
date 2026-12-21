@@ -93,10 +93,19 @@ internal class TailnetStandIns(
         }
     }
 
-    /** One step: a stand-in for each live remote session the lists show, under the name they show it by, and none for
-     *  any other; at most [MAX_STAND_INS]. A record not rewritten for [STAND_IN_BEAT_MS] is rewritten, as a helper's is. */
+    /** One step: a stand-in for each live remote session a message can reach, under the name the lists show it by, and
+     *  none for any other; at most [MAX_STAND_INS], the sessions a send reaches directly first. A session-only seat gets
+     *  none, since no send reaches it. A record not rewritten for [STAND_IN_BEAT_MS] is rewritten, as a helper's is. */
     suspend fun sync(places: StandInPlaces) {
-        val wanted = rows.listed(rows.localNames(emptyList())).filter { it.peer.alive }.associateBy { it.peer.address }
+        val wanted = rows.listed(rows.localNames(emptyList()))
+            .filter { it.peer.alive && it.peer.transport != SESSION_ONLY }
+            .sortedBy {
+                TRANSPORT_ORDER.indexOf(
+                    it.peer.transport,
+                ).let { at -> if (at < 0) TRANSPORT_ORDER.size else at }
+            }
+            .take(MAX_STAND_INS)
+            .associateBy { it.peer.address }
         lock.withLock {
             held.keys.filter { address -> wanted[address]?.label != held[address]?.label }.forEach(::remove)
             wanted.values.filter { it.peer.address !in held }.forEach { listed -> open(places, listed) }
@@ -240,8 +249,17 @@ private const val STAND_IN_SYNC_MS = 10_000L
 // why: a record not rewritten for 30 minutes reads as stale; a minute keeps it fresh without rewriting it every step.
 private const val STAND_IN_BEAT_MS = 60_000L
 
-// why: the sessions one person runs on their other machines at once; each costs a process, a socket and two files.
-private const val MAX_STAND_INS = 32
+// why: the sessions one person runs on their other machines at once, a busy build box alone running dozens; each costs
+// a small process, a socket and two files, which a few hundred of keep well inside a user's process and file limits.
+private const val MAX_STAND_INS = 256
+
+// why: a seat with no splice peer socket takes no sends (docs/wiki/peers-and-harnesses.md), so a stand-in for it would
+// list a session that no message can reach.
+private const val SESSION_ONLY = "session-only"
+
+// why: when more sessions are live than there is room for, the ones a message reaches directly come first: Claude
+// Code sessions, then named peers' helpers, then anything else.
+private val TRANSPORT_ORDER = listOf("native", "native-pipe", "helper", "codex")
 
 // why: as peer-host's anchors: SIGHUP ignored, which exec keeps, then `cat` until the daemon's pipe closes.
 private const val STAND_IN_ANCHOR = "trap '' HUP; exec cat"

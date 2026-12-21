@@ -1,4 +1,4 @@
-package splice.sessions.peerhost.owner
+package splice.app.peerhost.owner
 
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -25,18 +25,12 @@ import splice.sessions.peercontrol.PeerParts
 import splice.sessions.peercontrol.PeerRegisterRoute
 import splice.sessions.peercontrol.PeerServiceSource
 import splice.sessions.peercontrol.PeerServices
-import splice.sessions.peerhost.HELPER_MAIN_CLASS
-import splice.sessions.peerhost.PEER_BUILD_FLAG
-import splice.sessions.peerhost.PEER_HOST_COMMAND
-import splice.sessions.peerhost.PEER_SETTINGS_FLAG
-import splice.sessions.peerhost.PEER_STATE_FLAG
-import splice.sessions.peerhost.PeerBuild
-import splice.sessions.peerhost.PeerHostFiles
 import splice.sessions.peerhost.PeerPlaces
 import splice.sessions.peerhost.PeerSupervisor
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.sessions.testing.PeerHostFixture
 import splice.storage.io.SecureFile
 import splice.upstream.Ticker
 import splice.upstream.codemode.ProcessDispatchers
@@ -72,14 +66,11 @@ private class OwnedPeerProcesses(private val dir: Path) : AutoCloseable {
                 is PeerRegistration.Registered,
         )
         // Oct 28, 2026: one peer-host process serves every peer, so the fixture asks the host for this one.
-        PeerHostFiles(state).request(PROCESS_PEER, PeerBuild().current())
-        val process = ProcessBuilder(
-            ProcessHandle.current().info().command().orElse("java"),
-            "-cp", System.getProperty("codeMode.testClasspath", System.getProperty("java.class.path")),
-            HELPER_MAIN_CLASS, PEER_HOST_COMMAND,
-            PEER_SETTINGS_FLAG, settings.toString(), PEER_STATE_FLAG, state.toString(),
-            "--registry", registry.toString(), "--runtime", runtime.toString(), PEER_BUILD_FLAG, PeerBuild().current(),
-        ).redirectErrorStream(true).redirectOutput(output.toFile()).start()
+        PeerHostFixture.request(state, PROCESS_PEER)
+        val java = ProcessHandle.current().info().command().orElse("java")
+        val classpath = System.getProperty("codeMode.testClasspath", System.getProperty("java.class.path"))
+        val command = listOf(java, "-cp", classpath) + PeerHostFixture.command(settings, state, registry, runtime)
+        val process = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile()).start()
         helper = process
         return process
     }

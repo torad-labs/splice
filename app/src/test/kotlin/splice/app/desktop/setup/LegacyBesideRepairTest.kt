@@ -1,4 +1,4 @@
-package splice.desktop.setup
+package splice.app.desktop.setup
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -16,10 +16,19 @@ import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.desktop.record.DesktopAppRecord
 import splice.desktop.record.DesktopRecords
+import splice.desktop.setup.DesktopAppLibrary
+import splice.desktop.setup.DesktopAppMode
+import splice.desktop.setup.DesktopLibraryFiles
+import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.LegacyBesideRepair
+import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+
+// Pin the identifier written by pre-migration versions independently of the repair implementation.
+private const val LEGACY_SIDE_BY_SIDE_ID = "splice-side-by-side"
 
 class LegacyBesideRepairTest {
     @Test

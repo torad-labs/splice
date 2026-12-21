@@ -3,7 +3,7 @@
 // PUT /api/modes switches a mode for one provider the same way, and a head's name is no provider. Before, both the boot
 // read and the switch took only a head's name, so on a providers-only install a mode could be on for every session or
 // for none.
-package splice.modeshost
+package splice.app.modes
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
@@ -23,6 +23,11 @@ import splice.core.topology.Topology
 import splice.core.topology.gateway.BooksKeys
 import splice.harness.agent.AgentSession
 import splice.modes.api.ModeCatalogReader
+import splice.modeshost.DaemonModes
+import splice.modeshost.ModeRows
+import splice.modeshost.ModeSwitch
+import splice.modeshost.ModeTools
+import splice.modeshost.Switched
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader

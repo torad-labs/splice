@@ -30,3 +30,8 @@ dependencies {
     api(libs.ktor.server.core)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+
+// As in :app:test, leave space for the control socket under Codex home on macOS.
+tasks.test {
+    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/tmp")
+}

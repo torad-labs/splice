@@ -11,11 +11,11 @@ kotlin.target.compilations.named("testFixtures") {
 
 dependencies {
     api(project(":core"))
-    api(project(":modes-api"))
+    implementation(project(":modes-api"))
     api(project(":integrations-storage"))
     api(project(":integrations-http"))
-    api(project(":integrations-topology"))
-    api(project(":integrations-upstream"))
+    implementation(project(":integrations-topology"))
+    implementation(project(":integrations-upstream"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-daemon-client"))
     implementation(project(":integrations-mcp"))
@@ -23,7 +23,7 @@ dependencies {
     api(project(":features-accounts"))
     api(project(":features-diagnostics"))
     api(project(":features-launch"))
-    api(project(":features-lifecycle"))
+    implementation(project(":features-lifecycle"))
     api(project(":features-models"))
     api(project(":features-mods"))
     api(project(":features-server"))

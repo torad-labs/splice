@@ -7,6 +7,12 @@
 // `shell@<machine>` when it names none. The trust boundary is a process of the same Tailscale owner on that machine,
 // as the local one is the Unix user. The frame names no reply socket: the session replies with
 // `splice peer send <from>@<machine>`.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"; docs/specs/door-network.md decision 7): the session
+// here sees a named sender by its plain name, as if it ran here, and as `<from>@<machine>` only when a session here
+// answers to that name too; a shell stays `shell@<machine>`. The sender goes into the directory of the owner's other
+// machines at once, so a reply by the name it was shown goes back to it. The rate and the ids still count it by its
+// whole address.
 package splice.sessions.peercontrol
 
 import io.ktor.http.HttpStatusCode
@@ -23,6 +29,7 @@ import splice.core.wire.HttpStatus
 import splice.sessions.note.PeerTarget
 import splice.sessions.peer.store.PeerSender
 import splice.sessions.peer.store.SendOutcome
+import splice.share.client.RemotePeer
 import splice.share.server.SharePeerAnswer
 import splice.share.server.SharePeers
 
@@ -31,6 +38,12 @@ public class TailnetPeerInbox(
     private val parts: PeerParts,
     private val drivers: HarnessPeerDrivers,
     private val manage: PeerManagementRoutes,
+    /** The directory of the owner's other machines, told of each sender as its message arrives. */
+    private val tailnet: TailnetPeerSends,
+    /** The names the lists show the owner's other machines' sessions by, which a sender is shown by too. */
+    private val rows: TailnetPeerRows,
+    /** The stand-in whose socket a sender's message names as its `from`, so a native reply goes back. */
+    private val standIns: TailnetStandIns,
     /** The send rate, per sender `<from>@<machine>`, at a peer's default limit. */
     private val rate: PeerSendRate = PeerSendRate(),
 ) : SharePeers {
@@ -41,6 +54,12 @@ public class TailnetPeerInbox(
 
     /** A send under a caller's id that went: its text's digest, its target, and what it was answered. */
     private data class Answered(val digest: String, val to: String, val answer: PeerAnswer)
+
+    /** Who sent: the peer [name] its machine claims (null for a shell), and that [machine], as Tailscale names it. */
+    private data class Sender(val name: String?, val machine: String) {
+        /** The whole address, which the rate and the ids count the sender by. */
+        val address: String get() = "${name ?: SHELL_SENDER}@$machine"
+    }
 
     override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer = shared(received(machine, body))
 
@@ -67,21 +86,39 @@ public class TailnetPeerInbox(
         }
     }
 
-    /** Who the session here is told sent it: `<from>@<machine>`, or `shell@<machine>` when [body] names no sender;
-     *  null when its `from` is not a peer name. */
-    private fun senderOf(machine: String, body: JsonObject?): String? {
-        if (body?.get("from") == null) return "$SHELL_SENDER@$machine"
+    /** Who sent: the peer its machine names, or that machine's shell when [body] names no sender; null when its
+     *  `from` is not a peer name. */
+    private fun senderOf(machine: String, body: JsonObject?): Sender? {
+        if (body?.get("from") == null) return Sender(null, machine)
         val from = PeerReplies.string(body, "from") ?: return null
-        return "$from@$machine".takeIf { peerName.matches(from) }
+        return Sender(from, machine).takeIf { peerName.matches(from) }
+    }
+
+    /** The name the session here is told sent it: the name the lists show it by, which is its plain name unless a
+     *  session here, or on another machine, has that name too; then, and for a shell, its whole address. */
+    private suspend fun shown(sender: Sender): String {
+        val name = sender.name ?: return sender.address
+        val listed = rows.listed(rows.localNames(emptyList())).firstOrNull { it.peer.address == sender.address }
+        if (listed != null) return listed.label
+        return if (drivers.resolve(name).target is PeerTarget.None) name else sender.address
+    }
+
+    /** Who the frame is from: [shown], at the socket of its stand-in here when there is one (so a native reply goes
+     *  back over the tailnet), else with no inbox here, as a shell's message is. */
+    private suspend fun from(sender: Sender): PeerSender {
+        val shown = shown(sender)
+        val socket = sender.name?.let { name -> standIns.socketOf(RemotePeer(name, sender.machine), shown) }
+        return if (socket == null) PeerSender(socket = "", name = shown, inbox = false) else PeerSender(socket, shown)
     }
 
     /** The id read, then met: a repeat of a send that went answers it again, and another message under the same id is
      *  refused. Sends under one id wait on one lock, so of those that arrive together only the first goes. */
-    private suspend fun checked(sender: String, to: String, text: String, body: JsonObject): PeerAnswer {
+    private suspend fun checked(sender: Sender, to: String, text: String, body: JsonObject): PeerAnswer {
         val request = PeerSendRequests.of(body, text)
         request.refusal(body)?.let { return PeerReplies.refuse(HttpStatusCode.BadRequest, it) }
+        sender.name?.let { name -> tailnet.heard(sender.machine, name) }
         val id = request.id ?: return delivered(sender, to, text, request)
-        val key = "$sender\n$id"
+        val key = "${sender.address}\n$id"
         return idLocks[key.hashCode().mod(REMOTE_ID_LOCKS)].withLock {
             val kept = synchronized(lock) { answered[key] }
             when {
@@ -106,7 +143,7 @@ public class TailnetPeerInbox(
 
     /** The target resolved as a local send resolves it, the pin met, the rate taken, and the message handed to the
      *  same driver a local send uses, as from [sender], which has no inbox here. */
-    private suspend fun delivered(sender: String, to: String, text: String, request: PeerSendRequest): PeerAnswer {
+    private suspend fun delivered(sender: Sender, to: String, text: String, request: PeerSendRequest): PeerAnswer {
         val resolution = drivers.resolve(to)
         val target = when (val resolved = resolution.target) {
             is PeerTarget.One -> resolved.record
@@ -117,11 +154,11 @@ public class TailnetPeerInbox(
         PeerSendRequests.targetRefusal(target, request, IdTurn.Fresh)?.let {
             return PeerReplies.refuse(HttpStatusCode.Conflict, it)
         }
-        val wait = rate.take(sender)
+        val wait = rate.take(sender.address)
         if (wait is SendAllowance.Wait) {
             return PeerReplies.refuse(HttpStatusCode.TooManyRequests, "over the send rate", wait.seconds)
         }
-        val from = PeerSender(socket = "", name = sender, inbox = false)
+        val from = from(sender)
         val outcome = drivers.deliver(HarnessPeerMessage(target, text, from, request.id, resolution.local))
         val word = when (outcome) {
             is SendOutcome.Submitted -> outcome.submission.wire
@@ -129,7 +166,7 @@ public class TailnetPeerInbox(
             is SendOutcome.Failed -> "failed"
         }
         parts.log(
-            "[peers] a message from ${LogSafe.str(sender)} on the tailnet to " +
+            "[peers] a message from ${LogSafe.str(sender.address)} on the tailnet to " +
                 "${LogSafe.str(target.name ?: target.sessionId.orEmpty())}: ${LogSafe.str(word)}\n",
         )
         return PeerReplies.delivered(outcome, target)

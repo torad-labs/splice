@@ -70,17 +70,18 @@ public class CodexMcpTomlCodec {
         val statements = scan.statements(existing)
         val existingUrls = existingUrls(statements)
         val preserved = extractNonTransportLines(statements, entries, existingUrls)
-        val filtered = stripTargetSections(statements, entries, existingUrls).trimEnd()
+        val filtered = stripTargetSections(statements, entries, existingUrls).trimEnd('\r', '\n')
+        val newline = if (existing.substringBefore('\n').endsWith('\r')) "\r\n" else "\n"
         val blocks = entries.entries.sortedBy { it.key }.map { (name, entry) ->
-            renderServerBlock(name, entry, preserved[name].orEmpty())
+            renderServerBlock(name, entry, preserved[name].orEmpty()).replace("\r\n", "\n").replace("\n", newline)
         }
         return buildString {
             if (filtered.isNotEmpty()) {
                 append(filtered)
-                append("\n\n")
+                append(newline).append(newline)
             }
-            append(blocks.joinToString("\n\n"))
-            append("\n")
+            append(blocks.joinToString(newline + newline))
+            append(newline)
         }
     }
 
@@ -115,9 +116,10 @@ public class CodexMcpTomlCodec {
             } else {
                 val targetName = activeName
                 val inMain = targetName != null && !inSubtable
-                if (inMain && shouldPreserveLine(statement.topKey, existingUrls[targetName], entries[targetName])) {
-                    // The statement's own lines, not the folded one line: folding a `'''` value onto one line
-                    // rewrites what the user wrote into the value itself, and a kept key is theirs to keep.
+                val comment = statement.original.trimStart().startsWith("#")
+                val keep = comment ||
+                    shouldPreserveLine(statement.topKey, existingUrls[targetName], entries[targetName])
+                if (inMain && keep) {
                     kept.getOrPut(checkNotNull(targetName)) { mutableListOf() }.add(statement.original.trim())
                 }
             }

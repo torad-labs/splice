@@ -14,7 +14,7 @@ import splice.accounts.signin.AccountMutation
 import splice.accounts.signin.LoginFailure
 import splice.accounts.signin.LoginStart
 import splice.accounts.signin.LoginState
-import splice.app.cli.auth.ProviderLoginSpecs
+import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
 import splice.auth.ConsoleLoginFlow

@@ -7,8 +7,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.client.mcp.MCP_CONFIG_FLAG
-import splice.client.mcp.PEER_MCP_SERVER
+import splice.core.mcp.MCP_CONFIG_FLAG
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.util.EnvReader
 import splice.storage.config.InstallPaths
 

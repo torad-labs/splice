@@ -1,8 +1,8 @@
 package splice.control.mcp.hub
 
 import splice.control.mcp.hub.records.KEY_HEX
-import splice.core.process.UserManagerBus
 import splice.core.util.HandledFailures
+import splice.storage.process.UserManagerBus
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path

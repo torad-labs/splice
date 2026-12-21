@@ -12,6 +12,7 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.MonoClock
 import splice.core.util.SafeFailureText
+import splice.sessions.peer.store.ConnectionInbox
 import splice.sessions.peer.store.DeliveryStatus
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
@@ -47,7 +48,7 @@ public class PeerInbox(
     private val log: LogSink,
     elapsed: ElapsedClock = ElapsedClock { MonoClock.nowMs() },
     private val receiptOnJournal: Boolean = true,
-) : InboxHandler {
+) : InboxHandler, ConnectionInbox {
     private val limits = InboundLimits(elapsed)
 
     private data class Verdict(val status: DeliveryStatus, val detail: String?)
@@ -70,7 +71,7 @@ public class PeerInbox(
      * The handler for one connection: `auth: token` in the journal when [tokenPresented], `auth: none` when the
      * connection sent no auth line. The inbox itself journals no `auth`, because the contract's frames do not carry it.
      */
-    public fun forConnection(tokenPresented: Boolean): InboxHandler =
+    override fun forConnection(tokenPresented: Boolean): InboxHandler =
         Labeled(if (tokenPresented) PEER_AUTH_TOKEN else PEER_AUTH_NONE)
 
     override suspend fun onMessage(frame: InboundFrame.Message, sender: SenderCheck): DeliveryStatus? =

@@ -62,25 +62,6 @@ internal class TomlLine(private val text: String) {
         return if (name.length > 1 && name.last() == quote) name.substring(1, name.length - 1) else name
     }
 
-    /** Strip quoting and escape markers for clients which address tables by the decoded name. */
-    fun decodedPath(): List<String> {
-        val out = mutableListOf<String>()
-        val buf = StringBuilder()
-        val state = TomlQuoteState()
-        for (ch in text) {
-            val unquoted = state.advance(ch)
-            when {
-                unquoted && ch == '.' -> {
-                    out.add(buf.toString().trim())
-                    buf.clear()
-                }
-                !state.consumedQuote && !state.consumedEscape -> buf.append(ch)
-            }
-        }
-        out.add(buf.toString().trim())
-        return out
-    }
-
     fun header(): TomlHeaderMatch? {
         val trimmed = stripComment().trim()
         if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return null
@@ -105,14 +86,8 @@ private class TomlQuoteState {
     private var quote: Char? = null
     private var escaped: Boolean = false
     val inQuote: Boolean get() = quote != null
-    var consumedQuote: Boolean = false
-        private set
-    var consumedEscape: Boolean = false
-        private set
 
     fun advance(ch: Char): Boolean {
-        consumedQuote = false
-        consumedEscape = false
         return when {
             escaped -> {
                 escaped = false
@@ -121,7 +96,6 @@ private class TomlQuoteState {
             quote != null -> advanceInsideQuote(ch)
             ch == '"' || ch == '\'' -> {
                 quote = ch
-                consumedQuote = true
                 false
             }
             else -> true
@@ -132,11 +106,9 @@ private class TomlQuoteState {
         when {
             ch == '\\' && quote == '"' -> {
                 escaped = true
-                consumedEscape = true
             }
             ch == quote -> {
                 quote = null
-                consumedQuote = true
             }
         }
         return false

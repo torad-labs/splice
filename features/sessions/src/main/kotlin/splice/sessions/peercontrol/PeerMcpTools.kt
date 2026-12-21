@@ -11,9 +11,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.client.mcp.PEER_MCP_SERVER
 import splice.control.mcp.McpPolicyLookup
 import splice.control.mcp.inprocess.InProcessMcpHost
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.sessions.peer.store.PeerConfig
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerPrincipal

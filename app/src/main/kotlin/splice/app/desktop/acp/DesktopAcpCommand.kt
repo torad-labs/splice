@@ -10,11 +10,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.buildJsonObject
 import splice.app.cli.peer.PEER_NAME_ENV
-import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessDefinition
 import splice.core.harness.HarnessPeerProtocol
 import splice.core.mcp.McpHarness
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures

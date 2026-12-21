@@ -1,8 +1,8 @@
 // NEW: v0.4.0 FEATURES.md §8 — all signalled MCP children share one shutdown grace budget.
 package splice.control.mcp
 
-import splice.core.process.UserManagerBus
 import splice.core.util.HandledFailures
+import splice.storage.process.UserManagerBus
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException

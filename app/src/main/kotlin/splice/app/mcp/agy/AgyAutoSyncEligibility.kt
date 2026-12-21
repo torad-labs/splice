@@ -7,10 +7,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.app.cli.AdminSupport
 import splice.app.mcp.McpHarnessDiscovery
-import splice.client.mcp.PEER_MCP_SERVER
 import splice.core.config.Knob
 import splice.core.listen.McpHubPort
 import splice.core.mcp.McpHarness
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures

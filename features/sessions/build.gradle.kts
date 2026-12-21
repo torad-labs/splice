@@ -13,7 +13,6 @@ dependencies {
     testFixturesImplementation(project(":integrations-storage"))
     testFixturesImplementation(libs.kotlinx.serialization.json)
     api(project(":core"))
-    implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-daemon-client"))
     implementation(project(":integrations-mcp"))
     implementation(project(":integrations-storage"))

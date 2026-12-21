@@ -37,8 +37,7 @@ public class McpServiceStartup(
         val user = if (paths.origin == StateDirOrigin.OVERRIDE) home else UserHome.dir(paths.envReader)
         val clients = McpServiceClients(user).entries(services, plan, front)
         val nativeFailures = clients.mapNotNull { (target, entries) ->
-            val result = native(target, entries)
-            if (result.ok) null else result.error ?: "Native Codex MCP config could not be refreshed."
+            native(target, entries).error
         }
         val errors = failures + nativeFailures
         errors.forEach { log("[mcp-service] ${LogSafe.str(it)}\n") }

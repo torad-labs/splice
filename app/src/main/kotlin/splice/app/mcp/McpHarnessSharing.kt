@@ -14,7 +14,6 @@ import splice.core.mcp.McpShareChoice
 import splice.core.mcp.McpSharing
 import splice.core.topology.DaemonConfig
 import splice.core.util.EnvReader
-import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.mcp.harness.McpGlobalRead
 import splice.mcp.harness.McpHarnessSyncSeams
@@ -26,6 +25,7 @@ import splice.topology.TopologyLoader
 import splice.topology.TopologySnapshot
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /** Builds [McpSharing] and endpoint prefixes for [McpHarnessSync]. */
@@ -84,14 +84,15 @@ internal class McpHarnessSharing(
         )
     }
 
-    private fun readDaemonConfig(): DaemonConfig? = try {
+    /** Only a genuinely absent starter file can use defaults. A booted file disappearing or
+     *  failing to parse must not change the user's hosting policy on the next sync. */
+    private fun readDaemonConfig(): DaemonConfig? {
         val snapshot = seams.snapshot ?: TopologySnapshot(TopologyLoader.configPath(env))
-        if (Files.isRegularFile(snapshot.path)) snapshot.read().daemon else null
-    } catch (failure: IOException) {
-        HandledFailures.record("mcp_harness_sharing.read_topology", failure)
-        null
-    } catch (failure: IllegalArgumentException) {
-        HandledFailures.record("mcp_harness_sharing.parse_topology", failure)
-        null
+        if (seams.snapshot == null && Files.notExists(snapshot.path, LinkOption.NOFOLLOW_LINKS)) return null
+        return try {
+            snapshot.read().daemon
+        } catch (failure: IllegalArgumentException) {
+            throw IOException("Invalid MCP sharing configuration in splice.toml", failure)
+        }
     }
 }

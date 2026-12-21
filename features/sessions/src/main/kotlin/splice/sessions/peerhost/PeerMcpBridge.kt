@@ -7,10 +7,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.client.mcp.PEER_MCP_SERVER
 import splice.control.mcp.inprocess.InProcessMcpHost
 import splice.control.mcp.inprocess.InProcessMcpServer
 import splice.core.mcp.McpHarness
+import splice.core.mcp.PEER_MCP_SERVER
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.PostReading

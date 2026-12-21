@@ -7,6 +7,11 @@
 // machine of the tailnet is posted to that machine's share listener, after this peer's own scope (which must name the
 // whole address, or `*`) and rate, with `from` this peer's registered name and never the request's. The other
 // machine's answer is this one's. A target with no `@`, or `@` this machine, is the local send it always was.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"; docs/specs/door-network.md decision 7): a target
+// with no `@` that nothing here answers to is looked for among the sessions on this machine's owner's other machines:
+// one match is sent to over the tailnet as above, several are answered 409 with their `<name>@<machine>` to choose
+// from, and none is today's 404. The scope a plain name meets is the plain name's (or the whole address's).
 package splice.sessions.peercontrol
 
 import io.ktor.http.HttpStatusCode
@@ -53,6 +58,9 @@ public class PeerSendRoute(
 
     /** How a target is resolved and a message delivered here; the tailnet inbox delivers through the same. */
     public val drivers: HarnessPeerDrivers = HarnessPeerDrivers(parts)
+
+    /** The sessions on the owner's other machines as rows of this machine's lists. */
+    public val rows: TailnetPeerRows = TailnetPeerRows(parts, tailnet)
     private val jsonBody = JsonBody()
     private val idLocks = Array(ID_LOCKS) { Mutex() }
 
@@ -107,9 +115,65 @@ public class PeerSendRoute(
                     ),
                 )
                 remote != null -> forward(config, remote, Sending(text, request, turn))
-                else -> resolved(principal, drivers.resolve(to), Sending(text, request, turn))
+                else -> here(principal, config, to, Sending(text, request, turn))
             }
         }
+    }
+
+    /** A target that names no machine: a session here first, as it always was. Only when nothing here answers to [to]
+     *  are the owner's other machines asked: one session there is sent to over the tailnet, several are answered with
+     *  their addresses to choose from, and none is the local miss. */
+    private suspend fun here(principal: PeerPrincipal, config: PeerConfig, to: String, sending: Sending): PeerAnswer {
+        val resolution = drivers.resolve(to)
+        if (resolution.target !is PeerTarget.None) return resolved(principal, resolution, sending)
+        val found = tailnet.remote(to)
+        val only = found.singleOrNull()
+        return when {
+            found.isEmpty() -> PeerReplies.unresolved(resolution.target)
+            only != null -> forward(config, PeerDestination.Machine(only.name, only.machine), sending, plain = to)
+            else -> PeerReplies.choices(to, found)
+        }
+    }
+
+    /** `POST /api/peers/locate` {"to"}: where a send to `to` would go, for a caller with no peer of its own (`splice
+     *  peer send` from a shell): `{"where": "here"}`, `{"where": "machine", "peer", "machine"}`, several sessions on
+     *  other machines (409, with `choices`), or none (404). Nothing is sent. */
+    public suspend fun locate(call: ApplicationCall) {
+        val to = PeerReplies.string(jsonBody.parse(call), "to")?.trim()?.takeIf { it.isNotEmpty() }
+        val answer = if (to == null) {
+            PeerReplies.refuse(HttpStatusCode.BadRequest, "body must be {\"to\": …}")
+        } else {
+            located(to)
+        }
+        answer.send(call)
+    }
+
+    private suspend fun located(to: String): PeerAnswer {
+        val target = when (val destination = tailnet.destination(to)) {
+            is PeerDestination.Malformed -> return PeerReplies.refuse(HttpStatusCode.BadRequest, destination.reason)
+            is PeerDestination.Machine -> return PeerReplies.ok(HttpStatusCode.OK, where(destination))
+            is PeerDestination.Here -> destination.target
+        }
+        val local = drivers.resolve(target).target
+        if (local !is PeerTarget.None) {
+            return PeerReplies.ok(
+                HttpStatusCode.OK,
+                buildJsonObject { put("where", "here") },
+            )
+        }
+        val found = tailnet.remote(target)
+        val only = found.singleOrNull()
+        return when {
+            found.isEmpty() -> PeerReplies.unresolved(local)
+            only != null -> PeerReplies.ok(HttpStatusCode.OK, where(PeerDestination.Machine(only.name, only.machine)))
+            else -> PeerReplies.choices(target, found)
+        }
+    }
+
+    private fun where(remote: PeerDestination.Machine): JsonObject = buildJsonObject {
+        put("where", "machine")
+        put("peer", remote.peer)
+        put("machine", remote.machine)
     }
 
     /** [block] under the lock [peer] and [id] pick, or at once for a send with no id, which waits on no other send. */
@@ -129,9 +193,16 @@ public class PeerSendRoute(
     }
 
     /** Scope, then rate, then the other machine: the order a local send keeps, with the other machine's own target
-     *  resolution standing in for this one's. The sender is this peer's registered name, never the request's. */
-    private suspend fun forward(config: PeerConfig, remote: PeerDestination.Machine, sending: Sending): PeerAnswer {
-        if (!store.mayReach(config, remote.address, null)) {
+     *  resolution standing in for this one's. The sender is this peer's registered name, never the request's. A send
+     *  by a [plain] name the directory found meets the scope by that name, or by the whole address. */
+    private suspend fun forward(
+        config: PeerConfig,
+        remote: PeerDestination.Machine,
+        sending: Sending,
+        plain: String? = null,
+    ): PeerAnswer {
+        val byName = plain != null && store.mayReach(config, plain, null, listOf(remote.peer))
+        if (!byName && !store.mayReach(config, remote.address, null)) {
             return PeerReplies.refuse(HttpStatusCode.Forbidden, "the target is outside this peer's sendTo")
         }
         val wait = rate.take(config.name, limits.of(config.name))

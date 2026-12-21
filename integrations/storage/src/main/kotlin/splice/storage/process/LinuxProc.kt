@@ -1,5 +1,6 @@
 package splice.storage.process
 
+import splice.core.process.LinuxProcStat
 import splice.core.util.HandledFailures
 import java.io.IOException
 import java.nio.file.Files
@@ -8,9 +9,6 @@ import java.nio.file.Path
 
 public val linuxProcRoot: Path = Path.of("/proc")
 
-// Field 22 relative to field 3 (state), after the command's final closing parenthesis.
-private const val START_TICKS = 19
-private val spaces = Regex("""\s+""")
 private val socket = Regex("""socket:\[(\d+)]""")
 
 public data class ProcessStat(
@@ -43,33 +41,30 @@ public class LinuxProc(private val root: Path = linuxProcRoot) {
     /** A disappearing PID is normal. Other read failures and malformed records must not imply a
      *  complete process table: the mod supervisor cannot assume an unreadable process group is dead. */
     public fun stat(pid: Long): ProcessStat? {
-        val fields = statFields(pid) ?: return null
-        return parse(fields) ?: throw IOException("malformed stat for PID $pid")
+        val record = readStat(pid) ?: return null
+        return ProcessStat(
+            record.state ?: malformed(pid),
+            record.parentPid ?: malformed(pid),
+            record.processGroup ?: malformed(pid),
+            record.startTicks ?: malformed(pid),
+        )
     }
 
-    /** A process tree needs only the parent. It cannot use that partial record to prove process identity. */
-    public fun parent(pid: Long): Long? = statFields(pid)?.getOrNull(1)?.toLongOrNull()
+    /** A partial stat can still prove a parent link, never a complete identity. */
+    public fun parent(pid: Long): Long? = readStat(pid)?.parentPid
 
-    private fun statFields(pid: Long): List<String>? {
-        val text = try {
-            Files.readString(process(pid).resolve("stat"), Charsets.ISO_8859_1)
+    private fun readStat(pid: Long): LinuxProcStat? {
+        val record = try {
+            LinuxProcStat(Files.readAllBytes(process(pid).resolve("stat")))
         } catch (gone: NoSuchFileException) {
             HandledFailures.record("proc.stat.exited", gone)
             return null
         }
-        val end = text.lastIndexOf(") ")
-        if (!text.startsWith("$pid (") || end < 0) throw IOException("malformed stat for PID $pid")
-        val fields = text.substring(end + 2).trimEnd().split(spaces)
-        if (fields.first().length != 1) throw IOException("malformed state for PID $pid")
-        return fields
+        if (record.pid != pid || record.state == null) malformed(pid)
+        return record
     }
 
-    private fun parse(fields: List<String>): ProcessStat? {
-        val parent = fields.getOrNull(1)?.toLongOrNull() ?: return null
-        val group = fields.getOrNull(2)?.toLongOrNull() ?: return null
-        val start = fields.getOrNull(START_TICKS)?.toLongOrNull() ?: return null
-        return ProcessStat(fields.first().single(), parent, group, start)
-    }
+    private fun malformed(pid: Long): Nothing = throw IOException("malformed stat for PID $pid")
 
     public fun socketInodes(pid: Long): Set<String> =
         Files.newDirectoryStream(process(pid).resolve("fd")).use { descriptors ->

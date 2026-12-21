@@ -258,8 +258,8 @@ slices. Shared owners now present in the tree, each replacing local copies rathe
 | Codex home | [UserHome.codexDir](../../core/src/main/kotlin/splice/core/config/UserHome.kt); a blank variable names no home. |
 | Platform facts | [HostSystem](../../core/src/main/kotlin/splice/core/install/HostSystem.kt); artifact spellings stay with each consumer. |
 | Process identity | [LinuxProcStat](../../core/src/main/kotlin/splice/core/process/LinuxProcStat.kt) parses the record; callers decide what missing evidence means. |
-| Executable lookup | [ExecutablePath](../../core/src/main/kotlin/splice/core/install/ExecutablePath.kt); inspects files in PATH order without running them, and an empty entry never searches the working directory. |
-| Service manager access | [UserManagerBus](../../core/src/main/kotlin/splice/core/process/UserManagerBus.kt), moved from lifecycle to `:core`; an explicit runtime directory or session bus wins. |
+| Executable lookup | [ExecutablePath](../../integrations/storage/src/main/kotlin/splice/storage/process/ExecutablePath.kt); inspects files in PATH order without running them, and an empty entry never searches the working directory. |
+| Service manager access | [UserManagerBus](../../integrations/storage/src/main/kotlin/splice/storage/process/UserManagerBus.kt), moved from lifecycle to `:core`; an explicit runtime directory or session bus wins. |
 | Provider work | `ProviderTurnBuild.admit` in [features/turns](../../features/turns/src/main/kotlin/splice/head/turn/ProviderTurnBuild.kt) passes the admission result into the build when the source inputs match. |
 | Distribution fixtures | [`stageReleaseDigests`](../../tools/e2e/src/matrix/in-cell-mocks.ts) stages sums once per bundle. |
 

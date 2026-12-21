@@ -4,10 +4,10 @@
 package splice.app
 
 import splice.app.cli.AdminSupport
-import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.cli.auth.TerminalSignIn
 import splice.app.cli.desktop.DaemonUp
 import splice.app.cli.desktop.DoorLiveTurn
+import splice.app.provider.ProviderLoginSpecs
 import splice.auth.AddSignInSessions
 import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginAttempt

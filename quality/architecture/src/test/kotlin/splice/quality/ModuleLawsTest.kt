@@ -159,7 +159,6 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
     // splice.toml.
     ":features-sessions" to setOf(
         ":core",
-        ":integrations-claude-code",
         ":integrations-daemon-client",
         ":integrations-http",
         ":integrations-mcp",
@@ -312,7 +311,6 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-storage",
         ":integrations-topology",
         ":integrations-upstream",
-        ":features-desktop",
         ":features-harness",
         ":features-launch",
         ":features-mods",

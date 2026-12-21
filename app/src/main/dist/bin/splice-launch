@@ -823,6 +823,12 @@ peer_mcp_relay() {
   [ "${SPLICE_PEER_MCP-}" != jvm ] || return 0
   command -v curl >/dev/null 2>&1 || return 0
   RELAY_CWD=$(pwd -P 2>/dev/null) || return 0
+  # Admin verbs do not pass through head launch. Use the same verified warm target, or ask the
+  # read-only resolver once before consuming stdio. Never start or replace a daemon for a relay.
+  if ! warm_receipt || ! warm_target; then
+    need_jar
+    resolve_target target --lines
+  fi
   relay_post '{"jsonrpc":"2.0","id":0,"method":"ping"}' && [ "$RELAY_STATUS" = 200 ] || return 0
   while IFS= read -r pmr_line || [ -n "$pmr_line" ]; do
     blank "$pmr_line" && continue
@@ -840,35 +846,6 @@ peer_mcp_relay() {
   done
   exit 0
 }
-
-# ---- the admin command, and sign-in ------------------------------------------------------------------------
-
-# Invoked as `splice` (the admin command): every subcommand goes straight to the CLI
-# (setup, status, console, login <head>, launch claude, launch claude-desktop, install, …).
-# `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
-# seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
-if [ "$HEAD" = splice ]; then
-  if [ "$#" -eq 2 ] && [ "$1" = peer ] && [ "$2" = mcp ]; then peer_mcp_relay; fi
-  if [ "${1-}" != daemon ] || [ -z "${SPLICE_CONTAINER_RELEASES-}" ]; then need_jar; fi
-  if [ "${1-}" = login ]; then
-    shift
-    head=$(login_head "$@")
-    set -- login "$@"
-    [ -n "$head" ] && record_launch "$head" "" login
-  fi
-  exec_cli "$@"
-fi
-
-# `<command> login [--label NAME]` runs the OAuth browser flow for this head directly (no daemon needed); the
-# arguments after `login` go to the CLI unchanged (v0.4.0: --label signs in another account of this head's kind).
-head_login() {
-  need_jar
-  shift
-  record_launch "$HEAD" "" login
-  set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" -jar "$JAR" login "$HEAD" "$@"
-  exec_argv "$JAVA" "$@"
-}
-if [ "${1-}" = login ] && [ "$HEAD" != claude ] && [ "$HEAD" != claude-splice ]; then head_login "$@"; fi
 
 # ---- talking to the daemon ---------------------------------------------------------------------------------
 
@@ -1351,11 +1328,15 @@ manager_state() {
 # A previous JVM resolution is usable only for discovery, under unchanged default inputs and the same
 # responding process. Nothing here authorizes a later stop. Every miss goes back through the lifecycle owner.
 warm_location() {
+  [ "$has_owner" = 0 ] || same_home "$OWNER_HOME" || return 1
+  [ "$managed" = 0 ] || same_home "$MANAGED_HOME" || return 1
+  warm_receipt
+}
+
+warm_receipt() {
   [ -z "${SPLICE_CONFIG-}${XDG_CONFIG_HOME-}${SPLICE_STATE_DIR-}${CLAUDEX_STATE_DIR-}" ] || return 1
   [ -z "${SPLICE_CONTROL_PORT-}${CONTROL_PROXY_PORT-}${CONTROL_PORT-}${SPLICE_JAR-}${SPLICE_SHARE_DIR-}" ] || return 1
   [ -z "${SPLICE_SUPERVISOR_UNIT-}" ] || return 1
-  [ "$has_owner" = 0 ] || same_home "$OWNER_HOME" || return 1
-  [ "$managed" = 0 ] || same_home "$MANAGED_HOME" || return 1
   [ -s "$KEY_FILE" ] && [ -r "$STATE_DIR/launch-target" ] || return 1
   read -r wt_pid wt_port wt_topology wt_settings <"$STATE_DIR/launch-target" || return 1
   case $wt_pid in '' | *[!0-9]*) return 1 ;; esac
@@ -1370,11 +1351,39 @@ warm_location() {
 }
 
 warm_target() {
-  [ "$warm" = 1 ] || return 1
   HEALTH_JSON=$(health)
   [ "$(health_field version)" = "$SPLICE_GATEWAY_VERSION" ] &&
     printf '%s' "$HEALTH_JSON" | grep -Eq '"pid"[[:space:]]*:[[:space:]]*'"$wt_pid"'[[:space:]]*[,}]'
 }
+
+# ---- the admin command, and sign-in ------------------------------------------------------------------------
+
+# Invoked as `splice` (the admin command): every subcommand goes straight to the CLI
+# (setup, status, console, login <head>, launch claude, launch claude-desktop, install, …).
+# `claude-splice` (argv[0] symlink or SPLICE_HEAD=claude-splice, which `ClaudeSeatLauncher` sets for
+# seatd and direct launches) keeps the zero-JVM-hop path directly into `/launch/claude-splice`.
+if [ "$HEAD" = splice ]; then
+  if [ "$#" -eq 2 ] && [ "$1" = peer ] && [ "$2" = mcp ]; then peer_mcp_relay; fi
+  if [ "${1-}" != daemon ] || [ -z "${SPLICE_CONTAINER_RELEASES-}" ]; then need_jar; fi
+  if [ "${1-}" = login ]; then
+    shift
+    head=$(login_head "$@")
+    set -- login "$@"
+    [ -n "$head" ] && record_launch "$head" "" login
+  fi
+  exec_cli "$@"
+fi
+
+# `<command> login [--label NAME]` runs the OAuth browser flow for this head directly (no daemon needed); the
+# arguments after `login` go to the CLI unchanged (v0.4.0: --label signs in another account of this head's kind).
+head_login() {
+  need_jar
+  shift
+  record_launch "$HEAD" "" login
+  set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" -jar "$JAR" login "$HEAD" "$@"
+  exec_argv "$JAVA" "$@"
+}
+if [ "${1-}" = login ] && [ "$HEAD" != claude ] && [ "$HEAD" != claude-splice ]; then head_login "$@"; fi
 
 main() {
   # From here to the recipe, a wrapped plain `claude` that cannot get a launch is told how to run without splice
@@ -1414,7 +1423,7 @@ main() {
       fail "splice: launcher belongs to another HOME on port $pp; set SPLICE_CONTROL_PORT to an isolated port"
     fi
   fi
-  if ! warm_target; then
+  if [ "$warm" != 1 ] || ! warm_target; then
     need_jar
     resolve_target ensure-launch
     HEALTH_JSON=$(health)

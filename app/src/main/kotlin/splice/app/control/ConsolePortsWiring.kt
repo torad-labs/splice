@@ -3,9 +3,9 @@ package splice.app.control
 import splice.app.AddWiring
 import splice.app.DoctorWiring
 import splice.app.LifecycleWiring
-import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.console.DrainingRestartAdapter
 import splice.app.daemon.BootedTopology
+import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleLoginFlow
 import splice.auth.LoginSessions

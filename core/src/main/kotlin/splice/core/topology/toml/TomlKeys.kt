@@ -46,7 +46,7 @@ public class TomlKeys(private val controls: Controls = Controls.UNICODE) {
 
     private fun control(char: Char): String = when (controls) {
         Controls.UNICODE -> "\\u%04x".format(char.code)
-        Controls.SHORT -> if (char == '\r') "\\r" else char.toString()
+        Controls.SHORT -> if (char == '\r') "\\r" else "\\u%04x".format(char.code)
     }
 
     public fun canonical(element: JsonElement): JsonElement = when (element) {

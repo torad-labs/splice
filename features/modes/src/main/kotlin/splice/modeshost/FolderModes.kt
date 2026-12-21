@@ -1,11 +1,11 @@
 package splice.modeshost
 
+import splice.core.model.DesktopRosterRefresh
 import splice.core.topology.mods.ModJar
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.desktop.DesktopRosterRefresh
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeCatalog
 import splice.mods.install.GlobalModFiles

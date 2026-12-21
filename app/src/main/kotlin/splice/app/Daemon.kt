@@ -57,6 +57,7 @@ import splice.client.resume.originals.TranscriptOriginals
 import splice.codemode.WorkerArtifacts
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.mcp.McpShareChoice
+import splice.core.model.DesktopRosterRefresh
 import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
@@ -64,7 +65,6 @@ import splice.core.topology.TopologyKnobLayer
 import splice.core.topology.gateway.BooksKeys
 import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
-import splice.desktop.DesktopRosterRefresh
 import splice.desktop.setup.DesktopAppLibrary
 import splice.desktop.setup.DesktopOwnMcp
 import splice.desktop.setup.DesktopPolicyOverrides
@@ -222,6 +222,7 @@ public class Daemon internal constructor(
             reservedPeerNames = topology.daemon.reservedPeerNames.orEmpty().toSet(),
             launches = LaunchTopology(topology.remote, topology.harnessCatalog),
             sharePort = topology.share.port,
+            shareEnabled = topology.share.enabled,
         ),
         refreshCall,
         mcpHosting = McpHostingSettings(share = McpShareChoice { topologyWindows.mcpShare }).with(topology.daemon),

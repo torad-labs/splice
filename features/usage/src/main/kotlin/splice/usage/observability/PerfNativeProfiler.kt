@@ -1,9 +1,9 @@
 package splice.usage.observability
 
-import splice.core.install.ExecutablePath
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.io.PathProbe
+import splice.storage.process.ExecutablePath
 import java.nio.file.Path
 
 /** Only the known installed controller is discovered, using the daemon's launch PATH. No process is started. */

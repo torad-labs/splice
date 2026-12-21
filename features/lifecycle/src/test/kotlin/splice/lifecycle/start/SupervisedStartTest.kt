@@ -9,13 +9,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.process.UserManagerBus
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonSettings
 import splice.storage.config.RunningJar
+import splice.storage.process.UserManagerBus
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.file.Files

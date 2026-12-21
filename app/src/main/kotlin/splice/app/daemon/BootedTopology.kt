@@ -52,6 +52,9 @@ internal data class BootedTopology(
     /** `[share] port` as booted: where this machine's share listener answers, and where a send to `<peer>@<machine>`
      *  reaches the other machine's (docs/peers.md, "Message a session on another machine"). */
     val sharePort: Int = ShareConfig().port,
+    /** `[share] enabled` as booted: whether this daemon keeps stand-ins for the sessions on the owner's other machines
+     *  (docs/peers.md, "Sessions on your other machines"). */
+    val shareEnabled: Boolean = false,
 ) {
     val declaredHeads: DeclaredHeads get() = models.declaredHeads
 }

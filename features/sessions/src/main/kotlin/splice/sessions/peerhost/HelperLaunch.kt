@@ -10,7 +10,6 @@ package splice.sessions.peerhost
 
 import splice.control.mcp.APP_MCP_SLICE
 import splice.core.GATEWAY_VERSION
-import splice.core.install.ExecutablePath
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -19,6 +18,7 @@ import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
+import splice.storage.process.ExecutablePath
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path

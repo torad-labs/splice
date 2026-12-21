@@ -41,11 +41,14 @@ public fun interface McpFrontCheck {
 }
 
 /** Outcome of a Codex `app-server` RPC sync attempt. */
-public data class CodexRpcSyncResult(
-    public val ok: Boolean,
-    public val changed: Boolean = false,
-    public val error: String? = null,
-)
+public sealed class CodexRpcSyncResult(public val error: String?) {
+    public data class Synced(public val changed: Boolean = false) : CodexRpcSyncResult(null)
+
+    /** No app-server connection was established. Only this case permits the direct file writer. */
+    public object Offline : CodexRpcSyncResult("Codex app-server config API is unavailable.")
+
+    public class Failed(public val reason: String) : CodexRpcSyncResult(reason)
+}
 
 /** Strategy for updating Codex via `codex app-server` RPC. */
 public fun interface CodexRpcSync {

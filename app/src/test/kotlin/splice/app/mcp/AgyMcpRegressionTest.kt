@@ -201,7 +201,7 @@ class AgyMcpRegressionTest {
     private fun testSeams(): McpHarnessSyncSeams = McpHarnessSyncSeams(
         osName = "Linux",
         frontLive = McpFrontCheck { _, _ -> false },
-        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+        codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
         bearerOverride = { "TEST-BEARER" },
     )
 }

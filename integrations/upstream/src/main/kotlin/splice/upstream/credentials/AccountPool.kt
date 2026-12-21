@@ -57,10 +57,20 @@ public class AccountPool(
 
     private fun currentMembership(): AccountMembership = membership.get()
 
-    /** Reconcile native logins and release pins on the first new limit reading before consulting them. */
-    private fun refreshAndReapPins(): AccountMembership {
+    /** Native clients can sign in outside splice. Refreshing that list never releases a pin. */
+    private fun refreshedMembership(): AccountMembership {
         membershipRefresh?.refresh()
-        val current = currentMembership()
+        return currentMembership()
+    }
+
+    /** Selection, operator actions and the console explicitly settle observed limits. A preview
+     *  alone cannot release a pin or write the operator's saved policy. */
+    public fun reconcilePins() {
+        refreshAndReapPins()
+    }
+
+    private fun refreshAndReapPins(): AccountMembership {
+        val current = refreshedMembership()
         pins.letGo(current.byLabel, now(), onPinsLetGo)
         return current
     }
@@ -89,7 +99,7 @@ public class AccountPool(
 
     /** A forwarded caller alone is the legacy path, not a choice between stored logins. */
     public val active: Boolean
-        get() = refreshAndReapPins().let { it.accounts.size > 1 || it.primary.auth !is ClientAuthProvider }
+        get() = refreshedMembership().let { it.accounts.size > 1 || it.primary.auth !is ClientAuthProvider }
 
     private val stickiness = SessionStickiness()
     private val headSwitches = HeadSwitchTracker()
@@ -120,7 +130,7 @@ public class AccountPool(
 
     /** The exact candidate policy, including an explicit runtime pin and fallback accounts. */
     public fun effectiveOrder(): List<String> {
-        val current = refreshAndReapPins()
+        val current = refreshedMembership()
         current.accounts.forEach { it.refreshCredentialEvidence() }
         return admission.candidates(null, current, pins.forSession(null)).map(PoolAccount::label)
     }
@@ -298,7 +308,7 @@ public class AccountPool(
      *  each login as a turn of that model meets it (a turn moving on), null as the console shows the login. */
     public fun view(sessionId: String?, model: String? = null): AccountPoolView {
         val session = stickiness.load(sessionId)
-        val current = refreshAndReapPins()
+        val current = refreshedMembership()
         val accounts = current.accounts
         accounts.forEach { it.refreshCredentialEvidence() }
         return views.view(
@@ -323,7 +333,7 @@ public class AccountPool(
      *  not a function: the class sits at detekt's 15-function ceiling (see [AccountAvailability]). */
     public val providerResetForMs: Long
         get() {
-            val accounts = refreshAndReapPins().accounts
+            val accounts = refreshedMembership().accounts
             if (accounts.none { it.cooldown.providerUnavailableForMs() > 0L }) return 0L
             accounts.forEach { it.refreshCredentialEvidence() }
             val at = now()
@@ -337,7 +347,7 @@ public class AccountPool(
 
     /** Independent product sends observe the captured login's actual cooldown, never a sibling's. */
     public val responseCooldowns: Map<String, splice.upstream.retry.RateLimitCooldown>
-        get() = refreshAndReapPins().byLabel.mapValues { it.value.cooldown }
+        get() = refreshedMembership().byLabel.mapValues { it.value.cooldown }
 
     /** Clears only runtime stickiness/cooldowns; persisted quota and credential files stay untouched. The operator's
      *  policy stays too: the saved order, and the pins, which the daemon saves and puts back when it builds the head.
@@ -396,14 +406,14 @@ public class AccountPool(
     /** The currently pinned label, or null when nothing is pinned. Safe for an operator surface —
      *  no credential material, just the label [select] already exposes elsewhere. */
     public fun pinned(sessionId: String? = null): String? =
-        refreshAndReapPins().byLabel.let { known -> pins.forSession(sessionId)?.takeIf(known::containsKey) }
+        currentMembership().byLabel.let { known -> pins.forSession(sessionId)?.takeIf(known::containsKey) }
 
     /** The label [select] would choose next for [sessionId] (null = head-wide), without acquiring
      *  a credential lease — a read-only probe for an operator surface (GET /api/accounts "the next
      *  target by the real selector order"). Walks the exact same [candidates] order [choose] does,
      *  testing only [available]: [acquireIfAvailable] takes a probe lease, which this must not. */
     public fun nextTargetLabel(sessionId: String? = null, model: String? = null): String? {
-        val current = refreshAndReapPins()
+        val current = refreshedMembership()
         current.accounts.forEach { it.refreshCredentialEvidence() }
         return views.nextTargetLabel(
             PoolNextTargetRequest(
@@ -423,11 +433,11 @@ public class AccountPool(
      *  is at detekt's 15-function ceiling. */
     public val listed: SessionListing = SessionListing()
 
-    /** [view] reconciles membership and re-reads every login's credentials on each call, so a listing that asked it per
-     *  row read the logins hundreds of times. [choices] reconciles once and reads only the per-session state. */
+    /** [view] refreshes membership and re-reads every login's credentials on each call, so a listing that asked it per
+     *  row read the logins hundreds of times. [choices] reads the membership published by the caller once. */
     public inner class SessionListing internal constructor() {
         public fun choices(sessionIds: Collection<String>): Map<String, AccountSessionChoice> {
-            val known = refreshAndReapPins().byLabel
+            val known = currentMembership().byLabel
             val held = stickiness.snapshot(sessionIds)
             return held.mapValues { (id, session) ->
                 AccountSessionChoice(

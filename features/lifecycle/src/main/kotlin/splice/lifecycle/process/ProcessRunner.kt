@@ -3,8 +3,8 @@
 package splice.lifecycle.process
 
 import splice.core.process.ProcessTree
-import splice.core.process.UserManagerBus
 import splice.core.util.Cancellables
+import splice.storage.process.UserManagerBus
 import java.nio.file.Path
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask

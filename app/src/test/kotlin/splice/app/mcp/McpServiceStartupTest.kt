@@ -56,7 +56,7 @@ class McpServiceStartupTest {
         val clients = mutableMapOf<Path, Map<String, JsonObject>>()
         val startup = McpServiceStartup(paths, {}) { target, entries ->
             clients[target] = entries
-            CodexRpcSyncResult(ok = true)
+            CodexRpcSyncResult.Synced()
         }
         val host = McpHost(sharing, global, log = {})
         try {
@@ -95,9 +95,9 @@ class McpServiceStartupTest {
         val startup = McpServiceStartup(paths, {}) { target, entries ->
             if (target == active) {
                 installed = entries
-                CodexRpcSyncResult(ok = true)
+                CodexRpcSyncResult.Synced()
             } else {
-                CodexRpcSyncResult(ok = false, error = "unavailable")
+                CodexRpcSyncResult.Failed("unavailable")
             }
         }
         val host = McpHost(sharing, global, log = {})

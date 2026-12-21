@@ -184,7 +184,45 @@ with no peer bound and no `--as`. It replies the same way: `splice peer send gar
 - **What another machine can read.** `GET /peers` gives each session's `name`, `displayName`, `seat`, `alive` and
   `transport`, and nothing else: no socket, key, pid, session id, scope or webhook.
 - **No reply socket.** The frame names no `from` address on this machine, so a reply or receipt cannot be sent back
-  over the socket; the recipient replies with `splice peer send <from>@<machine>`.
+  over the socket; the recipient replies with `splice peer send <from>@<machine>`. (A named sender on one of your
+  machines has a stand-in here, below, and a reply to it does go back over the socket.)
+
+## Sessions on your other machines
+
+With `splice share on` on your machines, the sessions on all of them show up and are messaged as if they ran on the
+one you are at. Nothing names the other machine unless two sessions share a name:
+
+```
+splice peer list                              # this machine's sessions, then walk-b, which runs on build-box
+splice peer send walk-b "is the build green?" # nothing here is walk-b, so it goes to build-box
+```
+
+- **Which machines.** Tailscale's own list (`tailscale status --json`): every node that is online, untagged and
+  logged in as the same Tailscale user as this one. An offline node, a tagged server, and another person's node
+  shared into the tailnet are never asked. Each is asked for its `GET /peers` in parallel, at most every 10 seconds,
+  with 1.5 seconds to answer; one that does not answer adds nothing and is not logged.
+- **Listing.** `splice peer list`, `GET /api/peers` and the `list_peers` MCP tool give the other machines' live
+  sessions as ordinary rows under their plain names. The JSON row carries `machine` and `source: "tailnet"`, and
+  never a socket, key, pid or scope; the human line does not show the machine. Only when a name is taken here, or on
+  two of the other machines, is the other machine's session listed as `<name>@<machine>`.
+- **Sending by a plain name.** `splice peer send <name>`, `POST /api/peers/self/send` and `send_peer_message` resolve
+  the name on this machine first, so a session here always wins. When nothing here answers to it, the other machines'
+  lists are read (asked again at once when the name is not in them): one session with that name gets the message over
+  the tailnet, exactly as `<name>@<machine>` would; two or more is 409, with each `<name>@<machine>` to choose from in
+  `choices`; none is the 404 it always was. A bound peer's `sendTo` applies to the plain name (or the whole address).
+  `<name>@<machine>` still works, and `splice peer list --machine` still asks one machine.
+- **Who it is from.** The session that receives a message sees the sender's plain name, unless a session on its own
+  machine has that name too; then it sees `<name>@<machine>`. A send from a shell still arrives as `shell@<machine>`.
+  The sender is listed on the receiving machine from that moment, so a reply by the name it was shown goes back.
+- **In Claude Code's own tools.** For each live session on another machine the daemon keeps a stand-in in Claude
+  Code's session registry (`~/.claude/sessions`), under the name the lists show, with an inbox socket of its own. So
+  Claude Code's `ListAgents` lists the remote session, and `SendMessage` to it is sent on over the tailnet, as from
+  the session that wrote it and within that session's `sendTo` if it is a registered peer. A message from a session on
+  another machine names its stand-in as `from`, so a native reply goes back the same way. A stand-in is marked
+  (`spliceStandIn`) so splice itself never lists, resolves, or shares it with another machine; there is never one for
+  a session of this machine; at most 32 exist at once; and one whose session or machine goes away is removed, record,
+  socket and anchor process, as they all are when the daemon stops.
+- **No loops.** A machine's `GET /peers` lists only its own sessions: never another machine's, and never a stand-in.
 
 ## Push each message to a webhook
 

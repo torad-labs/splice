@@ -18,6 +18,7 @@ public class LinuxProcStat(bytes: ByteArray) {
 
     private val stateIndex = locateState()
 
+    public val pid: Long? = raw.substringBefore(' ').toLongOrNull()
     public val state: Char? = raw.getOrNull(stateIndex)
     public val parentPid: Long? get() = number(PROC_STAT_PPID)
     public val processGroup: Long? get() = number(PROC_STAT_PGRP)

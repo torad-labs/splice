@@ -123,6 +123,31 @@ other machines.
   with no peer bound and no `--as` posts straight to the other machine with no `from`; `splice peer list --machine`
   reads `GET /peers`.
 
+### 8. Sessions on the owner's machines appear as if local (Dec 21, 2026)
+
+Decision 7 made a session on another machine reachable as `<peer>@<machine>`. A person running sessions on several of
+their own machines should not have to know which one a session runs on. So the sessions on all of the owner's
+machines appear, and are addressed, as if they ran on the machine at hand; `@<machine>` is written only on a collision.
+
+- **Directory.** Each daemon with `[share] enabled` lists the owner's other machines from `tailscale status --json`
+  (online, untagged, the same `UserID` as `Self`; the MagicDNS short name) and reads each one's `GET /peers` in
+  parallel, 1.5 s each, cached 10 s and read again on a lookup miss (at most every 2 s). A machine that does not answer
+  contributes nothing. A sender heard from is added at once and kept 10 minutes.
+- **Listing.** `GET /api/peers`, `splice peer list` and `list_peers` add the remote sessions as ordinary rows under
+  their plain names, with `machine` in the JSON; the human line has no machine. A name taken here, or on two other
+  machines, is listed `<name>@<machine>`.
+- **Sending.** A plain name is resolved here first; failing that, one remote match is forwarded as decision 7's send,
+  several is 409 with `choices`, none is 404. The peer's `sendTo` may name the plain name or the whole address.
+- **Receiving.** The recipient sees the plain sender name, unless a session on its machine has that name; a shell is
+  still `shell@<machine>`.
+- **Claude Code's own tools.** The daemon keeps a stand-in per live remote session: a registry record under the shown
+  name, marked `spliceStandIn`, whose pid is an anchor process of the daemon's, and an inbox socket the daemon serves.
+  `ListAgents` lists it; `SendMessage` to it is forwarded over the tailnet as from the writing session (within its
+  `sendTo`); a message from the remote session names the stand-in's socket as `from`, so a native reply goes back. At
+  most 32; removed when the session or machine leaves the directory, and all of them when the daemon stops.
+- **No loops.** `GET /peers` on the share listener lists only the machine's own sessions; splice's registry read skips
+  every record marked `spliceStandIn`, so no stand-in is listed, resolved, or re-exported.
+
 ## Not in this change
 
 - Server mode's keys, ledger, budgets and metrics for whoever reaches this door. They stay on the server-mode listener.

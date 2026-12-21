@@ -1,4 +1,4 @@
-package splice.app.cli.auth
+package splice.app.provider
 
 import splice.auth.OAuthLoginChoice
 import splice.auth.OAuthLoginSpecs

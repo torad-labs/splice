@@ -5,11 +5,11 @@
 package splice.storage.install
 
 import splice.core.config.UserHome
-import splice.core.install.ExecutablePath
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.storage.config.InstallPaths
 import splice.storage.io.PathProbe
+import splice.storage.process.ExecutablePath
 import java.io.IOException
 import java.io.UncheckedIOException
 import java.nio.file.Files

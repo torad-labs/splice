@@ -7,9 +7,16 @@
 // send's are; and the list another machine reads names sessions and never a socket, key, pid or webhook.
 // Sending: a peer's send to `<peer>@<machine>` goes to that machine with `from` the peer's own name, never the
 // request's, only when the peer's sendTo allows the whole address, and that machine's answer is the caller's.
+//
+// Sessions on the owner's other machines, as if local (Dec 21, 2026): GET /api/peers lists them under their plain
+// names, as `<name>@<machine>` only on a collision, and the share listener's list never holds them; a plain name nothing
+// here answers to goes to the one machine that has it, several are a 409 with the addresses to choose from, none is the
+// 404 it was; the session here sees a sender by its plain name unless one here has it, and a reply by that name goes
+// back to the sender's machine.
 package splice.app.control.peer
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -32,10 +39,12 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.cli.peer.PeerLines
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.core.config.Knob
 import splice.core.failure.HeadVoice
+import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
@@ -64,6 +73,7 @@ import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.share.client.PeerDestination
 import splice.share.client.PeerDestinations
+import splice.share.client.RemotePeer
 import splice.share.client.TailnetPeerReply
 import splice.share.server.SharePeerAnswer
 import splice.share.server.TailnetIdentity
@@ -81,6 +91,8 @@ private const val PEER = "harbor"
 private const val SEAT = "0a8e7c2b-5d14-4f3a-9b61-2c7e8d9f0a1b"
 private const val SEAT_NAME = "walk-a"
 private const val MACHINE = "build-box"
+private const val DESK = "desk"
+private const val REMOTE_SEAT = "walk-b"
 
 /** One frame the session here took: the text it shows, who it is from, and where a reply or receipt would go. */
 private data class Taken(val text: String, val fromName: String, val frameFrom: String?, val replyFrom: String?)
@@ -103,10 +115,14 @@ private class SessionHere : PeerOutbox {
     ): Boolean = false
 }
 
-/** The other machine: what it was posted, and what it answers. Tailscale is not asked here: this machine is
- *  `laptop` by its OS name alone. */
-private class OtherMachine(private val reply: TailnetPeerReply) : TailnetPeerSends {
+/** The other machines: what they were posted, what they answer, and the sessions they list. Tailscale is not asked
+ *  here: this machine is `laptop` by its OS name alone. */
+private class OtherMachine(
+    private val reply: TailnetPeerReply,
+    sessions: List<RemotePeer> = emptyList(),
+) : TailnetPeerSends {
     val posted = ConcurrentLinkedQueue<Pair<String, JsonObject>>()
+    private val listed = ConcurrentLinkedQueue(sessions)
     private val destinations =
         PeerDestinations(TailnetIdentity(TailscaleCommand { TailscaleReply.Failed("no Tailscale here") }), "laptop")
 
@@ -115,6 +131,14 @@ private class OtherMachine(private val reply: TailnetPeerReply) : TailnetPeerSen
     override suspend fun send(machine: String, body: JsonObject): TailnetPeerReply {
         posted += machine to body
         return reply
+    }
+
+    override suspend fun directory(): List<RemotePeer> = listed.toList()
+
+    override suspend fun remote(query: String): List<RemotePeer> = listed.filter { it.answers(query) }
+
+    override fun heard(machine: String, name: String) {
+        if (listed.none { it.address == "$name@$machine" }) listed += RemotePeer(name, machine)
     }
 }
 
@@ -266,16 +290,174 @@ class TailnetPeersTest {
         assertTrue(sent.session.taken.isEmpty())
     }
 
+    // ---- the owner's other machines, as if local ----
+
+    @Test
+    fun `the list another machine reads never holds the sessions of other machines`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK), RemotePeer("gary", MACHINE)))
+        val (mount, _) = mounted(dir, other = other)
+        val answer = runBlocking { mount.sharePeers.list(MACHINE) }
+        val names = (answer.body["peers"] as JsonArray).map { JsonScalars.str(it.jsonObject, "name") }
+        assertEquals(listOf(PEER), names, "only this machine's own sessions, so no list loops")
+    }
+
+    @Test
+    fun `the peer list shows another machine's sessions by plain name, and a shared name with its machine`(
+        @TempDir dir: Path,
+    ) {
+        val other = OtherMachine(
+            accepted,
+            listOf(
+                RemotePeer(REMOTE_SEAT, DESK, transport = "native"),
+                RemotePeer(PEER, DESK, transport = "helper"),
+                RemotePeer("gary", DESK, alive = false),
+                RemotePeer("gary", MACHINE),
+            ),
+        )
+        val body = managed(dir, other) { client, key, _ ->
+            client.get("/api/peers") { header(HttpHeaders.Authorization, "Bearer $key") }.bodyAsText()
+        }
+        val peers = (Json.parseToJsonElement(body).jsonObject["peers"] as JsonArray).map { it.jsonObject }
+        val names = peers.map { JsonScalars.str(it, "name") }
+        assertEquals(listOf(PEER, REMOTE_SEAT, "$PEER@$DESK", "gary@$DESK", "gary@$MACHINE"), names)
+        val remote = peers.single { JsonScalars.str(it, "name") == REMOTE_SEAT }
+        assertEquals(DESK, JsonScalars.str(remote, "machine"))
+        listOf("socket", "pid", "sendTo", "webhook", "inbox").forEach { assertFalse(remote.containsKey(it), "$remote") }
+        val lines = mutableListOf<String>()
+        PeerLines(TerminalOutput { lines += it }).peers(Json.parseToJsonElement(body).jsonObject)
+        assertEquals("$REMOTE_SEAT (id: $REMOTE_SEAT · transport: native)  alive", lines[1])
+        assertFalse(lines[1].contains(DESK), "the line a person reads needs no machine: ${lines[1]}")
+    }
+
+    @Test
+    fun `a plain name nothing here answers to goes to the one machine that has it`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK)))
+        val sent = sent(dir, listOf("*"), other, """{"to":"$REMOTE_SEAT","text":"is the build green?"}""")
+        assertEquals(202, sent.status, "${sent.body}")
+        val (machine, posted) = other.posted.single()
+        assertEquals(DESK, machine)
+        assertEquals(REMOTE_SEAT, JsonScalars.str(posted, "to"))
+        assertEquals(PEER, JsonScalars.str(posted, "from"))
+        assertTrue(sent.session.taken.isEmpty())
+    }
+
+    @Test
+    fun `a plain name a session here answers to stays here, whatever another machine runs`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted, listOf(RemotePeer(SEAT_NAME, DESK)))
+        val sent = sent(dir, listOf("*"), other, """{"to":"$SEAT_NAME","text":"here first"}""")
+        assertEquals(202, sent.status, "${sent.body}")
+        assertEquals("here first", sent.session.taken.single().text)
+        assertTrue(other.posted.isEmpty())
+    }
+
+    @Test
+    fun `a plain name on two machines is refused with each address to choose from`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK), RemotePeer(REMOTE_SEAT, MACHINE)))
+        val sent = sent(dir, listOf("*"), other, """{"to":"$REMOTE_SEAT","text":"which one?"}""")
+        assertEquals(409, sent.status, "${sent.body}")
+        val choices = (sent.body["choices"] as JsonArray).map { JsonScalars.str(it) }
+        assertEquals(listOf("$REMOTE_SEAT@$MACHINE", "$REMOTE_SEAT@$DESK"), choices)
+        assertTrue(JsonScalars.str(sent.body, "error").orEmpty().contains("$REMOTE_SEAT@$DESK"), "${sent.body}")
+        assertTrue(other.posted.isEmpty())
+    }
+
+    @Test
+    fun `a plain name no machine has is the 404 it always was`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK)))
+        val sent = sent(dir, listOf("*"), other, """{"to":"nobody-anywhere","text":"hi"}""")
+        assertEquals(404, sent.status, "${sent.body}")
+        assertTrue(other.posted.isEmpty())
+    }
+
+    @Test
+    fun `a sendTo naming the plain name reaches it on another machine, and one naming others does not`(
+        @TempDir dir: Path,
+    ) {
+        val reached = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK)))
+        listOf("a", "b").forEach { Files.createDirectories(dir.resolve(it)) }
+        val allowed = sent(dir.resolve("a"), listOf(REMOTE_SEAT), reached, """{"to":"$REMOTE_SEAT","text":"hi"}""")
+        assertEquals(202, allowed.status, "${allowed.body}")
+        val outside = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK)))
+        val refused = sent(dir.resolve("b"), listOf(SEAT_NAME), outside, """{"to":"$REMOTE_SEAT","text":"hi"}""")
+        assertEquals(403, refused.status, "${refused.body}")
+        assertTrue(outside.posted.isEmpty())
+    }
+
+    @Test
+    fun `a sender from another machine is shown by its plain name, as if it ran here`(@TempDir dir: Path) {
+        val (mount, session) = mounted(dir)
+        val answer = received(mount, """{"from":"gary","to":"$SEAT_NAME","text":"green"}""")
+        assertEquals(202, answer.status, "${answer.body}")
+        assertEquals("gary", session.taken.single().fromName)
+    }
+
+    @Test
+    fun `a reply by the plain name it was shown goes back to the sender's machine`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted)
+        val replied = managed(dir, other) { client, _, mount ->
+            val from = Json.parseToJsonElement("""{"from":"gary","to":"$SEAT_NAME","text":"build is green"}""")
+            val got = mount.sharePeers.send(MACHINE, from.jsonObject)
+            assertEquals(202, got.status, "${got.body}")
+            send(client, peerKey(dir), """{"to":"gary","text":"thanks"}""").first
+        }
+        assertEquals(202, replied)
+        val (machine, posted) = other.posted.single()
+        assertEquals(MACHINE, machine)
+        assertEquals("gary", JsonScalars.str(posted, "to"))
+        assertEquals(PEER, JsonScalars.str(posted, "from"))
+    }
+
+    @Test
+    fun `a shell asks where a plain name is and is told its machine`(@TempDir dir: Path) {
+        val other = OtherMachine(accepted, listOf(RemotePeer(REMOTE_SEAT, DESK)))
+        val body = managed(dir, other) { client, key, _ ->
+            client.post("/api/peers/locate") {
+                header(HttpHeaders.Authorization, "Bearer $key")
+                contentType(ContentType.Application.Json)
+                setBody("""{"to":"$REMOTE_SEAT"}""")
+            }.bodyAsText()
+        }
+        val where = Json.parseToJsonElement(body).jsonObject
+        assertEquals("machine", JsonScalars.str(where, "where"), body)
+        assertEquals(REMOTE_SEAT, JsonScalars.str(where, "peer"))
+        assertEquals(DESK, JsonScalars.str(where, "machine"))
+    }
+
     // ---- the daemon's parts ----
 
     /** The peer routes over a store holding [PEER], whose helper runs, and a registry holding the session [SEAT]. */
-    private fun mounted(dir: Path, sendTo: List<String> = listOf("*")): Pair<PeersMount, SessionHere> {
+    private fun mounted(
+        dir: Path,
+        sendTo: List<String> = listOf("*"),
+        other: OtherMachine = OtherMachine(accepted),
+    ): Pair<PeersMount, SessionHere> {
         val store = PeerStore(dir.resolve("settings"))
         runBlocking { store.register(PeerRequest(PEER, dir.toString(), sendTo), emptySet()) }
         val session = SessionHere()
-        val mount = PeersMount(parts(dir, store, session), guard(dir, store), tailnet = OtherMachine(accepted))
+        val mount = PeersMount(parts(dir, store, session), guard(dir, store), tailnet = other)
         return mount to session
     }
+
+    /** [block]'s answer, run against the routes mounted over [PEER] (sendTo `*`) with [other] as the other machines,
+     *  given a client, the management key and the mount. */
+    private fun <T> managed(
+        dir: Path,
+        other: OtherMachine,
+        block: suspend (HttpClient, String, PeersMount) -> T,
+    ): T {
+        val (mount, _) = mounted(dir, other = other)
+        val key = MgmtKey(StatePaths(baseOverride = dir.resolve("control"))).get()
+        var answer: T? = null
+        testApplication {
+            application { routing { mount.register(this) } }
+            answer = block(client, key, mount)
+        }
+        return checkNotNull(answer)
+    }
+
+    /** [PEER]'s own key, as its registration wrote it. */
+    private fun peerKey(dir: Path): String =
+        Files.readString(dir.resolve("settings/peers/$PEER/peer.key")).trim()
 
     private fun received(mount: PeersMount, body: String): SharePeerAnswer =
         runBlocking { mount.sharePeers.send(MACHINE, Json.parseToJsonElement(body).jsonObject) }

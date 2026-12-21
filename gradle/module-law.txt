@@ -63,7 +63,7 @@
 :features-harness -> :core :features-turns :features-launch :integrations-http :integrations-upstream :integrations-storage
 # the session registry and its routes, and `splice sessions`, which names each session's head from
 # splice.toml.
-:features-sessions -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-launch :features-share
+:features-sessions -> :core :integrations-daemon-client :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-launch :features-share
 :features-models -> :core :integrations-storage :integrations-upstream
 # sign-in, refresh, the account pool and their console routes; the pool is a read model every
 # operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
@@ -100,7 +100,7 @@
 # Claude Desktop 3P gateway door, model picker catalog, ACP bridge, policy, and side-by-side launcher.
 :features-desktop -> :core :modes-api :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-mcp :integrations-providers-antigravity :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-diagnostics :features-launch :features-lifecycle :features-models :features-mods :features-server :features-sessions :features-share :features-turns :features-usage
 # external JAR mode host loader, catalog, and mode MCP/route bridge (loads :modes-api, never concrete :modes-*).
-:features-modes -> :core :modes-api :integrations-claude-code :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-desktop :features-harness :features-launch :features-mods :features-server
+:features-modes -> :core :modes-api :integrations-claude-code :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-harness :features-launch :features-mods :features-server
 # provider authentication flows, Claude account folders, login owners, and console sign-in coordination.
 :features-auth -> :core :integrations-claude-code :integrations-http :integrations-oauth :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-launch :features-models :features-onboarding :features-turns :features-usage
 # the modes (modes/README.md): the contract and catalog every mode builds on, which speaks core only, and every mode.

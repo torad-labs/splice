@@ -112,7 +112,7 @@ class McpHarnessSyncTest {
         val seams = McpHarnessSyncSeams(
             osName = "Linux",
             frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
             bearerOverride = { "TEST-BEARER" },
         )
         val report = McpHarnessSync(home, StatePaths(baseOverride = state, homeDir = home), env, {}, seams)
@@ -134,7 +134,7 @@ class McpHarnessSyncTest {
             val seams = McpHarnessSyncSeams(
                 osName = "Linux",
                 frontLive = McpFrontCheck { _, _ -> false },
-                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable in test") },
+                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
                 bearerOverride = { "TEST-MCP-BEARER" },
             )
 
@@ -167,7 +167,7 @@ class McpHarnessSyncTest {
             val seams = McpHarnessSyncSeams(
                 osName = "Linux",
                 frontLive = McpFrontCheck { _, _ -> false },
-                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = true, changed = false) },
+                codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Synced() },
                 bearerOverride = { "TEST-BEARER" },
             )
             val report = McpHarnessSync(home, paths, env, {}, seams).sync(setOf(McpHarness.AGY, McpHarness.CODEX))

@@ -25,6 +25,7 @@ import splice.app.provider.ServingProviders
 import splice.client.desktop.DoorSelectors
 import splice.client.desktop.GatewayModel
 import splice.client.models.AnthropicTiers
+import splice.core.model.DesktopRosterRefresh
 import splice.core.model.ModelCatalog
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
@@ -35,7 +36,6 @@ import splice.desktop.DESKTOP_ERROR_PREFIX
 import splice.desktop.DOOR_PATH
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
-import splice.desktop.DesktopRosterRefresh
 import splice.desktop.FailureSaidOnce
 import splice.desktop.NetworkCaller
 import splice.desktop.NetworkDoor

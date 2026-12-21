@@ -1,11 +1,11 @@
 package splice.mods.install
 
 import splice.core.config.UserHome
-import splice.core.install.ExecutablePath
 import splice.core.util.EnvReader
 import splice.storage.config.InstallPaths
 import splice.storage.install.SeatdOnMachine
 import splice.storage.io.PathProbe
+import splice.storage.process.ExecutablePath
 import java.nio.file.Path
 
 public const val BUN_NOT_FOUND: String = "Bun not found"

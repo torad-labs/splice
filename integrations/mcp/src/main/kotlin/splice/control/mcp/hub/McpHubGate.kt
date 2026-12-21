@@ -5,10 +5,10 @@
 // an install, and an install restarts the daemon.
 package splice.control.mcp.hub
 
-import splice.core.install.ExecutablePath
 import splice.core.install.HostSystem
-import splice.core.process.UserManagerBus
 import splice.core.util.SafeFailureText
+import splice.storage.process.ExecutablePath
+import splice.storage.process.UserManagerBus
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path

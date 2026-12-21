@@ -38,7 +38,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.accounts.signin.ConsoleAccounts
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.cli.auth.ProviderLoginSpecs
+import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
 import splice.auth.ConsoleLoginFlow

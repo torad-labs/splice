@@ -4,7 +4,7 @@ import splice.app.modes.PersonMcpNames
 import splice.client.mcp.OwnMcpServers
 import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.inprocess.InProcessMcpServer
-import splice.desktop.DesktopRosterRefresh
+import splice.core.model.DesktopRosterRefresh
 import splice.modes.api.ModeCaller
 import splice.modeshost.ModeMcp
 import splice.modeshost.ModesNow

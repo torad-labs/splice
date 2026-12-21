@@ -1,8 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveJdk21 } from "../../../../gate/src/lib/jdk.ts";
-import { SELECTORS, type Ctx, type Arm, read, selectorValue } from "./environment.ts";
+import { type Arm, type Ctx, SELECTORS, read, javaRuns, delegated, selectorValue } from "./environment.ts";
 
 export const HEAP_CEILING_ARM =
   "the daemon's heap ceiling is 16 GiB, or 75% of the memory the machine or its limit holds, where that is less";
@@ -39,69 +38,64 @@ async function finalFlags(
 
 export const startupArms: readonly Arm[] = [
   {
-    name: "the TOML control port",
+    name: "the resolved control port and verbatim launch arguments",
     run: async (ctx) => {
-      await ctx.launch(ctx.harness, ["", "line one\nline two"]);
+      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_PORT: String(ctx.daemon.toml), LAUNCHER_UNIT_PRESENT: "0" }, ["", "line one\nline two"]);
       const launch = ctx.daemon.lastLaunch;
       if (launch?.url !== `http://127.0.0.1:${ctx.daemon.toml}/launch/test`) {
-        return `expected the TOML control port, got ${launch?.url ?? "<no request>"}`;
+        return `expected the resolved control port, got ${launch?.url ?? "<no request>"}: ${run.output}`;
       }
       // curl --data-urlencode writes the request; every argv word is one `arg` field, in order, empty ones included.
       const args = new URLSearchParams(launch.body).getAll("arg");
       if (JSON.stringify(args) !== JSON.stringify(["", "line one\nline two"])) {
         return `the argv must reach the daemon verbatim, got ${JSON.stringify(args)}`;
       }
-      if (launch.authorization !== "Bearer test-key") {
-        return `the launch must carry the mgmt-key, got ${JSON.stringify(launch.authorization)}`;
+      return delegated(ctx, run, ctx.daemon.toml);
+    },
+  },
+  {
+    // The JVM returns one pair. Neither the apparent TOML port nor a key selected independently by the
+    // shell may be used. The state path is data, including spaces, quotes and shell metacharacters.
+    name: "the returned state and endpoint travel together before any health probe",
+    run: async (ctx) => {
+      const selected = join(ctx.dir, "state ' $(touch pwned)");
+      mkdirSync(selected);
+      writeFileSync(join(selected, "mgmt-key"), "selected-key\n");
+      writeFileSync(join(selected, "config.json"), JSON.stringify({ controlPort: ctx.daemon.state }));
+      const config = join(ctx.dir, "selected.toml");
+      writeFileSync(config, `[daemon] # selected\nstate_dir = "${selected}"\ncontrol_port = ${ctx.daemon.toml}\n`);
+      ctx.daemon.forget();
+      const before = ctx.daemon.healthPorts.length;
+      const run = await ctx.launch({ ...ctx.harness, SPLICE_CONFIG: config, LAUNCHER_STATE: selected });
+      if (existsSync(ctx.captures.pwned)) return "the state directory was run as shell code";
+      if (ctx.daemon.healthPorts.slice(before).some((port) => port !== ctx.daemon.state)) {
+        return "the shell probed a guessed port before resolving the selected state";
+      }
+      const launch = ctx.daemon.lastLaunch;
+      if (run.code !== 0 || launch?.url !== `http://127.0.0.1:${ctx.daemon.state}/launch/test` ||
+          launch.authorization !== "Bearer selected-key") {
+        return `the launch did not use the returned endpoint and key together: ${run.output}`;
       }
       return null;
     },
   },
   {
-    // State config is above TOML in ConfigService's precedence and the shim must resolve the same
-    // port or it will probe/launch the daemon at one address and call another.
-    name: "state config outranks the TOML port",
+    name: "a stale standalone launch goes through lifecycle, never shell shutdown",
     run: async (ctx) => {
-      writeFileSync(join(ctx.stateDir, "config.json"), `{"controlPort":${ctx.daemon.state}}\n`);
-      await ctx.launch(ctx.harness);
-      const url = ctx.daemon.lastLaunch?.url;
-      return url === `http://127.0.0.1:${ctx.daemon.state}/launch/test`
-        ? null
-        : `state config must outrank the TOML port, got ${url ?? "<no request>"}`;
+      ctx.cold();
+      writeFileSync(ctx.daemonState, "old\n");
+      return delegated(ctx, await ctx.launch(ctx.harness), ctx.daemon.state);
     },
   },
   {
-    name: "a stale daemon is shut down and replaced",
+    name: "a stale launch refused by lifecycle reports config findings without replacing or launching",
     run: async (ctx) => {
+      ctx.cold();
       writeFileSync(ctx.daemonState, "old\n");
-      ctx.daemon.forget();
-      const run = await ctx.launch(ctx.harness);
-      const shutdown = ctx.daemon.lastShutdown;
-      if (shutdown?.url !== `http://127.0.0.1:${ctx.daemon.state}/api/daemon/shutdown`) {
-        return `a stale daemon must be shut down at the resolved port, got ${shutdown?.url ?? "<no request>"}`;
-      }
-      if (shutdown.authorization !== "Bearer test-key") {
-        return `the shutdown must carry the mgmt-key, got ${JSON.stringify(shutdown.authorization)}`;
-      }
-      return read(ctx.daemonState) === "new" ? null : `the stale daemon was not replaced: ${run.output}`;
-    },
-  },
-  {
-    // Fail-closed boot: the new jar refuses this splice.toml, so the old daemon is NOT stopped and the launch ends
-    // with the list. Order matters: it runs straight after the replace arm and puts the daemon back to "old".
-    name: "a stale daemon is left running when the new jar refuses the config",
-    run: async (ctx) => {
-      writeFileSync(ctx.daemonState, "old\n");
-      ctx.daemon.forget();
-      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_CONFIG_REFUSES: "1" });
-      if (ctx.daemon.lastShutdown) return "the stale daemon was shut down although the new jar refuses splice.toml";
-      if (read(ctx.daemonState) !== "old") return "the stale daemon was replaced although the new jar refuses splice.toml";
-      if (!run.stderr.includes("heads.one.provider")) return `the launch must print the findings, got: ${run.stderr}`;
-      const said = run.stderr.includes("was not stopped") ? null : `the launch must say the daemon was not stopped, got: ${run.stderr}`;
-      // Hand the arms after this one the state the replace arm left them: a current daemon.
-      writeFileSync(ctx.daemonState, "new\n");
-      ctx.daemon.forget();
-      return said;
+      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_REFUSAL: "heads.one.provider (line 9): daemon was not stopped" });
+      if (run.code === 0 || ctx.daemon.launches || read(ctx.daemonState) !== "old") return "the launch bypassed the config refusal";
+      return run.stderr.includes("heads.one.provider") && run.stderr.includes("was not stopped")
+        ? null : `the launch must print the findings: ${run.output}`;
     },
   },
   {
@@ -111,38 +105,25 @@ export const startupArms: readonly Arm[] = [
     run: async (ctx) => {
       writeFileSync(ctx.daemonState, "earlier\n");
       ctx.daemon.forget();
-      const sentBefore = ctx.daemon.launches;
       const run = await ctx.launch(ctx.harness);
       writeFileSync(ctx.daemonState, "new\n");
-      ctx.daemon.forget();
       if (run.code === 0) return "the launch must stop when the daemon is older than the launcher";
       if (!run.stderr.includes("splice restart")) return `the launch must tell the user to run splice restart, got: ${run.stderr}`;
-      return ctx.daemon.launches === sentBefore ? null : "the launch request was sent to a daemon that cannot read it";
+      return ctx.daemon.launches === 0 ? null : "the launch request was sent to a daemon that cannot read it";
     },
   },
   {
-    // Only a clean answer permits the stop: a check that cannot give a verdict (no such verb, a crash) keeps the
-    // serving daemon exactly as a refusal does, and the launch says why.
-    name: "a stale daemon is left running when the new jar's config check cannot answer",
+    name: "a lifecycle failure never falls through to the old daemon",
     run: async (ctx) => {
+      ctx.cold();
       writeFileSync(ctx.daemonState, "old\n");
-      ctx.daemon.forget();
-      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_CONFIG_UNCHECKABLE: "1" });
-      if (ctx.daemon.lastShutdown) return "the stale daemon was shut down although the config check could not answer";
-      if (read(ctx.daemonState) !== "old") return "the stale daemon was replaced although the config check could not answer";
-      const said = run.stderr.includes("could not check splice.toml") && run.stderr.includes("was not stopped")
-        ? null
-        : `the launch must say the check could not run and the daemon was not stopped, got: ${run.stderr}`;
-      writeFileSync(ctx.daemonState, "new\n");
-      ctx.daemon.forget();
-      return said;
+      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_REFUSAL: "could not check splice.toml; daemon was not stopped" });
+      if (run.code === 0 || ctx.daemon.launches || read(ctx.daemonState) !== "old") return "the launch ignored a failed lifecycle command";
+      return run.stderr.includes("could not check splice.toml") && run.stderr.includes("was not stopped")
+        ? null : `the launch must print the failure: ${run.output}`;
     },
   },
   {
-    // Regression: a recipe env key that is not a bare identifier must never reach the launched
-    // process. The bash shim's risk was `eval "$CMD"` executing `X$(touch …)`; the Node shim
-    // rejects the key by name, so BOTH are asserted — the file the substitution would have created
-    // is absent, and the shim said why.
     name: "a malformed recipe env key is dropped, never executed",
     run: async (ctx) => {
       writeFileSync(ctx.daemonState, "new\n");
@@ -158,20 +139,13 @@ export const startupArms: readonly Arm[] = [
     },
   },
   {
-    // JW-01: a boot-dead daemon must leave a tailable trace, and the launcher must SHOW it on the
-    // handshake failure instead of just "got <none>". The java stub writes its stack trace to
-    // stderr, which the shim's redirect must capture in daemon-boot.log.
-    name: "JW-01 the boot log is written and shown",
+    name: "JW-01 the launcher relays lifecycle's boot failure and diagnostic tail",
     run: async (ctx) => {
-      writeFileSync(ctx.daemonState, "down\n");
-      rmSync(ctx.captures.bootLog, { force: true });
-      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_JAVA_BOOT_FAILS: "1" });
-      if (run.code === 0) return "a daemon that dies at boot must fail the launch";
-      if (!run.output.includes("daemon-boot.log")) return `launcher must name the boot log, got: ${run.output}`;
-      if (!run.output.includes("kaboom-at-boot")) return `launcher must print the boot-log tail, got: ${run.output}`;
-      return readFileSync(ctx.captures.bootLog, "utf8").includes("kaboom-at-boot")
-        ? null
-        : "the boot log must hold the daemon's stderr";
+      ctx.cold();
+      const run = await ctx.launch({ ...ctx.harness, LAUNCHER_REFUSAL: "last boot output (daemon-boot.log):\nkaboom-at-boot" });
+      if (run.code === 0 || ctx.daemon.launches) return "a daemon that dies at boot must fail the launch";
+      return run.stderr.includes("daemon-boot.log") && run.stderr.includes("kaboom-at-boot")
+        ? null : `launcher must show the boot diagnostic: ${run.output}`;
     },
   },
   {
@@ -191,147 +165,102 @@ export const startupArms: readonly Arm[] = [
     },
   },
   {
-    // V4-189 / UF-01: with no selector override and splice.service on the box, a cold start STARTS
-    // THE UNIT and waits for it; java is never spawned beside it (the raw nohup spawn is how three
-    // stray daemons squatted :3096 on 2026-09-21).
-    name: "UF-01 a cold start goes through the unit",
+    name: "UF-01 a cold start with no selectors delegates to lifecycle",
     run: async (ctx) => {
       ctx.cold();
-      await ctx.launch({});
-      if (read(ctx.captures.unit) !== "splice.service") {
-        return `a cold start must start the unit, got ${read(ctx.captures.unit) || "<nothing>"}`;
-      }
-      if (existsSync(ctx.captures.java)) return "java must never be spawned beside the unit";
-      const url = ctx.daemon.lastLaunch?.url;
-      return url === `http://127.0.0.1:${ctx.daemon.toml}/launch/test`
-        ? null
-        : `the launch must reach the daemon the unit started, got ${url ?? "<no request>"}`;
+      return delegated(ctx, await ctx.launch({}), ctx.daemon.toml);
     },
   },
   {
-    // UF-02: the unit name is the operator's SPLICE_SUPERVISOR_UNIT, never a hardcoded splice.service.
-    name: "UF-02 the unit is SPLICE_SUPERVISOR_UNIT",
+    name: "UF-02 the operator's SPLICE_SUPERVISOR_UNIT reaches lifecycle",
     run: async (ctx) => {
       ctx.cold();
-      await ctx.launch({ SPLICE_SUPERVISOR_UNIT: "splice-canary.service" });
-      if (read(ctx.captures.unit) !== "splice-canary.service") {
-        return `the unit must be SPLICE_SUPERVISOR_UNIT, got ${read(ctx.captures.unit) || "<nothing>"}`;
-      }
-      return existsSync(ctx.captures.java) ? "java must never be spawned beside the unit" : null;
+      return delegated(ctx, await ctx.launch({ SPLICE_SUPERVISOR_UNIT: "splice-canary.service" }), ctx.daemon.toml);
     },
   },
-  // UF-03: any selector override means a harness's own daemon — the unit is never touched, the raw
-  // spawn runs. One arm per selector the guard names.
   ...SELECTORS.map((selector) => ({
-    name: `UF-03 ${selector} raw-spawns instead of the unit`,
+    name: `UF-03 ${selector} reaches lifecycle unchanged`,
     run: async (ctx: Ctx) => {
       ctx.cold();
-      const run = await ctx.launch({ [selector]: selectorValue(selector, ctx) });
-      const unitStarted = existsSync(ctx.captures.unit);
-      const javaStarted = read(ctx.captures.java) === "spawned";
-      if (!unitStarted && javaStarted) return null;
-      const outputPath = join("/tmp", `splice-launcher-failure-${randomUUID()}.log`);
-      writeFileSync(outputPath, run.output, { flag: "wx", mode: 0o600 });
-      const failure = unitStarted ? `${selector} set must never start the unit` : `${selector} set must raw-spawn`;
-      return `${failure}; exit=${run.code}, unit_started=${unitStarted}, java_started=${javaStarted}, private_output=${outputPath}`;
+      const run = await ctx.launch({ [selector]: selectorValue(selector, ctx), LAUNCHER_UNIT_PRESENT: "0" });
+      return delegated(ctx, run, ctx.daemon.toml);
     },
   })),
   {
-    // UF-04: a unit that never answers is reported on a wall-clock deadline and the shim exits 1 —
-    // it never falls through to a raw spawn beside the unit it just started.
-    name: "UF-04 a dead unit is a deadline, never a second daemon",
+    name: "UF-04 a supervisor failure is final, never a second daemon",
     run: async (ctx) => {
       ctx.cold();
-      const run = await ctx.launch({ LAUNCHER_UNIT_BOOTS: "0", SPLICE_UNIT_WAIT_SECONDS: "1" });
-      if (run.code !== 1) return `expected exit 1, got ${run.code}`;
-      if (!run.output.includes("splice.service did not answer /health within 1s")) {
-        return `expected the deadline message, got: ${run.output}`;
-      }
-      if (read(ctx.captures.unit) !== "splice.service") return "the unit must still have been started";
-      return existsSync(ctx.captures.java) ? "a dead unit must never fall through to a raw spawn" : null;
+      const reason = "splice.service did not answer /health within 1s";
+      const run = await ctx.launch({ LAUNCHER_REFUSAL: reason });
+      return run.code === 1 && !ctx.daemon.launches && run.stderr.includes(reason)
+        ? null : `the launch must stop with the supervisor's reason: ${run.output}`;
     },
   },
   {
-    // UF-05: no unit on the box (systemctl cat fails) — the raw spawn is still the cold start.
-    name: "UF-05 no unit on the box means the raw spawn",
+    name: "UF-05 no user unit still delegates the cold launch",
     run: async (ctx) => {
       ctx.cold();
-      await ctx.launch({ LAUNCHER_UNIT_PRESENT: "0" });
-      if (existsSync(ctx.captures.unit)) return "no unit on the box means no unit start";
-      return read(ctx.captures.java) === "spawned" ? null : "without a unit the cold start is the raw spawn";
+      return delegated(ctx, await ctx.launch({ LAUNCHER_UNIT_PRESENT: "0" }), ctx.daemon.toml);
     },
   },
   {
-    // Nov 21, 2026: with no selector the unit serves this home, so its stale daemon is the unit's to replace. RED on
-    // the shim before: it asked the daemon to shut itself down and then started the unit, a start that reaches a unit
-    // still active in its shutdown tail and does nothing.
-    name: "a stale daemon the unit runs is restarted through the unit",
+    name: "a stale managed launch with a redundant state symlink delegates without shell replacement",
     run: async (ctx) => {
+      const alias = join(ctx.dir, "same state");
+      symlinkSync(join(ctx.env.HOME!, ".splice", "state"), alias);
+      ctx.cold();
       writeFileSync(ctx.daemonState, "old\n");
-      ctx.daemon.forget();
-      rmSync(ctx.captures.unitRestarts, { force: true });
-      const run = await ctx.launch({});
-      if (ctx.daemon.lastShutdown) return `the unit's stale daemon was asked to shut itself down: ${run.output}`;
-      if (read(ctx.captures.unitRestarts) !== "splice.service") {
-        return `the unit must be restarted, got ${read(ctx.captures.unitRestarts) || "<nothing>"}: ${run.output}`;
-      }
-      return read(ctx.daemonState) === "new" ? null : `the stale daemon was not replaced: ${run.output}`;
+      return delegated(ctx, await ctx.launch({ SPLICE_STATE_DIR: alias }), ctx.daemon.toml);
     },
   },
   {
-    // V4-258: the daemon printed every daemon.log line to its stderr, which the raw spawn sends into
-    // daemon-boot.log, so the boot log grew as a second, unbounded copy of daemon.log. The shim tells
-    // the daemon its stderr is the boot log with the flag DaemonLaunch's argv passes too
-    // (BOOT_LOG_FLAG), and the daemon then keeps daemon.log's lines out of it.
-    name: "V4-258 the raw spawn tells the daemon its stderr is the boot log",
+    name: "V4-258 the daemon entry point preserves the boot-log flag and never ensures a second daemon",
     run: async (ctx) => {
       ctx.cold();
-      rmSync(ctx.captures.javaArgv, { force: true });
-      await ctx.launch({ LAUNCHER_UNIT_PRESENT: "0" });
-      const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
-      const daemon = runs.find((javaArgv) => javaArgv.includes("daemon"));
-      if (daemon === undefined) return `the raw spawn never ran the daemon: ${JSON.stringify(runs)}`;
-      return daemon.slice(daemon.indexOf("daemon")).join(" ") === "daemon --stderr-is-boot-log"
-        ? null
-        : `the daemon must be told its stderr is the boot log, argv: ${JSON.stringify(daemon)}`;
+      const run = await ctx.launch({ SPLICE_HEAD: "splice" }, ["daemon", "--stderr-is-boot-log"]);
+      const runs = javaRuns(ctx);
+      if (runs.some((args) => args.includes("ensure-launch"))) return "the daemon entry point recursively ensured a daemon";
+      const daemon = runs.find((args) => args.includes("daemon"));
+      return run.code === 0 && daemon?.slice(daemon.indexOf("daemon")).join(" ") === "daemon --stderr-is-boot-log"
+        ? null : `the daemon lost its boot-log flag: ${run.output}`;
     },
   },
   {
-    name: "V4-457 daemon OOM diagnostics use one fixed state path even with custom JVM options",
+    // The daemon resolves its own state and points its heap dump and GC log there, so the launcher starts the daemon's JVM
+    // and no other, and the flags that turn the dump on survive any options the caller sets.
+    name: "V4-457 the daemon is the only JVM the launcher starts, with its OOM flags last and its argv unchanged",
     run: async (ctx) => {
-      const stateDir = join(ctx.dir, "state with spaces ' and $ characters");
-      mkdirSync(stateDir, { recursive: true });
-      writeFileSync(join(stateDir, "mgmt-key"), "test-key\n");
-      const paths: readonly (readonly [string, readonly string[]])[] = [
-        ["test", []],
-        ["splice", ["daemon", "--stderr-is-boot-log", "literal argument with spaces"]],
-      ];
-      for (const [head, argv] of paths) {
-        ctx.cold();
-        const run = await ctx.launch({
-          ...ctx.harness,
-          SPLICE_HEAD: head,
-          SPLICE_STATE_DIR: stateDir,
-          SPLICE_JVM_OPTS: "-Xmx96m -XX:-ExitOnOutOfMemoryError -XX:-HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=wrong.hprof",
-          LAUNCHER_UNIT_PRESENT: "0",
-        }, argv);
-        if (run.code !== 0) return `${head}: the isolated daemon must launch: ${run.output}`;
-        const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
-        const daemon = runs.find((args) => args.includes("daemon"));
-        if (daemon === undefined) return `${head}: java never ran the daemon`;
-        const flags = daemon.slice(0, daemon.indexOf("-jar"));
-        const exitFlags = flags.filter((flag) => /^-XX:[+-]ExitOnOutOfMemoryError$/.test(flag));
-        const dumpFlags = flags.filter((flag) => /^-XX:[+-]HeapDumpOnOutOfMemoryError$/.test(flag));
-        const dumpPaths = flags.filter((flag) => flag.startsWith("-XX:HeapDumpPath="));
-        const expectedPath = `-XX:HeapDumpPath=${join(stateDir, "splice-oom.hprof")}`;
-        if (exitFlags.at(-1) !== "-XX:+ExitOnOutOfMemoryError") return `${head}: OOM must terminate with custom JVM options`;
-        if (dumpFlags.at(-1) !== "-XX:+HeapDumpOnOutOfMemoryError") return `${head}: OOM must dump with custom JVM options`;
-        if (dumpPaths.at(-1) !== expectedPath) return `${head}: the fixed dump path must be one argv item under the state`;
-        if (head === "splice" && JSON.stringify(daemon.slice(daemon.indexOf("daemon"))) !== JSON.stringify(argv)) {
-          return "the admin daemon argv must remain unchanged";
-        }
-      }
-      return null;
+      const argv = ["daemon", "--stderr-is-boot-log", "literal argument with spaces"];
+      ctx.cold();
+      const run = await ctx.launch({
+        ...ctx.harness, SPLICE_HEAD: "splice",
+        SPLICE_JVM_OPTS: "-Xmx96m -XX:-ExitOnOutOfMemoryError -XX:-HeapDumpOnOutOfMemoryError",
+      }, argv);
+      if (run.code !== 0) return `the isolated daemon must launch: ${run.output}`;
+      const runs = javaRuns(ctx);
+      if (runs.length !== 1) return `the daemon must be the only JVM started, got ${JSON.stringify(runs)}`;
+      const daemon = runs[0]!;
+      const flags = daemon.slice(0, daemon.indexOf("-jar"));
+      const exitFlags = flags.filter((flag) => /^-XX:[+-]ExitOnOutOfMemoryError$/.test(flag));
+      const dumpFlags = flags.filter((flag) => /^-XX:[+-]HeapDumpOnOutOfMemoryError$/.test(flag));
+      if (exitFlags.at(-1) !== "-XX:+ExitOnOutOfMemoryError") return "OOM must terminate with custom JVM options";
+      if (dumpFlags.at(-1) !== "-XX:+HeapDumpOnOutOfMemoryError") return "OOM must dump with custom JVM options";
+      return JSON.stringify(daemon.slice(daemon.indexOf("daemon"))) === JSON.stringify(argv)
+        ? null : "the admin daemon argv must remain unchanged";
+    },
+  },
+  {
+    // The daemon, not a helper ahead of it, refuses a splice.toml it cannot serve, with every finding listed (boot fails
+    // closed). A launcher that asked a JVM for the state first would stop on that helper's one line.
+    name: "a splice.toml the daemon will refuse still reaches the daemon, with no helper JVM ahead of it",
+    run: async (ctx) => {
+      const config = join(ctx.dir, "broken.toml");
+      writeFileSync(config, '[daemon]\ncontrol_port = "not a port"\n');
+      ctx.cold();
+      const run = await ctx.launch({ ...ctx.harness, SPLICE_HEAD: "splice", SPLICE_CONFIG: config }, ["daemon"]);
+      const runs = javaRuns(ctx);
+      return run.code === 0 && runs.length === 1 && runs[0]!.includes("daemon")
+        ? null : `the daemon must start and read the file itself: ${JSON.stringify(runs)} ${run.output}`;
     },
   },
   {
@@ -347,15 +276,15 @@ export const startupArms: readonly Arm[] = [
         ctx.memoryMax === undefined ? [] : ["systemd-run", "--user", "--scope", "--quiet", "-p", `MemoryMax=${ctx.memoryMax}`, "--"];
       ctx.cold();
       const [runner, ...runnerArgs] = limit;
-      if (runner === undefined) await ctx.launch({ LAUNCHER_UNIT_PRESENT: "0" });
-      else await ctx.launch({ LAUNCHER_UNIT_PRESENT: "0" }, [...runnerArgs, ctx.shim], runner);
-      const runs = read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[]);
-      const daemon = runs.find((javaArgv) => javaArgv.includes("daemon"));
-      if (daemon === undefined) return `the raw spawn never ran the daemon: ${JSON.stringify(runs)}`;
+      const env = { SPLICE_HEAD: "splice" };
+      const run = runner === undefined ? await ctx.launch(env, ["daemon"])
+        : await ctx.launch(env, [...runnerArgs, ctx.shim, "daemon"], runner);
+      if (run.code !== 0) return `the daemon entry point failed: ${run.output}`;
+      const daemon = javaRuns(ctx).find((args) => args.includes("daemon"));
+      if (!daemon) return "the daemon entry point never ran the daemon";
       if ("error" in REAL_JDK) return REAL_JDK.error;
       const java = join(REAL_JDK.javaHome, "bin", "java");
-      // -Xlog would open the sandbox's GC log; everything else the daemon is given goes to the JVM as it is.
-      const flags = daemon.slice(0, daemon.indexOf("-jar")).filter((flag) => !flag.startsWith("-Xlog"));
+      const flags = daemon.slice(0, daemon.indexOf("-jar"));
       const daemonHeap = await finalFlags(java, flags, limit);
       // 75% of the memory the JVM sees, the machine's or its limit's, by the JVM's own reading of it.
       const machine = await finalFlags(java, ["-XX:+UseG1GC", "-XX:MaxRAMPercentage=75"], limit);
@@ -379,11 +308,10 @@ export const startupArms: readonly Arm[] = [
     // SPLICE_CLI_JVM_OPTS replaces the ceiling. The real JVM is asked what it ends up with, as for the daemon above.
     name: "a command's heap ceiling is 4 GiB, or the JVM's own quarter of the memory where that is less",
     run: async (ctx) => {
-      const command = async (env: Record<string, string>, argv = ["status"]): Promise<string[] | undefined> => {
+      const command = async (env: Record<string, string>): Promise<string[] | undefined> => {
         rmSync(ctx.captures.javaArgv, { force: true });
-        await ctx.launch({ SPLICE_HEAD: "splice", ...env }, argv);
-        return read(ctx.captures.javaArgv).split("\n").filter(Boolean).map((line) => JSON.parse(line) as string[])
-          .find((javaArgv) => javaArgv.includes(argv[0]!));
+        await ctx.launch({ SPLICE_HEAD: "splice", ...env }, ["status"]);
+        return javaRuns(ctx).find((args) => args.includes("status"));
       };
       const plain = await command({});
       if (plain === undefined) return "java never ran the command";
@@ -397,15 +325,6 @@ export const startupArms: readonly Arm[] = [
       const ceiling = Math.min(FOUR_GIB, own.MaxHeapSize);
       if (given.MaxHeapSize !== ceiling) {
         return `a command's heap ceiling is ${given.MaxHeapSize} bytes, want ${ceiling} (4 GiB, or the JVM's own: ${own.MaxHeapSize})`;
-      }
-      const bridge = ["peer", "mcp"];
-      const peer = await command({}, bridge);
-      if (!peer || !peer.includes("-XX:+UseSerialGC") || !peer.includes("-XX:TieredStopAtLevel=1")) {
-        return "peer mcp did not select the small stdio JVM";
-      }
-      const empty = await command({ SPLICE_CLI_JVM_OPTS: "" }, bridge);
-      if (!empty || empty.some((word) => word.startsWith("-X")) || plain.includes("-XX:+UseSerialGC")) {
-        return "the small JVM must be confined to peer mcp with no CLI override";
       }
       const custom = await command({ SPLICE_CLI_JVM_OPTS: "-Xmx96m -Xss2m" });
       const flags = custom?.slice(0, custom.indexOf("-jar")) ?? [];

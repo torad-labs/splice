@@ -84,7 +84,7 @@ class McpHarnessRoutesTest {
         val seams = McpHarnessSyncSeams(
             osName = "Linux",
             frontLive = McpFrontCheck { _, _ -> false },
-            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult(ok = false, error = "rpc unavailable") },
+            codexRpc = CodexRpcSync { _, _ -> CodexRpcSyncResult.Offline },
             bearerOverride = { "SECRET-MCP-BEARER" },
         )
         val harnessRoutes = McpHarnessRoutes(statePaths, home = homeDir, env = env, seams = seams)

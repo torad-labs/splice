@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.client.FOREGROUND_OWNER_ENV
-import splice.desktop.DesktopRosterRefresh
+import splice.core.model.DesktopRosterRefresh
 import splice.desktop.setup.DesktopOwnMcp
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice

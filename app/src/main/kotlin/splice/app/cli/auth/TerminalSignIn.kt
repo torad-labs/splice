@@ -1,6 +1,7 @@
 package splice.app.cli.auth
 
 import splice.accounts.signin.LoginFailure
+import splice.app.provider.ProviderLoginSpecs
 import splice.auth.LoginAttempt
 import splice.auth.OAuthLoginSpecs
 import splice.auth.SignInChannel

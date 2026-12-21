@@ -220,26 +220,31 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
 
         override fun askAgain(label: String): Boolean = pool.askAgain(label)
 
-        override fun sessions(sessionIds: Collection<String>): HeadAccountSessions = HeadAccountSessions(
-            headPinnedLabel = pool.pinned(null),
-            bySession = pool.listed.choices(sessionIds).mapValues { (_, choice) ->
-                HeadAccountSessionChoice(
-                    choice.selectedLabel,
-                    choice.pinnedLabel,
-                    choice.lastSwitch?.let { HeadAccountSwitchView(it.from, it.to, it.reason, it.atEpochMillis) },
-                )
-            },
-        )
+        override fun sessions(sessionIds: Collection<String>): HeadAccountSessions {
+            pool.reconcilePins()
+            return HeadAccountSessions(
+                headPinnedLabel = pool.pinned(null),
+                bySession = pool.listed.choices(sessionIds).mapValues { (_, choice) ->
+                    HeadAccountSessionChoice(
+                        choice.selectedLabel,
+                        choice.pinnedLabel,
+                        choice.lastSwitch?.let { HeadAccountSwitchView(it.from, it.to, it.reason, it.atEpochMillis) },
+                    )
+                },
+            )
+        }
 
-        override fun view(sessionId: String?): HeadAccountPoolView = controlView(pool.view(sessionId)).copy(
-            pinnedLabel = pool.pinned(sessionId),
-            // The session's own next login: a session pinned before its first turn shows that pin, not the head's pick.
-            // For the model the command's turns ask for, as the order route answers: asked with none, `splice status`
-            // read "on" a login whose week had room and that had used up the model every session ran (Nov 12, 2026).
-            next = pool.asked.usual().let { model ->
-                HeadNextTarget(pool.nextTargetLabel(sessionId, model), model, pool.asked.lately())
-            },
-        )
+        override fun view(sessionId: String?): HeadAccountPoolView {
+            val observed = pool.view(sessionId)
+            pool.reconcilePins()
+            return controlView(observed).copy(
+                pinnedLabel = pool.pinned(sessionId),
+                // Even before its first turn, preview this session's own pin and the command's usual model.
+                next = pool.asked.usual().let { model ->
+                    HeadNextTarget(pool.nextTargetLabel(sessionId, model), model, pool.asked.lately())
+                },
+            )
+        }
 
         // Synchronized on the pool so sibling heads sharing one pool serialize disk writes and live policy mutations.
         override fun pin(label: String, sessionId: String?): Boolean = synchronized(pool) {
@@ -267,7 +272,10 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
 
         override fun order(): List<String> = pool.order
 
-        override fun effectiveOrder(): List<String> = pool.effectiveOrder()
+        override fun effectiveOrder(): List<String> {
+            pool.reconcilePins()
+            return pool.effectiveOrder()
+        }
 
         // For the model the command's turns ask for: a login whose week for that model is used up is not where the
         // next turn goes, whatever room its own week has (Nov 12, 2026).
@@ -276,7 +284,7 @@ internal class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? 
         override fun followingTarget(): String? = pool.view(null, pool.asked.usual()).followingLabel
 
         override fun setOrder(labels: List<String>): Boolean = synchronized(pool) {
-            val known = pool.effectiveOrder().toSet()
+            val known = effectiveOrder().toSet()
             if (labels.distinct().size != labels.size || labels.any { it !in known }) return false
             if (head != null) orders?.set(head, labels)
             pool.order = labels

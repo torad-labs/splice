@@ -70,35 +70,13 @@ internal class TomlStatements(val lines: List<String>) {
             add(
                 TomlStatement(
                     original,
-                    if (row == last[row]) original else joined(original),
-                    header?.let { TomlLine(it.path).decodedPath() },
+                    header?.let { tokens.path(it.path) },
                     header?.isArrayTable == true,
                     equals[row],
+                    value(row)?.value.orEmpty(),
                     tokens,
                 ),
             )
         }
     }
-
-    /** Client arrays are folded to a single line. Skip comments, never a hash inside a quoted value. */
-    private fun joined(raw: String): String {
-        val scan = TomlValue(raw)
-        val clean = StringBuilder()
-        var at = 0
-        while (at < raw.length) {
-            when (raw[at]) {
-                '"', '\'' -> {
-                    val end = scan.string(at)
-                    clean.append(raw, at, end)
-                    at = end
-                }
-                '#' -> at = lineEnd(raw, at)
-                else -> clean.append(raw[at++])
-            }
-        }
-        val rows = clean.lines()
-        return rows.first().trimEnd() + rows.drop(1).joinToString(" ", prefix = " ") { it.trim() }
-    }
-
-    private fun lineEnd(raw: String, at: Int): Int = raw.indexOf('\n', at).let { if (it < 0) raw.length else it }
 }

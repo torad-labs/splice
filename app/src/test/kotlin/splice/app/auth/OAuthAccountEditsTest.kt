@@ -25,9 +25,9 @@ import splice.accounts.pool.HeadAccountPoolSource
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountView
 import splice.accounts.signin.HeadRestart
-import splice.app.cli.auth.ProviderLoginSpecs
 import splice.app.control.AccountRoster
 import splice.app.control.RosterAccountNames
+import splice.app.provider.ProviderLoginSpecs
 import splice.auth.ConsoleAccountsImpl
 import splice.auth.ConsoleAccountsTopology
 import splice.auth.ConsoleLoginFlow

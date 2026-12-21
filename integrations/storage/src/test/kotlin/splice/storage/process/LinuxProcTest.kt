@@ -45,7 +45,14 @@ class LinuxProcTest {
     fun `malformed stat is not evidence of process exit`() {
         val file = Files.createDirectories(root.resolve("42")).resolve("stat")
         val malformed =
-            listOf("42 broken", "42 (cmd) Z 1", "42 (cmd) R 1 broken", "42 (x) R 1 2 " + "0 ".repeat(16) + "x")
+            listOf(
+                "42 broken",
+                "42 (cmd) Z 1",
+                "42 (cmd) R 1 broken",
+                "42 (x) R 1 2 " + "0 ".repeat(16) + "x",
+                "42 (x) R 1 2 " + "0 ".repeat(16) + "-1",
+                "99 (x) R 1 2 " + "0 ".repeat(16) + "123",
+            )
         for (bad in malformed) {
             Files.writeString(file, bad)
             assertThrows<IOException> { LinuxProc(root).stat(42) }

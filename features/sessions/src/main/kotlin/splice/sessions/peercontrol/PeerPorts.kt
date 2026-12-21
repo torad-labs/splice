@@ -1,13 +1,20 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 3 and 7): the parts the /api/peers routes take from packages B and
 // C, named by the role each plays for a route. PeersWiring adapts B's supervisor and C's journal, outbox log and webhook
 // pusher to these, so the routes read the same whichever file a part lives in.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): where the daemon keeps its stand-ins for the
+// sessions on the owner's other machines (StandInPlaces), present only with `[share] enabled`.
 package splice.sessions.peercontrol
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.serialization.json.JsonObject
 import splice.core.harness.HarnessCatalog
 import splice.core.topology.ShareConfig
+import splice.sessions.peer.helper.HelperLog
+import splice.sessions.peer.helper.PeerSockets
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
+import java.nio.file.Path
 
 /** A peer's running helper: its pid and the socket it receives on, read from helper.json with its procStart checked. */
 public data class RunningHelper(public val pid: Long, public val socket: String)
@@ -96,6 +103,22 @@ public data class PeerServices(
     public val seats: SeatdSeatEvents? = null,
     /** `[share] port`, which a send to `<peer>@<machine>` posts to on the other machine (peers on the tailnet). */
     public val sharePort: Int = ShareConfig().port,
+    /** `[share] enabled` as booted: whether the owner's other machines' sessions are listed and reached by name. */
+    public val shareEnabled: Boolean = false,
+    /** Where the stand-ins for the sessions on the owner's other machines live; null with `[share]` off. */
+    public val standIns: StandInPlaces? = null,
+)
+
+/** Where the daemon keeps a stand-in for each session on the owner's other machines: the registry folders its record
+ *  goes in, the sockets folder it listens in, the home folder its record names, the log its socket counts into, the
+ *  user a connection must run as, and the daemon's scope it is served in. */
+public data class StandInPlaces(
+    public val registryDirs: List<Path>,
+    public val sockets: PeerSockets,
+    public val cwd: String,
+    public val log: HelperLog,
+    public val user: String,
+    public val scope: CoroutineScope,
 )
 
 public fun interface PeerServiceSource {

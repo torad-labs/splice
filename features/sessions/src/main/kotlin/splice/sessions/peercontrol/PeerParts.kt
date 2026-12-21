@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import splice.core.harness.HarnessCatalog
 import splice.core.util.LogSink
@@ -21,6 +22,7 @@ import splice.sessions.peer.store.PeerSubmission
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
+import splice.share.client.RemotePeer
 
 internal const val PEER_NAME_PARAM: String = "name"
 internal const val NO_PEER: String = "no peer has that name"
@@ -83,6 +85,23 @@ internal object PeerReplies {
         )
 
     fun ok(status: HttpStatusCode, body: JsonObject): PeerAnswer = PeerAnswer(status, body)
+
+    /** A plain name [to] that sessions on more than one of the owner's machines answer to: 409, with each one's
+     *  address to send to instead. */
+    fun choices(to: String, found: List<RemotePeer>): PeerAnswer {
+        val addresses = found.map { it.address }.distinct().sorted()
+        return PeerAnswer(
+            HttpStatusCode.Conflict,
+            buildJsonObject {
+                put(
+                    "error",
+                    "'$to' is the name of a session on more than one of your machines; send to one of " +
+                        addresses.joinToString(", "),
+                )
+                putJsonArray("choices") { addresses.forEach { add(JsonPrimitive(it)) } }
+            },
+        )
+    }
 
     fun string(body: JsonObject?, key: String): String? =
         (body?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content

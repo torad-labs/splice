@@ -5,6 +5,9 @@
 // denied; no auth line is accepted, as Claude Code itself accepts one on Linux. Every frame is decoded with PeerWire,
 // its sender looked up with PeerTargets, and handed to the inbox, which journals it and sends the receipt (4.3). Four
 // connections are served at once; a line already in hand finishes even while the helper stops.
+//
+// Dec 21, 2026 (docs/peers.md, "Sessions on your other machines"): the loop takes any ConnectionInbox, so the daemon's
+// stand-in for a session on another machine serves its socket with it too, forwarding where a helper journals.
 package splice.sessions.peer.helper
 
 import jdk.net.ExtendedSocketOptions
@@ -23,7 +26,7 @@ import splice.sessions.note.PEER_MAX_LINE_BYTES
 import splice.sessions.note.PeerAuthLine
 import splice.sessions.note.PeerTargets
 import splice.sessions.note.PeerWire
-import splice.sessions.peer.journal.PeerInbox
+import splice.sessions.peer.store.ConnectionInbox
 import splice.sessions.peer.store.InboundFrame
 import splice.sessions.peer.store.InboxHandler
 import java.io.ByteArrayOutputStream
@@ -51,7 +54,7 @@ private enum class ConnectionAuth { TOKEN, NONE, BAD }
 public class PeerInboxServer(
     private val server: ServerSocketChannel,
     private val token: String,
-    private val inbox: PeerInbox,
+    private val inbox: ConnectionInbox,
     private val targets: PeerTargets,
     private val log: HelperLog,
     private val io: CoroutineDispatcher,

@@ -12,7 +12,6 @@ private const val NATIVE_CODEX_PROXY_TIMEOUT_MS = 1_000L
 
 // why: bounds the owned stdio config connection when the shared proxy path is unavailable.
 private const val NATIVE_CODEX_DIALOG_TIMEOUT_MS = 15_000L
-private const val NATIVE_CODEX_UNAVAILABLE_REASON = "Codex app-server config API is unavailable."
 
 public class NativeCodexMcp(
     paths: StatePaths,
@@ -22,22 +21,22 @@ public class NativeCodexMcp(
     private val rpc = NativeCodexMcpRpc(log)
 
     public suspend fun installAllWithStatus(home: Path, entries: Map<String, JsonObject>): CodexRpcSyncResult {
-        if (entries.isEmpty()) return CodexRpcSyncResult(ok = true, changed = false)
+        if (entries.isEmpty()) return CodexRpcSyncResult.Synced(false)
         val configFile = home.resolve("config.toml").toAbsolutePath().normalize()
-        val session = connect(home) ?: return CodexRpcSyncResult(ok = false, error = NATIVE_CODEX_UNAVAILABLE_REASON)
+        val session = connect(home) ?: return CodexRpcSyncResult.Offline
         return try {
             val changed = config.installAll(session, configFile, entries)
             val status = if (changed) "updated" else "matched"
             log("[mcp-service] Native Codex MCP config ${LogSafe.str(status)}.\n")
-            CodexRpcSyncResult(ok = true, changed = changed)
+            CodexRpcSyncResult.Synced(changed)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: NativeCodexMcpConfigFailure) {
             log(failure.reason)
-            CodexRpcSyncResult(ok = false, error = failure.reason)
+            CodexRpcSyncResult.Failed(failure.reason)
         } catch (failure: NativeCodexMcpRpcFailure) {
             log(failure.reason)
-            CodexRpcSyncResult(ok = false, error = failure.reason)
+            CodexRpcSyncResult.Failed(failure.reason)
         } finally {
             session.close()
         }

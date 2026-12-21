@@ -12,8 +12,8 @@ kotlin.target.compilations.named("testFixtures") {
 dependencies {
     api(project(":core"))
     api(project(":integrations-storage"))
-    api(project(":integrations-http"))
-    api(project(":integrations-topology"))
+    implementation(project(":integrations-http"))
+    implementation(project(":integrations-topology"))
     api(project(":integrations-upstream"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-oauth"))

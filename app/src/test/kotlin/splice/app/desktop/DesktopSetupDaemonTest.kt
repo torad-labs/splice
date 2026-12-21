@@ -219,10 +219,19 @@ class DesktopSetupDaemonTest {
         val profile = SideBySideDesktop(env = fixtureEnv, out = TerminalOutput {}, err = TerminalOutput {})
             .prepareProfile("http://127.0.0.1:$controlPort/door")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
-            val answer = patch(mgmt, "/api/desktop/policy", """{"desktopHome":"simple"}""")
+            val answer = patch(
+                mgmt,
+                "/api/desktop/policy",
+                """{"desktopHome":"simple","codeDefaultPermissionMode":"default",""" +
+                    """"mcpPersistentAlwaysAllowEnabled":true,"autoModeClassifierModel":"claude-opus-5-5"}""",
+            )
             assertEquals("true", answer.str("restart_required"), answer.toString())
             val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
-            assertEquals("simple", json.parseToJsonElement(Files.readString(configFile)).jsonObject.str("desktopHome"))
+            val applied = json.parseToJsonElement(Files.readString(configFile)).jsonObject
+            assertEquals("simple", applied.str("desktopHome"))
+            assertEquals("manual", applied.str("codeDefaultPermissionMode"))
+            assertEquals("true", applied.str("mcpPersistentAlwaysAllowEnabled"))
+            assertEquals("claude-opus-5-5", applied.str("autoModeClassifierModel"))
             assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"), "it stays until a reopen")
 
             val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()

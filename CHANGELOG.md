@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
+
 ### Highlights
 - **Message a session on another machine over Tailscale.** `splice peer send walk-a@build-box "…"` reaches the session
   `walk-a` on `build-box`, another machine of the same Tailscale user with `splice share on`, which sees it as from

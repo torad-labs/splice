@@ -1,6 +1,6 @@
 // GET and PATCH /api/desktop/policy on a loopback control port, over a fixture home whose Claude Desktop library holds
 // splice's configuration, applied: what Settings reads (the five groups, each key's default, the value Desktop is given
-// and the console's own, the keys splice holds itself), what a PATCH refuses whole, and what one keeps: the console's
+// and the console's own, the keys splice holds itself), what a PATCH refuses, and what one keeps: the console's
 // value owner-only in the state folder, in Desktop's configuration at once, and back to the default on null.
 package splice.app.control.api.desktop
 
@@ -189,10 +189,78 @@ class DesktopPolicyRoutesTest {
     }
 
     @Test
-    fun `a PATCH with any key the console does not set, or any value not of its kind, keeps nothing`() = runBlocking {
+    fun `Claude Code default saves alongside the classifier and persistent MCP permission`() = runBlocking {
+        val mode = "codeDefaultPermissionMode"
+        val answer = patch(
+            """{"codeDefaultPermissionMode":"default","mcpPersistentAlwaysAllowEnabled":true,""" +
+                """"autoModeClassifierModel":"claude-sonnet-5"}""",
+        )
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        val stored = json.parseToJsonElement(Files.readString(overrides)).jsonObject
+        val shown = key(json.parseToJsonElement(get().bodyAsText()).jsonObject, mode)
+        assertEquals("manual", stored.str(mode))
+        assertEquals("manual", shown.str("effective"))
+        assertEquals("manual", shown.getValue("aliases").jsonObject.str("default"))
+        val profile = desktop()
+        assertEquals("manual", profile.str(mode))
+        assertEquals("true", profile.str("mcpPersistentAlwaysAllowEnabled"))
+        assertEquals("claude-sonnet-5", profile.str("autoModeClassifierModel"))
+    }
+
+    @Test
+    fun `all permission modes survive override reload and Claude Code settings import`() = runBlocking {
+        val mode = "codeDefaultPermissionMode"
+        Files.createDirectories(overrides.parent)
+        Files.createDirectories(home.resolve(".claude"))
+        for (input in listOf("default", "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")) {
+            val expected = if (input == "default") "manual" else input
+            Files.writeString(overrides, """{"$mode":"$input"}""")
+            val loaded = json.parseToJsonElement(get().bodyAsText()).jsonObject
+            assertEquals("[]", loaded.getValue("ignored").toString(), input)
+            assertEquals(expected, key(loaded, mode).str("override"), input)
+            assertEquals(HttpStatusCode.OK, patch("""{"$mode":"$input"}""").status)
+            assertEquals(expected, desktop().str(mode))
+            Files.writeString(home.resolve(".claude/settings.json"), """{"permissions":{"defaultMode":"$input"}}""")
+            val reset = patch("""{"$mode":null}""")
+            assertEquals(HttpStatusCode.OK, reset.status)
+            assertEquals(expected, key(json.parseToJsonElement(reset.bodyAsText()).jsonObject, mode).str("default"))
+            assertEquals(expected, desktop().str(mode))
+        }
+    }
+
+    @Test
+    fun `a mixed patch publishes valid changes and resets but retains each rejected key`() = runBlocking {
+        val initial = patch("""{"codeDefaultPermissionMode":"plan","mcpToolTimeoutSec":600}""")
+        assertEquals(HttpStatusCode.OK, initial.status)
+        val answer = patch(
+            """{"codeDefaultPermissionMode":"unknown","mcpToolTimeoutSec":null,"projectsEnabled":false,""" +
+                """"deploymentMode":"1p","notAKey":true,"desktopHome":"default","autoModeEnabled":"true"}""",
+        )
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        val body = json.parseToJsonElement(answer.bodyAsText()).jsonObject
+        assertEquals(
+            setOf("codeDefaultPermissionMode", "deploymentMode", "notAKey", "desktopHome", "autoModeEnabled"),
+            body.getValue("keys").jsonObject.keys,
+        )
+        val applied = body.getValue("applied").jsonArray.map { it.jsonPrimitive.content }.toSet()
+        assertEquals(setOf("mcpToolTimeoutSec", "projectsEnabled"), applied)
+        assertEquals("1", body.str("published"))
+        assertEquals("true", body.str("restart_required"))
+        assertEquals("plan", key(body, "codeDefaultPermissionMode").str("override"))
+        val profile = desktop()
+        assertEquals("plan", profile.str("codeDefaultPermissionMode"))
+        assertEquals("false", profile.str("projectsEnabled"))
+        assertEquals("1800", profile.str("mcpToolTimeoutSec"))
+        assertEquals("3p", profile.str("deploymentMode"))
+        val stored = json.parseToJsonElement(Files.readString(overrides)).jsonObject
+        assertEquals(setOf("codeDefaultPermissionMode", "projectsEnabled"), stored.keys)
+    }
+
+    @Test
+    fun `a PATCH without a valid key keeps nothing`() = runBlocking {
         val refusedBodies = listOf(
             """{"inferenceProvider":"bedrock"}""" to "inferenceProvider",
-            """{"projectsEnabled":false,"deploymentMode":"1p"}""" to "deploymentMode",
+            """{"deploymentMode":"1p","codeDefaultPermissionMode":false}""" to "deploymentMode",
             """{"notAKey":true}""" to "notAKey",
             """{"projectsEnabled":"yes"}""" to "projectsEnabled",
             """{"mcpToolTimeoutSec":5}""" to "mcpToolTimeoutSec",

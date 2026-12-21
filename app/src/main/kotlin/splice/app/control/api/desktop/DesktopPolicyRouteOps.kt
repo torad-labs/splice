@@ -22,7 +22,11 @@ import splice.client.desktop.GatewayModel
 
 /** A PATCH body read: the values to keep and the keys to put back to the default, or why it is refused. */
 internal sealed class PolicyPatch {
-    data class Changes(val set: Map<String, JsonElement>, val reset: Set<String>) : PolicyPatch()
+    data class Changes(
+        val set: Map<String, JsonElement>,
+        val reset: Set<String>,
+        val refused: Map<String, String>,
+    ) : PolicyPatch()
 
     /** Each refused key with why; [why] says it in one line. */
     data class Refused(val why: String, val keys: Map<String, String>) : PolicyPatch()
@@ -33,12 +37,13 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
     fun parse(body: JsonObject): PolicyPatch {
         if (body.isEmpty()) return PolicyPatch.Refused("name at least one policy key", emptyMap())
         val refused = body.mapNotNull { (key, value) -> refusal(key, value)?.let { key to it } }.toMap()
-        if (refused.isNotEmpty()) {
+        if (refused.size == body.size) {
             val (key, why) = refused.entries.first()
             return PolicyPatch.Refused("$key: $why", refused)
         }
-        val (reset, set) = body.entries.partition { it.value is JsonNull }
-        return PolicyPatch.Changes(set.associate { it.key to it.value }, reset.mapTo(mutableSetOf()) { it.key })
+        val (reset, set) = (body - refused.keys).entries.partition { it.value is JsonNull }
+        val values = set.associate { (key, value) -> key to checkNotNull(catalog.field(key)).kind.normalized(value) }
+        return PolicyPatch.Changes(values, reset.mapTo(mutableSetOf()) { it.key }, refused)
     }
 
     /** The console's values once [patch] is made of [held]. */
@@ -92,7 +97,10 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
         put("description", field.description)
         put("type", field.kind.wire)
         when (val kind = field.kind) {
-            is DesktopPolicyKind.Choice -> put("options", JsonArray(kind.options.map(::JsonPrimitive)))
+            is DesktopPolicyKind.Choice -> {
+                put("options", JsonArray(kind.options.map(::JsonPrimitive)))
+                put("aliases", JsonObject(kind.aliases.mapValues { JsonPrimitive(it.value) }))
+            }
             is DesktopPolicyKind.WholeNumber -> {
                 put("min", kind.min)
                 put("max", kind.max)

@@ -46,6 +46,8 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
     private val http: HttpClient = HttpClient.newBuilder()
         .version(HttpClient.Version.HTTP_1_1)
         .connectTimeout(Duration.ofMillis(SHARE_CONNECT_MS))
+        // A sharing machine is on this LAN or tailnet: no proxy ever stands between them (peers on the tailnet).
+        .proxy(HttpClient.Builder.NO_PROXY)
         .build()
     private val json = Json { ignoreUnknownKeys = true }
     private val connectSeconds = Duration.ofMillis(SHARE_CONNECT_MS).toSeconds()
@@ -58,10 +60,10 @@ internal class ShareHttp(private val io: CoroutineDispatcher) {
         return sent(uri, builder.build())
     }
 
-    /** [uri]'s answer to [body] posted as JSON. A server-mode sign-in's trade (F2) waits on the identity provider
-     *  too, so it is given longer than a read. */
-    suspend fun post(uri: URI, body: String): ShareAnswer {
-        val request = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(SHARE_TRADE_MS))
+    /** [uri]'s answer to [body] posted as JSON, waited for [answerMs]. A server-mode sign-in's trade (F2) waits on
+     *  the identity provider too, so by default it is given longer than a read; a peer message is given a read's. */
+    suspend fun post(uri: URI, body: String, answerMs: Long = SHARE_TRADE_MS): ShareAnswer {
+        val request = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(answerMs))
             .header("content-type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body))
             .build()

@@ -1,6 +1,9 @@
 // NEW: Oct 19, 2026 (docs/specs/peer-messaging.md 5): `splice peer`, the verbs that register, list, revoke and rotate
 // peers, set their webhooks, and send and read as one of them. Every verb is a call on the daemon's control plane: the
 // management verbs present the management key, and the `--as` verbs present the peer's own key from its file.
+//
+// Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): `send <peer>@<machine>` from a shell with no
+// peer bound and no `--as`, and `list --machine <machine>`, go to that machine's share listener (PeerTailnetVerbs).
 package splice.app.cli.peer
 
 import kotlinx.serialization.json.JsonArray
@@ -12,9 +15,13 @@ import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
+import splice.share.client.PeerDestination
 import java.nio.file.Path
 
 private const val PURGE_SWITCH = "--purge"
+
+// The flag that points `splice peer list` at another machine of the tailnet by its Tailscale name.
+private const val MACHINE_FLAG = "--machine"
 
 /** `splice peer <verb>`. [out] is stdout, [err] stderr, so `--json | jq` never reads a refusal. */
 internal class PeerCommand(
@@ -28,6 +35,7 @@ internal class PeerCommand(
     private val ask = PeerAsk(call, out)
     private val reader = PeerReader(call, out, err)
     private val hooks = HarnessHook(stdin::read, terminal, err)
+    private val tailnet = PeerTailnetVerbs(env, out, err)
 
     suspend fun run(args: List<String>): Int {
         val verb = args.firstOrNull().orEmpty()
@@ -45,7 +53,7 @@ internal class PeerCommand(
     }
 
     /** The verbs that present the management key. */
-    private fun manage(verb: String, rest: List<String>): Int? = when (verb) {
+    private suspend fun manage(verb: String, rest: List<String>): Int? = when (verb) {
         "register" -> PeerRegisterVerb(call, out, err, env).run(rest)
         "attach" -> PeerAttachVerb(call, out, err, env, hooks).run(rest)
         "list" -> list(rest)
@@ -62,9 +70,11 @@ internal class PeerCommand(
         else -> reader.status(rest)
     }
 
-    private fun list(args: List<String>): Int? {
-        val parsed = PeerArgsParser(emptySet(), setOf(JSON_SWITCH)).parse(args)?.takeIf { it.words.isEmpty() }
+    private suspend fun list(args: List<String>): Int? {
+        val parsed = PeerArgsParser(setOf(MACHINE_FLAG), setOf(JSON_SWITCH)).parse(args)?.takeIf { it.words.isEmpty() }
             ?: return null
+        // Another machine's sessions, read from its share listener: no key here is presented there.
+        parsed.values[MACHINE_FLAG]?.let { return tailnet.list(it, JSON_SWITCH in parsed.switches) }
         // The peers are printed a line each as they are read, which leaves the call no line of its own to print.
         return ask.managed(ControlRequest("GET", "/api/peers"), JSON_SWITCH in parsed.switches) { reply ->
             PeerLines(out).peers(reply)
@@ -142,11 +152,13 @@ internal class PeerCommand(
     }
 
     /** `send --as <name> [--id ID] [--pid P [--proc-start S]] <to> <text|->`: an id makes the send idempotent, and a
-     *  pid pins it to the process its target was resolved to. */
-    private fun send(args: List<String>): Int? {
+     *  pid pins it to the process its target was resolved to. A `<peer>@<machine>` target from a caller with no peer
+     *  bound and no `--as` goes straight to that machine, as from `shell@<this machine>`. */
+    private suspend fun send(args: List<String>): Int? {
         val parsed = PeerArgsParser(PeerSendFlags.VALUED, setOf(JSON_SWITCH)).parse(args)
         val words = parsed?.words?.takeIf { it.size == 2 && PeerSendFlags.valid(parsed.values) } ?: return null
         val text = if (words[1] == "-") stdin.read() else words[1]
+        straight(words[0], text, parsed)?.let { return it }
         val key = call.peerKey(parsed.values["--as"]) ?: return PeerExit.REFUSED
         val body = PeerSendFlags.body(words[0], text, parsed.values)
         val answer = call.call("POST", "/api/peers/self/send", key, body)
@@ -154,4 +166,28 @@ internal class PeerCommand(
         if (json && answer is PeerAnswer.Exit) answer.body?.let { out.line(it.toString()) }
         return ask.finish(answer, json) { JsonScalars.str(it, "msgId") }
     }
+
+    /** A send with no `--as` to [to] on another machine, from a caller with no peer bound: sent there straight, and its
+     *  exit code. Null when the daemon sends it instead: under `--as`, to a local target, or from a bound peer, which
+     *  sends as itself. */
+    private suspend fun straight(to: String, text: String, parsed: PeerArgs): Int? =
+        if ("--as" in parsed.values) {
+            null
+        } else {
+            straight(to, text, parsed.values["--id"], JSON_SWITCH in parsed.switches)
+        }
+
+    private suspend fun straight(to: String, text: String, id: String?, json: Boolean): Int? =
+        when (val destination = tailnet.destination(to)) {
+            is PeerDestination.Machine -> if (call.bound()) {
+                null
+            } else {
+                tailnet.send(destination, text, id, json)
+            }
+            is PeerDestination.Malformed -> {
+                err.line("splice peer: ${destination.reason}")
+                PeerExit.BAD_USAGE
+            }
+            is PeerDestination.Here -> null
+        }
 }

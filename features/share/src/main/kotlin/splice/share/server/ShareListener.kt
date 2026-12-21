@@ -7,6 +7,9 @@
 //   GET  /door/launch, GET /door/v1/models,
 //   POST /door/v1/...                       the door (door-network, ShareDoor): every model this machine serves,
 //                                           picked by the model a request names
+//   GET  /peers, POST /peers/send           peer messaging from this machine's owner's other machines (SharePeers,
+//                                           door-network "7. Peers on the tailnet"), each caller checked by
+//                                           TailnetOwnerCheck and answered in the peer routes' own JSON shape
 //
 // The per-command share (docs/specs/lan-share.md) is gone. Any other first path segment is a 404 in the Anthropic
 // error shape, in words a person can act on: this machine no longer shares one command at an address of its own, its
@@ -18,6 +21,7 @@ package splice.share.server
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
@@ -30,15 +34,24 @@ import io.ktor.server.netty.NettyApplicationEngine
 import io.ktor.server.plugins.origin
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.header
 import io.ktor.server.response.respondText
+import io.ktor.utils.io.readBuffer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import splice.core.json.SpliceJson
 import splice.core.server.HEAD_API_ROOT
 import splice.core.server.HEAD_LAUNCH_ROUTE
 import splice.core.server.ShareInfo
 import splice.core.topology.DOOR_SEGMENT
 import splice.core.topology.ShareConfig
+import splice.core.util.EnvReader
+import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import splice.http.listen.HttpListenerThreads
@@ -52,8 +65,14 @@ public class ShareListener(
     private val log: LogSink,
     /** The door, answered under `/door`; null where this daemon runs none. */
     private val door: ShareDoor? = null,
+    /** Peer messaging, answered under `/peers`; null where this daemon runs no peer routes. */
+    private val peers: SharePeers? = null,
+    /** Who a `/peers` caller is; null asks Tailscale itself (TailnetOwnerCheck). Tests name the caller here. */
+    peerCallers: PeerCallers? = null,
 ) {
     private val admission = LanAdmission(machine, share.hostnames, HostPrefixes(log))
+    private val callers: PeerCallers = peerCallers
+        ?: TailnetOwnerCheck(admission, TailnetIdentity(TailscaleCli(EnvReader(System::getenv))))
     private val json = Json { encodeDefaults = true }
     private val doorMessages = listOf(HEAD_API_ROOT, DOOR_MESSAGES_SEGMENT)
     private val doorCount = doorMessages + DOOR_COUNT_SEGMENT
@@ -85,14 +104,64 @@ public class ShareListener(
     }
 
     private suspend fun answer(call: ApplicationCall) {
-        val refusal = withContext(io) { admissionRefusal(call) }
-        if (refusal != null) return ShareErrors.refuse(call, HttpStatus.FORBIDDEN, refusal)
         val parts = call.request.path().split('/').filter(String::isNotEmpty)
+        val refusal = withContext(io) { admissionRefusal(call) }
+        if (refusal != null && parts.firstOrNull() == PEERS_SEGMENT) {
+            return peerReply(call, peerError(HttpStatus.FORBIDDEN, refusal))
+        }
+        if (refusal != null) return ShareErrors.refuse(call, HttpStatus.FORBIDDEN, refusal)
         when (parts.firstOrNull()) {
             null -> directory(call)
             DOOR_SEGMENT -> atDoor(call, parts.drop(1))
+            PEERS_SEGMENT -> atPeers(call, parts.drop(1))
             else -> ShareErrors.refuse(call, HttpStatus.NOT_FOUND, doorOnly(call))
         }
+    }
+
+    /** [rest], the path after `/peers`: the list (GET) or a send (POST to `send`), from a caller TailnetOwnerCheck
+     *  admits, named by the machine Tailscale says it is. Every answer is in the peer routes' JSON shape. */
+    private suspend fun atPeers(call: ApplicationCall, rest: List<String>) {
+        val peers = peers ?: return peerReply(
+            call,
+            peerError(HttpStatus.NOT_FOUND, "$machine takes no peer messages: its daemon runs no peer routes"),
+        )
+        val method = call.request.httpMethod
+        val sending = method == HttpMethod.Post && rest == listOf(PEERS_SEND_SEGMENT)
+        val listing = method == HttpMethod.Get && rest.isEmpty()
+        if (!sending && !listing) {
+            return peerReply(call, peerError(HttpStatus.NOT_FOUND, "no such path among $machine's peer routes"))
+        }
+        val caller = withContext(io) { callers.caller(call.request.origin.remoteAddress) }
+        val from = when (caller) {
+            is PeerCaller.Refused -> return peerReply(call, peerError(HttpStatus.FORBIDDEN, caller.reason))
+            is PeerCaller.Owner -> caller.machine
+        }
+        peerReply(call, if (sending) peerSend(call, peers, from) else peers.list(from))
+    }
+
+    /** A message's body read, at most [PEER_BODY_MAX_BYTES] of JSON, and handed to [peers] as from [from]. */
+    private suspend fun peerSend(call: ApplicationCall, peers: SharePeers, from: String): SharePeerAnswer {
+        if (!sentAsJson(
+                call,
+            )
+        ) {
+            return peerError(HttpStatus.BAD_REQUEST, "a peer message's body must be application/json")
+        }
+        val tooLarge =
+            peerError(HttpStatus.CONTENT_TOO_LARGE, "a peer message's body is at most $PEER_BODY_MAX_BYTES bytes")
+        val declared = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (declared != null && declared > PEER_BODY_MAX_BYTES) return tooLarge
+        val bytes = call.receiveChannel().readBuffer(PEER_BODY_MAX_BYTES + 1L).readByteArray()
+        if (bytes.size > PEER_BODY_MAX_BYTES) return tooLarge
+        return peers.send(from, JsonScalars.objectOrNull(SpliceJson.ignoreUnknown, bytes.decodeToString()))
+    }
+
+    private fun peerError(status: Int, reason: String): SharePeerAnswer =
+        SharePeerAnswer(status, buildJsonObject { put("error", reason) })
+
+    private suspend fun peerReply(call: ApplicationCall, answer: SharePeerAnswer) {
+        answer.retryAfter?.let { call.response.header(HttpHeaders.RetryAfter, it.toString()) }
+        call.respondText(answer.body.toString(), ContentType.Application.Json, HttpStatusCode.fromValue(answer.status))
     }
 
     /** `GET /`: this machine's name, and the empty list of commands that a 0.6.4 node's `splice remote` reads to tell
@@ -184,6 +253,14 @@ private const val SHARE_BIND_HOST = "0.0.0.0"
 // The paths after `/door` that a turn and a count are posted to, as Claude Code's Mantle dialect posts them.
 private const val DOOR_MESSAGES_SEGMENT = "messages"
 private const val DOOR_COUNT_SEGMENT = "count_tokens"
+
+// The first path segment of peer messaging on this listener, and the one after it a message is posted to.
+private const val PEERS_SEGMENT = "peers"
+private const val PEERS_SEND_SEGMENT = "send"
+
+// why: a peer's text is at most 32 KiB (docs/specs/peer-messaging.md 1.1); JSON can escape each of its bytes to six,
+// so 256 KiB holds every message that can be sent and bounds what a caller can make this machine read.
+private const val PEER_BODY_MAX_BYTES = 262_144
 
 // The path after `/door` another machine's discovery reads the door's models from.
 private const val DOOR_MODELS_SEGMENT = "models"

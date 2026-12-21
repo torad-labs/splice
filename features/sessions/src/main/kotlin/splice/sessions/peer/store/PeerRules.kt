@@ -7,7 +7,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 // why: a sendTo entry is a name, a seat name, or a session id (uuid or local_<uuid>); keep quotes and brackets out.
-private const val SEND_TO_ENTRY_PATTERN = "^[A-Za-z0-9_-]{1,128}$"
+// Dec 21, 2026 (peers on the tailnet): or one of those on another machine, `<target>@<machine>`, the machine one
+// lowercase DNS label as its Tailscale name is.
+private const val SEND_TO_ENTRY_PATTERN = "^[A-Za-z0-9_-]{1,128}(@[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$"
 
 internal const val ANY_TARGET = "*"
 
@@ -25,7 +27,8 @@ internal class PeerRules(private val configured: Set<String> = emptySet()) {
         val reason = when {
             !namePattern.matches(request.name) -> "a peer name is a lowercase letter, then 1 to 31 of a-z, 0-9 or -"
             !cwd.isAbsolute || !Files.isDirectory(cwd) -> "cwd must be an absolute path to a directory"
-            !validSendTo(request.sendTo) -> "sendTo is [\"*\"] or a list of names and session ids"
+            !validSendTo(request.sendTo) ->
+                "sendTo is [\"*\"] or a list of names and session ids, each here or as <name>@<machine>"
             else -> null
         }
         return reason?.let { PeerRegistration.Refused(PeerRefusal.INVALID, it) }

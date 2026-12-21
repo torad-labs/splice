@@ -74,6 +74,10 @@ internal class PeerCall(
         }
     }
 
+    /** Whether this caller is a bound peer (an owner ancestor, a key file or name in the environment, or a Codex
+     *  conversation), whose sends the daemon makes under that peer's name. */
+    fun bound(): Boolean = boundPeer() != null
+
     private fun boundPeer(): BoundPeer? {
         val ancestor = ancestorOwnedPeer()
         if (ancestor != null) return BoundPeer(ancestor, peerKeyPath(ancestor), fromEnvKeyFile = false)

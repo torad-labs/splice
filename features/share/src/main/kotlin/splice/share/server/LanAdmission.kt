@@ -57,6 +57,14 @@ internal class LanAdmission(
         return if (near) null else "requests from $address are not from this machine's LAN or its tailnet"
     }
 
+    /** Whether [ip] is a peer of this machine's tailnet, by the rule [refusal] admits one by: what the peer routes
+     *  take a message from (door-network, "7. Peers on the tailnet"), where a LAN source is not enough. False while
+     *  this machine's own networks cannot be read. */
+    fun tailnetPeer(ip: InetAddress): Boolean {
+        val links = attached.now()?.groupBy { it.link }?.values ?: return false
+        return onThisTailnet(ip, links)
+    }
+
     /** Whether [ip] is a peer on this machine's tailnet or a machine on its LAN. A tailnet peer is asked first, since
      *  Tailscale has already admitted it; a source on a datacenter interface's network is neither. */
     private fun near(ip: InetAddress, links: Collection<List<SharePrefix>>): Boolean = when {

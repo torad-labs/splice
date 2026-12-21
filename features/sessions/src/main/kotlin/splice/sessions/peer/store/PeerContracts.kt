@@ -18,10 +18,25 @@ public enum class DeliveryStatus(public val wire: String) {
 /** Who a frame Splice writes is from: the peer's helper socket and its registered name. Built only from PeerStore.
  *  [socket] is the frame's `from`, where receipts go; [replySocket] is the envelope's `from`, the one address a model
  *  reads and replies to. They differ for native-inbox peers whose receipts go to a return helper and whose replies go
- *  to their session's own inbox. */
-public data class PeerSender(val socket: String, val name: String, val replySocket: String = socket) {
+ *  to their session's own inbox.
+ *
+ *  Dec 21, 2026 (docs/peers.md, "Message a session on another machine"): a sender on another machine of the same
+ *  Tailscale owner has no socket here, so [inbox] is false and its frame carries no `from` at all, as a console note
+ *  carries none: no receipt goes back, and the receiver replies by [name], `<peer>@<machine>`. */
+public data class PeerSender(
+    val socket: String,
+    val name: String,
+    val replySocket: String = socket,
+    val inbox: Boolean = true,
+) {
     public val address: String get() = "uds:$socket"
     public val replyAddress: String get() = "uds:$replySocket"
+
+    /** The frame's `from`, where receipts go, or null for a sender with no inbox here. */
+    public val frameFrom: String? get() = address.takeIf { inbox }
+
+    /** The envelope's `from`, where replies go, or null for a sender with no inbox here. */
+    public val replyFrom: String? get() = replyAddress.takeIf { inbox }
 }
 
 public sealed class InboundFrame {

@@ -153,6 +153,39 @@ always read from its file and sent as a bearer header, never appearing in the co
 socket without spawning a duplicate `peer-host` helper) and exports `SPLICE_PEER_NAME` and `SPLICE_PEER_KEY_FILE` into
 `agy` automatically.
 
+## Message a session on another machine
+
+With `splice share on` on both machines, a session on one of your machines can message a session or peer on another
+of them over Tailscale. Address it as `<peer>@<machine>`, where `<machine>` is the other machine's Tailscale name (its
+MagicDNS short name, as `tailscale status` shows it):
+
+```
+splice peer send --as gary walk-a@build-box "is the build green?"     # as the peer gary on this machine
+splice peer send walk-a@build-box "is the build green?"               # from a shell: arrives as shell@laptop
+splice peer list --machine build-box                                  # the sessions build-box takes messages for
+```
+
+The session on build-box sees the message as from `gary@laptop`, or `shell@laptop` when the send came from a shell
+with no peer bound and no `--as`. It replies the same way: `splice peer send gary@laptop "green"`. A target with no
+`@`, or one naming this machine, is an ordinary local send.
+
+- **The sending side.** A bound peer's send goes through this machine's daemon, which checks the peer's `sendTo` (it
+  must hold `*` or the whole address, `walk-a@build-box`) and its send rate, then posts to build-box's share listener
+  with `from` set to the peer's own name, never anything the request says. A send from a shell goes straight to
+  build-box with no `from`. The machine name must resolve to a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48):
+  a name that resolves anywhere else is refused before anything is sent. A machine that does not answer is
+  `unavailable` (503); its own refusals (404 for no such session, 409, 413, 429) are passed back as it gave them.
+- **The receiving side.** The share listener answers `POST /peers/send` and `GET /peers` only to a caller on this
+  machine's tailnet that `tailscale whois` names as an untagged node of the same Tailscale user as this machine.
+  Another user's node shared into the tailnet, a tagged node, a LAN address, a browser page, or a machine where the
+  `tailscale` CLI is missing or not logged in is refused with 403 and a sentence saying why. The message is then
+  resolved and delivered exactly as a local send is, under the sender's rate (20 at once, 60 a minute per
+  `<from>@<machine>`), with the same text limit and the same `id` rules. It never goes through seatd.
+- **What another machine can read.** `GET /peers` gives each session's `name`, `displayName`, `seat`, `alive` and
+  `transport`, and nothing else: no socket, key, pid, session id, scope or webhook.
+- **No reply socket.** The frame names no `from` address on this machine, so a reply or receipt cannot be sent back
+  over the socket; the recipient replies with `splice peer send <from>@<machine>`.
+
 ## Push each message to a webhook
 
 ```
@@ -386,3 +419,18 @@ Here is what Splice does guarantee:
 
 So `check: registered` tells you the address belongs to a live session. It does not prove which process wrote
 the message.
+
+### Across machines
+
+A message from another machine (`<peer>@<machine>`) crosses a second boundary: **the Tailscale user**. The receiving
+machine trusts Tailscale's answer to `tailscale whois` for the caller's address, and admits only an untagged node of
+its own Tailscale user. Tailscale's WireGuard encrypts and authenticates the traffic between the two machines; the HTTP
+on top of it carries no key of its own.
+
+- **The machine name is Tailscale's.** The `@<machine>` a recipient sees is the name Tailscale gives the caller's node,
+  never one taken from the request.
+- **The peer name is the other machine's claim.** The `from` in front of the `@` is whatever that machine's splice
+  says sent it, checked only for the shape of a peer name. Any process of your Tailscale user on that machine can send
+  as `anything@that-machine`. Treat it as you treat a same-user process here: a label, not a proof.
+- **Nothing reaches other users.** A node another user shared into your tailnet, or a tagged server, is refused even
+  when it can reach the port.

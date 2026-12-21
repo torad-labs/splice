@@ -5,6 +5,7 @@ package splice.app.control.peer
 
 import kotlinx.serialization.json.JsonObject
 import splice.core.harness.HarnessCatalog
+import splice.core.topology.ShareConfig
 import splice.sessions.peer.store.SendOutcome
 import splice.sessions.registry.SessionRecord
 
@@ -93,6 +94,8 @@ internal data class PeerServices(
     val harnesses: HarnessCatalog = HarnessCatalog(),
     /** The daemon's one subscription to seatd's events, which every seat reader shares while it holds. */
     val seats: SeatdSeatEvents? = null,
+    /** `[share] port`, which a send to `<peer>@<machine>` posts to on the other machine (peers on the tailnet). */
+    val sharePort: Int = ShareConfig().port,
 )
 
 internal fun interface PeerServiceSource {

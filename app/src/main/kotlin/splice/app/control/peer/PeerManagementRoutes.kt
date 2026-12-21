@@ -36,7 +36,14 @@ internal class PeerManagementRoutes(
 
     /** GET /api/peers: sweeps stale peers, then lists registered peers plus live seatd seats (including pipes). */
     suspend fun list(call: ApplicationCall) {
-        retirement.sweep().forEach { name -> dropRuntime(name, purge = false) }
+        PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("peers", JsonArray(entries(sweep = true))) })
+            .send(call)
+    }
+
+    /** Every registered peer, then every live seatd seat no peer matched, each as GET /api/peers describes it. With
+     *  [sweep], stale peers are retired first; the tailnet's read of the list retires nothing. */
+    suspend fun entries(sweep: Boolean): List<JsonObject> {
+        if (sweep) retirement.sweep().forEach { name -> dropRuntime(name, purge = false) }
         val liveSeats = parts.seatd?.listSeats()?.filter { it.alive }.orEmpty()
         val records = parts.registry.read()
         val matchedSeats = mutableSetOf<String>()
@@ -53,8 +60,7 @@ internal class PeerManagementRoutes(
                     ?.process?.messagingSocketPath
                 Describe.seat(seat, socket)
             }
-        PeerReplies.ok(HttpStatusCode.OK, buildJsonObject { put("peers", JsonArray(registered + discovered)) })
-            .send(call)
+        return registered + discovered
     }
 
     /** POST /api/peers/prune: retires dead/gone-seat owners and optionally prunes stale persistent registrations. */

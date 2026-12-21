@@ -24,7 +24,7 @@ const keys = (d: Daemon, ...k: string[]) => tmux(d, "send-keys", "-t", SESSION, 
  *  launch through the person's own Splice, never this home's. */
 function launcher(file: string): boolean {
   const real = realpathSync(file);
-  if (/^(splice-launch|hostshield|hostshield-path)$/.test(basename(real))) return true;
+  if (basename(real) === "splice-launch") return true;
   const head = Buffer.alloc(200);
   const fd = openSync(real, "r");
   const n = readSync(fd, head, 0, head.length, 0);

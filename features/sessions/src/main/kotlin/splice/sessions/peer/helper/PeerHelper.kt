@@ -23,6 +23,7 @@ import java.nio.channels.FileLock
 import java.nio.channels.OverlappingFileLockException
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.security.SecureRandom
@@ -38,8 +39,21 @@ public class PeerStateFiles(stateDir: Path, name: String) {
     public val helperLog: Path = dir.resolve("helper.log")
     internal val lock: Path = dir.resolve("helper.lock")
 
-    /** A competing helper or a purge in this JVM also counts as contention. */
-    internal fun tryLock(channel: FileChannel): FileLock? = try {
+    /** Both startup and purge must own the same lock before changing the mailbox. */
+    internal fun tryLock(): HelperLock? {
+        val mode = checkNotNull(SecureFile.CREATE_0600) { "the peer's filesystem keeps no POSIX modes" }
+        val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)
+        val channel = FileChannel.open(lock, options, mode)
+        var held: FileLock? = null
+        try {
+            held = tryLock(channel)
+            return held?.let { HelperLock(channel, it) }
+        } finally {
+            if (held == null) channel.close()
+        }
+    }
+
+    private fun tryLock(channel: FileChannel): FileLock? = try {
         channel.tryLock()
     } catch (failure: OverlappingFileLockException) {
         HandledFailures.record("peer_helper.try_lock", failure)
@@ -145,19 +159,10 @@ internal class PeerHelper(
 
     private fun lock(files: PeerStateFiles): LockTry = Cancellables.runCatchingCancellable {
         val open = SecureFile.ownerOnlyDirectory(files.dir)
-        val mode = SecureFile.CREATE_0600
-        if (open != null || mode == null) {
-            LockTry.Refused("the peer's state folder stays open: ${open ?: "its filesystem keeps no POSIX modes"}")
+        if (open != null) {
+            LockTry.Refused("the peer's state folder stays open: $open")
         } else {
-            val options = setOf(StandardOpenOption.CREATE, StandardOpenOption.WRITE)
-            val channel = FileChannel.open(files.lock, options, mode)
-            var held: FileLock? = null
-            try {
-                held = files.tryLock(channel)
-                held?.let { LockTry.Held(HelperLock(channel, it)) } ?: LockTry.Busy
-            } finally {
-                if (held == null) channel.close()
-            }
+            files.tryLock()?.let { LockTry.Held(it) } ?: LockTry.Busy
         }
     }.getOrElse { LockTry.Refused("the peer's lock cannot be taken: ${SafeFailureText.render(it)}") }
 }

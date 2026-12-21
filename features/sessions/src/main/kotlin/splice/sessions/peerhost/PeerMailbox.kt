@@ -29,11 +29,9 @@ import splice.sessions.peercontrol.PriorSend
 import splice.sessions.peercontrol.SentRecord
 import splice.sessions.peercontrol.WebhookTestResult
 import splice.upstream.codemode.ProcessWaiter
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -152,21 +150,20 @@ public class PeerMailbox(
     // helper.lock means the last log and journal writes are done. Hold that lock through removal.
     override suspend fun purge(name: String) {
         val files = PeerStateFiles(stateDir, name)
-        if (Files.isSymbolicLink(files.dir) || Files.notExists(files.lock, LinkOption.NOFOLLOW_LINKS)) {
-            removeMailbox(name, files.dir)
-            return
-        }
-        FileChannel.open(files.lock, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS).use { channel ->
-            val removed = withTimeoutOrNull(PEERS_CLOSE_WAIT_MS) {
-                var held = files.tryLock(channel)
-                while (held == null) {
-                    waiter.wait(PURGE_RECHECK_MS)
-                    held = files.tryLock(channel)
-                }
-                held.use { removeMailbox(name, files.dir) }
+        if (!Files.isDirectory(files.dir, LinkOption.NOFOLLOW_LINKS)) return removeMailbox(name, files.dir)
+        val removed = withTimeoutOrNull(PEERS_CLOSE_WAIT_MS) {
+            var held = files.tryLock()
+            while (held == null) {
+                waiter.wait(PURGE_RECHECK_MS)
+                held = files.tryLock()
             }
-            checkNotNull(removed) { "Peer revoked, but its helper is still closing; the mailbox was not purged" }
+            try {
+                removeMailbox(name, files.dir)
+            } finally {
+                held.release()
+            }
         }
+        checkNotNull(removed) { "Peer revoked, but its helper is still closing; the mailbox was not purged" }
     }
 
     private fun removeMailbox(name: String, dir: Path) {

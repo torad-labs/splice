@@ -25,18 +25,18 @@ private const val REMOVED_FILE = "removed-own-logins.json"
 // why: what a place with no readable account is removed under: its card is gone until a login it can read appears.
 private const val NO_ACCOUNT = "none"
 
-public class ClaudeRemovedOwnLogins(private val storeDir: Path, private val log: LogSink = LogSink { }) {
+internal class ClaudeRemovedOwnLogins(private val storeDir: Path, private val log: LogSink = LogSink { }) {
     private val file: Path get() = storeDir.resolve(REMOVED_FILE)
     private val codec = ListSerializer(String.serializer())
 
     /** Whether [view] is a login the person removed from splice. */
-    public fun removed(view: ClaudeLoginPlaceView): Boolean = key(view) in read()
+    fun removed(view: ClaudeLoginPlaceView): Boolean = key(view) in read()
 
     /** Whether [account] is one whose login the person removed from splice. */
-    public fun removedAccount(account: String): Boolean = account in read()
+    fun removedAccount(account: String): Boolean = account in read()
 
     /** Takes [view]'s login out of splice. */
-    public fun remove(view: ClaudeLoginPlaceView) {
+    fun remove(view: ClaudeLoginPlaceView) {
         val all = read() + key(view)
         Files.createDirectories(storeDir)
         SecureFile.writeAtomic0600(file, Json.encodeToString(codec, all.toList()))

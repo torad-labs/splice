@@ -35,8 +35,8 @@ import splice.usage.budgets.BudgetEnforcement
 import splice.usage.budgets.BudgetStore
 import java.nio.file.Path
 
-/** Only for offline route enumeration. This instance is never bound to a listener. */
-internal class RouteClaimPorts : ConsolePorts {
+/** Isolated route enumeration and qualification probes only; never used by the serving daemon. */
+internal class RouteClaimPorts(codeMode: HeadCodeModeControls? = null) : ConsolePorts {
     override val modePolicies: splice.app.modes.ModePolicyResolver? = null
     override val modeLaunchClaims: splice.app.modes.ModeLaunchClaimer? = null
     override val performance: splice.app.observability.PerfTelemetry? = null
@@ -75,12 +75,11 @@ internal class RouteClaimPorts : ConsolePorts {
     override val wrapperBin: Path? = null
     override val wires: WireTaps? = null
     override val lifecycle = RouteClaimLifecycle()
-    override val turns = RouteClaimTurns()
+    override val turns = RouteClaimTurns(codeMode)
 }
 
-internal class RouteClaimTurns : ConsoleTurnPorts {
+internal class RouteClaimTurns(override val codeMode: HeadCodeModeControls?) : ConsoleTurnPorts {
     override val providerTraces: Map<String, TurnsHead> = emptyMap()
-    override val codeMode: HeadCodeModeControls? = null
     override val foreground: ForegroundToolActivity? = null
     override val live: LiveTurnsByHead? = null
     override val replies: LiveReplies? = null

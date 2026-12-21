@@ -42,7 +42,6 @@ import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.EnvReader
 import splice.diagnostics.doctor.AccountPoolsRead
-import splice.diagnostics.doctor.accounts.AccountPoolText
 import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.diagnostics.playground.PlaygroundHead
 import splice.head.usage.CredentialQuotaFiles
@@ -162,8 +161,8 @@ class ClaudeNativePoolWiringTest {
                 Files.writeString(state.resolve("mgmt-key"), rig.key.get())
                 val env = mapOf("SPLICE_STATE_DIR" to state.toString())
                 val read = JdkAccountPoolRead()(rig.server.listeningPort, EnvReader { env[it] })
-                val pools = assertInstanceOf(AccountPoolsRead.Read::class.java, read).pools
-                val said = AccountPoolText().summary(pools.getValue(NATIVE_HEAD))
+                val pools = assertInstanceOf(AccountPoolsRead.Read::class.java, read)
+                val said = requireNotNull(pools.summary(NATIVE_HEAD))
                 assertTrue(said.contains("Synthetic used up on every login"), said)
             } finally {
                 rig.close()

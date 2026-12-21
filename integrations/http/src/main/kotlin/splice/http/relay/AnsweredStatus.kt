@@ -3,7 +3,7 @@
 // comes after it, a refusal, a silence or an answer that is no stream, is said as the stream's error event. Whoever
 // records how the request went reads the status here, so a 429 that came late is still a refusal in the ledger and a
 // server that never answered is never a served turn.
-package splice.share.server
+package splice.http.relay
 
 import io.ktor.server.application.ApplicationCall
 import io.ktor.util.AttributeKey
@@ -12,7 +12,7 @@ public object AnsweredStatus {
     private val late = AttributeKey<Int>("splice.relay.late-status")
 
     /** [call]'s stream was already open when its answer came as [status]. */
-    internal fun late(call: ApplicationCall, status: Int) {
+    public fun late(call: ApplicationCall, status: Int) {
         call.attributes.put(late, status)
     }
 

@@ -34,12 +34,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import splice.core.util.HandledFailures
 import splice.http.SseFraming
 import splice.upstream.Waiter
-import splice.upstream.codemode.ProcessWaiter
 import kotlin.time.Duration
 
 /** The clock a relay that keeps its client alive goes by. The time it tells passes on [waiter]: the process clock,
  *  unless a test hands it one it steps. */
-public class RelayClock(private val waiter: Waiter = ProcessWaiter()) {
+internal class RelayClock(private val waiter: Waiter) {
     /** True once [awaited] has ended. False once [ms] have passed with it still going; it goes on, and the caller
      *  may ask again. Something that ends as the time passes has ended. */
     internal suspend fun endedWithin(ms: Long, awaited: Job): Boolean = coroutineScope {

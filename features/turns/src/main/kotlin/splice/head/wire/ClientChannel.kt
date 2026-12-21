@@ -40,6 +40,7 @@ import splice.head.wire.observation.DeliveredFrame
 import splice.upstream.Ticker
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 // first_delta detection reads the frame prefix — the emitter's event name, not a literal
 // stop-reason (L3 walls stay intact; this only OBSERVES the already-built frame).
@@ -142,7 +143,7 @@ internal class ClientChannel(
     internal val pacer = DeltaPacer()
     private val bursts = ArrivalBursts()
     internal val delivery = ClientDeliveryObservation()
-    private var lastWriteMs: Long? = null
+    private val lastWriteMs = AtomicReference<Long?>(null)
 
     private val pacerLoop = DeltaPacerLoop(this)
     private val pinger = ClientPinger(this)
@@ -235,8 +236,7 @@ internal class ClientChannel(
         }
         val wroteAtMs = clock()
         val bytes = Utf8Length.of(frame) // bytes on the wire, not UTF-16 chars
-        lastWriteMs?.let { perf.maxCount(PerfKeys.OUT_GAP_MAX_MS, wroteAtMs - it) }
-        lastWriteMs = wroteAtMs
+        lastWriteMs.getAndSet(wroteAtMs)?.let { perf.maxCount(PerfKeys.OUT_GAP_MAX_MS, wroteAtMs - it) }
         socketFrames.incrementAndGet()
         perf.add(PerfKeys.WRITE_MS, wroteAtMs - t)
         perf.add(PerfKeys.FRAMES_OUT, 1)

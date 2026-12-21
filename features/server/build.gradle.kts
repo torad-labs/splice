@@ -9,7 +9,6 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":integrations-storage"))
     implementation(project(":integrations-http"))
-    implementation(project(":features-share"))
     // a kept-alive turn's silences are waited out on the runtime's Waiter seam (ServerMode's constructor names it).
     implementation(project(":integrations-upstream"))
     implementation(libs.ktor.server.core)
@@ -18,8 +17,8 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     // a telemetry relay (F8) stamps OTLP requests in protobuf field by field, with protobuf-java's own reader.
     implementation(libs.protobuf.java)
-    // A test stands in for a head, whose contract (SharedHead) names features-launch's LaunchSpec.
-    testImplementation(project(":features-launch"))
+    // Exercise the same HTTP relay that app injects in production.
+    testImplementation(project(":features-share"))
     testImplementation(testFixtures(project(":core")))
     testImplementation(variantOf(libs.netty.transport.native.epoll) { classifier("linux-x86_64") })
     testImplementation(libs.kotlinx.coroutines.test)

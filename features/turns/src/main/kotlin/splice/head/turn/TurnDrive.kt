@@ -58,21 +58,28 @@ internal data class TurnDrive(
     /** Construction-time wiring: the provider route, account handoff and retry ledger the turn posts with. */
     val wiring: TurnDriveWiring = TurnDriveWiring(),
 ) {
-    /** The three per-turn CLAIMS, in the component that claims them (kt-no-atomic-in-data-class).
-     *
-     *  The rule's harm is value semantics — a `copy()` handing a second TurnDrive the same handle (or
-     *  silently dropping it), `equals` comparing handles by reference — and the fix it prescribes is
-     *  the owner's shape: whoever calls `compareAndSet` gives the handle a private field and a NAMED
-     *  method, and the bundle reaches it through that name. So the atomics stop being members of the
-     *  value bundle and become this holder's private state; the drive's public surface is unchanged
-     *  (`recordRawRound` / `rawRoundUsage` / `claimUsageStamp` / `claimAccountBoundary` keep their
-     *  names and signatures), which is what keeps the change a declaration-and-wiring diff.
-     *
-     *  NESTED, deliberately: concentration does not bill nested types (NESTED_TYPE_DECL is reported,
-     *  not charged), so this costs the file nothing, and the claims cannot drift away from the drive
-     *  whose lifecycle they describe. It also cannot re-trip this rule — verified by probe, not
-     *  assumed: ast-grep's `has` does not reach into a nested class body. */
-    private class TurnClaims {
+    /** One drive owns the evolving request, login and accounting claims. Copying its construction inputs
+     *  starts a new turn; an account handoff publishes the selected login and quota together. */
+    private class Progress(inputs: TurnInputs) {
+        @Volatile var selection = inputs.accountQuota
+
+        @Volatile var body: JsonObject? = null
+
+        @Volatile var held = PerfHeld()
+
+        @Volatile var rounds: RoundInterceptor? = null
+
+        @Volatile var speed: TurnSpeed? = null
+
+        @Volatile var turnId: String? = inputs.trace?.turnId
+            private set
+
+        @Synchronized
+        fun sentTurnId(perf: TurnPerf): String = turnId ?: UUID.randomUUID().toString().also { id ->
+            turnId = id
+            perf.observations?.let { it.update(it.scope, it.links.copy(turnId = id)) }
+        }
+
         private val rawRoundUsage = AtomicReference<RoundUsage?>(null)
         private val usageStampClaim = AtomicBoolean(false)
         private val accountBoundaryClaim = AtomicBoolean(false)
@@ -110,42 +117,32 @@ internal data class TurnDrive(
         fun claimAccountBoundary(): Boolean = accountBoundaryClaim.compareAndSet(false, true)
     }
 
-    /** The request the turn sends once its capabilities placed their text (docs/specs/harness.md, decision 5): set
-     *  once, before the first round, by the drive; null while the built request goes as it was built. */
-    private class PlacedRequest {
-        @Volatile var body: JsonObject? = null
-
-        @Volatile var held: PerfHeld = PerfHeld()
-
-        @Volatile var rounds: RoundInterceptor? = null
-    }
-
-    private val placedRequest = PlacedRequest()
+    private val progress = Progress(inputs)
 
     /** The turn sends [body] in place of the built request, from its first round on. */
     internal fun place(body: JsonObject) {
-        placedRequest.body = body
+        progress.body = body
     }
 
     /** The turn's rounds pass through [rounds], which answers the model's calls of a capability (docs/specs/harness.md,
      *  decision 12): set once, before the first round, on a head whose provider wraps none of its own rounds. */
     internal fun answering(rounds: RoundInterceptor) {
-        placedRequest.rounds = rounds
+        progress.rounds = rounds
     }
 
     /** What the turn's capabilities did, for its perf row (docs/specs/harness.md, decision 10). */
-    internal var held: PerfHeld
-        get() = placedRequest.held
-        set(value) {
-            placedRequest.held = value
-        }
+    internal val held: PerfHeld get() = progress.held
+
+    internal fun recordHeld(value: PerfHeld) {
+        progress.held = value
+    }
 
     fun interface SourceRoundStarted {
         fun started(job: kotlinx.coroutines.Job)
     }
 
     /** The upstream request, typed: the wire itself, serialized per round by the round strategy. */
-    val requestBody: JsonObject get() = placedRequest.body ?: inputs.built.requestBody
+    val requestBody: JsonObject get() = progress.body ?: inputs.built.requestBody
     val meta: TurnMeta get() = inputs.built.meta
     val slot: InflightGate.Slot get() = inputs.slot.held
     val t0: Long get() = inputs.t0
@@ -162,22 +159,21 @@ internal data class TurnDrive(
     val toolSearch: ToolSearchPolicy? get() = inputs.built.toolSearch
 
     /** Optional gateway-local wrapper around each posted round. */
-    val roundInterceptor: RoundInterceptor? get() = inputs.built.roundInterceptor ?: placedRequest.rounds
+    val roundInterceptor: RoundInterceptor? get() = inputs.built.roundInterceptor ?: progress.rounds
 
     /** Current login. Only a pre-accept native refusal can replace it within this turn. */
-    var account: AccountSelection? = inputs.accountQuota.account
-    var quota: QuotaTracker? = inputs.accountQuota.quota
+    val account: AccountSelection? get() = progress.selection.account
+    val quota: QuotaTracker? get() = progress.selection.quota
 
-    /** Trace ownership when captured; otherwise minted only when this drive actually posts to a tap. */
-    var turnId: String? = trace?.turnId
-        private set
-
-    fun sentTurnId(): String = turnId ?: UUID.randomUUID().toString().also { id ->
-        turnId = id
-        perf.observations?.let { it.update(it.scope, it.links.copy(turnId = id)) }
+    internal fun adopt(account: AccountSelection, quota: QuotaTracker?) {
+        progress.selection = inputs.accountQuota.copy(account = account, quota = quota)
     }
 
-    private val claims = TurnClaims()
+    /** Trace ownership when captured; otherwise minted only when this drive actually posts to a tap. */
+    val turnId: String? get() = progress.turnId
+
+    fun sentTurnId(): String = progress.sentTurnId(perf)
+
     val collectPerf = CollectPerf()
 
     /** This turn's run of empty reasoning, across its rounds, read by both transports' round drivers. */
@@ -200,8 +196,11 @@ internal data class TurnDrive(
 
     /** How fast the model server read and wrote this turn, from its own `timings`, once a round finished with them;
      *  the server ledger carries it (server mode, F5). */
-    @Volatile
-    var speed: TurnSpeed? = null
+    val speed: TurnSpeed? get() = progress.speed
+
+    internal fun recordSpeed(speed: TurnSpeed) {
+        progress.speed = speed
+    }
 
     /** The turn.s one retry ledger and its waits (failure-handling slice 4): handed to every post of the turn,
      *  so a budget one spends is spent for all. Null for a drive built without one, whose posts each keep
@@ -235,17 +234,17 @@ internal data class TurnDrive(
     /** Records exactly the usage an intercepted raw post returned before code mode can use it to
      *  assemble another hidden round. Input/cache are cumulative snapshots; output/reasoning accrue. */
     internal fun recordRawRound(outcome: TurnOutcome) {
-        claims.mergeRawRound(outcome)
+        progress.mergeRawRound(outcome)
     }
 
     /** The completed-round prefix available when cancellation interrupts a later raw post. */
-    internal fun rawRoundUsage(): Usage? = claims.rawUsage()
+    internal fun rawRoundUsage(): Usage? = progress.rawUsage()
 
     /** Finish and cancellation share this per-turn claim, so a known prefix cannot be stamped twice. */
-    internal fun claimUsageStamp(): Boolean = claims.claimUsageStamp()
+    internal fun claimUsageStamp(): Boolean = progress.claimUsageStamp()
 
     /** True once on the first round after an account switch. */
-    internal fun claimAccountBoundary(): Boolean = claims.claimAccountBoundary()
+    internal fun claimAccountBoundary(): Boolean = progress.claimAccountBoundary()
 
     /** The client session's short tag for log lines and perf rows; null when it sent none. */
     internal fun sessionTag(): String? = meta.scope.sessionId?.take(SESSION_TAG_CHARS)

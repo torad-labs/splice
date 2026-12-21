@@ -50,6 +50,8 @@ import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 private const val HOUR_MS = 60L * 60 * 1000
 
@@ -96,7 +98,6 @@ public class EconomicsStore(
         val usd = pricedBy.usd(turn.model, turn.counters(), now)
         val failed = OutcomeTags.isFailedWithoutUsage(outcome, turn.counters())
         synchronized(lock) {
-            loadUnderLock()
             val b = buckets[hour] ?: EconomicsBucket(hour)
             buckets[hour] = b.copy(
                 counts = b.counts.record(turn),
@@ -117,7 +118,7 @@ public class EconomicsStore(
                 cost = priced(b.cost, usd, localStep, !localStep && plans(account), failed),
             )
             trimUnderLock()
-            version += 1
+            version.incrementAndGet()
         }
         CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
     }
@@ -135,16 +136,15 @@ public class EconomicsStore(
      */
     public fun trimBefore(momentMs: Long): Int {
         val dropped = synchronized(lock) {
-            loadUnderLock()
-            dropHoursEndingBefore(momentMs).also { if (it > 0) version += 1 }
+            dropHoursEndingBefore(momentMs).also { if (it > 0) version.incrementAndGet() }
         }
         // The promise is about the FILE, not about this call. A read that landed between the config
         // patch and this save has already dropped the expired hours from memory, so this call can
         // drop none of them while every one of them is still on disk: persist whenever memory is
         // ahead of the file, not when this call happened to be the one that moved it.
-        if (synchronized(lock) { version > persistedVersion }) {
+        if (synchronized(lock) { version.get() > persisted.get().version }) {
             flushNow()
-            synchronized(writeLock) { lastWriteFailure }?.let { throw it }
+            synchronized(writeLock) { persisted.get().failure }?.let { throw it }
         }
         return dropped
     }
@@ -169,7 +169,6 @@ public class EconomicsStore(
     /** Buckets inside the retention window, oldest first. */
     public fun read(): List<EconomicsBucket> {
         val (ordered, dropped) = synchronized(lock) {
-            loadUnderLock()
             val dropped = trimUnderLock()
             buckets.values.sortedBy { it.hour } to dropped
         }
@@ -198,14 +197,13 @@ public class EconomicsStore(
      */
     public fun backfill(hours: List<EconomicsBucket>): List<EconomicsBucket> {
         val (snapshot, v) = synchronized(lock) {
-            loadUnderLock()
             hours.forEach { hour -> buckets.putIfAbsent(hour.hour, hour) }
             trimUnderLock()
             val ordered = buckets.values.sortedBy { it.hour }
             buckets.clear()
             ordered.forEach { buckets[it.hour] = it }
-            version += 1
-            ordered to version
+            version.incrementAndGet()
+            ordered to version.get()
         }
         persist(snapshot, v)
         return snapshot
@@ -215,8 +213,7 @@ public class EconomicsStore(
      *  nothing has touched yet writes back the hours on disk rather than an empty list over them. */
     public fun flushNow() {
         val (snapshot, v) = synchronized(lock) {
-            loadUnderLock()
-            buckets.values.sortedBy { it.hour } to version
+            buckets.values.sortedBy { it.hour } to version.get()
         }
         persist(snapshot, v)
     }
@@ -226,25 +223,17 @@ public class EconomicsStore(
     private val lock = Any()
     private val writeLock = Any()
     private val codec = EconomicsCodec()
-    private val buckets = LinkedHashMap<Long, EconomicsBucket>()
-    private var loaded = false
-    private var version = 0L
 
-    @Volatile
-    private var persistedVersion = -1L
+    // Materialized once, only under lock. A flush before the first turn must still preserve existing history.
+    private val buckets by lazy(LazyThreadSafetyMode.NONE) { readFromDisk().associateByTo(LinkedHashMap()) { it.hour } }
+    private val version = AtomicLong()
     private val writeScheduled = AtomicBoolean(false)
 
-    /** Guarded by [writeLock]: why the last write failed, or null when it landed. The flush retries itself,
-     *  so only the first failure of a streak is logged, and a write that lands ends the streak. */
-    private var lastWriteFailure: Throwable? = null
+    /** Published together after each write. A failed flush leaves the last durable version intact. */
+    private data class WriteResult(val version: Long = -1L, val failure: Throwable? = null)
 
+    private val persisted = AtomicReference(WriteResult())
     private val unreadable = UnreadableFileGuard(file, clock, log)
-
-    private fun loadUnderLock() {
-        if (loaded) return
-        loaded = true
-        readFromDisk().forEach { buckets[it.hour] = it }
-    }
 
     // A window that keeps everything trims nothing: the null cutoff is the whole of `forever`, and
     // the hours stay exactly as they are rather than being compared against an invented horizon.
@@ -258,7 +247,7 @@ public class EconomicsStore(
     private fun trimUnderLock(): Boolean {
         val cutoffMs = kept.now().cutoffMs(clock()) ?: return false
         if (dropHoursEndingBefore(cutoffMs) == 0) return false
-        version += 1
+        version.incrementAndGet()
         return true
     }
 
@@ -284,7 +273,7 @@ public class EconomicsStore(
     // OVERWROTE the hourly history without a trace. It then said so and still overwrote it, so a sudo run
     // that left the file root-owned would lose the whole window at the next turn (audit, Nov 9, 2026). Now
     // the file is marked, and the first write sets it aside ([UnreadableFile]) before it writes a new one.
-    // Cold path: loadUnderLock runs this once per instance.
+    // Cold path: the lazy bucket map reads once per instance.
     private fun readFromDisk(): List<EconomicsBucket> = Cancellables.runCatchingCancellable {
         val size = Files.size(file)
         if (size > MAX_FILE_BYTES) {
@@ -312,35 +301,35 @@ public class EconomicsStore(
     }
 
     internal fun flushScheduled() {
-        val (snapshot, v) = synchronized(lock) { buckets.values.sortedBy { it.hour } to version }
+        val (snapshot, v) = synchronized(lock) { buckets.values.sortedBy { it.hour } to version.get() }
         persist(snapshot, v)
         writeScheduled.set(false)
-        if (synchronized(lock) { version > persistedVersion }) {
+        if (synchronized(lock) { version.get() > persisted.get().version }) {
             CoalescedFlush.scheduleCoalesced(ECONOMICS_FLUSH_DELAY_MS, writeScheduled, file) { flushScheduled() }
         }
     }
 
     private fun persist(snapshot: List<EconomicsBucket>, v: Long) {
         synchronized(writeLock) {
-            if (v <= persistedVersion) return
+            val previous = persisted.get()
+            if (v <= previous.version) return
             val encoded = JsonWire.string(buildJsonArray { snapshot.forEach { add(codec.encode(it)) } }) + "\n"
             Cancellables.runCatchingCancellable {
                 unreadable.keepAside()
                 SecureFile.writeAtomic0600(file, encoded)
             }.fold(
                 onSuccess = {
-                    persistedVersion = v
-                    lastWriteFailure = null
+                    persisted.set(WriteResult(v))
                 },
                 onFailure = { failure ->
-                    if (lastWriteFailure == null) {
+                    if (previous.failure == null) {
                         log(
                             "[economics] $file could not be written (${SafeFailureText.render(failure)}); the " +
                                 "hours stay in memory and the next flush tries again, so a restart before one " +
                                 "lands loses them\n",
                         )
                     }
-                    lastWriteFailure = failure
+                    persisted.set(previous.copy(failure = failure))
                 },
             )
         }

@@ -1,10 +1,17 @@
 package splice.app.cli.status
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.accounts.pool.AccountPoolJson
 import splice.accounts.pool.HeadAccountPoolView
 import splice.accounts.pool.HeadAccountQuota
 import splice.accounts.pool.HeadAccountSwitchView
@@ -19,8 +26,8 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayRead
 import splice.daemonclient.gateway.GatewaySource
-import splice.diagnostics.doctor.AccountPoolsRead
 import splice.diagnostics.doctor.accounts.AccountPoolRead
+import splice.diagnostics.doctor.accounts.JdkAccountPoolRead
 import splice.upstream.transport.LocalHttp
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -62,7 +69,7 @@ class StatusAccountsLineTest {
         )
         val status = StatusCommand(
             healthProbe = StatusHealthProbe { HealthView(GATEWAY_VERSION, heads = noHeads) },
-            accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Read(mapOf("claudex" to view)) },
+            accountPools = accounts(view),
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,
         )
@@ -94,7 +101,7 @@ class StatusAccountsLineTest {
         )
         val status = StatusCommand(
             healthProbe = StatusHealthProbe { HealthView(GATEWAY_VERSION, heads = noHeads) },
-            accountPools = AccountPoolRead { _, _ -> AccountPoolsRead.Read(mapOf("claudex" to view)) },
+            accountPools = accounts(view),
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,
         )
@@ -103,6 +110,25 @@ class StatusAccountsLineTest {
 
         val line = printed.lines().single { it.contains("on work") }
         assertTrue(line.contains("on work (2 of 2 open) · pinned to work"), line)
+    }
+
+    /** Exercise the same wire projection as status, including the provider's legacy books key. */
+    private fun accounts(view: HeadAccountPoolView): AccountPoolRead {
+        val roster = buildJsonObject {
+            putJsonArray("accounts") {
+                view.accounts.forEach { account ->
+                    addJsonObject {
+                        putJsonArray("heads") { add(JsonPrimitive("claudex")) }
+                        put("label", account.label)
+                        put("credential_present", account.credential.present)
+                    }
+                }
+            }
+            putJsonObject("head_pools") {
+                putJsonObject("claudex") { AccountPoolJson().write(this, view) }
+            }
+        }
+        return AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed(roster.toString()) }
     }
 
     private fun printedBy(block: () -> Unit): String {

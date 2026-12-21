@@ -18,22 +18,22 @@ import io.ktor.server.response.respondText
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import splice.core.server.PROFILE_PATH
+import splice.core.server.ProfileClient
+import splice.core.server.ProfileCommand
+import splice.core.server.ProfileKey
+import splice.core.server.ProfileModel
+import splice.core.server.ProfileSignin
+import splice.core.server.ProfileTelemetry
 import splice.core.server.SERVER_ROOT
+import splice.core.server.ServerProfile
+import splice.core.server.SharedHeads
 import splice.core.topology.ServerConfig
 import splice.core.wire.HTTPS_SCHEME
 import splice.core.wire.HTTP_SCHEME
 import splice.server.caller.ClientAddresses
 import splice.server.profile.ServerKey
 import splice.server.telemetry.OTLP_ROUTE
-import splice.share.server.PROFILE_PATH
-import splice.share.server.ProfileClient
-import splice.share.server.ProfileCommand
-import splice.share.server.ProfileKey
-import splice.share.server.ProfileModel
-import splice.share.server.ProfileSignin
-import splice.share.server.ProfileTelemetry
-import splice.share.server.ServerProfile
-import splice.share.server.SharedHeads
 import java.time.Instant
 
 internal class ProfileRoute(

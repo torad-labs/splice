@@ -1,7 +1,7 @@
 // NEW: door-default. Claude Code's model tiers and the three variables it reads for each (the tier's model, the name
 // its picker shows, and its description), in one place: a head's launch plants them (LaunchModelEnvironment) and
 // clears the ones it does not plant (LaunchService), and a launch on the door clears them all (DoorSession).
-package splice.client
+package splice.core.client
 
 /** Claude Code's model tiers, by the name its variables spell them with. */
 public object ClaudeTiers {

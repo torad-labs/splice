@@ -8,9 +8,9 @@ package splice.server.relay
 
 import splice.core.failure.Decline
 import splice.core.pool.PoolWalk
+import splice.core.server.OutwardServer
+import splice.core.server.OutwardWay
 import splice.server.pool.PoolModelTurn
-import splice.share.relay.OutwardServer
-import splice.share.relay.OutwardWay
 import java.net.URI
 
 /** The way of one request for [path], which follows a server's API root, to [command]'s provider, whose one

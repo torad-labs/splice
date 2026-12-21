@@ -3,7 +3,6 @@
 package splice.launch.recipe
 
 import splice.client.ClaudeConfigMaterializer
-import splice.client.ClaudeTiers
 import splice.client.desktop.FIRST_PARTY_ENV
 import splice.client.desktop.GATEWAY_DISCOVERY
 import splice.client.desktop.providerSwitches
@@ -11,6 +10,7 @@ import splice.client.mcp.HubLaunchArgs
 import splice.client.mcp.HubLaunchFor
 import splice.client.wrap.WrappedLaunch
 import splice.core.GATEWAY_VERSION
+import splice.core.client.ClaudeTiers
 import splice.core.client.NO_HOLD_HEADER
 import splice.core.client.SPLICE_CLIENT_HEADER
 import splice.core.process.LaunchMarker

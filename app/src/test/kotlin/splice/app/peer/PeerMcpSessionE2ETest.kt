@@ -148,7 +148,11 @@ class PeerMcpSessionE2ETest {
             deliver_cmd = ["/bin/sh", "-c", "cat >> \"$0\"", "$delivery"]
         """.trimIndent()
         Files.writeString(config.resolve("splice.toml"), toml)
-        val fixture = mapOf("XDG_CONFIG_HOME" to tmp.resolve("config").toString())
+        // Keep the real peer sockets alongside the fixture, not in another desktop user's /tmp/cc-socks.
+        val fixture = mapOf(
+            "XDG_CONFIG_HOME" to tmp.resolve("config").toString(),
+            "XDG_RUNTIME_DIR" to Files.createDirectories(tmp.resolve("runtime")).toString(),
+        )
         try {
             UserHome.within(home) {
                 runBlocking {

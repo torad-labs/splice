@@ -3,7 +3,7 @@
 // answers for a provider's own server may be asked for less than that server answers, such as one model of its list,
 // so what the client gets is read out of the server's whole answer. What that answer means is the reader's to know,
 // which keeps a server's wire out of this module, as StreamEdit does for a stream.
-package splice.share.relay
+package splice.core.server
 
 /** What a relay's client gets for an answer that was read whole. */
 public sealed class WholeAnswer {

@@ -5,12 +5,13 @@
 package splice.daemonclient
 
 import splice.core.util.HandledFailures
+import splice.core.wire.ProbeHttpReply
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 
 /** One control-plane answer: the status line and the body that came with it. */
-public data class ControlReply(public val status: Int, public val body: String)
+public data class ControlReply(override val status: Int, override val body: String) : ProbeHttpReply
 
 /** What a POST that acts came to ([ControlPlaneClient.post]): the daemon's answer, no connection at all (nothing was
  *  sent), or a connection cut after the body went up (it may have run). */

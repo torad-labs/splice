@@ -6,6 +6,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.request.httpMethod
 import io.ktor.server.response.respond
+import splice.core.server.RemoteAnswer
 import splice.core.server.SERVER_ROOT
 import splice.core.topology.ServerForwardAuth
 import splice.core.util.FormEncoding
@@ -21,7 +22,6 @@ import splice.server.signin.SigninAttempts
 import splice.server.signin.SigninParts
 import splice.server.signin.SigninRedirects
 import splice.server.signin.signinScopes
-import splice.share.client.Asked
 import java.time.Clock
 import java.time.Duration
 
@@ -60,8 +60,8 @@ internal class BrowserForwardAuth(
         val returnTo = SigninRedirects.dashboard(asked)
             ?: return voice.refuse(call, HttpStatus.BAD_REQUEST, "return_to must be a path on this dashboard")
         val endpoint = when (val doc = signin.issuer.doc()) {
-            is Asked.Refused -> return voice.refuse(call, HttpStatus.BAD_GATEWAY, doc.why)
-            is Asked.Had -> doc.value.authorizationEndpoint
+            is RemoteAnswer.Refused -> return voice.refuse(call, HttpStatus.BAD_GATEWAY, doc.why)
+            is RemoteAnswer.Had -> doc.value.authorizationEndpoint
         }
         val flow = cookies.flow(returnTo)
         cookies.start(call, flow)

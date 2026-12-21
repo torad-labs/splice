@@ -2,7 +2,7 @@
 // loading is an overload that says so, its context-size refusal is an overflow with the window it names, and a model
 // it does not hold is a missing model. Every other answer a local runtime sends is the Chat standard's row
 // (final-design.md section 12, D1's second property).
-package splice.provider.openai.local
+package splice.provider.openai.compat
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put

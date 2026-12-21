@@ -92,7 +92,8 @@ public class JdkAccountPoolRead(
         }
     }
 
-    private fun parsed(body: String): AccountPoolsRead = projection.read(body)
+    /** Decode the public /api/accounts wire representation, including when supplied in process. */
+    public fun parsed(body: String): AccountPoolsRead = projection.read(body)
 }
 
 /** The per-head account_pool metadata under /api/accounts head_pools, also read by legacy synthetic fixtures. */

@@ -1,10 +1,14 @@
 // NEW: split from DesktopSession — the lifecycle state machine for session start/teardown.
 package splice.provider.antigravity
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.future.asCompletableFuture
+import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.HandledFailures
 import splice.provider.antigravity.hooks.AcpSessionHooks
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
 
 // why: bounds JVM shutdown hook waiting for an in-flight open/teardown so a wedged cleanup cannot hang exit forever.
@@ -20,16 +24,18 @@ internal class SessionLifecycleGate(
 ) {
     private sealed class State {
         data object Pending : State()
-        class Opening(val owner: Thread, val settled: CountDownLatch) : State()
+        class Opening(val owner: Thread, val settled: CompletableDeferred<Unit>) : State()
         data class Opened(val parts: DesktopParts) : State()
-        class Closing(val owner: Thread, val settled: CountDownLatch) : State()
+        class Closing(private val owner: Thread, val settled: CompletableDeferred<Unit>) : State() {
+            fun pending(): Deferred<Unit>? = settled.takeUnless { Thread.currentThread() === owner }
+        }
         data object Closed : State()
     }
 
     private val state = AtomicReference<State>(State.Pending)
 
     fun open(built: DesktopParts, resolvedId: String, fresh: Boolean): Boolean {
-        val opening = State.Opening(Thread.currentThread(), CountDownLatch(1))
+        val opening = State.Opening(Thread.currentThread(), CompletableDeferred())
         if (!state.compareAndSet(State.Pending, opening)) {
             cleanup(built)
             return false
@@ -53,53 +59,51 @@ internal class SessionLifecycleGate(
                 }
             } finally {
                 if (!stayedOpen) state.set(State.Closed)
-                opening.settled.countDown()
+                opening.settled.complete(Unit)
             }
         }
         return stayedOpen
     }
 
+    /** JVM hooks and synchronous hook callbacks must return on their own thread. */
     fun close() {
-        var finished = false
-        while (!finished) {
-            when (val current = state.get()) {
-                State.Pending -> finished = state.compareAndSet(current, State.Closed)
-                is State.Opening -> {
-                    val closing = State.Closing(current.owner, current.settled)
-                    if (state.compareAndSet(current, closing)) {
-                        awaitSettled(current.owner, current.settled)
-                        finished = true
-                    }
-                }
-                is State.Closing -> {
-                    awaitSettled(current.owner, current.settled)
-                    finished = true
-                }
-                is State.Opened -> finished = finishOpened(current)
-                State.Closed -> finished = true
-            }
+        val pending = beginClose() ?: return
+        try {
+            pending.asCompletableFuture().get(settleMs, TimeUnit.MILLISECONDS)
+        } catch (failure: InterruptedException) {
+            HandledFailures.record("antigravity.desktop_session.settle_interrupted", failure)
+        } catch (failure: TimeoutException) {
+            HandledFailures.record("antigravity.desktop_session.settle_timeout", failure)
         }
     }
 
+    /** The session loop can suspend without blocking a worker or cancelling the owner's completion. */
+    suspend fun closeAndJoin() {
+        val pending = beginClose() ?: return
+        withTimeoutOrNull(settleMs) { pending.await() }
+    }
+
+    private tailrec fun beginClose(): Deferred<Unit>? = when (val current = state.get()) {
+        State.Pending -> if (state.compareAndSet(current, State.Closed)) null else beginClose()
+        is State.Opening -> {
+            val closing = State.Closing(current.owner, current.settled)
+            if (state.compareAndSet(current, closing)) closing.pending() else beginClose()
+        }
+        is State.Closing -> current.pending()
+        is State.Opened -> if (finishOpened(current)) null else beginClose()
+        State.Closed -> null
+    }
+
     private fun finishOpened(current: State.Opened): Boolean {
-        val closing = State.Closing(Thread.currentThread(), CountDownLatch(1))
+        val closing = State.Closing(Thread.currentThread(), CompletableDeferred())
         if (!state.compareAndSet(current, closing)) return false
         try {
             teardown(current.parts)
         } finally {
             state.set(State.Closed)
-            closing.settled.countDown()
+            closing.settled.complete(Unit)
         }
         return true
-    }
-
-    private fun awaitSettled(owner: Thread, settled: CountDownLatch) {
-        if (Thread.currentThread() === owner) return
-        try {
-            settled.await(settleMs, TimeUnit.MILLISECONDS)
-        } catch (failure: InterruptedException) {
-            HandledFailures.record("antigravity.desktop_session.settle_interrupted", failure)
-        }
     }
 
     private fun cleanup(current: DesktopParts) {

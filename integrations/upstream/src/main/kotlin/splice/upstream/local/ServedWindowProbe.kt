@@ -14,10 +14,10 @@ import splice.core.topology.ServedWindowConfig
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.wire.HttpStatus
-import splice.upstream.transport.LocalHttp
+import splice.core.wire.ProbeHttp
 
 /** Reads a provider's `served_window` through [http], which carries the provider's own headers. */
-public class ServedWindowProbe(private val http: LocalHttp) {
+public class ServedWindowProbe(private val http: ProbeHttp) {
     /** What reading it found: the window, or what happened instead, in words a doctor line ends with. */
     public sealed class Read {
         public data class Window(val tokens: Long) : Read()

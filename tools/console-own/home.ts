@@ -97,8 +97,8 @@ export function homeEnv(h: Home, more: Record<string, string> = {}): Record<stri
   return {
     ...base,
     HOME: h.root,
-    // this home's commands first; never the person's own wrapped heads, which launch through the person's Splice
-    PATH: [h.bin, ...(process.env.PATH ?? "/usr/bin:/bin").split(":").filter((d) => d && !/\/hostshield\/heads\/?$/.test(d))].join(":"),
+    // this home's commands first
+    PATH: [h.bin, ...(process.env.PATH ?? "/usr/bin:/bin").split(":").filter(Boolean)].join(":"),
     DISABLE_AUTOUPDATER: "1",
     SPLICE_CONFIG: h.config,
     SPLICE_STATE_DIR: h.state,

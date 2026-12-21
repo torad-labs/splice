@@ -215,6 +215,9 @@ if [ "$SCENARIO" = "inside.sh" ]; then
   chmod 0755 "$MANAGED_DIR"
   MODE_ARGS+=(-v "$MANAGED_DIR:/etc/claude-code")
 fi
+if [ "$SCENARIO" = "upgrade-064.sh" ]; then
+  MODE_ARGS+=(--cpus=3 --memory=4g)
+fi
 echo "run.sh: running $SCENARIO with --network none"
 set +e
 docker run --rm --network none \

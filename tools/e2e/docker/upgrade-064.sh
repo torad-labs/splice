@@ -96,11 +96,11 @@ CODEX_REFRESH="http://127.0.0.1:$CODEX_MOCK_PORT/oauth/token"
 export CODEX_OAUTH_TOKEN_URL="$CODEX_REFRESH"
 unset MOCK_CHAT_API_KEY
 
-# The isolated tester has no service manager. Give the real client its holder
-# and daemon, scoped to this container, before any launch or upgrade begins.
+# Docker enforces the resource limits here. With no user systemd manager, use
+# seatd's session backend for this daemon only, not for installed clients.
 /opt/seatd/seatd-holder >"$PRIVATE/seatd-holder.log" 2>&1 &
 HOLDER_PID=$!
-/opt/seatd/seatd-daemon >"$PRIVATE/seatd-daemon.log" 2>&1 &
+SEATD_ALLOW_UNCAPPED=1 /opt/seatd/seatd-daemon >"$PRIVATE/seatd-daemon.log" 2>&1 &
 SEATD_PID=$!
 
 start_release_http() {

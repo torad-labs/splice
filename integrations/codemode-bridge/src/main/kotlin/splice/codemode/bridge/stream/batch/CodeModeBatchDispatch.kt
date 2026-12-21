@@ -9,24 +9,13 @@ import splice.codemode.bridge.CodexCodeModeRegistry
 internal class CodeModeBatchDispatch(private val registry: CodexCodeModeRegistry) {
     fun start(record: CodeModeRecord, client: CodeModeClientStart?): Boolean {
         val batch = record.nativeBatch
-        if (record.dispatchStarted) return true
         check(batch == null || batch.ordinal == 0 || record.sourceState?.itemComplete == true) {
             "queued source did not complete"
         }
-        if (!registry.startup.claim(record)) {
+        val acknowledged = client?.takeIf { batch != null && batch.ordinal > 0 }
+        if (!registry.startup.claim(record, acknowledged)) {
             registry.lose(record, "code-mode runtime stopped during startup; source was not rerun")
             return false
-        }
-        val acknowledged = client?.takeIf { batch != null && batch.ordinal > 0 }
-        registry.changes.save(record) {
-            it.dispatchStarted = true
-            it.phase = CodeModePhase.LOST
-            it.nativeBatch = it.nativeBatch?.copy(dispatched = true)
-            if (acknowledged != null) {
-                it.replayAnchors = it.replayAnchors?.copy(
-                    client = acknowledged,
-                )
-            }
         }
         return true
     }
@@ -47,7 +36,12 @@ internal class CodeModeBatchDispatch(private val registry: CodexCodeModeRegistry
         val members = owner.live.nativeBatchMembers
         check(members.all { it.phase == CodeModePhase.COMPLETED }) { "native response still owns an unfinished item" }
         members.forEach { member ->
-            registry.changes.save(member) { it.nativeBatch = checkNotNull(it.nativeBatch).copy(settled = true) }
+            registry.changes.save(member) {
+                it.update {
+                    val settled = checkNotNull(nativeBatch).copy(settled = true)
+                    copy(nativeBatch = settled, dispatch = dispatch?.finished(settled))
+                }
+            }
         }
     }
 }

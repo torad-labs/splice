@@ -26,9 +26,7 @@ internal class CodeModeNotificationFixture(directory: Path) : AutoCloseable {
     val first = context(firstSink)
     val conversation = CodeModeTurnIdentity().conversationId(first.turn)
     val record = fixture.record().also {
-        it.sessionId = first.turn.sessionId
-        it.conversationId = conversation
-        it.nativeCellId = "cell-1"
+        it.update { copy(sessionId = first.turn.sessionId, conversationId = conversation, nativeCellId = "cell-1") }
         it.live.nativeRuntime = true
     }
 

@@ -85,10 +85,13 @@ internal class CodeModeContinuityRetentionTest {
         val fixture = fixture(true, 1)
         val callback = fixture.carrier.progress.pending.single().clientId
         val media = item("""{"role":"user","content":"synthetic durable media"}""")
-        fixture.carrier.accepted.accept(
-            mapOf(callback to CodeModeResult(callback, "synthetic result")),
-            mapOf(callback to listOf(media)),
-        )
+        fixture.carrier.update {
+            val nextAccepted = accepted.accepting(
+                mapOf(callback to CodeModeResult(callback, "synthetic result")),
+                mapOf(callback to listOf(media)),
+            )
+            copy(accepted = nextAccepted)
+        }
         val at = fixture.client.indexOf(callbacks(fixture.carrier).last()) + 1
         val client = fixture.client.take(at) + media + fixture.client.drop(at)
         val rewrite = history.canonicalize(body(client), fixture.completed, mapOf(callback to listOf(media)))
@@ -108,10 +111,13 @@ internal class CodeModeContinuityRetentionTest {
         val duplicate = history.canonicalize(body(fixture.client + call), fixture.completed)
         assertFalse(response in input(checkNotNull(duplicate.body)))
         val callback = fixture.carrier.progress.pending.single().clientId
-        fixture.carrier.accepted.accept(
-            mapOf(callback to CodeModeResult(callback, "synthetic result")),
-            mapOf(callback to listOf(user)),
-        )
+        fixture.carrier.update {
+            val nextAccepted = accepted.accepting(
+                mapOf(callback to CodeModeResult(callback, "synthetic result")),
+                mapOf(callback to listOf(user)),
+            )
+            copy(accepted = nextAccepted)
+        }
         val changed = history.canonicalize(body(fixture.client), fixture.completed, mapOf(callback to listOf(between)))
         assertFalse(response in input(checkNotNull(changed.body)))
     }
@@ -142,7 +148,7 @@ internal class CodeModeContinuityRetentionTest {
     @Test
     fun `a rejected incomplete ancestry remains counted with no restored body`() {
         val fixture = fixture(true)
-        fixture.target.nativeBaseId = "synthetic-missing-parent"
+        fixture.target.update { copy(nativeBaseId = "synthetic-missing-parent") }
         val client = listOf(user, repeated) + emitted(fixture.completed[0]) + listOf(repeated, between) +
             emitted(fixture.completed[1]) + response + fixture.carrier.carry.continuity + callbacks(fixture.target)
         val rewrite = history.canonicalize(body(client), fixture.completed, emptyMap(), fixture.target)
@@ -165,7 +171,9 @@ internal class CodeModeContinuityRetentionTest {
             .answered(carrierCallbacks)
         val completed = listOf(first, second, carrier)
         val source = captured + response + commentary + emitted(carrier)
-        val linked = record(source, completed, "target").answered(1).apply { phase = CodeModePhase.ACTIVE }
+        val linked = record(source, completed, "target").answered(1).apply {
+            update { copy(phase = CodeModePhase.ACTIVE) }
+        }
         val target = CodeModeNativeChain.snapshot(linked, setOf(linked.id)).restore()
         val client = listOf(user, repeated) + callbacks(first) + between + callbacks(second) +
             callbacks(carrier) + callbacks(target)
@@ -181,7 +189,7 @@ internal class CodeModeContinuityRetentionTest {
     ): CodeModeRecord {
         val boundary = checkNotNull(history.anchoredBoundary(body(input), completed))
         val capture = CodeModeNativeChain.capture(boundary.nativeSegments, completed.lastOrNull())
-        return CodeModeRecord(
+        return CodeModeRecordState(
             id = id,
             key = "synthetic-retention",
             phase = CodeModePhase.COMPLETED,
@@ -207,11 +215,15 @@ internal class CodeModeContinuityRetentionTest {
                     listOf(CodeModeNativeSegment(0, it))
                 }.orEmpty(),
             ),
-        ).also { record ->
-            record.replayAnchors = boundary.replayAnchors
-            record.nativeParent = capture.parent
-            record.nativeBaseId = capture.parent?.id
-            record.progress.output = "synthetic result"
+        ).live().also { record ->
+            record.update { copy(replayAnchors = boundary.replayAnchors) }
+            record.live.nativeParent = capture.parent
+            record.update {
+                copy(
+                    nativeBaseId = capture.parent?.id,
+                    progress = progress.copy(output = "synthetic result"),
+                )
+            }
         }
     }
 
@@ -219,8 +231,14 @@ internal class CodeModeContinuityRetentionTest {
     private fun CodeModeRecord.answered(callbacks: Int): CodeModeRecord = apply {
         repeat(callbacks) { at ->
             val clientId = "callback-$id-$at"
-            progress.pending += CodeModePending("runtime-$id-$at", clientId, "Read", JsonObject(emptyMap()), true)
-            accepted.accept(mapOf(clientId to CodeModeResult(clientId, "synthetic result")), emptyMap())
+            update {
+                val pendingCall = CodeModePending("runtime-$id-$at", clientId, "Read", JsonObject(emptyMap()), true)
+                copy(progress = progress.copy(pending = progress.pending + pendingCall))
+            }
+            update {
+                val supplied = mapOf(clientId to CodeModeResult(clientId, "synthetic result"))
+                copy(accepted = accepted.accepting(supplied, emptyMap()))
+            }
         }
     }
 

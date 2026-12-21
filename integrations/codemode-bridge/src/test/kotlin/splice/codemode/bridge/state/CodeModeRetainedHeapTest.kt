@@ -194,7 +194,7 @@ object CodeModeRetainedHeapProbe {
 
     private fun record(name: String, index: Int, payloadBytes: Int): CodeModeRecord =
         CodeModeRecords.of("$name-$index", index).also {
-            it.carry.continuity = listOf(JsonPrimitive("x".repeat(payloadBytes)))
+            it.update { copy(carry = carry.copy(continuity = listOf(JsonPrimitive("x".repeat(payloadBytes))))) }
         }
 
     /** The ledger's charge and the JVM's live heap once every unreachable owner is collected and refunded. */

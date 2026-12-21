@@ -54,7 +54,7 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         val store = store().also { it.load() }
         store.save(listOf(copied), emptyList())
         if (patched) {
-            copied.progress.output = "again"
+            copied.update { copy(progress = progress.copy(output = "again")) }
             store.save(listOf(copied), emptyList(), dirtyKeys = setOf(copied.key), changedRecord = copied)
         }
         val file = journal()
@@ -64,8 +64,8 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
 
         assertEquals(listOf(1 to 2, 3 to 1), loaded.nativeSegments.map { it.logicalOffset to it.items.size })
         val kept = listOf(CodeModeNativeSegment(1, listOf(big, small)), CodeModeNativeSegment(3, listOf(big)))
-        val expected = record(kept).apply { progress.output = copied.progress.output }
-        assertTrue(CodeModeJournalEncoding.same(expected.snapshot(), loaded), "every other field is the stored one")
+        val expected = copied.snapshot().copy(nativeSegments = kept)
+        assertTrue(CodeModeJournalEncoding.same(expected, loaded), "every other field is the stored one")
         assertEquals(1, lines(file), "the journal is rewritten as one checkpoint")
         assertTrue(Files.size(file) < MAX_REWRITTEN_BYTES, "the journal stayed ${Files.size(file)} bytes")
     }
@@ -86,10 +86,13 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         val cut = whole.dropLast(48) + " [truncated 48 chars]"
         val saved = JsonArray(listOf(image("$url\ncaption"), image(CodeModeImageSamples.excerpt), image(cut)))
         val initial = record(emptyList())
-        initial.accepted.accept(mapOf("shot" to CodeModeResult("shot", cut)), mapOf("shot" to listOf(image(whole))))
+        initial.update {
+            val supplied = mapOf("shot" to CodeModeResult("shot", cut))
+            copy(accepted = accepted.accepting(supplied, mapOf("shot" to listOf(image(whole)))))
+        }
         if (!patched) {
-            initial.progress.nativeOutput = saved
-            initial.progress.output = saved.toString()
+            initial.update { copy(progress = progress.copy(nativeOutput = saved)) }
+            initial.update { copy(progress = progress.copy(output = saved.toString())) }
         }
         val state = CodeModePersistedState(records = listOf(initial.snapshot()))
         CodeModeStateJournal.write(file, Json.encodeToString(state))
@@ -117,8 +120,8 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
         val piece = buildJsonObject { put("type", "input_text"); put("text", "x") }
         val items = JsonArray(List(16_385) { piece })
         val original = record(emptyList()).apply {
-            progress.nativeOutput = items
-            progress.output = items.toString()
+            update { copy(progress = progress.copy(nativeOutput = items)) }
+            update { copy(progress = progress.copy(output = items.toString())) }
         }.snapshot()
         val initial = if (patched) record(emptyList()).snapshot() else original
         CodeModeStateJournal.write(file, Json.encodeToString(CodeModePersistedState(records = listOf(initial))))
@@ -135,18 +138,25 @@ internal class CodeModeNativeCopiesTest : CodeModeBridgeTestSupport() {
     }
 
     private fun record(natives: List<CodeModeNativeSegment>) = CodeModeRecords.of("alpha", 3).apply {
-        phase = CodeModePhase.COMPLETED
-        progress.output = "done"
-        carry.segments = natives
-        sessionId = "session"
-        conversationId = "conversation"
-        nativeBaseId = "alpha-s2"
-        issued += CodeModeIssuedStep("request", emptyList())
-        replayAnchors = CodeModeReplayAnchors(
-            CodeModeHistoryAnchor("base", 1),
-            mapOf(1 to CodeModeHistoryAnchor("rs", 1)),
-        )
-        sourceState = CodeModeSourceState(complete = true, consumed = true)
+        update {
+            copy(
+                phase = CodeModePhase.COMPLETED,
+                progress = progress.copy(output = "done"),
+                carry = carry.copy(segments = natives),
+                sessionId = "session",
+                conversationId = "conversation",
+                nativeBaseId = "alpha-s2",
+                issued = issued + CodeModeIssuedStep("request", emptyList()),
+            )
+        }
+        update {
+            val nextReplayAnchors = CodeModeReplayAnchors(
+                CodeModeHistoryAnchor("base", 1),
+                mapOf(1 to CodeModeHistoryAnchor("rs", 1)),
+            )
+            copy(replayAnchors = nextReplayAnchors)
+        }
+        update { copy(sourceState = CodeModeSourceState(complete = true, consumed = true)) }
     }
 
     private fun store() = CodexCodeModeStore(stateLocation(), Json { encodeDefaults = true }, {})

@@ -45,13 +45,16 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
         state.registry.changes.edit(state.record) {
             lookup.start()
             waiting(lookup)
-            state.record.progress.pending += CodeModePending(
-                "runtime-pending",
-                "client-pending",
-                "Read",
-                JsonObject(emptyMap()),
-                true,
-            )
+            state.record.update {
+                val pendingCall = CodeModePending(
+                    "runtime-pending",
+                    "client-pending",
+                    "Read",
+                    JsonObject(emptyMap()),
+                    true,
+                )
+                copy(progress = progress.copy(pending = progress.pending + pendingCall))
+            }
         }
         lookup.join(WAIT_MILLIS)
         assertFalse(lookup.isAlive, "ownership must finish after the pending change releases its key")
@@ -68,7 +71,12 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     @Test
     fun `a late reader failure cannot recreate an expired record`() {
         val state = LiveState()
-        state.registry.changes.edit(state.record) { it.progress.updatedAt -= 25.hours.inWholeMilliseconds }
+        state.registry.changes.edit(state.record) {
+            it.update {
+                val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
+                copy(progress = progress.copy(updatedAt = stale))
+            }
+        }
         state.registry.recordsFor(state.record.key)
         assertTrue(stateFiles.records().isEmpty(), "expiry must remove the retained record")
         state.registry.lose(state.record, "late source reader failure")
@@ -83,7 +91,12 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
         val state = LiveState()
         state.registry.lose(state.record, "the previous head ended")
         val abandoned = state.registry.recordsFor(state.record.key).single()
-        state.registry.changes.edit(abandoned) { it.progress.updatedAt -= 25.hours.inWholeMilliseconds }
+        state.registry.changes.edit(abandoned) {
+            it.update {
+                val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
+                copy(progress = progress.copy(updatedAt = stale))
+            }
+        }
         state.registry.recordsFor(abandoned.key)
         assertTrue(stateFiles.records().isEmpty(), "the owner's key was expired before abandon completed")
         state.registry.lose(abandoned, "additional client content arrived")
@@ -101,7 +114,12 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
             },
         )
         val now = state.record.progress.updatedAt
-        state.registry.changes.edit(state.record) { it.progress.updatedAt -= 25.hours.inWholeMilliseconds }
+        state.registry.changes.edit(state.record) {
+            it.update {
+                val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
+                copy(progress = progress.copy(updatedAt = stale))
+            }
+        }
         fail.set(true)
         assertThrows(CodeModePersistenceException::class.java) { state.registry.recordsFor(state.record.key) }
         val next = CodeModeRecords.of(state.record.key, 1, now)
@@ -117,7 +135,12 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     fun `expiry releases every registry lock before ending its leased reader`() {
         val state = LiveState()
         endedAfterKey(state, "expiry") {
-            state.registry.changes.edit(state.record) { it.progress.updatedAt -= 25.hours.inWholeMilliseconds }
+            state.registry.changes.edit(state.record) {
+                it.update {
+                    val stale = progress.updatedAt - 25.hours.inWholeMilliseconds
+                    copy(progress = progress.copy(updatedAt = stale))
+                }
+            }
             state.registry.recordsFor(state.record.key)
         }
     }
@@ -126,7 +149,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
     fun `admission eviction releases every registry lock before ending its leased reader`() {
         val state = LiveState(CodeModeRetention(records = 1))
         endedAfterKey(state, "eviction") {
-            state.record.phase = CodeModePhase.COMPLETED
+            state.record.update { copy(phase = CodeModePhase.COMPLETED) }
             assertTrue(state.registry.add(CodeModeRecords.of(state.record.key, 1)))
         }
     }
@@ -228,8 +251,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
         val registry = CodexCodeModeRegistry(config, Json, 1.hours, writer)
         val machine = CodexCodeModeMachine(config, registry, CodexCodeModeValidation(config))
         val record = CodeModeRecords.of(CodeModeTurnIdentity().turnKey(turn()), 0, config.clock.millis()).also {
-            it.sessionId = turn().sessionId
-            it.origin.source = ""
+            it.update { copy(sessionId = turn().sessionId, origin = origin.copy(source = "")) }
         }
         val round = CodeModeLiveRound(
             config,
@@ -241,7 +263,7 @@ class CodeModeLockOrderTest : CodeModeBridgeTestSupport() {
 
         init {
             assertTrue(registry.add(record))
-            record.phase = CodeModePhase.ACTIVE
+            record.update { copy(phase = CodeModePhase.ACTIVE) }
             runBlocking {
                 round.switching.customToolSource(
                     CustomToolSource.Started(outer(record.origin.outerCallId, source = "")),

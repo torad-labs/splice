@@ -58,7 +58,7 @@ internal class CodeModeNativeStartup(private val registry: CodexCodeModeRegistry
         }
         registry.nativeCells.services.trackSession(record.key, owner, context.turn.sessionId)
         registry.nativeCells.interrupts.started(owner, held)
-        record.nativeCellId = held.cell.cellId
+        record.update { copy(nativeCellId = held.cell.cellId) }
         return CodeModeNativeObservation(
             owner,
             held.cell,

@@ -16,7 +16,7 @@ import splice.codemode.bridge.CodeModeOrigin
 import splice.codemode.bridge.CodeModePending
 import splice.codemode.bridge.CodeModePhase
 import splice.codemode.bridge.CodeModeProgress
-import splice.codemode.bridge.CodeModeRecord
+import splice.codemode.bridge.CodeModeRecordState
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.CodexCodeModeValidation
@@ -54,10 +54,13 @@ class CodeModeMcpOwnershipTest {
             check(reading.await(5, TimeUnit.SECONDS))
             val changed = workers.submit<String> {
                 state.access.withKey("key") {
-                    state.call.exposed = false
-                    state.record.progress.pending.clear()
-                    state.record.issued.clear()
-                    state.record.sessionId = "changed-after-snapshot"
+                    state.record.update {
+                        copy(
+                            progress = progress.copy(pending = emptyList()),
+                            issued = emptyList(),
+                            sessionId = "changed-after-snapshot",
+                        )
+                    }
                     "owner changed"
                 }
             }
@@ -101,19 +104,22 @@ class CodeModeMcpOwnershipTest {
             resolver.resolve(turn(result()), foreign.snapshot("another-session")).toolResults.single(),
         )
         val hidden = QueryState()
-        hidden.access.withKey("key") { hidden.call.exposed = false }
+        hidden.access.withKey("key") { hidden.replaceCall(hidden.call.copy(exposed = false)) }
         assertEquals(result(), resolver.resolve(turn(result()), hidden.snapshot()).toolResults.single())
         val repeated = QueryState()
         repeated.access.withKey("key") {
-            repeated.records += repeated.record.copy(id = "another-owner").also { it.sessionId = "session" }
+            repeated.records += repeated.record.state.copy(id = "another-owner").live()
         }
         assertEquals(result(), resolver.resolve(turn(result()), repeated.snapshot()).toolResults.single())
         val conflict = QueryState()
         conflict.access.withKey("key") {
-            conflict.record.issued += CodeModeIssuedStep(
-                "digest",
-                listOf(conflict.call.copy(name = "mcp__other__tool")),
-            )
+            conflict.record.update {
+                val nextIssued = CodeModeIssuedStep(
+                    "digest",
+                    listOf(conflict.call.copy(name = "mcp__other__tool")),
+                )
+                copy(issued = issued + nextIssued)
+            }
         }
         assertEquals(result(), resolver.resolve(turn(result()), conflict.snapshot()).toolResults.single())
     }
@@ -147,9 +153,9 @@ class CodeModeMcpOwnershipTest {
     fun `evicted replaced hidden or reissued callback owners cannot authorize a completed capture lookup`() {
         val mutations: List<(QueryState) -> Unit> = listOf(
             { state -> state.records.clear() },
-            { state -> state.records[0] = state.record.copy(id = "replacement").also { it.sessionId = "session" } },
-            { state -> state.call.exposed = false },
-            { state -> state.record.progress.pending[0] = state.call.copy(name = "mcp__other__tool") },
+            { state -> state.records[0] = state.record.state.copy(id = "replacement").live() },
+            { state -> state.replaceCall(state.call.copy(exposed = false)) },
+            { state -> state.replaceCall(state.call.copy(name = "mcp__other__tool")) },
         )
         mutations.forEach { mutate ->
             val state = QueryState()
@@ -230,7 +236,7 @@ class CodeModeMcpOwnershipTest {
     private class QueryState {
         val access = CodeModeRegistryAccess(ReentrantLock(), CodeModeKeyLocks())
         val call = CodeModePending("runtime", "callback", "mcp__capture__inspect", JsonObject(emptyMap()), true)
-        val record = CodeModeRecord(
+        val record = CodeModeRecordState(
             "record",
             "key",
             CodeModePhase.ACTIVE,
@@ -242,7 +248,7 @@ class CodeModeMcpOwnershipTest {
             ),
             progress = CodeModeProgress(updatedAt = 0, lastDigest = "digest"),
             carry = CodeModeNativeContinuity(emptyList(), emptyList(), emptyList()),
-        )
+        ).live()
         val records = mutableListOf(record)
         private val queries = CodeModeRecordQueries(
             access,
@@ -251,14 +257,22 @@ class CodeModeMcpOwnershipTest {
         ) { }
 
         init {
-            access.withKey("key") { record.sessionId = "session"; record.progress.pending += call }
+            access.withKey("key") {
+                record.update { copy(sessionId = "session", progress = progress.copy(pending = listOf(call))) }
+            }
+        }
+
+        fun replaceCall(next: CodeModePending) {
+            record.update { copy(progress = progress.copy(pending = listOf(next))) }
         }
 
         fun snapshot(session: String = "session"): Map<String, CodeModeMcpOwner> =
             queries.mcpOwnership.snapshot("key", session, setOf("callback"))
 
         fun accept(result: CodeModeResult) {
-            access.withKey("key") { record.accepted.accept(mapOf(result.id to result), emptyMap()) }
+            access.withKey("key") {
+                record.update { copy(accepted = accepted.accepting(mapOf(result.id to result), emptyMap())) }
+            }
         }
     }
 }

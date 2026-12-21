@@ -7,8 +7,7 @@ import java.util.RandomAccess
 
 /** Ordered registry records with constant-time membership for their live owners.
  *  Streaming source commits ask this on every prefix under the head-wide lock. Identity counts
- *  track every mutation, including list compaction's temporary duplicates; a detached equal value
- *  retains ordinary List equality semantics. The index never outlives the list's ownership. */
+ *  track every mutation, including list compaction's temporary duplicates. The index never outlives the list. */
 internal class CodeModeRecordList(records: Collection<CodeModeRecord>) :
     AbstractMutableList<CodeModeRecord>(), RandomAccess {
     private val ordered = records.toMutableList()
@@ -28,7 +27,7 @@ internal class CodeModeRecordList(records: Collection<CodeModeRecord>) :
     override fun get(index: Int): CodeModeRecord = ordered[index]
 
     override fun contains(element: CodeModeRecord): Boolean =
-        owners.containsKey(element) || ordered.contains(element)
+        owners.containsKey(element)
 
     /** Conversation [key]'s records in list order, as `filter { it.key == key }` reads them. A record's key never
      *  changes, so only adding, replacing or removing a record moves this view. */

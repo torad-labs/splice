@@ -49,8 +49,7 @@ class CodeModeCarryForwardTest {
 
     private fun finished(key: String, output: String): CodeModeRecord =
         CodeModeRecords.of(key, 1, updatedAt = NOW).also {
-            it.phase = CodeModePhase.COMPLETED
-            it.progress.output = output
+            it.update { copy(phase = CodeModePhase.COMPLETED, progress = progress.copy(output = output)) }
         }
 
     /** The single file as an older daemon wrote it: the given conversations' finished record, and [markers]. */

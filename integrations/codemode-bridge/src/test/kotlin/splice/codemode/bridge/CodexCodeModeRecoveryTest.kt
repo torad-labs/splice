@@ -219,7 +219,7 @@ class CodexCodeModeRecoveryTest : CodeModeBridgeTestSupport() {
     private fun seedJournal(): Pair<Path, List<CodeModeRecord>> {
         val records = (1..3).map { at ->
             CodeModeRecords.of("synthetic", at, 1_000L).apply {
-                replayAnchors = CodeModeReplayAnchors(CodeModeHistoryAnchor(null, 0), emptyMap())
+                update { copy(replayAnchors = CodeModeReplayAnchors(CodeModeHistoryAnchor(null, 0), emptyMap())) }
             }
         }
         val store = CodexCodeModeStore(stateLocation(), Json { encodeDefaults = true }, {})

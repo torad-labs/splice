@@ -131,8 +131,10 @@ class CodexCodeModeRetentionTest : CodeModeBridgeTestSupport() {
         try {
             val starts = (1..50).map { n ->
                 threads.submit {
-                    val record = CodeModeRecords.of("live-$n", 1, START).also { it.carry.continuity = history }
-                        .also { it.sessionId = "live-$n" }
+                    val record = CodeModeRecords.of("live-$n", 1, START).also {
+                        it.update { copy(carry = carry.copy(continuity = history)) }
+                    }
+                        .also { it.update { copy(sessionId = "live-$n") } }
                     assertTrue(registry.add(record))
                     registry.complete(record, "done")
                 }

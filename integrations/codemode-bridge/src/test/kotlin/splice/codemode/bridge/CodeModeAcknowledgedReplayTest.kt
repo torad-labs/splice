@@ -80,13 +80,18 @@ class CodeModeAcknowledgedReplayTest {
             item("""{"type":"custom_tool_call","call_id":"$id","name":"exec","input":"source"}""") as JsonObject
         }
         val record = record()
-        record.nativeBatch = CodeModeNativeBatch(
-            record.id,
-            ordinal = 0,
-            size = calls.size,
-            items = listOf(historical as JsonObject, message as JsonObject) + calls,
-        )
-        record.issued[0] = record.issued.single().copy(deliveredText = "", deliveredNative = listOf(historical))
+        record.update {
+            val nextNativeBatch = CodeModeNativeBatch(
+                record.id,
+                ordinal = 0,
+                size = calls.size,
+                items = listOf(historical as JsonObject, message as JsonObject) + calls,
+            )
+            copy(nativeBatch = nextNativeBatch)
+        }
+        record.update {
+            copy(issued = listOf(issued.single().copy(deliveredText = "", deliveredNative = listOf(historical))))
+        }
         val modelPrefix = mutableListOf(user, historical, message)
 
         CodeModeDeliveredEchoes(codec, CodeModeScriptPlacements(codec)).removeBatchPrelude(modelPrefix, record)
@@ -108,7 +113,7 @@ class CodeModeAcknowledgedReplayTest {
         assertEquals(CodeModeExtra.NONE, extras.of(client, restored, emptyMap()))
     }
 
-    private fun record(): CodeModeRecord = CodeModeRecord(
+    private fun record(): CodeModeRecord = CodeModeRecordState(
         id = "record",
         key = "conversation",
         phase = CodeModePhase.ACTIVE,
@@ -124,16 +129,26 @@ class CodeModeAcknowledgedReplayTest {
             emptyList(),
             emptyList(),
         ),
-    ).also { record ->
-        record.replayAnchors = CodeModeReplayAnchors(
-            CodeModeHistoryAnchor(InputDigest.hex(user), 0),
-            emptyMap(),
-            client = CodeModeClientPrefix(baseline, splice.core.perf.InputItemDigests()).start(),
-        )
+    ).live().also { record ->
+        record.update {
+            val nextReplayAnchors = CodeModeReplayAnchors(
+                CodeModeHistoryAnchor(InputDigest.hex(user), 0),
+                emptyMap(),
+                client = CodeModeClientPrefix(baseline, splice.core.perf.InputItemDigests()).start(),
+            )
+            copy(replayAnchors = nextReplayAnchors)
+        }
         val calls = listOf("one", "two").map { id -> CodeModePending(id, id, "Read", JsonObject(emptyMap()), true) }
-        record.issued += CodeModeIssuedStep("request", calls)
-        record.progress.pending += calls
-        record.accepted.accept(calls.associate { it.clientId to CodeModeResult(it.clientId, "result") }, emptyMap())
+        record.update {
+            copy(
+                issued = issued + CodeModeIssuedStep("request", calls),
+                progress = progress.copy(pending = progress.pending + calls),
+            )
+        }
+        record.update {
+            val supplied = calls.associate { it.clientId to CodeModeResult(it.clientId, "result") }
+            copy(accepted = accepted.accepting(supplied, emptyMap()))
+        }
     }
 
     private fun callback(id: String): List<JsonElement> = listOf(

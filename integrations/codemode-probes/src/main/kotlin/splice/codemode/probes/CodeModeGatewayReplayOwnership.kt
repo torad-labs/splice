@@ -7,10 +7,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.codemode.bridge.CodeModeRecordSnapshot
 import splice.codemode.bridge.CodexCodeModeHistoryCodec
-import splice.codemode.bridge.CodexCodeModeStore
 import splice.codemode.bridge.diagnostics.CodeModeGatewayProbeSupport
 import splice.codemode.bridge.history.CodeModeOwnership
 import splice.codemode.bridge.state.CodeModeExtraContent
+import splice.codemode.bridge.state.repository.CodeModeRepositoryWrite
+import splice.codemode.bridge.state.repository.FileCodeModeRepository
 
 /** Raw synthetic requests and reloaded witnesses accompany actual production ownership decisions. */
 internal class CodeModeGatewayReplayOwnership(private val fixture: CodeModeGatewayProbeSupport) {
@@ -39,11 +40,16 @@ internal class CodeModeGatewayReplayOwnership(private val fixture: CodeModeGatew
     private fun observe(kind: String, extra: List<JsonElement>, delivered: Boolean): JsonObject {
         val scoped = CodeModeGatewayProbeSupport(fixture.nonce, fixture.location.dir.parent.resolve(kind))
         val record = scoped.record()
-        if (delivered) record.issued[0] = record.issued[0].copy(deliveredNative = listOf(reasoning))
-        val store = CodexCodeModeStore(scoped.location, scoped.json, scoped.log)
-        store.load()
-        store.save(listOf(record), emptyList())
-        val restored = store.load().records.single().restore()
+        if (delivered) {
+            record.update {
+                copy(issued = listOf(issued.single().copy(deliveredNative = listOf(reasoning))))
+            }
+        }
+        val restored = FileCodeModeRepository(scoped.location, scoped.json, scoped.log).use { repository ->
+            val saved = repository.save(record.key, 0L, listOf(record.snapshot()), emptyList())
+            check(saved is CodeModeRepositoryWrite.Committed) { "probe record was not committed" }
+            repository.load().records.single().restore()
+        }
         val input = JsonArray(scoped.baseline + extra + scoped.callback("one") + scoped.callback("two"))
         val projected = codec.projection.project(input)
         return buildJsonObject {

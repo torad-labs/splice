@@ -82,8 +82,8 @@ internal class CodeModeAncestorProseTest {
         )
         val a = record("a", listOf(user), listOf("a1", "a2"))
         val b = record("b", listOf(user, a.origin.outer, codec.customOutput(a)), listOf("b1"), listOf(a)).also {
-            it.carry.continuity = listOf(preface)
-            it.carry.replay = listOf(CodeModeNativeSegment(0, listOf(reasoning)))
+            it.update { copy(carry = carry.copy(continuity = listOf(preface))) }
+            it.update { copy(carry = carry.copy(replay = listOf(CodeModeNativeSegment(0, listOf(reasoning))))) }
         }
         val c = record(
             "c",
@@ -91,8 +91,11 @@ internal class CodeModeAncestorProseTest {
             listOf("c1"),
             listOf(a, b),
         ).also {
-            it.phase = CodeModePhase.ACTIVE
-            it.progress.pending += CodeModePending("runtime-c1", "c1", "FixtureCallback", JsonObject(emptyMap()), true)
+            it.update { copy(phase = CodeModePhase.ACTIVE) }
+            it.update {
+                val pendingCall = CodeModePending("runtime-c1", "c1", "FixtureCallback", JsonObject(emptyMap()), true)
+                copy(progress = progress.copy(pending = progress.pending + pendingCall))
+            }
         }
         val raw = listOf(user) + callbacks("a1") + callbacks("a2") + preface + callbacks("b1") + callbacks("c1")
 
@@ -125,7 +128,7 @@ internal class CodeModeAncestorProseTest {
             val outer = element(
                 """{"type":"custom_tool_call","call_id":"outer-$id","name":"exec","input":"fixture source"}""",
             ).jsonObject
-            return CodeModeRecord(
+            return CodeModeRecordState(
                 id = "record-$id",
                 key = "synthetic-key",
                 phase = CodeModePhase.COMPLETED,
@@ -143,13 +146,21 @@ internal class CodeModeAncestorProseTest {
                 ),
                 progress = CodeModeProgress(output = "fixture output", updatedAt = 0, lastDigest = "synthetic-request"),
                 carry = CodeModeNativeContinuity(input.nativeSegments, emptyList(), emptyList()),
-            ).also { record ->
-                record.replayAnchors = input.replayAnchors
-                record.accepted.accept(calls.associateWith { CodeModeResult(it, "result") }, emptyMap())
-                record.issued += CodeModeIssuedStep(
-                    "synthetic-request",
-                    calls.map { CodeModePending("runtime-$it", it, "FixtureCallback", JsonObject(emptyMap()), true) },
-                )
+            ).live().also { record ->
+                record.update { copy(replayAnchors = input.replayAnchors) }
+                record.update {
+                    val supplied = calls.associateWith { CodeModeResult(it, "result") }
+                    copy(accepted = accepted.accepting(supplied, emptyMap()))
+                }
+                record.update {
+                    val nextIssued = CodeModeIssuedStep(
+                        "synthetic-request",
+                        calls.map {
+                            CodeModePending("runtime-$it", it, "FixtureCallback", JsonObject(emptyMap()), true)
+                        },
+                    )
+                    copy(issued = issued + nextIssued)
+                }
             }
         }
 

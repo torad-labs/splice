@@ -123,12 +123,12 @@ internal class CodexCodeModeMachine(
             // reuses persisted pending ids and earns this issuance with a successful save.
             registry.changes.save(
                 record,
-                undo = { it.issued.remove(issued) },
+                undo = { it.update { copy(issued = this.issued - issued) } },
                 growthBytes = calls.sumOf(splice.codemode.bridge.state.CodeModeWeight.STORED::call) +
                     splice.codemode.bridge.state.CodeModeWeight.STORED.delivered(issued),
             ) {
                 checkIssuable(it, cell)
-                it.issued += issued
+                it.update { copy(issued = this.issued + issued) }
             }
         }
         cell?.let(nativeSteps::observation)?.delivered()
@@ -162,7 +162,9 @@ internal class CodexCodeModeMachine(
     private suspend fun advanceCell(request: CodeModeAdvanceRequest, cell: CodeModeCell): TurnOutcome {
         val attempt = try {
             Cancellables.runCatchingBestEffort {
-                registry.changes.edit(request.record) { it.progress.rounds++ }
+                registry.changes.edit(request.record) {
+                    it.update { copy(progress = progress.copy(rounds = progress.rounds + 1)) }
+                }
                 dispatchStep(request, cell, cell.advance(request.results))
             }
         } catch (error: CancellationException) {

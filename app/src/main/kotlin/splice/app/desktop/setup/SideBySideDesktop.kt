@@ -7,6 +7,7 @@ import splice.app.LifecycleWiring
 import splice.app.cli.AdminSupport
 import splice.app.cli.desktop.DaemonUp
 import splice.app.desktop.DOOR_PATH
+import splice.app.desktop.REMOTE_DOOR_PATH
 import splice.app.desktop.record.DesktopKey
 import splice.app.desktop.record.DesktopRecords
 import splice.client.desktop.DesktopAppConfig
@@ -123,7 +124,10 @@ internal class SideBySideDesktop(
     }
 
     private fun startDesktop(executable: Path, port: Int, extraArgs: List<String>): Int {
-        val door = "http://127.0.0.1:$port$DOOR_PATH"
+        // On another machine's door (`splice desktop on --door`), the profile names this machine's relay beside its
+        // door, and a launch keeps it there (desktop-remote-door).
+        val remote = DesktopRecords(paths.desktopFile) { err.line(it.trimEnd()) }.get().remoteDoor
+        val door = "http://127.0.0.1:$port${if (remote != null) REMOTE_DOOR_PATH else DOOR_PATH}"
         val profile = prepareProfile(door)
         if (mac) ensureMacAppLauncher()
         val daemonOutcome = ui.ensureDaemonReady(port, daemon, out, err)
@@ -142,7 +146,8 @@ internal class SideBySideDesktop(
             }
             put(CLAUDE_SPLICE_DESKTOP_ENV, "1")
         }
-        out.line("splice: launching Claude (Splice) on $door (profile $profile)")
+        val on = remote?.let { "${it.machine}'s door at ${it.url}" } ?: door
+        out.line("splice: launching Claude (Splice) on $on (profile $profile)")
         return starter.start(command, extraEnv)
     }
 

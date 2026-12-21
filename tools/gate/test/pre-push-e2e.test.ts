@@ -2,7 +2,7 @@
 // copy of this tree. Nothing here calls the hook's functions: git starts the shim, the shim starts this tree's gate, and
 // the push's exit status and git's stderr are the verdict, as a session sees them.
 //
-// The scratch repository names a runner (`splice.gradleRunnerPortable`), as every checkout on the shared machine does. The
+// The scratch repository names a runner (`splice.gradleRunnerPortable`), as a checkout that sends its runs elsewhere does. The
 // runner is a stand-in that records each command it is handed and runs it in place, so the proof covers where the legs run
 // without needing a build machine.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -124,5 +124,17 @@ describe("where the push's legs run on a machine that names a runner", () => {
     expect(stderr).not.toContain("PRE-PUSH: PASS");
     expect(stderr).not.toMatch(/✗ noPython \(exit/);
     expect(status).not.toBe(0);
+    expect(git(["ls-remote", "origin", "refs/heads/feat/runner-down"])).toBe("");
+  }, PUSH_TIMEOUT_MS);
+
+  test("RED: a named runner that is not installed blocks the push; the walls are never skipped as sent", () => {
+    git(["config", "--local", "splice.gradleRunnerPortable", "runner-that-is-not-installed --"]);
+    const { status, stderr } = push("feat/runner-missing", "tools/probe3.py", 'print("hi")\n');
+    expect(stderr).toContain("could not run off this machine");
+    expect(stderr).toContain("splice.gradleRunnerPortable");
+    expect(stderr).not.toContain("PRE-PUSH: PASS");
+    expect(stderr).not.toContain("PRE-PUSH: SENT");
+    expect(status).not.toBe(0);
+    expect(git(["ls-remote", "origin", "refs/heads/feat/runner-missing"])).toBe("");
   }, PUSH_TIMEOUT_MS);
 });

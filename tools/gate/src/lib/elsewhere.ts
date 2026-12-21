@@ -43,6 +43,8 @@ type Location = Pick<GradleRun, "buildRoot" | "env">;
 interface RunOutput {
   readonly cancel?: AbortSignal | undefined;
   readonly log?: (text: string) => void;
+  /** Takes the runner's stdout apart from its stderr, for a caller that reads a result from stdout alone. */
+  readonly stdout?: (text: string) => void;
 }
 interface ResolvedRunner {
   readonly bin: string;
@@ -231,16 +233,18 @@ export interface LegResult {
   readonly seconds: number;
 }
 
-/** Where a batch of ladder legs ran. `here`: no runner is named, so they run on this machine by policy. `unrun`: a runner
- *  is named and missing, so nothing ran anywhere. `broken`: the runner ran and ended before the legs reported, so they
- *  have no verdict. `ran`: each leg's own result, in the order asked. */
+/** Where a batch of ladder legs ran. `here`: no runner is named, so they run on this machine by policy. `broken`: a runner
+ *  is named and the legs have no verdict, because it is not installed, ended before they reported, or returned a result
+ *  that cannot be read. `ran`: each leg's own result, in the order asked. */
 export type LegsElsewhere =
   | { readonly kind: "here" }
-  | { readonly kind: "unrun"; readonly why: string }
   | { readonly kind: "broken"; readonly why: string; readonly output: string }
   | { readonly kind: "ran"; readonly through: string; readonly results: readonly LegResult[] };
 
 const LEGS_MARK = "splice-legs: ";
+/** The remote shell's $0. It prefixes the shell's own errors, so it must never read as [LEGS_MARK]. */
+const LEGS_SHELL = "legs-slot";
+const NO_LEGS_RUNNER = `the runner this checkout names is not on PATH (git config ${PORTABLE_RUNNER}, else ${SYSTEM_RUNNER} or ${OTHER_RUNNER})`;
 const LEG_OUTPUT_LINES = 200;
 /** What runs on the other machine: every leg at once, as runDirectLegs runs them here, and one line on stdout carrying each
  *  leg's status, output tail and seconds. The line is the only proof the legs ran: a runner that ends without it (no worker,
@@ -276,22 +280,47 @@ export async function legsElsewhere(run: Location, commands: readonly (readonly 
   const runners = runnersFor(run);
   if (runners === undefined) return { kind: "here" };
   const runner = runners.portable ?? runners.matching ?? runners.other;
-  if (runner === null) return { kind: "unrun", why: NO_RUNNER };
-  let output = "";
+  // A named runner that is not installed judges nothing. These legs block a push when they run here, so a push that
+  // could not send them fails and names the runner; it is never let through as sent.
+  if (runner === null) return { kind: "broken", why: NO_LEGS_RUNNER, output: "" };
+  // The result is read from stdout alone: a runner's own notices on stderr can land inside a long line when the two
+  // streams share a buffer, and the leg's real verdict would then read as a runner failure.
+  let stdout = "";
+  let stderr = "";
   const label = "pre-push legs";
-  const argv = [runner.bin, ...runner.prefix, "sh", "-c", REMOTE_SLOT, "splice-legs", "", "", "bun", "-e", REMOTE_LEGS, JSON.stringify(commands)];
-  const status = await runRemote({ buildRoot: run.buildRoot, env: run.env, label, args: [] }, argv, { log: (text) => void (output += text) });
-  const line = output.split("\n").findLast((text) => text.startsWith(LEGS_MARK));
-  if (line !== undefined) {
-    try {
-      const results = JSON.parse(Buffer.from(line.slice(LEGS_MARK.length).trim(), "base64").toString("utf8")) as LegResult[];
-      if (Array.isArray(results) && results.length === commands.length) return { kind: "ran", through: runner.display, results };
-    } catch (error) {
-      recordHandledError("elsewhere.legsResult", error);
+  const argv = [runner.bin, ...runner.prefix, "sh", "-c", REMOTE_SLOT, LEGS_SHELL, "", "", "bun", "-e", REMOTE_LEGS, JSON.stringify(commands)];
+  const status = await runRemote(
+    { buildRoot: run.buildRoot, env: run.env, label, args: [] },
+    argv,
+    { stdout: (text) => void (stdout += text), log: (text) => void (stderr += text) },
+  );
+  const line = stdout.split("\n").findLast((text) => text.startsWith(LEGS_MARK));
+  const rest = [stdout.split("\n").filter((text) => !text.startsWith(LEGS_MARK)).join("\n").trim(), stderr.trim()].filter((text) => text !== "").join("\n");
+  if (line === undefined) return { kind: "broken", why: `${runner.display} exited ${status} before the legs reported a result`, output: rest };
+  // A complete result line is the legs' verdict even when the runner then exits nonzero: the line is written last.
+  const results = legResults(line.slice(LEGS_MARK.length).trim(), commands.length);
+  if (results !== undefined) return { kind: "ran", through: runner.display, results };
+  return { kind: "broken", why: `${runner.display} returned a legs result that cannot be read (exit ${status})`, output: rest };
+}
+
+/** The legs' results from the result line's payload, or undefined when it is not exactly [count] well-formed results:
+ *  a short, truncated or malformed payload has judged nothing, and a missing leg is never a pass. */
+function legResults(payload: string, count: number): LegResult[] | undefined {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+    if (!Array.isArray(parsed) || parsed.length !== count) return undefined;
+    const results: LegResult[] = [];
+    for (const entry of parsed as unknown[]) {
+      if (typeof entry !== "object" || entry === null) return undefined;
+      const { status, output, seconds } = entry as Record<string, unknown>;
+      if (!Number.isInteger(status) || typeof output !== "string" || typeof seconds !== "number" || !Number.isFinite(seconds)) return undefined;
+      results.push({ status: status as number, output, seconds });
     }
+    return results;
+  } catch (error) {
+    recordHandledError("elsewhere.legsResult", error);
+    return undefined;
   }
-  const rest = output.split("\n").filter((text) => !text.startsWith(LEGS_MARK)).join("\n").trim();
-  return { kind: "broken", why: `${runner.display} exited ${status} before the legs reported a result`, output: rest };
 }
 
 async function pump(stream: ReadableStream<Uint8Array> | undefined, log: RunOutput["log"]): Promise<void> {
@@ -362,7 +391,7 @@ async function runRemote(run: GradleRun, argv: string[], output: RunOutput, targ
       cwd: run.buildRoot,
       env: remoteEnv(run.env),
       stdin: "pipe",
-      stdout: file !== undefined || output.log !== undefined ? "pipe" : "inherit",
+      stdout: file !== undefined || output.log !== undefined || output.stdout !== undefined ? "pipe" : "inherit",
       stderr: output.log !== undefined ? "pipe" : "inherit",
     });
     const endStdin = (): void => {
@@ -396,7 +425,7 @@ async function runRemote(run: GradleRun, argv: string[], output: RunOutput, targ
           child.kill("SIGTERM");
           return error;
         })
-        : pump(child.stdout, output.log);
+        : pump(child.stdout, output.stdout ?? output.log);
       const [, writeError] = await Promise.all([child.exited, artifact, pump(child.stderr, output.log)]);
       if (interrupted !== undefined) return exitForSignal(interrupted);
       if (writeError !== undefined) throw writeError;

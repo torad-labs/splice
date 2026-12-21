@@ -239,11 +239,10 @@ export async function judgeIn(
     if (sentLegs.length > 0) console.error(`── ${sentLegs.map((leg) => leg.task).join(", ")}: sent off this machine, and they pass before gradle starts ──`);
     const [here, sent] = await Promise.all([runDirectLegs(root, noCodeLegs), runLegsElsewhere(root, sentLegs)]);
     failedNoCode = [...here, ...sent.failed, ...(sent.broken === undefined ? [] : [RUNNER_LEG])];
-    unrunLegs.push(...sent.unrun);
     if (sent.broken !== undefined) stopGradle(sent.broken);
     else if (failedNoCode.length > 0) stopGradle(`${failedNoCode.map((leg) => leg.task).join(", ")} failed`);
   }
-  const judgedLegs = directLegs.length - unrunLegs.filter((leg) => sentLegs.includes(leg)).length;
+  const judgedLegs = directLegs.length;
   let judged: Judged | undefined;
   let movedWhile: string[] = [];
   let gradleSeconds: number | null = null;

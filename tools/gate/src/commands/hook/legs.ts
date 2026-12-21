@@ -84,11 +84,10 @@ export async function runDirectLegs(root: string, legs: readonly Leg[], onRed?: 
   return failed;
 }
 
-/** What a batch of legs sent to another machine came to: the legs that failed there, the legs nothing ran (no runner is
- *  installed, so the pull request's checks judge them), and why the runner could not judge, when it could not. */
+/** What a batch of legs sent to another machine came to: the legs that failed there, and why the runner could not judge
+ *  them (not installed, ended early, unreadable result), when it could not. */
 export interface ElsewhereVerdict {
   readonly failed: Leg[];
-  readonly unrun: Leg[];
   readonly broken?: string;
 }
 
@@ -96,18 +95,14 @@ export interface ElsewhereVerdict {
  *  does. A leg that fails there fails here. A runner that ends before the legs report is named as the failure, never as a
  *  leg's red and never as a pass: the push has no verdict on those legs. With no runner named, they run here. */
 export async function runLegsElsewhere(root: string, legs: readonly Leg[]): Promise<ElsewhereVerdict> {
-  if (legs.length === 0) return { failed: [], unrun: [] };
+  if (legs.length === 0) return { failed: [] };
   const names = legs.map((leg) => leg.task).join(", ");
   const where = await legsElsewhere({ buildRoot: root, env: spawnEnv({}) }, legs.map((leg) => legArgv(leg.command)));
-  if (where.kind === "here") return { failed: await runDirectLegs(root, legs), unrun: [] };
-  if (where.kind === "unrun") {
-    console.error(`  - ${names}: not run, ${where.why}`);
-    return { failed: [], unrun: [...legs] };
-  }
+  if (where.kind === "here") return { failed: await runDirectLegs(root, legs) };
   if (where.kind === "broken") {
     console.error(`  ✗ ${names} could not run off this machine: ${where.why}`);
     if (where.output !== "") console.error(tailOf(where.output));
-    return { failed: [], unrun: [], broken: `${names} could not run off this machine` };
+    return { failed: [], broken: `${names} could not run off this machine` };
   }
   console.error(`  ran through ${where.through}`);
   const failed: Leg[] = [];
@@ -121,7 +116,7 @@ export async function runLegsElsewhere(root: string, legs: readonly Leg[]): Prom
     console.error(`  ✗ ${leg.task} (exit ${result.status})`);
     console.error(tailOf(result.output));
   });
-  return { failed, unrun: [] };
+  return { failed };
 }
 
 export function errorText(error: unknown): string {

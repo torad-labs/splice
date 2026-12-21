@@ -58,6 +58,16 @@ class DesktopWindowConfigTest {
     }
 
     @Test
+    fun `the seat group parses as written, and a name seatd would refuse refuses boot at its key`() {
+        val named = assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\nseat_group = \"crew_7-b\"\n"))
+        assertEquals(DesktopConfig(seatGroup = "crew_7-b"), named.topology.desktop)
+        val bad = listOf("Crew", "crew b", "-crew", "crew--b", "crew.b", "", "a".repeat(65)).map { "\"$it\"" } + "7"
+        for (name in bad) {
+            assertEquals(listOf("desktop.seat_group"), refusedAt("[desktop]\nseat_group = $name\n"), name)
+        }
+    }
+
+    @Test
     fun `a window of zero or below refuses boot at its key`() {
         assertEquals(listOf("desktop.code_window"), refusedAt("[desktop]\ncode_window = 0\n"))
         assertEquals(listOf("desktop.code_window"), refusedAt("[desktop]\ncode_window = -1\n"))

@@ -212,7 +212,7 @@ class SeatWatchersE2ETest {
     /** seatd-pipe as the wrapper runs it: its own flags, then the program it hosts, which it runs in its place. */
     private fun standInPipe(pipe: Path) = script(
         pipe,
-        "while [ \$# -gt 0 ]; do case \"\$1\" in --program|--harness-map|--extra-settings) shift 2 ;; " +
+        "while [ \$# -gt 0 ]; do case \"\$1\" in --program|--harness-map|--extra-settings|--group) shift 2 ;; " +
             "*) break ;; esac; done\nexec \"\$@\"\n",
     )
 

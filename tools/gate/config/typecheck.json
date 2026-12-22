@@ -35,6 +35,7 @@
     ".campaign/checks/gateway-no-heads/tsconfig.json",
     ".campaign/checks/wiki-docs/tsconfig.json",
     "features/desktop/tsconfig.json",
+    "features/desktop/test/tsconfig.json",
     "mods/tsconfig.json"
   ],
   "excused": {},

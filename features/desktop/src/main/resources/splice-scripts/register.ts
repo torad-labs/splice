@@ -24,6 +24,10 @@ const imagesOf = (result: any): unknown[] => {
 
 const TOOL = 'mcp__splice-scripts__run'
 
+// Claude Code skips a hook for every call made inside it. A script that runs a forked skill, such as /code-review, holds
+// its hook until the skill's agent is done, and that agent works in scripts too: each level needs a hook still free.
+const NESTED_SCRIPTS = 16
+
 // What a terminal shows for a script: the calls it made, in order, and the diff of each file it edited.
 type Shown = { title: string; about: string; state: 'running' | 'done' | 'failed'; diff: string; more: number }
 type Hunk = { oldStart: number; newStart: number; lines: string[] }
@@ -73,7 +77,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('tool.run', { tool: TOOL }, async ($, e, next) => {
+  for (let level = 0; level < NESTED_SCRIPTS; level++) on('tool.run', { tool: TOOL }, async ($, e, next) => {
     const { run, agentId, tool_use_id: row } = e as unknown as { run?: unknown; agentId?: string; tool_use_id: string }
     if (typeof run !== 'string' || !/^[0-9a-f-]{36}$/.test(run)) {
       return { result: 'This tool is internal to Splice and ran nothing. Call the tool you need directly.' }

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { recordHandledError } from "../gate/src/lib/handled-error";
 
 type Obj = Record<string, any>;
+/** The only API key the isolated client is ever given. It is not a credential. */
+export const SYNTHETIC_CLIENT_KEY = "SYNTHETIC_PROBE_CLIENT_ONLY";
 const TERM_GRACE_MS = 250;
 const KILL_REAP_MS = 1000;
 
@@ -49,7 +51,7 @@ export async function interactiveClient(options: {
   timeoutMs: number;
 }): Promise<InteractiveClientResult> {
   const root = join(options.env.CLAUDE_CONFIG_DIR!, "projects");
-  if (options.env.ANTHROPIC_API_KEY !== "synthetic-probe-client-only") {
+  if (options.env.ANTHROPIC_API_KEY !== SYNTHETIC_CLIENT_KEY) {
     throw new Error("interactive fixture accepts only its isolated synthetic API key");
   }
   let tail = "", terminalBytes = 0, fixtureKeyAccepted = false;

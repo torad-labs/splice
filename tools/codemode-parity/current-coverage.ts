@@ -1,5 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { CurrentInventory, SourceUnit } from "./current-inventory";
@@ -11,6 +10,7 @@ import type { CliControlCase } from "./current-cli-proof";
 import { declarationContextReason } from "./current-declaration-context";
 import { effectiveLayoutContextReason } from "./current-effective-layout-context";
 import { reviewedCliResponseMember } from "./current-cli-response-values";
+import { currentRecordPath, readCurrentRecord, writeCurrentRecord } from "./current-records";
 import { reviewedCliSearchMember } from "./current-cli-search-values";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
@@ -42,7 +42,7 @@ export type NativeProvenance = {
   }>;
 };
 /** These are implementation context, not supported Splice configuration or claimed Kotlin ports. */
-const contextReview: { schema: 1; sourceRevision: string; units: Array<{ id: string; sha256: string; reason: string; evidence: Array<{ path: string; sha256: string; line: number; predicate: string }> }> } = JSON.parse(readFileSync(resolve(import.meta.dir, "current-context.json"), "utf8"));
+const contextReview: { schema: 1; sourceRevision: string; units: Array<{ id: string; sha256: string; reason: string; evidence: Array<{ path: string; sha256: string; line: number; predicate: string }> }> } = readCurrentRecord("context");
 export function contextReason(unit: SourceUnit, inventory?: CurrentInventory): string | undefined {
   if (["source-file", "impl_item", "mod_item"].includes(unit.kind)) return "AST accounting container: its exact source hash guards scope and anonymous content. It receives no coverage PASS; behavioral declarations inside the container require their own execution witness or native ownership proof.";
   const declaration = inventory && declarationContextReason(unit, inventory);
@@ -217,11 +217,10 @@ export async function nativeProvenanceFindings(provenance: NativeProvenance | un
 }
 
 if (import.meta.main) {
-  const inventory: CurrentInventory = JSON.parse(await readFile(resolve(import.meta.dir, "current-inventory.json"), "utf8"));
-  const path = resolve(import.meta.dir, "current-dispositions.json");
+  const inventory: CurrentInventory = readCurrentRecord("inventory");
   let reviewed: Dispositions | undefined;
-  try { reviewed = JSON.parse(await readFile(path, "utf8")); } catch (err) { if (!isErrno(err, "ENOENT")) throw err; }
+  try { reviewed = readCurrentRecord("dispositions"); } catch (err) { if (!isErrno(err, "ENOENT")) throw err; }
   const dispositions = generateDispositions(inventory, reviewed);
-  await writeFile(resolve(import.meta.dir, "current-dispositions.json"), JSON.stringify(dispositions, null, 2) + "\n");
+  writeCurrentRecord(currentRecordPath("dispositions"), dispositions);
   console.log(`Generated ${dispositions.units.length} source dispositions; ${dispositions.units.filter(item => item.disposition === "unsupported").length} unsupported`);
 }

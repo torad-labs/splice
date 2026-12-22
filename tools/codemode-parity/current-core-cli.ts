@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { artifact, identity, type Artifact, type Identity } from "./qualification";
 import type { CurrentInventory } from "./current-inventory";
+import { readCurrentRecord } from "./current-records";
 import type { CurrentReference } from "./current-readiness";
 import type { ExecutedVerifier } from "./current-coverage";
 import { executeSourceCliWitnesses, sourceCliCaseArtifacts, sourceCliWitnessFindings } from "./current-cli-source-profile";
@@ -40,7 +41,7 @@ if (import.meta.main) {
   }
   const required = (name: string) => { const value = options.get(name); if (!value) throw new Error(`required ${name}`); return value; };
   const execution = await runCurrentSourceCli({ java: required("--java"), jar: await identity(required("--candidate-jar")), probeRunner: await resolveProbeRunner(options), nativeHost: await identity(required("--candidate-host")),
-    lock: await Bun.file(resolve(import.meta.dir, "current-reference.json")).json(), inventory: await Bun.file(resolve(import.meta.dir, "current-inventory.json")).json(),
+    lock: await Bun.file(resolve(import.meta.dir, "current-reference.json")).json(), inventory: readCurrentRecord("inventory"),
     build: await artifact(required("--source-cli-build")), applyPatchBuild: await artifact(required("--apply-patch-build")), evidence: resolve(required("--evidence")), runId: randomBytes(16).toString("hex") });
   console.log(`${execution.state}: ${execution.cases?.length ?? 0} actual-source CLI/gateway cases; current qualification remains separate.`);
   if (execution.findings.length) console.log(execution.findings.join("\n")); process.exitCode = execution.findings.length ? 1 : 0;

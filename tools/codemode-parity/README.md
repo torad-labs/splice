@@ -8,8 +8,8 @@ command, even when their saved status is `QUALIFIED`. The current command writes
 It discovers CodeMode crates and modules across the reference tree and parses
 CodeMode-bearing consumers, Rust functions/types/fields/variants, embedded MCP
 TypeScript types/fields, JavaScript helpers and all protobuf RPC/schema members.
-`current-inventory.json` seals their source hashes and complete denominator.
-`current-dispositions.json` must contain exactly the generated unit set, with each
+`current-inventory.json.gz` seals their source hashes and complete denominator.
+`current-dispositions.json.gz` must contain exactly the generated unit set, with each
 unit's body hash and ownership/file-scope hash. Regeneration preserves only an
 already reviewed, byte-identical mapping. New helpers, changed function branches,
 changed ownership, and changed containing files become unsupported until reviewed.

@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { effectiveLayoutContextReason } from "./current-effective-layout-context";
 import type { CurrentInventory, SourceUnit } from "./current-inventory";
+import { readCurrentRecord } from "./current-records";
 
-const original: CurrentInventory = JSON.parse(readFileSync(new URL("./current-inventory.json", import.meta.url), "utf8"));
+const original: CurrentInventory = readCurrentRecord("inventory");
 const base = "codex-rs/core/src/";
 const invocationId = `${base}tools/context.rs#struct_item@3895`;
 const fieldId = `${base}tools/context.rs#field_declaration@3927`;

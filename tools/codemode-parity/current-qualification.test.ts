@@ -9,6 +9,7 @@ import { currentReceiptFindings, observeCurrentReference, sealCurrentReceipt, ty
 import { listenerFindings, listeningInodes, type ListenerIdentity } from "./current-installed";
 import { artifact, sha256 } from "./qualification";
 import { assertNullArgumentDiscriminator, assertTimingEvidence } from "./current-protocol";
+import { readCurrentRecord } from "./current-records";
 import { resolveCurrentSource } from "./current-source";
 import { gzipSync } from "node:zlib";
 import { assertFailedToolOutputRestart } from "./current-api-flows";
@@ -269,8 +270,8 @@ test("a receipt cannot attach an unexecuted source unit to an otherwise matching
 });
 
 test("legacy transport context depends on exact current gRPC selection and cannot exclude active availability", async () => {
-  const value: CurrentInventory = await Bun.file(resolve(import.meta.dir, "current-inventory.json")).json();
-  const review: Dispositions = await Bun.file(resolve(import.meta.dir, "current-dispositions.json")).json();
+  const value: CurrentInventory = readCurrentRecord("inventory");
+  const review: Dispositions = readCurrentRecord("dispositions");
   const legacy = value.units.find(unit => unit.file === "codex-rs/code-mode/src/remote_session.rs" && unit.kind === "function_item" && unit.label === "new");
   expect(legacy).toBeDefined(); expect(contextReason(legacy!, value)).toContain("current core host adapter constructs GrpcCodeModeSessionProvider");
   const selected = value.files.find(file => file.path === "codex-rs/core/src/code_mode_host.rs")!; selected.sha256 = "f".repeat(64);

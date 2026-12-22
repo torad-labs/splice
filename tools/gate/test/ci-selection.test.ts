@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { gradleModules } from '../src/commands/hook.ts';
 import { commitLegs } from '../src/lib/prepush-scope.ts';
 import { ciSelection } from '../src/lib/ci-selection.ts';
-import { partitionGraph, verifyReceipts, type Receipt, type TaskNode } from '../src/ci/plan.ts';
+import { joinReceipts, partitionGraph, verifyReceipts, type Receipt, type TaskNode } from '../src/ci/plan.ts';
 import { layout } from '../src/lib/repo.ts';
 const root=layout().repoRoot;
 test('a TypeScript edit gets the full type census and source checks in CI, not at commit', () => {
@@ -72,4 +72,19 @@ test('an export-engine change still runs the unfiltered App suite, and a downstr
  const receipts:Receipt[]=plan.workers.map(w=>({worker:w.id,candidate:'sha',plan:'digest',ok:w.id!=='jvm-2',tasks:w.tasks,direct:w.direct}));
  expect(plan.workers.find(w=>w.id==='jvm-2')?.tasks).toContain(':app:test');
  expect(()=>verifyReceipts(plan,receipts,'sha','digest')).toThrow('Failed or stale worker jvm-2');
+});
+
+test('a macOS job that ran with nothing assigned replaces its placeholder receipt, and a failed one still blocks',()=>{
+ const plan=partitionGraph([{path:':core:test',deps:[],kind:'test',actions:true}],[],2);
+ const receipt=(w:{id:string;tasks:string[];direct:string[]},ok=true)=>({receipt:{worker:w.id,candidate:'sha',plan:'digest',ok,tasks:w.tasks,direct:w.direct} satisfies Receipt});
+ const active=plan.workers.filter(w=>w.tasks.length),idle=plan.workers.filter(w=>!w.tasks.length);
+ const macos=idle.find(w=>w.id==='macos')!;
+ const placeholders=idle.map(w=>receipt(w));
+ const judge=(uploaded:ReturnType<typeof receipt>[])=>verifyReceipts(plan,joinReceipts(uploaded,placeholders).map(r=>r.receipt),'sha','digest');
+ const ran=active.map(w=>receipt(w));
+ expect(()=>judge(ran)).not.toThrow();
+ expect(()=>judge([...ran,receipt(macos)])).not.toThrow();
+ expect(()=>judge([...ran,receipt(macos,false)])).toThrow('Failed or stale worker macos');
+ expect(()=>judge([...ran,receipt(macos),receipt(macos)])).toThrow();
+ expect(()=>judge(ran.slice(1))).toThrow('Missing or extra worker receipts');
 });

@@ -81,6 +81,14 @@ export function partitionGraph(
   return { workers, obligations: obligations.map((task) => task.path), sharded, discovery: byPath.has(":verifyTestDiscovery") };
 }
 
+/** The uploaded receipts, plus the plan's own empty ones for workers that uploaded none. The macOS job runs its worker
+ *  whenever its lane is selected, even when the plan gave that worker nothing, so both exist for it; the one from the
+ *  job that ran is kept, and [verifyReceipts] still holds it to the plan. */
+export function joinReceipts<T extends { receipt: Pick<Receipt, "worker"> }>(uploaded: T[], empty: T[]): T[] {
+  const ran = new Set(uploaded.map(({ receipt }) => receipt.worker));
+  return [...uploaded, ...empty.filter(({ receipt }) => !ran.has(receipt.worker))];
+}
+
 export function verifyReceipts(plan: Plan, receipts: Receipt[], candidate: string, digest: string): void {
   if (receipts.length !== plan.workers.length) throw new Error("Missing or extra worker receipts");
   const seen = new Set<string>();

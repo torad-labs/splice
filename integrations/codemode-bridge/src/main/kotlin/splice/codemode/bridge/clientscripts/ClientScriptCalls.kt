@@ -16,7 +16,7 @@ import splice.core.wire.ToolUseBlock
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
 
 /** The tool the mod registers, as Claude Code names it. A client that lists it can run scripts itself. */
-public const val CLIENT_SCRIPT_TOOL: String = "mcp__splice-scripts__run"
+internal const val CLIENT_SCRIPT_TOOL: String = "mcp__splice-scripts__run"
 
 /** One upstream call as the client carries it: the call id rides in the block's id, so the client's own history is
  *  enough to rebuild the upstream pair after a restart. */

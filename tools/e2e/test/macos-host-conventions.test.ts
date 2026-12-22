@@ -224,7 +224,7 @@ describe("macOS host conventions", () => {
       cwd: clonedHome,
       env: macEnv,
     });
-    expect(uninst.code).toBe(0);
+    expect(uninst.code, uninst.text).toBe(0);
     expect(existsSync(join(clonedHome, ".local/bin/splice"))).toBe(false);
     expect(readFileSync(join(clonedHome, ".claude/settings.json"), "utf8")).toBe('{"theme":"dark"}\n');
     expect(existsSync(join(isolatedApps, "Claude (Splice).app"))).toBe(false);
@@ -440,7 +440,7 @@ describe("macOS host conventions", () => {
         cwd: zeroHome,
         env: pureEnv,
       });
-      expect(uninst.code).toBe(0);
+      expect(uninst.code, uninst.text).toBe(0);
       expect(lstatSync(realSpliceApp, { throwIfNoEntry: false })).toBeUndefined();
     } finally {
       try {

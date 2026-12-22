@@ -35,7 +35,9 @@ internal class DesktopScripts(private val paths: StatePaths) {
 
     fun remove(): Boolean {
         val removed = files.values.map(Files::deleteIfExists).any { it }
-        files.values.map { it.parent }.toSet().plus(folder).forEach(Files::deleteIfExists)
+        // A Path is an Iterable of its own names, so plus() on a list would add those names instead of the folder.
+        files.values.map { it.parent }.distinct().forEach(Files::deleteIfExists)
+        Files.deleteIfExists(folder)
         return removed
     }
 

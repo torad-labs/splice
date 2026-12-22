@@ -11,7 +11,9 @@ import splice.codemode.bridge.CODE_MODE_FIELD_CALL_ID
 import splice.codemode.bridge.CODE_MODE_FIELD_INPUT
 import splice.codemode.bridge.CODE_MODE_FIELD_TYPE
 import splice.codemode.bridge.CODE_MODE_TOOL_NAME
+import splice.codemode.bridge.FIELD_OUTPUT
 import splice.codemode.bridge.TYPE_CUSTOM_OUTPUT
+import splice.codemode.bridge.history.TYPE_FUNCTION_OUTPUT
 import splice.core.util.JsonScalars
 
 /** Puts each script the client ran back into the request as the call the model made and the output it was given. The
@@ -65,6 +67,3 @@ internal class ClientScriptHistory(private val json: Json, private val outputs: 
         return listOf(answer) + notifications + saved?.media.orEmpty()
     }
 }
-
-private const val TYPE_FUNCTION_OUTPUT = "function_call_output"
-private const val FIELD_OUTPUT = "output"

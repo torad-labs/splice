@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
+import splice.desktop.setup.DesktopPrograms
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -331,6 +332,9 @@ class DesktopLaunchFilesTest {
             assertFalse(f.args().any { it in flags }, "another machine's door runs its own scripts")
             f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
             assertFalse(f.args().any { it in flags })
+
+            assertTrue(DesktopPrograms(f.state).remove())
+            assertFalse(Files.exists(mod), "removing Splice from Desktop takes the mod and its folder")
         }
 }
 

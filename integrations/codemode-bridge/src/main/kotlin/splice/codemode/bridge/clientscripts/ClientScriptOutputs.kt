@@ -7,6 +7,7 @@ import splice.codemode.bridge.CodeModeStateLocation
 import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
+import splice.core.util.LruSizing
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import java.io.IOException
@@ -33,7 +34,7 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     private val dir: Path = state.dir.resolve(OUTPUTS_DIR)
     private val journaling = state.journaling
     private val json = SpliceJson.ignoreUnknown
-    private val hot = LinkedHashMap<String, Pair<ClientScriptOutput, Int>>(HOT_INITIAL, LOAD_FACTOR, true)
+    private val hot = LinkedHashMap<String, Pair<ClientScriptOutput, Int>>(HOT_INITIAL, LruSizing.LOAD_FACTOR, true)
     private var hotChars = 0L
 
     fun save(callId: String, output: ClientScriptOutput) {
@@ -106,4 +107,3 @@ private const val OUTPUTS_DIR = "client-scripts"
 // why: the outputs live sessions send again each turn; past this the least recently sent is read from disk.
 private const val HOT_CHARS = 64L * 1024 * 1024
 private const val HOT_INITIAL = 64
-private const val LOAD_FACTOR = 0.75f

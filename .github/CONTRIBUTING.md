@@ -134,7 +134,9 @@ The `prod` branch is the release line, and **merging the `main -> prod` PR publi
    or run a local install gated by the same check with `bun tools/release local [--jar <path>]`. The check
    starts a browser and a daemon per provider, several minutes of load, so on a machine someone is using run it
    elsewhere with `--json <file>` and install with `--signin-report <file>`: the report has to be about that very
-   jar and show every provider passing.
+   jar and show every provider passing. That machine needs Chromium (`bunx --bun --no-install playwright install
+   --only-shell chromium`, or a Chrome named in `SCREEN_REVIEW_BROWSER`) and cores to spare: each sign-in waits
+   seconds, not minutes, for its daemon and page.
 
 ### Betas
 

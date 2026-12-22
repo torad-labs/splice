@@ -1,12 +1,13 @@
 // Chromium signs in against the packaged jar and loopback providers. Addition and removal
 // run in separate installations so failure of one cannot hide the other.
-import type { Browser, BrowserContext, Locator, Page, Route } from "@playwright/test";
+import type { Browser, BrowserContext, BrowserType, Locator, Page, Route } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { stopChild } from "../../fixtures/owned-nohup.ts";
+import { recordHandledError } from "../../../gate/src/lib/handled-error.ts";
 import { layout } from "../../../gate/src/lib/repo.ts";
 import { daemonEnv, sanitizedHostEnv } from "../daemon-env.ts";
 import { consoleKey } from "../lib/console-key.ts";
@@ -660,12 +661,22 @@ async function exercise(
   }
 }
 
+/** Whether Playwright's own Chromium starts here. A headless run can use a shell-only install, which only a launch finds. */
+async function ownChromiumStarts(chromium: BrowserType): Promise<boolean> {
+  try {
+    await (await chromium.launch({ args: ["--no-sandbox"] })).close();
+    return true;
+  } catch (error) {
+    recordHandledError("e2e.signin.chromium", error);
+    return false;
+  }
+}
+
 async function runKind(jar: string, profile: ProviderProfile): Promise<KindReport> {
   const { chromium } = await import("@playwright/test");
   const executablePath = process.env.SCREEN_REVIEW_BROWSER || undefined;
-  // Headless Playwright can use a shell-only install, not the full Chromium executable.
   const prerequisite = !existsSync(jar) ? "packaged jar" : !Bun.which("java") ? "Java"
-    : executablePath && !existsSync(executablePath) ? "Chromium" : null;
+    : !(executablePath ? existsSync(executablePath) : await ownChromiumStarts(chromium)) ? "Chromium" : null;
   const steps: Step[] = ["page-opens", "login-completes", "gateway-serves-turn", "failure-says-so"]
     .map((name, i) => ({ name, step: i + 1, ok: false, seen: {}, said: "not run" }));
   const occupied = structuredClone(steps).slice(0, 3);
@@ -750,6 +761,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
   }
 
   jarPath = journeyJar(jarPath);
+  const jarSha256 = createHash("sha256").update(readFileSync(jarPath)).digest("hex");
   const kinds: KindReport[] = [];
   for (const kind of selected) {
     const profile = PROFILES[kind];
@@ -776,7 +788,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
   }
 
   const ok = missing.length === 0 && kinds.length > 0 && kinds.every((k) => k.ok);
-  const report: Report = { ok, jar: jarPath, missing, kinds };
+  const report: Report = { ok, jar: jarPath, jarSha256, missing, kinds };
   if (jsonFile) {
     writeFileSync(jsonFile, JSON.stringify(report, null, 2) + "\n");
   }

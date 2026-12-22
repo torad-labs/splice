@@ -25,6 +25,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
@@ -144,6 +145,50 @@ class DesktopMcpModeDaemonTest {
             assertEquals(resource("splice-modes/visual/resources/reply.html"), page.str("text"))
         }
     }
+
+    // Dec 21, 2026: Desktop runs the program twice for each server, and each was a Java process of about 180 MB.
+    @Test
+    fun `the program Desktop runs for a mode's server answers it without Java, and leaves any other to the bridge`(
+        @TempDir tmp: Path,
+    ) {
+        assumeTrue(perl("-MJSON::PP", "-MTime::HiRes", "-e", "1").start().waitFor() == 0, "this machine has no Perl")
+        daemon(tmp, "[modes.visual]\non = true") { fixture ->
+            post(fixture.mgmt, "/api/desktop/on")
+            val state = fixture.statePaths.stateDir
+            val process = ProcessBuilder(state.resolve("desktop-mcp").toString(), "visual").start()
+            try {
+                val asked = process.outputStream.bufferedWriter()
+                val answers = process.inputStream.bufferedReader()
+                val ask = { line: String ->
+                    asked.write(line + "\n")
+                    asked.flush()
+                }
+                ask("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""")
+                assertTrue("\"visual\"" in answers.readLine())
+                val program = process.info().command().orElse("")
+                assertTrue("perl" in program, "what Desktop's process runs now: $program")
+                ask("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")
+                ask("""{"jsonrpc":"2.0","id":"tools","method":"tools/list"}""")
+                val tools = json.parseToJsonElement(answers.readLine()).jsonObject
+                assertEquals("tools", tools.str("id"))
+                assertTrue("show_widget" in tools.getValue("result").toString())
+                ask("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"no_such"}}""")
+                assertTrue("Unknown tool" in answers.readLine())
+                ask("not json")
+                assertTrue("-32700" in answers.readLine())
+                asked.close()
+                assertEquals(0, process.waitFor(), "it ends with Desktop's side")
+            } finally {
+                process.destroyForcibly()
+            }
+            val key = state.resolve("mcp-hub/access-key").toString()
+            val relay = state.resolve("desktop-mcp-relay").toString()
+            val other = perl(relay, "$controlPort", key, "elsewhere", "/bin/echo", "the bridge").start()
+            assertEquals("the bridge", other.inputStream.bufferedReader().readText().trim())
+        }
+    }
+
+    private fun perl(vararg words: String): ProcessBuilder = ProcessBuilder(listOf("/usr/bin/env", "perl") + words)
 
     @Test
     fun `HTTP and stdio refuse malformed feed JSON without replacing the feed`(@TempDir tmp: Path) {

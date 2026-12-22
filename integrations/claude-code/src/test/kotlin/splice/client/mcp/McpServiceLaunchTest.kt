@@ -14,6 +14,8 @@ import splice.core.mcp.McpSharing
 import splice.core.util.EnvReader
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -82,6 +84,36 @@ class McpServiceLaunchTest {
         val selected = entries(args)
         assertFalse("docs" in selected)
         assertEquals(Json.parseToJsonElement(local), selected["worker"])
+    }
+
+    // Dec 21, 2026: the Claude Code Claude Desktop brings runs from claude-code/<version>/<build>/claude, whose own name
+    // is no version, so its sessions kept a copy of every plugin's servers.
+    @Test
+    fun `the hub stands in for a plugin's servers in the Claude Code Claude Desktop brings, by its folder's version`() {
+        val folder = Files.createDirectories(home.resolve("repo")).toRealPath()
+        val config = Files.createDirectories(home.resolve(".claude/plugins")).parent
+        val plugin = Files.createDirectories(home.resolve("plugin"))
+        Files.writeString(plugin.resolve(".mcp.json"), """{"mcpServers":{"notes":{"command":"notes-mcp"}}}""")
+        val installs = """{"plugins":{"p@m":[{"scope":"user","installPath":"$plugin"}]}}"""
+        Files.writeString(config.resolve("plugins/installed_plugins.json"), installs)
+        Files.writeString(config.resolve("settings.json"), """{"enabledPlugins":{"p@m":true}}""")
+        val build = Files.createDirectories(home.resolve("claude-code/2.1.354/0c55b4b22dc7"))
+        val claude = Files.writeString(build.resolve("claude"), "")
+        Files.writeString(Files.createDirectories(paths.stateDir.resolve("mcp-hub")).resolve("front.json"), "{}")
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { front ->
+            val planner = McpLaunchPlanner(home, home.resolve("none.json"), registry = registry, services = services)
+            val at = McpHubFront(front.localPort, paths.stateDir.resolve("mcp-hub"))
+            val pid = ProcessHandle.current().pid().toString()
+            val hub = { proven: String ->
+                McpHubLaunch(planner, sharing, { "test-key" }, at, {}, PluginFlagGate(proven), overlay)
+                    .args(HubLaunchFor(config, folder, pid, claude, "")).args
+            }
+            val file = paths.stateDir.resolve("mcp-hub/launch-$pid.json").toString()
+            assertEquals(listOf("--mcp-config", file, "--plugin-dir-no-mcp", plugin.toString()), hub("2.1.354"))
+            val address = entries(listOf(file)).getValue("plugin_p_notes").jsonObject.getValue("url").jsonPrimitive
+            assertEquals("http://127.0.0.1:${front.localPort}/mcp/plugin_p_notes", address.content)
+            assertEquals(emptyList<String>(), hub("2.1.353"), "a version the flag was never checked on")
+        }
     }
 
     @Test

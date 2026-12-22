@@ -10,12 +10,12 @@ private const val WIRE_MANUAL = "manual"
 private val USERINFO_PATTERN = Regex("(^[A-Za-z][A-Za-z0-9+.-]*://)[^/@]+@")
 
 /** Where a user MCP server definition was imported from. */
-public enum class McpImportSource(public val wire: String) {
-    CLAUDE_CODE(McpHarness.CLAUDE.definition.wire),
-    CLAUDE_DESKTOP(WIRE_CLAUDE_DESKTOP),
-    AGY(McpHarness.AGY.wire),
-    CODEX(McpHarness.CODEX.wire),
-    MANUAL(WIRE_MANUAL),
+public enum class McpImportSource(public val wire: String, public val displayName: String) {
+    CLAUDE_CODE(McpHarness.CLAUDE.definition.wire, "Claude Code"),
+    CLAUDE_DESKTOP(WIRE_CLAUDE_DESKTOP, "Claude Desktop"),
+    AGY(McpHarness.AGY.wire, McpHarness.AGY.displayName),
+    CODEX(McpHarness.CODEX.wire, McpHarness.CODEX.displayName),
+    MANUAL(WIRE_MANUAL, "Splice"),
 }
 
 /** Parsing helpers for harness and source wire names, plus credential-safe URL sanitization. */

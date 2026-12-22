@@ -104,6 +104,7 @@ private const val GRANTED = "granted"
 // why: the refusals the budget documents, by their reasons
 private const val BODY_CAP = "refused: shared rolling trace body budget exhausted"
 private const val FLOOR_REACHED = "refused: trace volume free-space floor reached: splice leaves $FLOOR B free"
+private const val INDEX_FLOOR_REACHED = "refused: trace volume free-space floor reached: splice leaves 8 B free"
 private const val INDEX_CAP = "refused: shared trace index budget exhausted by the day being written"
 
 // why: a day file's name, `<head>-<yyyy-MM-dd>.jsonl`, then what may follow it: a rolled generation or a body pack
@@ -243,7 +244,7 @@ class DayBodyBudgetHoldTest {
                 HoldOutcome.INDEX_GRANT to (outcome == GRANTED),
                 HoldOutcome.DAY_REMOVAL to deleted,
                 HoldOutcome.INDEX_CAP_REFUSAL to (outcome == INDEX_CAP),
-                HoldOutcome.FLOOR_REFUSAL to (outcome == FLOOR_REACHED),
+                HoldOutcome.FLOOR_REFUSAL to (outcome == INDEX_FLOOR_REACHED),
             )
         }
         return shown.filterValues { it }.keys.toList() + spelled(case, admission, outcome, deleted)

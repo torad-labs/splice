@@ -60,7 +60,7 @@ public class DesktopProfileSync(
         val merged = mergeConfig(current, upstreamDesktop, wanted, bridge)
         // Laid at every sync that bridges anything, so the bridge follows an upgrade of splice even when no entry
         // moves.
-        if (wanted.bridged.isNotEmpty()) wanted.program?.layMcp()
+        if (wanted.bridged.isNotEmpty()) wanted.program?.layMcp(wanted.port)
         if (merged == current) return false
         Files.createDirectories(targetAppData)
         files.write(target, merged)

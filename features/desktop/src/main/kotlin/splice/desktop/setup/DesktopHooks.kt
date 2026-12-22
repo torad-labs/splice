@@ -25,7 +25,9 @@ internal class DesktopHooks(private val paths: StatePaths) {
     public val file: Path = paths.stateDir.resolve("desktop-hooks.json")
     public val foreground: Path = paths.doorLoginDir.resolve("splice-desktop-foreground.sh")
 
-    public fun lay(port: Int) {
+    /** Lays the settings and the script they run for the door on [port]; the file holding the header a session's own
+     *  calls to the daemon carry. */
+    public fun lay(port: Int): Path {
         val header = TurnKey(MgmtKey(paths)).headerFile()
         val target = ResumeHookTarget(port, AuthHeaderFile { header })
         val door = DoorHooks(paths.doorLoginDir, DaemonLog::write)
@@ -47,6 +49,7 @@ internal class DesktopHooks(private val paths: StatePaths) {
             put("PostToolUse", JsonArray(listOf(command("$tool end", "*"))))
         }
         SecureFile.writeAtomic0600(file, buildJsonObject { put("hooks", hooks) }.toString() + "\n")
+        return header
     }
 
     private fun command(words: String, matcher: String? = null): JsonObject = buildJsonObject {

@@ -350,7 +350,7 @@ These are run by Desktop or by the launcher, not typed:
 | --- | --- |
 | `<state>/desktop-credential` | Runs `splice desktop credential`, which prints the Desktop key to the program that runs it, so the helper file never holds the key. On a terminal it prints no key and exits 1. |
 | `<state>/desktop-launch` | The managed `processWrapper`. For a Code-tab launch on this splice's door, it supplies the Desktop key that Desktop strips from the launch, as `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `AWS_BEARER_TOKEN_BEDROCK` as the launch expects. Under the side-by-side app it first unsets that app's `XDG_CONFIG_HOME` and related variables so a Code session doesn't inherit its profile. It then runs `seatd` (via its `seatd-pipe` multi-call link) with splice's harness map to select or switch the harness. If `seatd` is missing, it starts the supplied Claude Code executable unchanged. |
-| `<state>/desktop-mcp` | Starts the named MCP server bridge through `splice mcp stdio <name>`. Created when profile sync needs a bridged server. |
+| `<state>/desktop-mcp` | Connects Desktop to the named MCP server, through the `desktop-mcp-relay` beside it or `splice mcp stdio <name>`. Created when profile sync needs a bridged server. |
 | `splice desktop launch`, `splice desktop acp` | The launcher and the Antigravity bridge on splice's own side; see the [CLI reference](cli-reference.md#accounts-launchers-sharing-and-remote-commands). |
 | `desktop-sandbox` | [Bun contributor tool](cli-reference.md#repository-only-desktop-sandbox) under `tools/desktop-sandbox`, not an installed shim or `splice desktop` verb. Runs Desktop and splice in a private test profile, display and state directory, separate from your regular app. |
 

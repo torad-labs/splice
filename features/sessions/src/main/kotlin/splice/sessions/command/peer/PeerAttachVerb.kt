@@ -177,7 +177,7 @@ private data class ResolvedOwner(
     fun refusal(explicitName: String?): AttachPlan.Refused? = when {
         desktop != null && desktop.owned == null ->
             AttachPlan.Refused("multiple native peers match the Desktop launcher")
-        desktop?.owned != null && explicitName != null && explicitName != desktop.owned?.name ->
+        desktop?.owned != null && explicitName != null && explicitName != desktop.owned.name ->
             AttachPlan.Refused("the Desktop launcher already owns a different peer")
         process == null && explicitName == null ->
             AttachPlan.Refused("no recognized harness process found; pass --owner <pid> or --name <name>")

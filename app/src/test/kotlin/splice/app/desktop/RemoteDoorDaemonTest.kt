@@ -35,6 +35,7 @@ import splice.desktop.record.DesktopKey
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.lifecycle.seatd.RuntimeFixture
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -213,7 +214,7 @@ class RemoteDoorDaemonTest {
 
     private fun withDaemon(tmp: Path, providerBase: String, block: suspend (StatePaths, String, Path) -> Unit) {
         val home = Files.createDirectories(tmp.resolve("home"))
-        splice.app.RuntimeFixture.install(home)
+        RuntimeFixture.install(home)
         val xdg = Files.createDirectories(tmp.resolve("config"))
         val fixture = mapOf(
             "HOME" to home.toString(),

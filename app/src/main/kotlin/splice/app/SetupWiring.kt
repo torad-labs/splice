@@ -12,8 +12,9 @@ import splice.setup.DaemonUp
 import splice.setup.HostSteps
 import splice.setup.SetupHost
 
-internal object SetupWiring {
-    fun host(out: TerminalOutput, err: TerminalOutput): SetupHost = SetupHost(
+/** [out] is stdout and [err] stderr. */
+internal class SetupWiring(private val out: TerminalOutput, private val err: TerminalOutput) {
+    fun host(): SetupHost = SetupHost(
         out,
         err,
         DaemonUp(LifecycleWiring::ensureDaemon),

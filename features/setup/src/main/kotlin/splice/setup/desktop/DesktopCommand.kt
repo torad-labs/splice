@@ -29,7 +29,7 @@ import splice.setup.wizard.ManagedPolicyOutcome
 import splice.share.client.ShareAddress
 import splice.topology.TopologyStatePaths
 
-public const val DESKTOP_USAGE =
+public const val DESKTOP_USAGE: String =
     "[--json] | on [--model <id>] [--replace-default | --door <address>] [--yes] | off | rotate-key | credential | " +
         "launch <command> [args...] | acp [claude args...] | wrapper [--print | --check | --install | --uninstall]"
 

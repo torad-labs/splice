@@ -26,7 +26,7 @@ public class StatusTable(
      * The widths used to be constants sized to the longest value in the shipped EXAMPLE topology, and an operator's
      * real names overran them. Alignment is a property of the table, so the table is the unit.
      */
-    internal fun lines(lineup: GatewayLineup, readings: StatusReadings = StatusReadings()): List<String> {
+    public fun lines(lineup: GatewayLineup, readings: StatusReadings = StatusReadings()): List<String> {
         // A provider the gateway could not start still has a row, since hiding it hides exactly the failure the
         // operator needs to read (V4-406).
         val unbuilt = lineup.unbuilt.map { (key, reason) ->

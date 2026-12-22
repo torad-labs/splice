@@ -361,6 +361,7 @@ class DesktopSetupTest {
         val managed = ManagedSettings("Linux", platformDir = managedDir, policy = PlatformPolicy("Linux"))
         val installer = ManagedSettingsInstaller(
             env = env,
+            runner = PrivilegeRunner { error("this test asks for no privileges") },
             osName = "Linux",
             managed = managed,
             timestamp = BackupTimestamp { "20261129-050000" },

@@ -52,8 +52,8 @@ public sealed class Command {
     protected val warned: TerminalOutput get() = TerminalOutput(System.err::println)
     protected val environment: EnvReader get() = EnvReader(System::getenv)
     protected val sessionVerbs: SessionVerbs get() = SessionVerbs(environment, printed, warned)
-    protected val setupVerbs: SetupVerbs get() = SetupVerbs(SetupWiring.host(printed, warned), environment)
-    protected val machineVerbs: MachineVerbs get() = MachineVerbs(SetupWiring.host(printed, warned), environment)
+    protected val setupVerbs: SetupVerbs get() = SetupVerbs(SetupWiring(printed, warned).host(), environment)
+    protected val machineVerbs: MachineVerbs get() = MachineVerbs(SetupWiring(printed, warned).host(), environment)
 
     public data class Doctor(val args: List<String> = emptyList()) : Command() {
         override suspend fun run(): Int = outcomeExitCode(

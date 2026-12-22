@@ -19,6 +19,7 @@ import splice.core.terminal.RESET
 import splice.core.terminal.YELLOW
 import splice.core.util.EnvReader
 import splice.desktop.setup.DesktopMode
+import splice.lifecycle.seatd.RuntimeFixture
 import splice.setup.TestHost
 import splice.setup.capability.Capabilities
 import splice.setup.capability.DesktopFacts
@@ -112,7 +113,7 @@ class SetupUpdateTest {
     fun `an update with no splice set up says so and changes nothing`(@TempDir home: Path) {
         val said = StringBuilder()
         val ok = UserHome.within(home) {
-            splice.app.RuntimeFixture.install(home)
+            RuntimeFixture.install(home)
             runBlocking { update(said, facts = null).run() }
         }
         assertFalse(ok)
@@ -125,7 +126,7 @@ class SetupUpdateTest {
         val said = StringBuilder()
         val toml = home.resolve(".config/splice/splice.toml")
         val ok = UserHome.within(home) {
-            splice.app.RuntimeFixture.install(home)
+            RuntimeFixture.install(home)
             Files.createDirectories(toml.parent)
             Files.writeString(toml, "[daemon]\ncontrol_port = 3096\nauto_update = false\n")
             val launch = Files.writeString(home.resolve("desktop-launch"), "#!/bin/sh\n")
@@ -149,7 +150,7 @@ class SetupUpdateTest {
         for (console in listOf(false, true)) {
             val said = StringBuilder()
             UserHome.within(home) {
-                splice.app.RuntimeFixture.install(home)
+                RuntimeFixture.install(home)
                 val toml = Files.createDirectories(home.resolve(".config/splice")).resolve("splice.toml")
                 Files.writeString(toml, "[daemon]\ncontrol_port = 3096\nauto_update = false\n")
                 val other = desktop(cli = true, app = true).copy(mode = DesktopMode.APP, managed = managed(OTHER))
@@ -170,7 +171,7 @@ class SetupUpdateTest {
     fun `multiple open items name the count in the yellow footer`(@TempDir home: Path) {
         val said = StringBuilder()
         UserHome.within(home) {
-            splice.app.RuntimeFixture.install(home)
+            RuntimeFixture.install(home)
             seedToml(home, autoUpdate = false)
             val other = desktop(cli = true, app = true).copy(mode = DesktopMode.APP, managed = managed(OTHER))
             val harness = HarnessFacts(null, null, geminiShim = true, synced = emptySet())
@@ -189,7 +190,7 @@ class SetupUpdateTest {
         val said = StringBuilder()
         val dropIn = "/etc/claude-code/managed-settings.d/10-org.json"
         UserHome.within(home) {
-            splice.app.RuntimeFixture.install(home)
+            RuntimeFixture.install(home)
             seedToml(home, autoUpdate = false)
             val unread = listOf(dropIn)
             val other = desktop(cli = true, app = true).copy(mode = DesktopMode.APP, managed = managed(OTHER, unread))
@@ -209,7 +210,7 @@ class SetupUpdateTest {
         val said = StringBuilder()
         val dropIn = "/etc/claude-code/managed-settings.d/10-org.json"
         UserHome.within(home) {
-            splice.app.RuntimeFixture.install(home)
+            RuntimeFixture.install(home)
             seedToml(home, autoUpdate = false)
             val launch = Files.writeString(home.resolve("desktop-launch"), "#!/bin/sh\n")
             launch.toFile().setExecutable(true)
@@ -267,7 +268,7 @@ class SetupUpdateTest {
     fun `an unattended update lists what is missing instead of claiming nothing is new`(@TempDir home: Path) {
         val said = StringBuilder()
         UserHome.within(home) {
-            splice.app.RuntimeFixture.install(home)
+            RuntimeFixture.install(home)
             seedToml(home, autoUpdate = null)
             runBlocking { update(said, facts = desktop(cli = true, app = true), autoUpdate = null).run() }
         }

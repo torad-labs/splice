@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.EnvReader
 import splice.desktop.lane.TerminalKey
+import splice.setup.DaemonUp
 import splice.setup.TestHost
 import splice.storage.config.StatePaths
 import java.net.InetSocketAddress

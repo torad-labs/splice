@@ -19,6 +19,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.desktop.setup.DesktopPrograms
 import splice.sessions.command.hook.StreamTerminal
+import splice.setup.DaemonUp
 import splice.setup.wizard.SetupAgyCheck
 import splice.setup.wizard.SetupManagedPolicy
 import splice.setup.wizard.SetupRecovery

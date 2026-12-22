@@ -29,10 +29,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.ktor.client.core)
     api(libs.ktor.server.core)
+    testImplementation(testFixtures(project(":core")))
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-// As in :app:test, leave space for the control socket under Codex home on macOS.
+// Leave space for the control socket under Codex home on macOS, whose /tmp is a link the peer journal refuses.
 tasks.test {
-    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/tmp")
+    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/private/tmp")
 }

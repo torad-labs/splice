@@ -26,6 +26,7 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
 import splice.desktop.seatd.SeatdAdvice
+import splice.lifecycle.seatd.RuntimeFixture
 import splice.onboarding.AddProfiles
 import splice.onboarding.DaemonRestart
 import splice.setup.TestHost
@@ -897,7 +898,7 @@ class SetupCommandTest {
     }
 
     private fun <T> withHome(home: Path, block: () -> T): T {
-        splice.app.RuntimeFixture.install(home)
+        RuntimeFixture.install(home)
         return UserHome.within(home) {
             block()
         }

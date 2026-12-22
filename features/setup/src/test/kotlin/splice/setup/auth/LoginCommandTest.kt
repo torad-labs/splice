@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.setup.TestHost
 import splice.topology.TopologyLoader

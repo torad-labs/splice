@@ -94,6 +94,7 @@ class HostScenarioMatrixTest(@param:TempDir private val tmp: Path) {
         val managed = ManagedSettings("Linux", platformDir = platformDir, policy = PlatformPolicy("Linux"))
         val installer = ManagedSettingsInstaller(
             env = env,
+            runner = PrivilegeRunner { error("this test asks for no privileges") },
             osName = "Linux",
             managed = managed,
             directWritable = DirectWritableProbe { true },

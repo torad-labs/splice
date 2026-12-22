@@ -19,6 +19,7 @@ import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.sessions.command.hook.StreamTerminal
+import splice.setup.DaemonUp
 import splice.setup.beside.DesktopProcessStarter
 import splice.setup.beside.SideBySideDesktop
 import splice.setup.beside.SideBySideUi

@@ -24,8 +24,9 @@ import splice.desktop.setup.DesktopPrograms
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.setup.SideBySideLaunchers
 import splice.desktop.testing.DesktopFixtures
+import splice.lifecycle.seatd.RuntimeFixture
+import splice.setup.DaemonUp
 import splice.setup.TestHost
-import splice.setup.desktop.DaemonUp
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.net.InetSocketAddress
@@ -197,7 +198,7 @@ class SideBySideLaunchersTest {
     @Test
     fun `launch still starts Desktop with empty stderr when publish returns non-200`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
-        splice.app.RuntimeFixture.install(home)
+        RuntimeFixture.install(home)
         val binDir = Files.createDirectories(tmp.resolve("bin"))
         val claudeBin = binDir.resolve("claude-desktop").also { Files.writeString(it, "#!/bin/sh\n") }
         assertTrue(claudeBin.toFile().setExecutable(true))

@@ -95,7 +95,12 @@ class DoorLocalWindowDaemonTest {
                 DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     // Claude (Splice) set up on the door before the daemon starts, as `splice launch claude-desktop`
                     // leaves it: the configuration the daemon writes Desktop's model list into.
-                    val profile = SideBySideDesktop(env = env, out = TerminalOutput {}, err = TerminalOutput {})
+                    val profile = SideBySideDesktop(
+                        env = env,
+                        out = TerminalOutput {},
+                        err = TerminalOutput {},
+                        daemon = { false },
+                    )
                         .prepareProfile("http://127.0.0.1:$controlPort/door")
                     val desktop = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
                     val paths = StatePaths(baseOverride = tmp.resolve("state"), envReader = env)

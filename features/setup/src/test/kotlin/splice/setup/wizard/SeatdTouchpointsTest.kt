@@ -15,9 +15,9 @@ import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
 import splice.sessions.command.hook.StreamTerminal
+import splice.setup.DaemonUp
 import splice.setup.TestHost
 import splice.setup.capability.CapabilityAftercare
-import splice.setup.desktop.DaemonUp
 import splice.setup.desktop.DesktopCommand
 import splice.setup.desktop.DesktopConfirm
 import splice.storage.install.seatdPipeRepository

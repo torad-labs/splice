@@ -16,7 +16,7 @@ internal object TestHost {
     val out = TerminalOutput(::println)
     val err = TerminalOutput(System.err::println)
     val daemon = DaemonUp { false }
-    val jar = RunningJar(ExecutableJar("splice/setup/SetupHost.class", out, err)::path)
+    val jar = RunningJar(ExecutableJar("splice/setup/TestHost.class", out, err)::path)
 
     private val steps = object : HostSteps {
         override suspend fun add(name: String, arguments: List<String>): Boolean = error("this test adds $name")

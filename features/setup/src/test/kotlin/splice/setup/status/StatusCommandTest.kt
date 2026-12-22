@@ -98,7 +98,7 @@ class StatusCommandTest {
                         TestHost.err,
                         TestHost.jar,
                         healthProbe = { DaemonProbe.parseHealth(warned) },
-                    ).status()
+                    ).status(EnvReader(System::getenv))
                 }
             val without =
                 printed {
@@ -107,7 +107,7 @@ class StatusCommandTest {
                         TestHost.err,
                         TestHost.jar,
                         healthProbe = { DaemonProbe.parseHealth(quiet) },
-                    ).status()
+                    ).status(EnvReader(System::getenv))
                 }
 
             assertTrue(withWarning.lines().any { it.contains("! $warning") }, withWarning)

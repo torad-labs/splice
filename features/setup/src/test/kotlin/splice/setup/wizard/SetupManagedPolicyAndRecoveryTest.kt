@@ -25,6 +25,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.onboarding.DaemonRestart
 import splice.sessions.command.hook.StreamTerminal
+import splice.setup.DaemonUp
 import splice.setup.TestHost
 import splice.setup.beside.DesktopProcessStarter
 import splice.setup.beside.SideBySideDesktop
@@ -36,12 +37,12 @@ import splice.setup.capability.HarnessFacts
 import splice.setup.capability.HubFacts
 import splice.setup.capability.WrapperSettings
 import splice.setup.desktop.BackupTimestamp
-import splice.setup.desktop.DaemonUp
 import splice.setup.desktop.DesktopCommand
 import splice.setup.desktop.DesktopCommandHooks
 import splice.setup.desktop.DesktopConfirm
 import splice.setup.desktop.DirectWritableProbe
 import splice.setup.desktop.ManagedSettingsInstaller
+import splice.setup.desktop.PrivilegeRunner
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.terminal.ConfirmPrompt
@@ -406,6 +407,7 @@ class SetupManagedPolicyAndRecoveryTest(@param:TempDir private val home: Path) {
 
     private fun directPolicyInstaller(): ManagedSettingsInstaller = ManagedSettingsInstaller(
         env = env,
+        runner = PrivilegeRunner { error("this test asks for no privileges") },
         osName = "Linux",
         managed = managed,
         timestamp = BackupTimestamp { "20261129-050000" },

@@ -10,7 +10,7 @@ import splice.daemonclient.LocalDaemon
 import splice.daemonclient.PostReading
 import splice.topology.TopologyStatePaths
 
-public const val MCP_SERVICE_USAGE =
+public const val MCP_SERVICE_USAGE: String =
     "status [--json] | import [--from SOURCE|all] [--server NAME]... | " +
         "sync [--to HARNESS|all] [--import] | $MCP_STDIO_USAGE | " +
         "install NAME (--script FILE [--command COMMAND] | --launch-file FILE | --endpoint URL) " +

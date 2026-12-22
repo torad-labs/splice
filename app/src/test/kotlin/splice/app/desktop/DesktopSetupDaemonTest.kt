@@ -36,9 +36,10 @@ import splice.desktop.record.DesktopKey
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.lifecycle.seatd.RuntimeFixture
+import splice.setup.DaemonUp
 import splice.setup.beside.DesktopProcessStarter
 import splice.setup.beside.SideBySideDesktop
-import splice.setup.desktop.DaemonUp
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -188,6 +189,7 @@ class DesktopSetupDaemonTest {
                 env = fixtureEnv,
                 out = TerminalOutput {},
                 err = TerminalOutput {},
+                daemon = { false },
             )
             val profile = sideBySide.prepareProfile(door)
             val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
@@ -215,7 +217,12 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         // Claude (Splice) set up on the door before the daemon starts, as `splice launch claude-desktop` leaves it.
-        val profile = SideBySideDesktop(env = fixtureEnv, out = TerminalOutput {}, err = TerminalOutput {})
+        val profile = SideBySideDesktop(
+            env = fixtureEnv,
+            out = TerminalOutput {},
+            err = TerminalOutput {},
+            daemon = { false },
+        )
             .prepareProfile("http://127.0.0.1:$controlPort/door")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
             val answer = patch(
@@ -319,7 +326,7 @@ class DesktopSetupDaemonTest {
                         refusedWithoutSeatd(mgmt, "{}")
                         refusedWithoutSeatd(mgmt, """{"allow_without_seatd":true}""")
                         refusedWithoutSeatd(mgmt, """{"allow_without_seatd":true,"door":"remote"}""")
-                        splice.app.RuntimeFixture.install(home)
+                        RuntimeFixture.install(home)
                         block(statePaths, mgmt)
                     } finally {
                         daemon.stop()

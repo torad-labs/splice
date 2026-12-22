@@ -22,14 +22,14 @@ import java.nio.file.Path
 
 /** What a managed settings file held before Splice installed its wrapper there. */
 @Serializable
-internal data class ManagedSettingsPrior(
-    val existed: Boolean,
-    val settings: JsonObject,
-    @SerialName("installed_wrapper") val installedWrapper: String? = null,
-    @SerialName("previous_wrapper") val previousWrapper: String? = null,
+public data class ManagedSettingsPrior(
+    public val existed: Boolean,
+    public val settings: JsonObject,
+    @SerialName("installed_wrapper") public val installedWrapper: String? = null,
+    @SerialName("previous_wrapper") public val previousWrapper: String? = null,
 ) {
     /** Whether reverting restores a prior key value rather than only stripping Splice's keys. */
-    fun restoresValue(): Boolean = settings.isNotEmpty()
+    public fun restoresValue(): Boolean = settings.isNotEmpty()
 }
 
 @Serializable

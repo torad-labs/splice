@@ -39,6 +39,7 @@ import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.lifecycle.seatd.RuntimeFixture
 import splice.mcp.harness.McpFrontCheck
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.modeshost.ModeBoot
@@ -390,7 +391,7 @@ class DesktopMcpModeDaemonTest {
     ) {
         val provider = ModeDesktopProvider()
         val home = Files.createDirectories(tmp.resolve("home"))
-        splice.app.RuntimeFixture.install(home)
+        RuntimeFixture.install(home)
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         val fixture = mapOf(
             "HOME" to home.toString(),

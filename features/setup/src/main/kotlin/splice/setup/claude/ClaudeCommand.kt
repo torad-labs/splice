@@ -20,7 +20,7 @@ import splice.setup.DaemonUp
 import splice.setup.desktop.DoorClient
 import splice.setup.desktop.DoorVerbs
 
-public const val CLAUDE_USAGE = "[--json] | door [--model <selector>] | retire <command|key>... | " +
+public const val CLAUDE_USAGE: String = "[--json] | door [--model <selector>] | retire <command|key>... | " +
     "retire --all | restore <command|key>... | restore --all | check [--json]"
 
 internal class ClaudeCommand(

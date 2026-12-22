@@ -175,7 +175,8 @@ tasks.named<ProcessResources>("processResources") {
         into("splice/plugin/skills/splice-mods/references")
         rename("index.ts", "contract.ts")
     }
-    from(layout.projectDirectory.file("src/main/resources/claude-code-desktop-policy/ccd-policy.json")) {
+    val desktopPolicy = "features/desktop/src/main/resources/claude-code-desktop-policy/ccd-policy.json"
+    from(rootProject.layout.projectDirectory.file(desktopPolicy)) {
         into("splice/plugin/skills/splice-desktop-policy/references")
     }
 }

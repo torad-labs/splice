@@ -49,7 +49,9 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-// As in :app:test, leave space for the control socket under Codex home on macOS.
 tasks.test {
-    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/tmp")
+    // The commands read splice.toml and keys.toml where a person keeps them, under a home each test makes (UserHome.within).
+    environment = environment.filterKeys { it != "XDG_CONFIG_HOME" && it != "SPLICE_CONFIG" }
+    // Leave space for the control socket under Codex home on macOS, whose /tmp is a link the peer journal refuses.
+    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/private/tmp")
 }

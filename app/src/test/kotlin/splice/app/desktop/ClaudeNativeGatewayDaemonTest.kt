@@ -35,6 +35,7 @@ import splice.core.util.EnvReader
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.lifecycle.seatd.RuntimeFixture
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -147,7 +148,7 @@ private class GatewayContext(val tmp: Path, val provider: NativeMessagesProvider
     val config: Path = home.resolve("splice.toml").also { Files.writeString(it, toml) }
 
     fun writeNativeLogin() {
-        splice.app.RuntimeFixture.install(home)
+        RuntimeFixture.install(home)
         Files.createDirectories(credentials.parent)
         Files.writeString(credentials, original)
         val key = requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer $NATIVE_TOKEN")))

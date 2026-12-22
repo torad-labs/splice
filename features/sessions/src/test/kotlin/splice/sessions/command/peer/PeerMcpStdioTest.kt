@@ -413,7 +413,7 @@ class PeerMcpStdioTest {
             val stdio = PeerMcpStdio(
                 env = agyEnv(state),
                 processes = LivePeerStdioProcesses(owners),
-                agyAttachPost(store, innerOwner, mutableListOf(), bearers),
+                post = agyAttachPost(store, innerOwner, mutableListOf(), bearers),
                 errors = TerminalOutput {},
             )
             assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))

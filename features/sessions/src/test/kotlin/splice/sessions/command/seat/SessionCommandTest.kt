@@ -18,7 +18,6 @@ import splice.accounts.availability.UnavailableProvider
 import splice.accounts.command.AvailabilitySource
 import splice.accounts.command.NoAvailability
 import splice.core.terminal.TerminalOutput
-import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LocalTimeText
 import java.nio.file.Path
@@ -204,7 +203,6 @@ class SessionCommandTest {
         val out = mutableListOf<String>()
         val err = mutableListOf<String>()
         val command = SessionCommand(
-            env = EnvReader { null },
             out = TerminalOutput(out::add),
             err = TerminalOutput(err::add),
             seatd = SeatdCli(fixedLocator(null), SeatdRunner { error("should not run") }),

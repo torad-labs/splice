@@ -43,6 +43,7 @@ internal class RouteClaimPorts(codeMode: HeadCodeModeControls? = null) : Console
     override val mods: splice.mods.install.InstalledMods? = null
     override val modRunner: splice.mods.run.ModRunner? = null
     override val modLaunches: splice.mods.sessions.ModLaunches? = null
+    override val projectCalls: splice.modeshost.ProjectToolCalls? = null
     override val compaction: CompactionInstructions? = null
     override val activity: ActivityStores? = null
     override val teams: TeamStore? = null

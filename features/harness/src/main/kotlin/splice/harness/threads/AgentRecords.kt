@@ -1,17 +1,21 @@
 // NEW: the agent's call (docs/specs/harness.md, decision 12, Kept). The client never saw the calls the model made of a
 // capability, so its history holds one assistant message where the provider produced several. splice keeps what the
 // provider produced, keyed by the content of the client's copy, on disk before the answer reaches the client, so every
-// later request of the session, after a restart too, puts it back byte for byte.
+// later request of the session, after a restart too, puts it back byte for byte. Two daemons write here while one hands
+// over to the next, so a write adds to what the file holds then, under a lock, and a read follows the other's writes.
 package splice.harness.threads
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
 import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
+import splice.storage.io.TopologyFileLock
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
@@ -21,7 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  *  client's copy. [messages] go in its place, in order. [tools] are the capabilities' tools the calls were made of,
  *  which a request that carries them carries too. [beside] is the calls of the last message made beside the client's
  *  own (decision 12, Beside the client's calls), whose results go into the next user message beside the client's;
- *  [leftOut] is a call left out, whose message goes upstream as the client holds it. */
+ *  [leftOut] is a call left out, whose message goes upstream as the client holds it. [worker] is the daemon that works
+ *  the calls made beside the client's. */
 @Serializable
 internal data class KeptCall(
     val key: String,
@@ -29,6 +34,7 @@ internal data class KeptCall(
     val tools: List<JsonObject>,
     val beside: List<KeptResult> = emptyList(),
     val leftOut: Boolean = false,
+    val worker: CallOwner? = null,
 ) {
     /** Whether a result beside the client's has not come yet. */
     val waiting: Boolean get() = beside.any { it.block == null }
@@ -40,39 +46,68 @@ internal data class KeptResult(val id: String, val capability: String, val block
 
 /** Every call one session keeps. */
 @Serializable
-internal data class SessionCalls(val calls: List<KeptCall> = emptyList())
+internal data class SessionCalls(val calls: List<KeptCall> = emptyList()) {
+    /** These with [call], in place of one of the same key. */
+    fun with(call: KeptCall): SessionCalls = SessionCalls(calls.filter { it.key != call.key } + call)
+}
 
 /** Each session's kept calls, in memory and written under [dir] (one file a session) when the daemon has one. */
 internal class AgentRecords(private val dir: Path?, private val log: LogSink) {
-    private val sessions = ConcurrentHashMap<String, SessionCalls>()
+    private val sessions = ConcurrentHashMap<String, Held>()
 
     /** Session [session]'s calls, by key. */
-    fun of(session: String): Map<String, KeptCall> =
-        sessions.computeIfAbsent(session) { read(it) ?: SessionCalls() }.calls.associateBy { it.key }
+    fun of(session: String): Map<String, KeptCall> = current(session).calls.associateBy { it.key }
 
     /** Keeps [call] for [session], in place of one of the same key: on disk before it returns. */
     fun put(session: String, call: KeptCall) {
-        val next = checkNotNull(
-            sessions.compute(session) { key, prior ->
-                val calls = (prior ?: read(key) ?: SessionCalls()).calls.filter { it.key != call.key }
-                SessionCalls(calls + call)
-            },
-        )
-        val path = file(session) ?: return
-        SecureFile.writeAtomic0600(path, lenientJson.encodeToString(SessionCalls.serializer(), next))
+        val path = file(session)
+        if (path == null) {
+            sessions.compute(session) { _, prior -> Held((prior?.calls ?: SessionCalls()).with(call), null) }
+            return
+        }
+        Files.createDirectories(path.parent)
+        TopologyFileLock.held(path.resolveSibling(LOCKED)) {
+            val next = current(session).with(call)
+            SecureFile.writeAtomic0600(path, lenientJson.encodeToString(SessionCalls.serializer(), next))
+            sessions[session] = Held(next, stamp(path))
+        }
+    }
+
+    /** What the session keeps now: as this daemon last read or wrote it, unless the file has changed since. */
+    private fun current(session: String): SessionCalls {
+        val path = file(session) ?: return sessions[session]?.calls ?: SessionCalls()
+        val stamp = stamp(path)
+        sessions[session]?.takeIf { it.stamp == stamp }?.let { return it.calls }
+        val calls = if (stamp == null) SessionCalls() else read(path) ?: SessionCalls()
+        sessions[session] = Held(calls, stamp)
+        return calls
     }
 
     private fun file(session: String): Path? = dir?.resolve("${digest(session)}.json")
 
-    private fun read(session: String): SessionCalls? {
-        val path = file(session)?.takeIf(Files::isRegularFile) ?: return null
-        return Cancellables.runCatchingCancellable {
-            lenientJson.decodeFromString(SessionCalls.serializer(), Files.readString(path))
-        }.onFailure {
-            log("[harness] a session's kept calls could not be read: ${SafeFailureText.render(it)}\n")
-        }.getOrNull()
+    /** Every write puts a new file in place, so its identity changes with its content; null when there is none. */
+    private fun stamp(path: Path): String? {
+        if (!Files.exists(path)) return null
+        return try {
+            Files.readAttributes(path, "fileKey,lastModifiedTime,size").toSortedMap().toString()
+        } catch (removed: NoSuchFileException) {
+            HandledFailures.record("harness.records.stamp", removed, log)
+            null
+        }
     }
+
+    private fun read(path: Path): SessionCalls? = Cancellables.runCatchingCancellable {
+        lenientJson.decodeFromString(SessionCalls.serializer(), Files.readString(path))
+    }.onFailure {
+        log("[harness] a session's kept calls could not be read: ${SafeFailureText.render(it)}\n")
+    }.getOrNull()
 
     private fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
+
+    /** One session's calls as last read or written, and the file they were then. */
+    private data class Held(val calls: SessionCalls, val stamp: String?)
 }
+
+/** why: one lock for the folder, beside its files: a write takes milliseconds, and a lock a session would double them. */
+private const val LOCKED = "agent-calls"

@@ -54,8 +54,8 @@ internal class ModPipe(
         }
     }
 
+    /** Events go to the next daemon from here on. The requests this mod already has are still answered. */
     fun handOver(forwarder: ModHandover) {
-        requests.close()
         handover = forwarder
         queue.handOver().forEach {
             if (it.event.name == TAGGED_REQUEST) it.event.done() else forwarder.prefix(it)

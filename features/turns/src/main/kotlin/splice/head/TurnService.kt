@@ -174,9 +174,11 @@ internal class TurnService(
         return kept
     }
 
+    /** Waits, at most [withinMs], for the turns a retired head kept, then for the calls they left at work. */
     suspend fun awaitTurns(activeCalls: ActiveCalls, withinMs: Long) {
         val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(withinMs)
         StopSeal(deps.traffic.gate, activeCalls, deps.seams.waiter).settle(end)
+        driver.finishCalls(TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()))
     }
 
     /** What closing a provider settles once nothing can reach it: its own stop hook, the rows held for a turn that has

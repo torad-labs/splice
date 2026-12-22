@@ -161,7 +161,7 @@ function interruption() {
   return { sourceFile, sessionId: session.payload.id, called, notified, aborted };
 }
 const argv = [cli, "--no-daemon", "--no-alt-screen", "-C", workspace, "--", "Run the fixed local dispatch-gate probe in this disposable workspace."];
-const recipe = { schema: 1, inputSha256: configuration.inputSha256, control: configuration.control, before, nonce, sourceRevision: "360319d8dee62d87e2d59fc0c21805d79519cfed", argv, environment: { CODEX_HOME: home, TOKIO_WORKER_THREADS: "4", LLVM_PROFILE_FILE: environment.LLVM_PROFILE_FILE },
+const recipe = { schema: 1, inputSha256: configuration.inputSha256, control: configuration.control, before, nonce, sourceRevision: "def35dcf1e9d26e96d542cbe87d9db15d088cb6b", argv, environment: { CODEX_HOME: home, TOKIO_WORKER_THREADS: "4", LLVM_PROFILE_FILE: environment.LLVM_PROFILE_FILE },
   modelBackend: "deterministic-loopback-no-inference", scripts, notice: NOTICE, forbidden: FORBIDDEN, resumePrompt, startup: "owned env same-PID exec wrapper with ptrace exec catchpoint", applicationBreakpoints: "hardware execution only; no source/value/packet mutation or skipped calls" };
 await writeFile(join(directory, "recipe.json"), JSON.stringify(recipe, null, 2));
 let receipt: Record<string, unknown> = { schema: 1, qualified: false, scope: "fixture-only source scheduling prototype; no candidate or behavior coverage credit" };
@@ -178,9 +178,9 @@ try {
   inferiorStartTicks = startTicks;
   event("attested_inferior", { pid: inferior, startTicks, sha256: CLI_SHA, execStop });
   await command("-break-disable 1"); await command("-gdb-set language c");
-  const ready = await address("_RNvMNtNtNtCsak7ms9wL4Bg_10codex_core5tools9code_mode8delegateNtB2_22CodeModeDispatchBroker28mark_cell_ready_for_dispatch");
-  const wait = await address("_RNCNCNvNtNtNtCsak7ms9wL4Bg_10codex_core5tools9code_mode8delegate34wait_until_cell_ready_for_dispatch00Bb_");
-  const remove = await address("_RNvNtNtNtCsak7ms9wL4Bg_10codex_core5tools9code_mode8delegate20remove_dispatch_gate");
+  const ready = await address("_RNvMs2_NtNtNtCs7t0g1dy4qwK_10codex_core5tools9code_mode8delegateNtB5_22CodeModeDispatchBroker28mark_cell_ready_for_dispatch");
+  const wait = await address("_RNCNCNvNtNtNtCs7t0g1dy4qwK_10codex_core5tools9code_mode8delegate34wait_until_cell_ready_for_dispatch00Bb_");
+  const remove = await address("_RNvNtNtNtCs7t0g1dy4qwK_10codex_core5tools9code_mode8delegate20remove_dispatch_gate");
   const readyId = breakpoint(await command(`-break-insert -h -i 1 *0x${ready.toString(16)}`));
   const waitId = breakpoint(await command(`-break-insert -h *0x${wait.toString(16)}`));
   const removeId = breakpoint(await command(`-break-insert -h *0x${remove.toString(16)}`));

@@ -7,7 +7,6 @@ import { artifact, sha256 } from "./qualification";
 import type { ExecutedVerifier } from "./current-coverage";
 import type { CurrentReference } from "./current-readiness";
 import type { CurrentInventory } from "./current-inventory";
-import { extractTruncationPolicy } from "./formatter-cases";
 import { resolveCurrentSource } from "./current-source";
 import { coreCaseIdentity, instrumentRust, sourceWitnessRust, parseLosslessJson, assertObservableJsonKeyOrder, type InstrumentedSource } from "./current-witness";
 import { capturedCommand } from "./current-command";
@@ -44,7 +43,13 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
       assert.equal(result.exitCode, 0, result.stderr); await saveRust(target!, source!, Buffer.from(result.stdout)); sourceBytes.set(source!, Buffer.from(result.stdout));
     }
     const policySource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:codex-rs/protocol/src/protocol.rs`], directory);
-    assert.equal(policySource.exitCode, 0, policySource.stderr); await save("native-policy.rs", extractTruncationPolicy(policySource.stdout));
+    assert.equal(policySource.exitCode, 0, policySource.stderr);
+    const policyFile = "codex-rs/protocol/src/protocol.rs", policyBytes = Buffer.from(policySource.stdout), policyParts = /^(?:pub enum TruncationPolicy|impl TruncationPolicy|impl Mul<f64> for TruncationPolicy) \{/;
+    const policyUnits = inventory.units.filter(unit => unit.file === policyFile && ["enum_item", "impl_item"].includes(unit.kind) && policyParts.test(policyBytes.subarray(unit.start, unit.end).toString()));
+    assert.equal(policyUnits.length, 3, "source inventory omitted the truncation policy");
+    const policySnippets: string[] = [];
+    for (const [index, unit] of policyUnits.entries()) policySnippets.push(await saveRust(`native-policy-${index}.rs`, policyFile, policyBytes.subarray(unit.start, unit.end), unit.start));
+    await save("native-policy.rs", "use std::ops::Mul;\n#[derive(Clone, Copy)]\n" + policySnippets.join("\n") + "\n");
     const snippets: string[] = [];
     for (const name of ["handle_runtime_response", "format_script_status", "truncate_code_mode_result", "resolve_max_tokens", "DEFAULT_MAX_OUTPUT_TOKENS"]) {
       const unit = inventory.units.find(unit => unit.label === name && ["function_item", "const_item"].includes(unit.kind) && unit.file.startsWith("codex-rs/core/"));
@@ -108,6 +113,9 @@ type Fixture = Record<string, any>;
 export function currentCoreFixtures(): Fixture[] {
   const vectors: Fixture[] = [];
   vectors.push(...budgetBoundaryFixtures());
+  // A limit of 20 tokens lets 80 bytes through whole, in one text or in two with the line break between them; one byte more is cut.
+  for (const texts of [["a".repeat(80)], ["a".repeat(81)], ["a".repeat(40), "b".repeat(39)], ["a".repeat(40), "b".repeat(40)]]) vectors.push({ operation: "format", status: "result", cell_id: "fixture-cell",
+    content: texts.map(text => ({ type: "input_text", text })), supports_original: true, show_cell_overhead: true, wall_millis: 350, handler_duration_millis: 1000, max_output_tokens: 20 });
   vectors.push(...mcpSearchRankFixtures());
   vectors.push(...audioFixtures());
   // Past each limit of the declarations: 64,000 bytes beside direct tools, 32 references in one schema, and the work spent on one.

@@ -49,6 +49,7 @@ export function coreCaseIdentity(input: Record<string, any>): { caseId: string; 
     productionEntrypoint: ["exec_arguments", "wait_arguments", "tool_search_arguments"].includes(body.operation)
       ? "splice.codemode.probes.CodeModeArgumentsProbe.evaluate"
       : body.operation === "catalog_wait" ? "splice.codemode.probes.CodeModeCatalogProbe.evaluate"
+      : body.operation === "tool_list" ? "splice.codemode.probes.CodeModeToolListProbe.evaluate"
       : body.operation === "model_metadata" ? "splice.models.discovery.ModelMetadataProbe.evaluate"
       : "splice.upstream.codemode.diagnostics.CodeModeCoreProbe.evaluate" };
 }

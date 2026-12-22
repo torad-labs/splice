@@ -4,9 +4,15 @@ These files are reference inputs and source adapters, not a qualification receip
 
 Copy this directory into a run's reference directory and put an immutable detached official Codex source worktree beside it as `../source`. Cargo path dependencies use the actual codex-tools, codex-protocol, codex-code-mode and codex-code-mode-protocol libraries. `Cargo.lock` is the pruned official lock closure. The build context is Rust 1.99.1, resolver 2, serde_json alloc/preserve_order/arbitrary_precision/raw_value + default/std, and debug/overflow checks false. LLVM function instrumentation may be enabled by the runner.
 
-`source-extractions.json` records unchanged original Git spans/hashes and local offsets. The wait factory, catalog schema parser, generic argument parser and prepare-definitions helper are whole source functions. The preparation trait shell supplies runtime=None and claims no cached-runtime behavior. `response_adapter.rs` is a whole unchanged file with actual external types. Search validation is a statement fragment, not evidence of complete handle_call execution.
+`source-extractions.json` records unchanged original Git spans/hashes and local offsets. The wait factory, catalog schema parser, generic argument parser and prepare-definitions helper are whole source functions. `execute_spec.rs`, the exec factory with its grammar, is a whole unchanged file. The preparation trait shell supplies runtime=None and claims no cached-runtime behavior. `response_adapter.rs` is a whole unchanged file with actual external types. Search validation is a statement fragment, not evidence of complete handle_call execution.
 
-`jobs.jsonl` is the runner contract. Each row supplies the actual reference input, production probe input, explicit result paths and production entry point. It contains 339 observations: 116 complete direct comparisons, 55 typed shape observations and 168 model metadata observations. Numeric input lexemes are preserved. There are no inherited member-coverage claims.
+`jobs.jsonl` is the runner contract. Each row supplies the actual reference input, production probe input, explicit result paths and production entry point. It contains 424 observations. The files below are the inputs of the first ones; later jobs were added to `jobs.jsonl` directly. Numeric input lexemes are preserved. There are no inherited member-coverage claims.
+
+Three operations run Codex's crates in ways the fixture groups below do not:
+
+- `tool_list` builds the exec and wait tools and the lite request's tool list. Splice's side is the list its production surface puts in a request with no client tools.
+- `augment_spec` adds the TypeScript declaration to a whole tool: a function, a freeform tool, or either kind inside a namespace.
+- `script_value` turns a tool's result into the value a script receives. `Reply` is a tool that only knows its response item, so the trait's own conversion runs.
 
 Fixture groups:
 

@@ -7,7 +7,7 @@ import { preDispatchArtifact, preDispatchBoundedArgs, preDispatchDriver, preDisp
 import type { Artifact, Identity } from "./qualification";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 
-export type PreDispatchKotlinCompiler = { compiler: Artifact; dependencies: Artifact[]; version: "2.3.21" };
+export type PreDispatchKotlinCompiler = { compiler: Artifact; dependencies: Artifact[]; version: "2.4.21" };
 export type PreDispatchCandidateOptions = {
   jar: Identity; runner: Identity; java: Identity; compiler: PreDispatchKotlinCompiler; directory: string; runId: string;
 };
@@ -44,7 +44,7 @@ export async function producePreDispatchCandidate(options: PreDispatchCandidateO
   await preDispatchWrite(resolve(options.directory, "runner-entries.json"), runnerEntries);
   await preDispatchVerify(options.java); await preDispatchVerify(options.compiler.compiler);
   for (const dependency of options.compiler.dependencies) await preDispatchVerify(dependency);
-  assert.equal(options.compiler.version, "2.3.21");
+  assert.equal(options.compiler.version, "2.4.21");
   const fixtures = ["PendingDeliveryPrototype", "NativeStreamDecoder"], sourceFiles: Array<{ fixture: Artifact; source: Artifact }> = [];
   for (const name of fixtures) {
     const fixture = await preDispatchArtifact(preDispatchDriver(`${name}.kt.fixture`)), target = resolve(options.directory, `${name}.kt`);
@@ -52,7 +52,7 @@ export async function producePreDispatchCandidate(options: PreDispatchCandidateO
   }
   const output = resolve(options.directory, "pending-delivery.jar"), classpath = [options.compiler.compiler.path, jar.path, runner.path, ...options.compiler.dependencies.map(pin => pin.path)].join(":");
   const version = await capturedCommand([options.java.path, "-Xmx1g", "-cp", classpath, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-version"], options.directory);
-  assert.equal(version.exitCode, 0); assert.match(version.stdout + version.stderr, /kotlinc-jvm 2\.3\.21\b/);
+  assert.equal(version.exitCode, 0); assert.match(version.stdout + version.stderr, /kotlinc-jvm 2\.4\.21\b/);
   const argv = [options.java.path, "-Xmx1g", "-cp", classpath, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler", "-no-stdlib", "-no-reflect",
     "-classpath", `${runner.path}:${jar.path}`, `-Xfriend-paths=${jar.path},${runner.path}`, "-jvm-target", "21", "-d", output, ...sourceFiles.map(pair => pair.source.path)];
   const command = await capturedCommand(argv, options.directory, undefined, 60_000);

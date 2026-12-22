@@ -115,12 +115,24 @@ code reaches the unit by any route that passes none of them, the exclusion no lo
 and the unit counts as unreviewed. The rule only limits what a reviewed reason may claim.
 It excludes nothing itself.
 
-Known difference from Codex 0.179: Codex asks its local script host to truncate output by
-default, and Splice truncates it itself. The Claude client runs a script's tools between
-requests, so one answer can join several observations of a cell, and Splice truncates once,
-after joining. Up to the host's limits for one observation (1 MiB of text, 8 MiB of images,
-62 MiB of audio) both give the same text. Above them Codex drops the rest and adds a note
-about the loss; Splice does not.
+Known differences from Codex 0.179:
+
+- Codex asks its local script host to truncate output by default, and Splice truncates it
+  itself. The Claude client runs a script's tools between requests, so one answer can join
+  several observations of a cell, and Splice truncates once, after joining. Up to the host's
+  limits for one observation (1 MiB of text, 8 MiB of images, 62 MiB of audio) both give the
+  same text. Above them Codex drops the rest and adds a note about the loss; Splice does not.
+- Codex cuts a recorded result at the limit in the model's catalog entry. Splice uses 12,000
+  tokens for every model, which is what the entry gives for every model of Codex 0.179 and of
+  OpenAI's list on 22 December 2026.
+- `exec` sent as a function call, or `wait` as a custom tool call, ends the turn in Codex.
+  Splice answers with an argument error and the turn goes on.
+- Codex puts an ID of its own on each output item. Splice sends the outputs without one.
+- If OpenAI turned on `code_mode_all_tools_schema`, Codex would describe a script's tools in
+  another format. Splice does not read that setting.
+- Codex replaces a sound in a result with a short note when its format is unknown, its data is broken
+  or it is larger than 50 MiB. Splice sends it to OpenAI unchanged.
+- On a head without Code Mode, a custom tool call that the model was not offered still ends the turn.
 
 Candidate conformance runs before installation and exits successfully as
 `CANDIDATE_CONFORMANT` only after every candidate proof passes. Its sealed receipt

@@ -21,6 +21,7 @@ internal object CodeModeParityCore {
                         request,
                     )
                     "catalog_wait" -> CodeModeCatalogProbe.evaluate(request)
+                    "tool_list" -> CodeModeToolListProbe().evaluate(request)
                     "model_metadata" -> ModelMetadataProbe.evaluate(request)
                     else -> CodeModeCoreProbe.evaluate(request)
                 }

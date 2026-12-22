@@ -59,7 +59,7 @@ object PendingDeliveryPrototype {
         check(digest(expectedRunner) == recipe.getValue("probeRunner").jsonObject.getValue("sha256").jsonPrimitive.content)
         val spawn = WorkerSpawn { builder ->
             val executable = Path.of(builder.command().first())
-            check(digest(executable) == "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4")
+            check(digest(executable) == "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec")
             val child = builder.start()
             val proc = Path.of("/proc/${child.pid()}")
             trace.event("native_process", buildJsonObject {

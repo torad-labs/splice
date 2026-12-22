@@ -75,6 +75,16 @@
       "end": 1338,
       "extraction": "unchanged complete source file; actual codex-code-mode/protocol types",
       "localFunctionStart": 0
+    },
+    {
+      "file": "codex-rs/core/src/tools/code_mode/execute_spec.rs",
+      "label": "whole file",
+      "start": 0,
+      "end": 1654,
+      "sha256": "0a437a40932b7b05ebd9700889a7dc379015768b9cd0529cc71f02f3e16e2a5e",
+      "extraction": "unchanged complete source file",
+      "localFile": "src/execute_spec.rs",
+      "localFunctionStart": 0
     }
   ]
 }

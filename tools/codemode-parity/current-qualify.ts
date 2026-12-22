@@ -63,6 +63,7 @@ export async function qualifyCurrent(options: Map<string, string>): Promise<void
       "Deployment and interactive client execution are Linux only. Other packaged platforms are proven by source-linked native executable identity, not interactive deployment evidence.",
       "Ported function witnesses bind exact source bodies to named input cases and actual function-entry counters. This is not statement/branch coverage or an exhaustive scheduler interleaving proof; unlinked behavioral declarations block qualification.",
       "Codex asks its local script host to truncate output; Splice truncates after joining observations. Above the host's limits for one observation (1 MiB of text, 8 MiB of images, 62 MiB of audio) Codex adds a note about the loss and Splice does not.",
+      "Six more known differences are listed in tools/codemode-parity/README.md: one fixed 12,000-token limit on a recorded result, exec or wait sent as the wrong kind of call, no IDs on output items, code_mode_all_tools_schema, sounds that cannot be processed, and custom calls on heads without Code Mode.",
       "Source-based standalone oracles retain data-type shims. Production gateway discovery, persistence and delivery are separate mandatory executions.",
       ...(inputs.provenance?.known_soft_spots ?? []),
       ...executions.flatMap(execution => execution.known_soft_spots ?? []),

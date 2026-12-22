@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CliObservation, CliScenario, Json, ObjectValue } from "./types";
 import { reviewFinalText } from "./review-contract";
+import { execItem, waitItem } from "./call-items";
 
 const object = (value: Json | undefined): ObjectValue | undefined => value !== null && typeof value === "object" && !Array.isArray(value) ? value : undefined;
 
@@ -36,12 +37,11 @@ export function yieldedCell(input: ObjectValue[], id: string): string {
 export function actionItems(scenario: CliScenario, index: number, input: ObjectValue[], lastExecId?: string): ObjectValue[] {
   const action = scenario.actions[index];
   if (!action) return [];
-  if (action.kind === "exec") return [action.source, ...(action.followingSources ?? [])].map((source, extra) => ({
-    type: "custom_tool_call", id: `item-${callId(scenario, index, extra)}`, call_id: callId(scenario, index, extra), name: "exec", input: source,
-  }));
+  if (action.kind === "exec") return [action.source, ...(action.followingSources ?? [])].map((source, extra) =>
+    execItem(callId(scenario, index, extra), source, action.members?.id ?? `item-${callId(scenario, index, extra)}`, action.members));
   const cell_id = action.cellId ?? yieldedCell(input, lastExecId ?? "");
   const args = { cell_id, yield_time_ms: action.yieldTimeMs ?? 1000, ...(action.terminate ? { terminate: true } : {}) };
-  return [{ type: "function_call", id: `item-${callId(scenario, index)}`, call_id: callId(scenario, index), name: "wait", arguments: JSON.stringify(args) }];
+  return [waitItem(callId(scenario, index), JSON.stringify(args), action.members?.id ?? `item-${callId(scenario, index)}`, action.members)];
 }
 
 export function expectedTaskRequests(scenario: CliScenario): number {

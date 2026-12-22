@@ -18,14 +18,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -116,7 +111,7 @@ class ModSessionHandoverTest {
 
             // the heads still take turns while the server stops, and a turn can call a mod's tool
             assertEquals("running", Files.readString(verdict).trim())
-            events.runner.eventually { true.takeIf { Files.exists(stopped) } }
+            assertTrue(events.runner.eventually { true.takeIf { Files.exists(stopped) } })
         }
     }
 
@@ -309,9 +304,13 @@ private class SessionDaemon(
 
     /** An MCP server that takes a second to stop and then says whether the mod had already stopped. */
     fun declareSlowServer(modStopped: Path, verdict: Path) {
-        val script = """
-            leave() { sleep 1; if [ -e "$1" ]; then echo stopped > "$2"; else echo running > "$2"; fi; exit 0; }
-            trap 'leave "$1" "$2"' TERM
+        // a file, because a server whose arguments name a variable or a relative path is not shared
+        val script = home.resolve("slow-server")
+        Files.writeString(
+            script,
+            """
+            leave() { sleep 1; if [ -e "$modStopped" ]; then echo stopped; else echo running; fi > "$verdict"; exit 0; }
+            trap leave TERM
             while read -r line; do
               id=$(printf '%s' "${'$'}line" | sed -nE 's/.*"id":("[^"]*"|[0-9]+).*/\1/p')
               case "${'$'}line" in *'"initialize"'*)
@@ -319,17 +318,11 @@ private class SessionDaemon(
                 printf '"capabilities":{"tools":{}},"serverInfo":{"name":"slow","version":"1"}}}\n';;
               esac
             done
-            leave "$1" "$2"
-        """.trimIndent()
-        val config = buildJsonObject {
-            putJsonObject("mcpServers") {
-                putJsonObject("slow") {
-                    put("command", "bash")
-                    putJsonArray("args") { listOf("-c", script, "slow", "$modStopped", "$verdict").forEach(::add) }
-                }
-            }
-        }
-        Files.writeString(home.resolve(".claude.json"), config.toString())
+            leave
+            """.trimIndent(),
+        )
+        val servers = """{"mcpServers":{"slow":{"command":"bash","args":["$script"]}}}"""
+        Files.writeString(home.resolve(".claude.json"), servers)
     }
 
     suspend fun reachSlowServer() {

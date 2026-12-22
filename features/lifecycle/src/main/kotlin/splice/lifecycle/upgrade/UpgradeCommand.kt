@@ -141,7 +141,6 @@ internal class UpgradeCommand(
             output.line("  ${"version".padEnd(UPGRADE_PAD)} $version is already installed")
             return Upgraded.Ok(true)
         }
-        release.recordArchive(staging.resolve(JAR_ASSET))
         return layout.ensureCurrentRecorded().then { saved ->
             saved?.let {
                 output.line(
@@ -174,6 +173,7 @@ internal class UpgradeCommand(
             throw failure
         }
         output.line("  $GREEN✓$RESET ${"staged".padEnd(UPGRADE_PAD)} $version -> $dir")
+        release.recordArchive(dir.resolve(JAR_ASSET))
         if (!waitIfRequested(a)) {
             layout.settleAside(dir, aside, activated = false)
             return Upgraded.Ok(false)

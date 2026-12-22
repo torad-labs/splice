@@ -92,8 +92,10 @@ public class UpgradeRelease internal constructor(
             }
         }
 
-    /** The staged [jar] boots once in isolation and leaves its class archive beside itself, where the launcher looks, so
-     *  the restart onto it does not read every class from the jar. A release that cannot is started as before. */
+    /** The release folder's [jar] boots once in isolation and leaves its class archive beside itself, where the launcher
+     *  looks, so the restart onto it does not read every class from the jar. Java 21 takes an archive only while the jar
+     *  it was recorded from is still at that path, so this follows the move out of staging. A release that cannot is
+     *  started as before. */
     internal fun recordArchive(jar: Path) {
         val archive = jar.resolveSibling(ARCHIVE_ASSET)
         val check = listOf("env", "SPLICE_BOOT_ARCHIVE=$archive", java, "-jar", jar.toString(), "check-boot")

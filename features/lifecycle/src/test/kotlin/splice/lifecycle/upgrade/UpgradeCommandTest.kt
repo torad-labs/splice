@@ -51,13 +51,14 @@ internal class UpgradeCommandTest : UpgradeRig() {
     }
 
     @Test
-    fun `the class archive the new jar records lands beside it, where its launcher looks`(@TempDir home: Path) {
+    fun `the class archive is recorded from the jar's permanent place and lands beside it`(@TempDir home: Path) {
         flatInstall(home)
         pristine(home)
-        bootArchive = "recorded"
+        recordsArchive = true
         val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
         assertTrue(ok, out)
-        assertEquals("recorded", read(home, "releases/9.9.9/splice.jsa"))
+        val from = Path.of(read(home, "releases/9.9.9/splice.jsa"))
+        assertTrue(from.endsWith("releases/9.9.9/splice.jar") && Files.exists(from), from.toString())
     }
 
     @Test

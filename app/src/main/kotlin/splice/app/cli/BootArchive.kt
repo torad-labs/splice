@@ -1,6 +1,7 @@
 // NEW: the class archive a boot check leaves for the starts that follow it. The JVM reads splice's classes from the
 // jar at every start; on a busy build machine (load 28) that was most of a 9.4 s daemon start, and 5.2 s with this
-// archive. install.sh and `splice upgrade` name the file in SPLICE_BOOT_ARCHIVE, and the launcher hands it to java.
+// archive. install.sh and `splice upgrade` name the file in SPLICE_BOOT_ARCHIVE, checking the release folder's own jar
+// because Java 21 takes an archive only while that jar stays at its path, and the launcher hands it to java.
 package splice.app.cli
 
 import splice.core.util.HandledFailures

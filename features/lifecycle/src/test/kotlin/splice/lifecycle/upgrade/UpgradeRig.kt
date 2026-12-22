@@ -62,12 +62,13 @@ internal abstract class UpgradeRig {
         }
     }
 
-    /** What the candidate's `check-boot` writes to the class archive it is asked for; null writes none. */
-    protected var bootArchive: String? = null
+    /** Whether the candidate's `check-boot` writes the class archive it is asked for: the path of the jar it ran from,
+     *  which Java 21 requires to stay. */
+    protected var recordsArchive = false
 
     private fun checkBoot(cmd: List<String>): UpgradeExit {
         val asked = cmd.single { it.startsWith("SPLICE_BOOT_ARCHIVE=") }.substringAfter("=")
-        bootArchive?.let { Files.writeString(Path.of(asked), it) }
+        if (recordsArchive) Files.writeString(Path.of(asked), cmd[cmd.indexOf("-jar") + 1])
         return UpgradeExit(0, "")
     }
 

@@ -264,7 +264,7 @@ cleanup() {
       printf '%s' "$RESTORE_BY_HAND" >&2
     fi
   fi
-  rm -f "$JAR_TMP" "$JAR_TMP.jsa" "$SHIM_TMP"
+  rm -f "$JAR_TMP" "$SHIM_TMP"
   [ "$KEEP_BACKUPS" = 1 ] || rm -f "$JAR_BACKUP" "$SHIM_BACKUP"
   [ -z "$HUB_TMP_DIR" ] || [ "$KEEP_BACKUPS" = 1 ] || rm -rf "$HUB_TMP_DIR"
   [ -z "$SUMS_TMP" ] || rm -f "$SUMS_TMP"
@@ -1000,10 +1000,8 @@ validate_candidate() {
   #   exit 1  the candidate daemon exited or never became healthy.
   #   exit 0  the candidate booted healthy in isolation.
   #   exit 2  a jar from before this verb cannot say, and installs as it always did.
-  # The same boot records the build's class archive, which the launcher hands to java so later starts are faster. A jar
-  # from before that records none.
   BOOT_CHECK_EXIT=0
-  BOOT_CHECK_SAID="$(SPLICE_BOOT_ARCHIVE="$JAR_TMP.jsa" "$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || BOOT_CHECK_EXIT=$?
+  BOOT_CHECK_SAID="$("$JAVA_BIN" -Duser.home="$HOME" -jar "$JAR_TMP" check-boot 2>/dev/null </dev/null)" || BOOT_CHECK_EXIT=$?
   if [ "$BOOT_CHECK_EXIT" != 0 ] && [ "$BOOT_CHECK_EXIT" != 2 ]; then
     if [ -n "$BOOT_CHECK_SAID" ]; then
       printf '%s\n' "$BOOT_CHECK_SAID" >&2
@@ -1117,6 +1115,18 @@ roll_back() {
   exit 1
 }
 
+# record_archive — one more isolated boot, of the release's own copy, leaves the class archive the launcher hands to java
+# so each later start is faster. Java 21 takes an archive only while the jar it was recorded from is still at that path,
+# so it is recorded from the release folder, which keeps its name, and never from the staged download. A build from
+# before the archive leaves none, and splice starts as it did.
+record_archive() {
+  echo "splice: preparing faster daemon starts…"
+  SPLICE_BOOT_ARCHIVE="$RELEASE_DIR/splice.jsa" run_jar "$RELEASE_DIR/splice.jar" check-boot >/dev/null 2>&1 </dev/null || :
+  if [ -s "$RELEASE_DIR/splice.jsa" ]; then
+    ln "$RELEASE_DIR/splice.jsa" "$SHARE_DIR/splice.jsa" 2>/dev/null || rm -f "$SHARE_DIR/splice.jsa"
+  fi
+}
+
 commit_artifacts() {
   ORIG_JAVA_LINK="$(pointer_state "$JAVA_LINK")"
   MUTATING=1
@@ -1124,9 +1134,8 @@ commit_artifacts() {
   if ! mv -f "$JAR_TMP" "$JAR_DST" || ! mv -f "$SHIM_TMP" "$SHIM_DST"; then
     roll_back "failed to commit candidate artifacts"
   fi
-  # The archive belongs to one jar: the old one goes with the jar it was recorded from.
+  # The class archive belongs to one jar: the old one goes with the jar it was recorded from (record_archive).
   rm -f "$SHARE_DIR/splice.jsa"
-  if [ -s "$JAR_TMP.jsa" ]; then mv -f "$JAR_TMP.jsa" "$SHARE_DIR/splice.jsa" || rm -f "$SHARE_DIR/splice.jsa"; fi
 
   # 2b. The hub pair, when there is one, moved in like the jar after the installed pair is copied aside. A pair
   #     that cannot go in leaves none, so the daemon takes its in-process MCP path rather than run an older pair
@@ -1284,17 +1293,14 @@ publish_release() {
         "splice upgrade --rollback has no target until it is removed" >&2
     fi
   fi
-  # The slot keeps the jar's archive too, so a rollback to it starts as fast.
   rm -f "$RELEASE_DIR/splice.jsa"
-  if [ -f "$SHARE_DIR/splice.jsa" ]; then
-    ln "$SHARE_DIR/splice.jsa" "$RELEASE_DIR/splice.jsa" 2>/dev/null || rm -f "$RELEASE_DIR/splice.jsa"
-  fi
   set_pointer current "${RELEASE_DIR##*/}" || roll_back "could not select the new release"
   # Commit point: current now names the new release, so the install is whole. Clear MUTATING before deleting displaced
   # copies or backups so a signal during settlement never rolls back into deleted state.
   MUTATING=0
   echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
   settle_publication
+  record_archive
   # 4b. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's updater may replace it when
   #     [daemon] auto_update = true. A jar copied into place by hand never carries it.
   printf 'install.sh\n' > "${SHARE_DIR}/managed-install" ||

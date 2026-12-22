@@ -18,10 +18,14 @@ internal const val MOD_FILE_LIMIT: Int = 20_000
 internal const val MOD_BYTE_LIMIT: Long = 200L * 1024 * 1024
 
 /** A refusal that can be shown verbatim, never an exception from parsing a caller's JSON. */
-public class ModRefusal(message: String, public val kind: Kind = Kind.INPUT, cause: Throwable? = null) :
+public open class ModRefusal(message: String, public val kind: Kind = Kind.INPUT, cause: Throwable? = null) :
     IOException(message, cause) {
     public enum class Kind { INPUT, MISSING, CONFLICT }
 }
+
+/** The mod's process was going or gone before it was handed the request, which therefore never ran: whoever asked may
+ *  ask the copy that takes its place. */
+public class ModWithdrawn(message: String) : ModRefusal(message, Kind.CONFLICT)
 
 /** The same file and byte limits apply to folders, tarballs and later hash passes. */
 internal class ModBudget {

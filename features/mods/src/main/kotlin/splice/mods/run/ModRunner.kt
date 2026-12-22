@@ -55,6 +55,13 @@ public class ModRunner(
     private val acceptedBatches = ModAcceptedBatches()
     private var handover: ModHandover? = null
 
+    /** The daemon this one has handed its mods to, which answers for them from then on; null before that. */
+    @Volatile public var successor: ModSuccessor? = null
+        private set
+
+    /** Whether this runner serves mods now: started, and neither handed over nor stopped. */
+    public val serving: Boolean @Synchronized get() = run != null && !stopped
+
     /** Publish the host API, recovery barrier and predecessor together before any watcher can launch a mod. */
     private inner class Run(sessions: ModSessions?, val recovered: Job?, val starts: ModHandoverStarts) {
         val calls = ModCalls(sessions)
@@ -78,6 +85,7 @@ public class ModRunner(
         // The fence below ends what this daemon accepts, so the list handed on is final.
         val forwarding = ModHandover(scope, port, key, log, acceptedBatches.snapshot())
         handover = forwarding
+        successor = ModSuccessor(port, key)
         events.handOver(forwarding)
         fence("handover", forwarding)
     }
@@ -196,6 +204,11 @@ public class ModRunner(
         stopped = true
         val others = folders.fence() + projectFolders?.fence().orEmpty()
         others.forEach { it.stop(reason) }
-        return roster.values.toList().onEach { it.stop(reason, forwarding) } + others
+        val served = roster.values.toList()
+        served.forEach { if (forwarding == null) it.stop(reason) else it.handOver(reason, forwarding) }
+        return served + others
     }
 }
+
+/** The next daemon as this one reaches it: the control [port] they share, and the management [key]. */
+public data class ModSuccessor(public val port: Int, public val key: MgmtKey)

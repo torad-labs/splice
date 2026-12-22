@@ -45,6 +45,7 @@ internal class FixturePorts : ConsolePorts {
     override var mods: splice.mods.install.InstalledMods? = null
     override var modRunner: splice.mods.run.ModRunner? = null
     override var modLaunches: splice.mods.sessions.ModLaunches? = null
+    override var projectCalls: splice.modeshost.ProjectToolCalls? = null
     override var compaction: CompactionInstructions? = null
     override var activity: ActivityStores? = null
     override var teams: TeamStore? = null

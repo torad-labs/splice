@@ -27,6 +27,11 @@ import splice.harness.workers.WorkerPosted
 import splice.head.port.Held
 import splice.upstream.codemode.ProcessDispatchers
 
+/** What a held turn waits for. */
+internal fun interface HeldWork<T> {
+    suspend operator fun invoke(): T
+}
+
 internal class AgentAnswers(
     private val head: String,
     private val calls: CapabilityCall,
@@ -36,6 +41,9 @@ internal class AgentAnswers(
     private val hooks: HookRuns? = null,
 ) {
     private val results = AgentResults(head, log)
+
+    /** Whether the head has stopped ([AgentStops.stopped]). */
+    val stopped: Boolean get() = stops.stopped
 
     /** Works [asked] for the turn [on] names while it is held, and answers what they come to. */
     suspend fun answer(asked: List<ModelCall>, on: CallFor): Answered {
@@ -54,7 +62,7 @@ internal class AgentAnswers(
 
     /** Runs [work] with [on]'s turn held, where it can be, saying the capabilities of [asked] held it; while it holds,
      *  the turn says what [voices] say. */
-    suspend fun held(asked: List<ModelCall>, on: CallFor, voices: List<HeldVoice>, work: CallsWork): List<Settled> {
+    suspend fun <T> held(asked: List<ModelCall>, on: CallFor, voices: List<HeldVoice>, work: HeldWork<T>): T {
         if (!on.turn.holdable) return work()
         val startedMs = clock()
         on.turn.hold()
@@ -67,17 +75,18 @@ internal class AgentAnswers(
     }
 
     /** Each call's work, all at once, each within its own time limit, each speaking through its own of [voices]; every
-     *  one stopped when the head stops. [posted] hears each worker's request sent. */
+     *  one stopped when the head stops, and when it hands over, each that cannot answer after that. [posted] hears each
+     *  worker's request sent. */
     suspend fun settle(
         asked: List<ModelCall>,
         on: CallFor,
         voices: List<HeldVoice>,
         posted: WorkerPosted = WorkerPosted { },
-    ): List<Settled> = stops.raced {
-        coroutineScope {
-            asked.zip(voices).map { (call, voice) -> async { settled(call, on, voice, posted) } }.awaitAll()
-        }
-    } ?: asked.map { Settled.Stopped }
+    ): List<Settled> = coroutineScope {
+        asked.zip(voices).map { (call, voice) ->
+            async { stops.raced(call.tool.outlivesHandOver) { settled(call, on, voice, posted) } }
+        }.awaitAll()
+    }
 
     private suspend fun settled(asked: ModelCall, on: CallFor, voice: HeldVoice, posted: WorkerPosted): Settled {
         val capability = (asked.tool as? AgentTool.OfCapability)?.capability

@@ -73,12 +73,24 @@ internal class HarnessStep(
         return null
     }
 
-    /** The head stops or retires: every held turn stops waiting and goes on as today (docs/specs/harness.md, decision
-     *  6). Answers the slots of the turns that were held, which the stop keeps to their end instead of cutting them. */
+    /** The head stops: every held turn stops waiting and goes on as today (docs/specs/harness.md, decision 6).
+     *  Answers the slots of the turns that were held, which the stop keeps to their end instead of cutting them. */
     fun stop(): Set<InflightGate.Slot> {
         val kept = held.toSet()
         harness?.stop()
         return kept
+    }
+
+    /** The head hands over: as [stop], but a turn held on a tool that still answers then goes on waiting for it. */
+    fun retire(): Set<InflightGate.Slot> {
+        val kept = held.toSet()
+        harness?.retire()
+        return kept
+    }
+
+    /** Waits, at most [withinMs], for the calls whose turns have ended (docs/specs/harness.md, decision 12). */
+    suspend fun finish(withinMs: Long) {
+        harness?.finish(withinMs)
     }
 
     /** The head runs again: turns are held again. */

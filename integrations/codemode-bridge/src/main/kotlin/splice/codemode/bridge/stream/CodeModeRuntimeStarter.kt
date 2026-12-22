@@ -113,18 +113,22 @@ internal class CodeModeRuntimeStarter(
         stream: CodeModeLiveRound?,
         policy: CodeModeToolPolicy = CodeModeToolPolicy(),
     ): CodeModeRuntimeSelection {
-        CodeModeAvailabilityPlan(config.runtimes.availability(), policy.presentation.toolMode).rejection?.let {
-            val selected = if (stream == null) {
-                record
-            } else {
-                stream.select(record)
-                    ?: throw IOException("Native source did not complete")
-            }
-            return CodeModeRuntimeSelection.Refused(selected, it)
+        val unavailable =
+            CodeModeAvailabilityPlan(config.runtimes.availability(), policy.presentation.toolMode).rejection
+        // A script can run while its source still streams; a refusal and a native cell need the whole call.
+        val whole = unavailable != null || CodeModeOuterCall(record.origin.outer).unsupported() != null ||
+            (stream != null && runtime() is NativeCodeModeLifecycle)
+        val selected = if (stream == null || !whole) {
+            record
+        } else {
+            stream.select(record) ?: throw IOException("Native source did not complete")
         }
-        if (stream == null || runtime() !is NativeCodeModeLifecycle) return CodeModeRuntimeSelection.Ready(record)
-        val selected = stream.select(record) ?: throw IOException("Native source did not complete")
-        return CodeModeRuntimeSelection.Ready(selected)
+        val refusal = CodeModeOuterCall(selected.origin.outer).unsupported() ?: unavailable
+        return if (refusal == null) {
+            CodeModeRuntimeSelection.Ready(selected)
+        } else {
+            CodeModeRuntimeSelection.Refused(selected, refusal)
+        }
     }
 
     fun refused(record: CodeModeRecord, reason: String): TurnOutcome.Success {

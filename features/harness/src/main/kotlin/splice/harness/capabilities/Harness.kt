@@ -66,6 +66,15 @@ internal class Harness(
         agent.stop()
     }
 
+    /** The head hands over: as on a [stop], but the calls of a tool that still answers then go on. */
+    override fun retire() {
+        stopping.set(true)
+        waits.values.forEach { it.complete(HEAD_STOPPING) }
+        agent.retire()
+    }
+
+    override suspend fun finish(withinMs: Long): Unit = agent.finish(withinMs)
+
     /** The head runs again after a stop: turns are held again. */
     override fun started() {
         stopping.set(false)

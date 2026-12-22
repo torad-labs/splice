@@ -48,6 +48,8 @@ public data class AgentOfferedTool(
     val source: AgentToolPort? = null,
     /** A request-scoped declaration must be authorized again, not restored from history. */
     val requestScoped: Boolean = false,
+    /** Its source still answers once this daemon has handed over to the next one, so its work is not stopped then. */
+    val outlivesHandOver: Boolean = false,
 )
 
 /** A call's answer: the text the model reads as the call's result, an error result when [error]. */

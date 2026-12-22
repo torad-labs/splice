@@ -3,6 +3,9 @@
 // carried, what the worker was asked and what the provider was sent.
 package splice.harness
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -34,6 +37,7 @@ import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
 import splice.head.scripted.SessionPolicy
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicInteger
 
 class AgentCallTest(@param:TempDir private val tmp: Path) {
     private val rig = CapabilityRig(tmp)
@@ -276,6 +280,85 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
         assertEquals("the project's answer", results.first().string("content"))
     }
 
+    @Test
+    fun `a result still under way when splice restarts reaches the request the next daemon takes`() = runBlocking {
+        val port = SlowTool()
+        val before = ProcessBuilder("/bin/sleep", "60").start()
+        try {
+            val old = rig.head(emptyList(), workers = RigWorkers(tools = port, daemon = before.toHandle()))
+            rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+            rig.send(old, Turn("s1", opening("Fix the bug")))
+            old.retire()
+            val finished = async(Dispatchers.IO) { old.finish(FINISH_MS) }
+
+            val next = rig.head(emptyList(), workers = RigWorkers(tools = port))
+            val offered = port.offers.get()
+            val sent = async(Dispatchers.IO) { rig.send(next, Turn("s1", besideHeld())) }
+            rig.awaitUntil("the next daemon reads the request") { port.offers.get() > offered }
+            port.release.complete(Unit)
+
+            assertTrue(ANSWER in sent.await())
+            finished.await()
+            val results = rig.lastMessages().last().getValue("content").jsonArray.map(::block)
+            assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+            assertEquals("the project's answer", results.first().string("content"))
+        } finally {
+            before.destroyForcibly()
+        }
+    }
+
+    @Test
+    fun `a result whose daemon died says so instead of holding the next request`() = runBlocking {
+        val port = SlowTool()
+        val before = ProcessBuilder("/bin/sleep", "60").start()
+        val old = rig.head(emptyList(), workers = RigWorkers(tools = port, daemon = before.toHandle()))
+        rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+        rig.send(old, Turn("s1", opening("Fix the bug")))
+        before.destroyForcibly().waitFor()
+
+        val next = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.send(next, Turn("s1", besideHeld()))
+
+        val result = rig.lastMessages().last().getValue("content").jsonArray.map(::block).first()
+        assertTrue("lost when splice restarted" in result.string("content"), result.toString())
+        assertTrue(port.release.complete(Unit))
+    }
+
+    @Test
+    fun `a call the retired daemon answered last is put back by the next one, which had read the session before`() =
+        runBlocking {
+            val old = rig.head(listOf(advisor()))
+            val next = rig.head(listOf(advisor()))
+            rig.messages = { null }
+            rig.send(next, Turn("s1", opening("Hello")))
+            model()
+            rig.send(old, Turn("s1", opening("Fix the bug")))
+            rig.messages = { null }
+
+            val answered = """{"role":"assistant","content":[{"type":"text","text":"$ASKING"},""" +
+                """{"type":"text","text":"$ANSWER"}]}"""
+            rig.send(next, Turn("s1", opening("Fix the bug").dropLast(1) + ",$answered,$GO_ON]"))
+
+            assertTrue(CALL_ID in rig.provider.last(), rig.provider.last())
+        }
+
+    /** A project's tool that answers once let go, on whichever daemon it was called. */
+    private class SlowTool : AgentToolPort {
+        val offers = AtomicInteger()
+        val release = CompletableDeferred<Unit>()
+
+        override suspend fun offer(session: AgentSession): AgentOffer {
+            offers.incrementAndGet()
+            val tool = AgentOfferedTool(TOOL, "Local", INPUT, TOOL, requestScoped = true, outlivesHandOver = true)
+            return AgentOffer(listOf(tool))
+        }
+
+        override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
+            release.await()
+            return AgentToolAnswer("the project's answer", error = false)
+        }
+    }
+
     /** The conversation as a client holds it after a call beside its own Read, the Read answered. */
     private fun besideHeld(): String = opening("Fix the bug").dropLast(1) +
         """,{"role":"assistant","content":[{"type":"text","text":"$ASKING"},""" +
@@ -291,6 +374,7 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
 }
 
 private const val TOOL = "ask_advisor"
+private const val FINISH_MS = 20_000L
 private const val CALL_ID = "toolu_01advisor"
 private const val ASKING = "Asking the advisor first."
 private const val ANSWER = "The advisor agrees; fixing it now."

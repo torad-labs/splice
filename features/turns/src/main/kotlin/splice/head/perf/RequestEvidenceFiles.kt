@@ -103,9 +103,12 @@ public class RequestEvidenceFiles(
         queued
     }
 
-    override fun close() {
+    override fun close(): Unit = close(EVIDENCE_CLOSE_SETTLE_MS)
+
+    /** Waits [settleMs] for the queued writes. When they take longer, the coverage lock is let go right after them. */
+    public fun close(settleMs: Long) {
         synchronized(admission) { closed = true }
-        if (AsyncFileIo.awaitDirectory(directory)) {
+        if (AsyncFileIo.awaitDirectory(directory, settleMs)) {
             coverage.close()
         } else {
             if (!AsyncFileIo.submitFor(lane, FileIoTask { coverage.close() })) return
@@ -222,3 +225,6 @@ private const val MIN_EVIDENCE_BYTES = 8_192L
 
 // Reserve 1 MiB while encoding and publishing coverage so checkpoint work competes within the shared work budget.
 private const val COVERAGE_WORK_BYTES = 1L * 1_024 * 1_024
+
+// why: slow storage cannot hold a store closed on its own longer than this.
+private const val EVIDENCE_CLOSE_SETTLE_MS = 5_000L

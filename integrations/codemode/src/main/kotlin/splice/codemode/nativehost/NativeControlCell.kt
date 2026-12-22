@@ -1,6 +1,7 @@
 package splice.codemode.nativehost
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonObject
 import splice.codemode.nativehost.trace.NativeTraceContext
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
@@ -41,7 +42,7 @@ internal class NativeControlCell(
             try {
                 connection.dispatch(operation, NativeRequests.wait(sessionId, wireCellId, yieldTimeMs))
                 yieldRequested(observation)
-                NativeOutput.decode(NativeFrames.value(operation.response.await()))
+                decode(NativeFrames.value(operation.response.await()))
             } catch (cancelled: CancellationException) {
                 if (operation.wasDispatched()) connection.cancelObservation(operation.id)
                 throw cancelled
@@ -69,7 +70,14 @@ internal class NativeControlCell(
 
     override suspend fun terminate(): CodeModeStep {
         val result = NativeUnaryOperations.response(connection, NativeRequests.terminate(sessionId, wireCellId))
-        return NativeOutput.decode(NativeFrames.value(result))
+        return decode(NativeFrames.value(result))
+    }
+
+    /** The host names a cell it lacks by its own id; the one who asked knows that cell only by [cellId]. */
+    private fun decode(value: JsonObject): CodeModeStep {
+        val step = NativeOutput.decode(value)
+        val missing = (value["outcome"] as? JsonObject)?.containsKey("MissingCell") == true
+        return if (missing && step is CodeModeStep.Completed) step.copy(error = "exec cell $cellId not found") else step
     }
 
     override fun close(): Unit = Unit

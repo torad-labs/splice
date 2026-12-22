@@ -108,6 +108,25 @@ class NativeCodeModeRecoveryTest {
     }
 
     @Test
+    fun `a finished cell is missing under the id the model was given, not the host's own`() = nativeProcessTest {
+        NativeCodeModeRuntime().use { runtime ->
+            val cell = runtime.startNativeSession(
+                "session",
+                "text('done');",
+                emptySet(),
+                emptyMap(),
+                NativeCodeModeOptions(),
+            )
+            assertEquals("done", (cell.observe(RECOVERY_WAIT_MS) as CodeModeStep.Completed).output)
+
+            val finished = runtime.controlNativeSession("session", cell.cellId)
+            val message = "exec cell ${cell.cellId} not found"
+            assertEquals(message, (finished.observe(1) as CodeModeStep.Completed).error)
+            assertEquals(message, (finished.terminate() as CodeModeStep.Completed).error)
+        }
+    }
+
+    @Test
     fun `handles from a retired runtime cannot wait on or terminate a new execution`() = nativeProcessTest {
         val oldId = NativeCodeModeRuntime().use { runtime ->
             val cell = runtime.startSession("reopened", "text('prior');", emptySet())

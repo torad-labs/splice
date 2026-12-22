@@ -13,6 +13,11 @@ describe("a missing cell in two transcripts", () => {
   test("differs when the sentence names another cell than the one asked for", () => {
     expect(answer("g1:2d8717c5:1", "1")).not.toEqual(answer("1", "1"));
   });
+  test("gives each session its own numbering, and still tells two cells of one session apart", () => {
+    const host = canonical({ sessions: [{ first: { cell_id: "1" }, again: { cell_id: "1" } }, { reopened: { cell_id: "1" } }] });
+    expect(canonical({ sessions: [{ first: { cell_id: "a:1" }, again: { cell_id: "a:1" } }, { reopened: { cell_id: "b:1" } }] })).toEqual(host);
+    expect(canonical({ sessions: [{ first: { cell_id: "a:1" }, again: { cell_id: "a:2" } }, { reopened: { cell_id: "b:1" } }] })).not.toEqual(host);
+  });
   test("keeps every other error text as it is", () => {
     expect(canonical([{ cell_id: "1" }, { Result: { error_text: "cell 1 failed" } }])[1]).toEqual({ Result: { error_text: "cell 1 failed" } });
   });

@@ -16,12 +16,14 @@ For general gateway operations, config, or daemon troubleshooting, use the `spli
 
 Follow this channel hierarchy in order so messages always carry truthful provenance:
 
-1. **Claude Desktop (CCD) native session tools first:** When running inside Claude Desktop with native CCD session tools available (`list_sessions`, `send_message`, etc.) and targeting another Claude Desktop session, use those native tools directly.
-2. **Agent-to-agent messaging -> Splice Peer over Splice UDS sockets:**
+1. **Agent-to-agent messaging -> straight to the session.** It arrives in the middle of the session's turn, within seconds:
+   - **Claude Code to Claude Code (Claude Desktop's Code sessions included):** `SendMessage` to the session's **name** from `ListAgents`.
+   - **Anything else, or when you want a receipt:** the Splice peer tools below, which take a name, a seat or any id.
    - **MCP (`splice-peers`):** `list_peers`, `send_peer_message`, `peer_status`
    - **CLI:** `splice peer list`, `splice peer send`, `splice peer inbox`, `splice peer status`
    - Messages travel over Splice's Unix domain sockets (`$XDG_RUNTIME_DIR/cc-socks/<pid>.sock`) with authenticated `<cross-session-message>` envelopes and delivery receipts.
    - **Why not `seatd`?** `seatd send-message` / `seatd inbox send` injects input as the human operator ("me"), breaking agent provenance and auditability. Never use `seatd` messaging for agent-to-agent traffic.
+2. **Claude Desktop's own messaging -> only for what can wait.** Desktop's `send_message`, and `SendMessage` to a `local_…` id (Desktop delivers that one too), hold the message until the other session's current turn ends. That can take hours; it then arrives with no sent time, beside everything else that was held. Use them to wake a Desktop session that is not running, and put the time in the message.
 3. **Session launch, inspection, stop, and resume -> Splice session controls (`seatd`-backed):**
    - **CLI:** `splice launch claude`, `splice session list|read|screen|stop|resume`
    - **MCP (`splice-peers`):** `read_peer_session`, `stop_peer_session`, `resume_peer_session`

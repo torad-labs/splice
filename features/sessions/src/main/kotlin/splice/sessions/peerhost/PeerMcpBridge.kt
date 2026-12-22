@@ -27,6 +27,9 @@ internal interface PeerStdioProcesses {
     public fun live(owner: NativeProcess): Boolean
 
     public fun agyHarness(): OwnedHarness? = null
+
+    /** The Claude Code this bridge serves, when that is the nearest harness above it. */
+    public fun claudeHarness(): NativeProcess? = null
 }
 
 /** Control-plane POST transport for [PeerMcpBridge]. */
@@ -43,6 +46,9 @@ internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses 
     override fun agyHarness(): OwnedHarness? =
         processes.harnessAncestor(enclosingOwners = agyBridgeOwner)
             ?.takeIf { it.program == McpHarness.AGY.wire || it.program == DESKTOP_PEER_BRIDGE }
+
+    override fun claudeHarness(): NativeProcess? =
+        processes.harnessAncestor()?.takeIf { it.program == McpHarness.CLAUDE.wire }?.process
 }
 
 /** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */

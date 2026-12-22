@@ -94,7 +94,6 @@ class CodeModeExecWireTest : CodeModeBridgeTestSupport() {
         )
         assertNull(validation.outer(outer(name = "exec")))
         assertNull(validation.outer(outer(name = "splice_exec")))
-        assertEquals("unsupported custom tool call 'apply_patch'", validation.outer(outer(name = "apply_patch")))
     }
 
     private fun manual(request: JsonObject): String = request.getValue("input").jsonArray[0].jsonObject

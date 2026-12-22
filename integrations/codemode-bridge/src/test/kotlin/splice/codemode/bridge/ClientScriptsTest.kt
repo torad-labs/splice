@@ -208,6 +208,27 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
+    fun `a script that asks for more output than Codex records still gets Codex's limit`() = runTest {
+        val engine = Engine(CodeModeStep.Calls(listOf(call("n1", "Read"))), CodeModeStep.Completed("o".repeat(80_000)))
+        val client = Client(engine)
+        val sent = client.round(exec("c1", "// @exec: {\"max_output_tokens\": 50000}\nx")).sink.tools.single()
+        val id = run(sent.args.toString())
+        client.scripts.step(id, ClientScriptRequest())
+        engine.notify("n".repeat(80_000))
+        client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1"))))
+        client.scripts.step(id, ClientScriptRequest())
+
+        val input = client.prepare(history = history(sent, "ok")).requestBody.getValue("input").jsonArray
+        val after = input.dropWhile { JsonScalars.str(it as? JsonObject, "type") != "custom_tool_call_output" }
+        val output = after[0].jsonObject.getValue("output").jsonArray
+        val texts = output.map { JsonScalars.str(it.jsonObject, "text").orEmpty() }
+        assertTrue(texts[1].contains(" tokens truncated…"), texts[1].take(80))
+        assertTrue(texts.sumOf { it.length } in 47_900..48_100, texts.map { it.length }.toString())
+        val half = "n".repeat(24_000)
+        assertEquals("$half…8000 tokens truncated…$half", JsonScalars.str(after[1].jsonObject, "output"))
+    }
+
+    @Test
     fun `stopping the call ends the script, and a script this process never held is unknown`() = runTest {
         val client = Client(Engine(CodeModeStep.Calls(listOf(call("n1", "Read")))))
         val sent = client.round(exec("c1", "x")).sink.tools.single()

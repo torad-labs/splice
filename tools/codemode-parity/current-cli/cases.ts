@@ -18,6 +18,10 @@ export const controlScenarios: readonly CliScenario[] = [
   { schema: 1, id: "notify", actions: [
     { kind: "exec", source: 'notify("splice-parity-notification"); text("splice-parity-after-notification");' },
   ] },
+  // Codex records at most 12,000 tokens of one result, whatever the script asks for, and the same of a notification.
+  { schema: 1, id: "history-limit", actions: [
+    { kind: "exec", source: '// @exec: {"max_output_tokens": 50000}\nnotify("n".repeat(80000)); text("a".repeat(20000)); text(""); text("b".repeat(60000)); text("splice-parity-past-the-limit");' },
+  ] },
   { schema: 1, id: "outer-batch", actions: [
     { kind: "exec", source: 'store("outer-batch","splice-parity-batch-value"); text("splice-parity-batch-first");', followingSources: ['text(load("outer-batch"));'] },
   ] },

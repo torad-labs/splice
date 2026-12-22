@@ -15,6 +15,7 @@ import splice.codemode.bridge.state.CodeModeTurnIdentity
 import splice.codemode.bridge.state.notification.CodeModeNotificationOrigin
 import splice.codemode.bridge.state.notification.CodeModeNotificationRecords
 import splice.upstream.codemode.CodeModeText
+import splice.upstream.codemode.NativeCodeModeHistory
 import splice.upstream.codemode.NativeCodeModeNotification
 import splice.upstream.codemode.NativeCodeModeNotificationDelivery
 import splice.upstream.codemode.NativeCodeModeNotifications
@@ -80,8 +81,10 @@ internal class CodeModeConversationNotifications(private val records: CodeModeNo
 
     private suspend fun receive(
         origin: CodeModeNotificationOrigin,
-        notification: NativeCodeModeNotification,
+        received: NativeCodeModeNotification,
     ): NativeCodeModeNotificationDelivery {
+        // The client shows, and later sends back, the same text that the model reads.
+        val notification = received.copy(text = NativeCodeModeHistory.text(received.text))
         if (CodeModeText.trim(notification.text).isEmpty()) return NativeCodeModeNotificationDelivery.Delivered
         val refused = NativeCodeModeNotificationDelivery.Rejected(
             "failed to inject exec notify message for cell ${notification.cellId}: no active turn",

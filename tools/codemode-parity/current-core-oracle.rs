@@ -2,6 +2,7 @@
 extern crate self as codex_protocol;
 extern crate self as codex_code_mode;
 extern crate self as codex_utils_string;
+extern crate self as codex_utils_cache;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
@@ -22,6 +23,9 @@ pub use catalog::ToolCatalogFormat;
 #[path="current-arguments-oracle.rs"] mod arguments_oracle;
 pub use format_oracle::{models,tools,mcp,protocol,ImageDetail,FunctionCallOutputContentItem};
 pub use format_oracle::native_string::*;
+#[path="native-cache.rs"] mod native_cache;
+pub use native_cache::*;
+#[path="native-audio.rs"] mod native_audio;
 #[path="native-string-prefix.rs"] mod native_string_prefix;
 pub use native_string_prefix::take_bytes_at_char_boundary;
 pub mod openai_models {

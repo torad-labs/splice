@@ -18,6 +18,7 @@ import { coreValueWitnesses, originalCoreSources } from "./current-core-values";
 import { runCurrentCoreApi } from "./current-core-api";
 import { budgetBoundaryFixtures } from "./current-boundary-fixtures";
 import { jsonCorpusFixtures, assertJsonCorpus } from "./current-json-fixtures";
+import { audioFixtures } from "./current-audio-fixtures";
 import { assertMcpSearchRank, mcpSearchRankFixtures } from "./current-cli/mcp-search-cases";
 
 export async function prepareCurrentCoreOracleSources(directory: string, lock: CurrentReference, inventory: CurrentInventory, save: (name: string, value: string | Uint8Array) => Promise<unknown>): Promise<void> {
@@ -27,7 +28,8 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
       ["tool_definitions.rs", "codex-rs/tools/src/code_mode.rs"], ["tool_name.rs", "codex-rs/protocol/src/tool_name.rs"],
       ["native-header.rs", "codex-rs/core/src/tools/code_mode/output.rs"], ["native-response-adapter.rs", "codex-rs/core/src/tools/code_mode/response_adapter.rs"],
       ["native-image-detail.rs", "codex-rs/tools/src/image_detail.rs"], ["native-string.rs", "codex-rs/utils/string/src/truncate.rs"], ["native-output.rs", "codex-rs/utils/output-truncation/src/lib.rs"],
-      ["typed-schema.rs", "codex-rs/tools/src/json_schema/types.rs"]];
+      ["typed-schema.rs", "codex-rs/tools/src/json_schema/types.rs"], ["native-cache.rs", "codex-rs/utils/cache/src/lib.rs"],
+      ["native-audio.rs", "codex-rs/utils/audio/src/lib.rs"], ["mp4.rs", "codex-rs/utils/audio/src/mp4.rs"], ["wav.rs", "codex-rs/utils/audio/src/wav.rs"]];
     const sourceBytes = new Map<string, Buffer>();
     const instrumentedSources: InstrumentedSource[] = [];
     const saveRust = async (target: string, sourceFile: string, original: Buffer, sourceStart = 0) => {
@@ -107,6 +109,13 @@ export function currentCoreFixtures(): Fixture[] {
   const vectors: Fixture[] = [];
   vectors.push(...budgetBoundaryFixtures());
   vectors.push(...mcpSearchRankFixtures());
+  vectors.push(...audioFixtures());
+  // Past each limit of the declarations: 64,000 bytes beside direct tools, 32 references in one schema, and the work spent on one.
+  const long = Array.from({ length: 90 }, (_, index) => ({ name: `long_${index}`, description: `Tool ${index}. ` + "Declared beside direct tools. ".repeat(30), input_schema: { type: "object", properties: {} } }));
+  for (const code_mode_only of [false, true]) vectors.push({ operation: "describe", tools: long, options: { code_mode_only } });
+  for (const length of [32, 33]) vectors.push({ operation: "augment", tools: [{ name: "references", description: "", input_schema: { type: "object",
+    properties: Object.fromEntries(Array.from({ length }, (_, index) => [`r${index}`, { $ref: `#/$defs/d${index}` }])), $defs: Object.fromEntries(Array.from({ length }, (_, index) => [`d${index}`, { type: "string" }])) } }] });
+  for (const input_schema_max_bytes of [40, 200, 4000]) vectors.push({ operation: "augment", tools: [{ name: "work", description: "", input_schema_max_bytes, input_schema: { anyOf: Array.from({ length: 300 }, () => ({ type: "string" })) } }] });
   for (const type of ["string", "number", "boolean", "integer", "object", "array", "null"]) vectors.push({ operation: "schema_projection", schema: { type } });
   const schemaCases: any[] = [true, false, {}, { type: "string" }, { type: ["string", "null"] }, { enum: ["first", "λ", null, false, 2] },
     { const: { nested: ["x"] } }, { anyOf: [{ type: "integer" }, { type: "boolean" }] }, { oneOf: [{ type: "string" }, { type: "array" }] },

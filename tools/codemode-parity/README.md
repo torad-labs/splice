@@ -92,7 +92,7 @@ The current qualifier reruns the frozen regression floor against the current
 reference and adds source-based core/schema/description/BM25 comparisons and
 current protocol discriminators. The historical formatter remains an explicit
 old-source regression; the supplemental core verifier executes the current
-header, response adapter, image policy and truncation source. Its Rust dependencies
+header, response adapter, image policy, truncation and audio pricing source. Its Rust dependencies
 are locked and compiled offline with Rust 1.99.1, matching the official binary's
 compiler commit. A missing toolchain bootstraps through rustup without changing
 the user's default. Original Snowball vocabulary, Unicode and word-boundary inputs and all
@@ -102,9 +102,9 @@ verified native identities on other packaged targets are separate claims.
 Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
-The 0.179 ledger lists 35,553 source units. 442 are compared with Splice through named
-mandatory cases, 927 belong to the packaged host, and 33,869 are context that a source
-predicate excludes. The other 315 are unreviewed, and 55 references are unresolved.
+The 0.179 ledger lists 35,553 source units. 509 are compared with Splice through named
+mandatory cases, 927 belong to the packaged host, and 33,955 are context that a source
+predicate excludes. The other 162 are unreviewed, and 53 references are unresolved.
 These are completeness blockers for `inventory-check` and `qualify-current`. Each one
 needs a concrete witness or an explicit source predicate; a path or file name is not one.
 

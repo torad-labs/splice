@@ -23,6 +23,14 @@ pub mod models {
         InputAudio{#[serde(flatten)] audio:AudioReference},EncryptedContent{encrypted_content:String},
     }
     impl FunctionCallOutputContentItem { pub fn inline_audio(audio_url:String)->Self{Self::InputAudio{audio:AudioReference::Inline{audio_url}}} }
+    impl FunctionCallOutputPayload { pub fn content_items_mut(&mut self)->Option<&mut Vec<FunctionCallOutputContentItem>>{match &mut self.body{FunctionCallOutputBody::Text(_)=>None,FunctionCallOutputBody::ContentItems(items)=>Some(items)}} }
+    pub const MAX_PROMPT_AUDIO_INPUT_BYTES:usize=50*1024*1024;
+    pub enum ContentItem { InputAudio{audio:AudioReference}, InputText{text:String} }
+    pub enum ResponseItem {
+        Message{content:Vec<ContentItem>},FunctionCallOutput{output:FunctionCallOutputPayload},CustomToolCallOutput{output:FunctionCallOutputPayload},
+        AdditionalTools{},Reasoning{},AgentMessage{},LocalShellCall{},FunctionCall{},ToolSearchCall{},CustomToolCall{},ToolSearchOutput{},WebSearchCall{},
+        ImageGenerationCall{},Compaction{},ConfigurationUpdate{},CompactionTrigger{},ContextCompaction{},Other,
+    }
     pub enum FunctionCallOutputBody { Text(String), ContentItems(Vec<FunctionCallOutputContentItem>) }
     pub struct FunctionCallOutputPayload { pub body:FunctionCallOutputBody }
     pub struct ResponseInputItem { pub body:Vec<FunctionCallOutputContentItem> }
@@ -77,10 +85,7 @@ use native_output::formatted_truncate_function_output_items_with_policy;
 use protocol::TruncationPolicy;
 use OutputItem as FunctionCallOutputContentItemAlias;
 
-// These vectors use invalid inline audio, whose source estimator counts the URL; current-audio-oracle.rs runs the real one.
-fn estimate_tool_audio_tokens_without_cache(audio:&models::AudioReference)->usize{match audio{
-    models::AudioReference::Inline{audio_url}=>native_string::approx_token_count(audio_url),models::AudioReference::File{..}=>unreachable!("script output carries inline audio"),
-}}
+use crate::native_audio::estimate_tool_audio_tokens_without_cache;
 #[derive(PartialEq,Eq)] pub enum CodeModeOutputTruncation{Client}
 mod source_functions {
     use super::*;

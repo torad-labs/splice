@@ -21,8 +21,6 @@ internal sealed class CodeModeRepositoryWrite {
     data class Committed(val revision: Long) : CodeModeRepositoryWrite()
 
     data class RevisionConflict(val key: String, val expected: Long, val actual: Long) : CodeModeRepositoryWrite()
-
-    data class NotOwner(val key: String, val ownerGeneration: Long) : CodeModeRepositoryWrite()
 }
 
 /** Exact execution snapshots and upstream history have independent revisions and retention. */

@@ -68,7 +68,6 @@ internal const val MAX_AMENDS: Int = 1
 
 /** A login splice holds is renewed once per turn, by up to 3 token exchanges 2 s and 4 s apart: a token endpoint's
  *  429 or 5xx passes in seconds, and its refusal (401, 403, invalid_grant) ends the renewal at once. */
-internal const val MAX_REFRESHES_PER_LOGIN: Int = 1
 internal const val MAX_TOKEN_EXCHANGES: Int = 3 // why: a token endpoint 429 or 5xx passes in seconds
 internal const val EXCHANGE_FIRST_WAIT_MS: Long = 2_000L // why: token exchanges are tried 2 s and 4 s apart
 

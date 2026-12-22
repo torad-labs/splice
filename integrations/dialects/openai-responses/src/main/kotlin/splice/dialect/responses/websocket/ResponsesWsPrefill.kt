@@ -29,8 +29,6 @@ internal object ResponsesWsPrefill {
         return input.takeWhile(::isPrefixItem).any(::isAdditionalTools)
     }
 
-    fun prefixItemCount(prefill: JsonObject): Int = (prefill[FIELD_INPUT] as? JsonArray)?.size ?: 0
-
     /** Require a terminal that proves the server accepted a no-output warmup, not a refusal or
      *  accidental generated answer. The runner commits the response id only after this check. */
     fun responseIdIfCleanTerminal(event: JsonObject): String? {

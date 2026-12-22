@@ -17,18 +17,6 @@ internal class TomlLine(private val text: String) {
         return -1
     }
 
-    fun indexOfTopLevel(target: Char): Int {
-        val state = TomlQuoteState()
-        var depth = 0
-        for (i in text.indices) {
-            val ch = text[i]
-            if (!state.advance(ch)) continue
-            if (ch == target && depth == 0) return i
-            depth += depthDelta(ch)
-        }
-        return -1
-    }
-
     fun splitTopLevel(sep: Char): List<String> {
         val parts = mutableListOf<String>()
         val state = TomlQuoteState()

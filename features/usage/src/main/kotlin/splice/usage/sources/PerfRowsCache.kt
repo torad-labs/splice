@@ -17,9 +17,6 @@ import java.nio.file.StandardOpenOption.READ
 /** Per-source byte ceiling: the synthetic 27,537-row daily shape fits without retaining all archives. */
 internal const val PERF_CACHE_BYTES: Long = 64L * 1_024 * 1_024
 
-// Even tiny or invalid entries cannot outnumber what the single byte ceiling can charge.
-internal const val PERF_CACHE_ROWS: Int = (PERF_CACHE_BYTES / PERF_RECORD_OVERHEAD_BYTES).toInt()
-
 // The whole rows the work and economics readers share: the newest requests only, so the source stays near its old ceiling.
 internal const val PERF_FULL_TIER_BYTES: Long = 16L * 1_024 * 1_024
 

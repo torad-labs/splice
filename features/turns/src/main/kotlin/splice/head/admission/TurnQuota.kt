@@ -8,7 +8,6 @@
 // while six siblings kept the old shape. This file is the single place the decision lives.
 package splice.head.admission
 
-import splice.core.auth.REFUSAL_FIELD
 import splice.core.usage.QuotaFull
 import splice.head.HeldLogins
 import splice.head.usage.QuotaTracker
@@ -29,21 +28,6 @@ internal class TurnQuota(
             val label = account?.account?.label ?: accountPool?.view(sessionId)?.selectedLabel
             label?.let(accountQuotas::get) ?: primary
         }.of(account)
-    }
-
-    /** No native login can take over. Each unavailable place names its own remedy without acquiring credentials. */
-    suspend fun standbyRefusal(account: AccountSelection?): String? {
-        val pool = accountPool?.takeIf { it.active } ?: return null
-        if (pool.view(null).accounts.any { it.available }) return null
-        val others = pool.members.filter { it.label.startsWith("native:") && it.label != account?.account?.label }
-        val reasons = others.map { other ->
-            val command = other.label.removePrefix("native:")
-            val description = other.auth.describe()
-            val reason = description.fields[REFUSAL_FIELD]
-                ?: "its subscription is held; wait for its reported reset"
-            "$command cannot take over: $reason."
-        }
-        return reasons.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     /** V4-452: the head's full reading by the providers' own CURRENT readings, null when there is none. A head

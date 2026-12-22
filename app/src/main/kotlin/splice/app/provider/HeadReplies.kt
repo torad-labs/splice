@@ -42,9 +42,6 @@ internal object HeadReplies {
     /** A hosted Responses vendor: the standard alone. */
     val responses: Replies = Replies(ResponsesReplies)
 
-    /** xAI on the Responses dialect, with the same dead-token answer. */
-    val grokResponses: Replies = Replies(ResponsesReplies, GrokReplies)
-
     /** codex: its spent plan window, its policy refusals and its websocket limit. */
     val codex: Replies = Replies(ResponsesReplies, CodexReplies)
 

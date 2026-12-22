@@ -26,9 +26,9 @@ public data class DoorConfig(
         }
 }
 
-/** One `[door.commands.<name>]`: the provider whose pinned model a session of the command starts on, and whose models
- *  its /model lists ([models] = "head", the default) or the door's whole picker ("door"). An older file names a `head`
- *  in place of the `provider`. */
+/** One `[door.commands.<name>]`: the provider whose pinned model a session of the command starts on. An older file names
+ *  a `head` in place of the `provider`, or says "head" or "door" in [models], which chose between two /model lists
+ *  that are one now: the word is still checked, and changes nothing. */
 @Serializable
 public data class DoorCommandConfig(
     val head: String = "",
@@ -39,9 +39,6 @@ public data class DoorCommandConfig(
      *  `head`, which is read and never rewritten. Null when it names neither. */
     public fun providerKey(heads: Map<String, HeadConfig>): String? =
         provider.ifBlank { heads[head]?.provider.orEmpty() }.ifBlank { null }
-
-    /** True when a session of this command lists the door's whole picker, false for its head's rows alone. */
-    public val listsDoor: Boolean get() = models == DOOR_MODELS_DOOR
 }
 
 /** The [DoorCommandConfig.models] word for the head's own rows, the default. */

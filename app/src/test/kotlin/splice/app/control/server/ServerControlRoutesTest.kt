@@ -72,6 +72,23 @@ class ServerControlRoutesTest {
         }
 
     @Test
+    fun `a head key beats an earlier wrapper alias in both status and configure`(@TempDir tempDir: Path) {
+        val clash = BASE_TOML + "\n[heads.claude-team.claude]\ncommand = \"codex\"\n"
+        withRig(tempDir, clash) { rig ->
+            val body = rig.get("/api/server/status").json()
+            val denied = body.getValue("ineligible_commands").jsonArray.single {
+                it.jsonObject["name"]?.jsonPrimitive?.content == "codex"
+            }
+            assertEquals("codex", denied.jsonObject.getValue("provider").jsonPrimitive.content)
+            assertTrue(denied.jsonObject.getValue("reason").jsonPrimitive.content.contains("personal plan"))
+            val reply = rig.post("/api/server/configure", """{"listen":"127.0.0.1:3443","commands":["codex"]}""")
+            assertEquals(HttpStatusCode.BadRequest, reply.status)
+            assertTrue(reply.text.contains("personal plan"))
+            assertEquals(clash, Files.readString(rig.configPath))
+        }
+    }
+
+    @Test
     fun `configure validates fail-closed and leaves splice toml unchanged on errors`(@TempDir tempDir: Path) =
         withRig(tempDir, BASE_TOML) { rig ->
             val before = Files.readString(rig.configPath)

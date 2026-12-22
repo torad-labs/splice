@@ -35,7 +35,6 @@ app/src/main/kotlin/splice/app/control/mount/ControlReplies.kt::ControlReplies
 app/src/main/kotlin/splice/app/control/perf/PerfBody.kt::PerfBody
 app/src/main/kotlin/splice/app/control/perf/PerfProfileInput.kt::PerfProfileInput
 app/src/main/kotlin/splice/app/control/perf/PerfReplyStatus.kt::PerfReplyStatus
-app/src/main/kotlin/splice/app/control/server/ServerCommandCatalog.kt::ServerCommandClassifier
 app/src/main/kotlin/splice/app/control/server/ServerConfigureRequest.kt::ServerConfigureReader
 app/src/main/kotlin/splice/app/control/server/ServerLifecycleBodies.kt::ServerLifecycleBodies
 app/src/main/kotlin/splice/app/daemon/DaemonMaterializer.kt::DaemonMaterializer

@@ -91,6 +91,32 @@ private fun delta(id: String, oi: Int, text: String): JsonObject =
 class SequentialCutoffRenderTest {
 
     @Test
+    fun `a confirmed status finishes before the next part without losing the rest of its item`() = runTest {
+        for (context in listOf(ctx(), cutoffCtx())) {
+            val sink = RecordingSink()
+            val status = "**Checking files**"
+            val next = "Only the stylesheet needs a change."
+            val upstream = flow {
+                emit(added("rs_status", 0))
+                emit(delta("rs_status", 0, status))
+                assertTrue(sink.calls.isEmpty(), "a delta alone is not a confirmed status")
+                emit(summaryDone("rs_status", 0, 0, status))
+                assertEquals(listOf("openThinking#0", "think#0:$status", "close#0"), sink.calls)
+                emit(summaryDone("rs_status", 0, 0, status))
+                emit(summaryDone("rs_status", 0, 1, next))
+                emit(itemDone("rs_status", 0))
+                emit(completed)
+            }
+            val outcome = ResponsesStreamTranslator(context).driveTurn(upstream, sink) as TurnOutcome.Success
+            assertEquals("$status\n\n$next", outcome.text.thinkingText)
+            assertEquals(
+                listOf("openThinking#1", "think#1:\n\n", "think#1:$next", "close#1", "closeAll"),
+                sink.calls.drop(3),
+            )
+        }
+    }
+
+    @Test
     fun `completed cutoff parts keep literal comment openers and omit empty placeholders`() = runTest {
         for (literal in listOf("<", "<!", "<!-", "<!-- -->", " ")) {
             val expected = if (literal == "<!-- -->" || literal.isBlank()) emptyList() else listOf(literal)

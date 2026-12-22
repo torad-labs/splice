@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.QuietTurn
+import splice.core.turn.SpliceNotice
 import splice.core.turn.Usage
 import splice.head.testVoice
 
@@ -28,7 +29,7 @@ class SseEmitterProgressTest {
     /** A quiet line in the test head's voice, the kind the pinger writes, [seconds] into the turn. */
     private fun quiet(seconds: Long) = testVoice.quiet(QuietTurn(seconds * 1000, answering = false, again = false))
 
-    private fun collector(): Pair<MutableList<String>, SseEmitter> {
+    private fun collector(toolInput: ToolInputNotices? = null): Pair<MutableList<String>, SseEmitter> {
         val frames = mutableListOf<String>()
         val emitter = emitters.create(
             write = { frames.add(it) },
@@ -39,10 +40,41 @@ class SseEmitterProgressTest {
                     put("output_tokens", u?.outputTokens ?: 0)
                 }
             },
-            streaming = StreamWiring(messageId = "msg_fixed"),
+            streaming = StreamWiring(messageId = "msg_fixed", toolInput = toolInput),
             voice = testVoice,
         )
         return frames to emitter
+    }
+
+    @Test
+    fun `tool input notices respect the live opt out, client activity and terminal`() = runTest {
+        var now = 0L
+        var lastFrame = 0L
+        var enabled = false
+        val (frames, emitter) = collector(ToolInputNotices({ now }, { enabled }, { lastFrame }))
+        emitter.ensureStarted()
+        val opened = frames.size
+        emitter.toolInputProgress()
+        now = 10_000L
+        emitter.toolInputProgress()
+        assertEquals(opened, frames.size, "disabled progress wrote to the stream")
+        enabled = true
+        lastFrame = now
+        emitter.toolInputProgress()
+        assertEquals(opened, frames.size, "a client receiving frames needs no notice")
+        now += 10_000L
+        emitter.toolInputProgress()
+        assertTrue(frames.any { "tool input" in it })
+        assertTrue(frames.any { SpliceNotice.SIGNATURE in it })
+        assertTrue(frames.last().startsWith("event: content_block_stop"))
+        val visible = frames.size
+        emitter.toolInputProgress()
+        assertEquals(visible, frames.size, "a burst emitted duplicate notices")
+        emitter.emitTerminal(hasToolUse = false, incomplete = false, usage = Usage())
+        val ended = frames.size
+        now += 60_000L
+        emitter.toolInputProgress()
+        assertEquals(ended, frames.size, "no notice may follow the terminal")
     }
 
     @Test

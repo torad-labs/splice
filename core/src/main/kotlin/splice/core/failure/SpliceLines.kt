@@ -176,6 +176,9 @@ internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
         return fit(said(wait.cause, at, facts, ongoing = true).what, null, next)
     }
 
+    /** A source delta, not a timer, confirms that this input is still arriving. */
+    fun toolInput(facts: LineFacts): SpliceLine = fit("Receiving tool input from ${facts.head}", null, null)
+
     /** The line a quiet stretch of a turn shows on its heartbeat. */
     fun quiet(turn: QuietTurn, facts: LineFacts): SpliceLine {
         val head = facts.head

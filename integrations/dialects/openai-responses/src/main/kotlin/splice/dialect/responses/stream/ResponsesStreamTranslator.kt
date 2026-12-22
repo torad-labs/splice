@@ -2,10 +2,10 @@
 // are the spec; every rule below pins a shipped bug:
 //   - tool_use opens EAGERLY on output_item.added; text/reasoning open LAZILY on first delta
 //     (empty thinking widgets otherwise);
-//   - reasoning summary PARTS join with "\n\n" into ONE thinking block; closing per part was
-//     v24's truncation bug — blocks close only on output_item.done / the end sweep;
-//   - outside sequential_cutoff, *_text.done / *_part.done are IGNORED (fire per part); cutoff
-//     renders reasoning_summary_text.done atomically and ignores its deltas;
+//   - reasoning prose parts join with "\n\n" in one block. A completed standalone status can
+//     close early; later parts reopen on a fresh index, never the stopped one (v24 truncation);
+//   - completed summaries can supply a missing suffix; sequential_cutoff renders only the active
+//     item's reasoning_summary_text.done atomically and ignores its summary deltas;
 //   - tool args stream as input_json_delta on the SAME wire block index;
 //   - response completion ends the read immediately; failure events remain captured while reading;
 //   - encrypted replay items stay in server-owned history, not client thinking blocks;

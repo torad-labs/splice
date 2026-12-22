@@ -27,6 +27,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
 internal const val JAR_ASSET = "splice.jar"
+
+/** The jar's class archive, which the launcher reads beside it; never published, recorded on each machine. */
+internal const val ARCHIVE_ASSET = "splice.jsa"
 internal const val SHIM_ASSET = "splice-launch"
 
 /** Where an upgrade saves a live shim that differed from its release's copy (UpgradeWrapper). */

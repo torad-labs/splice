@@ -37,7 +37,12 @@ class BootCanaryTest {
         timeoutMs: Long = 90_000L,
     ): Ran {
         val lines = mutableListOf<String>()
-        val code = BootCanary(EnvReader { env[it] }, TerminalOutput { lines += it }, child, timeoutMs).check()
+        val code = BootCanary(
+            EnvReader { env[it] },
+            TerminalOutput { lines += it },
+            child = child,
+            timeoutMs = timeoutMs,
+        ).check()
         return Ran(code, lines.joinToString("\n"), lines)
     }
 
@@ -136,6 +141,25 @@ class BootCanaryTest {
         assertFalse(Files.exists(root.resolve("state")), "the canary wrote into the live state")
         ServerSocket(liveControl, 1, InetAddress.getLoopbackAddress()).use { }
         ServerSocket(liveHead, 1, InetAddress.getLoopbackAddress()).use { }
+    }
+
+    @Test
+    fun `a healthy candidate's class archive is kept where the installer asked, and a failed one's is not`(
+        @TempDir root: Path,
+    ) {
+        val config = writeConfig(root, sampleConfig(TestPorts.reserve(), TestPorts.reserve()))
+        val kept = root.resolve("splice.jsa")
+        val env = envOf(config, mapOf(SPLICE_BOOT_ARCHIVE to kept.toString()))
+        val recorded = { scratch: CanaryScratch -> Files.writeString(scratch.archive, "recorded") }
+
+        val failed = run(env, CanaryChild { recorded(it).let { listOf("/bin/sh", "-c", "exit 7") } })
+        assertEquals(1, failed.code, failed.said)
+        assertFalse(Files.exists(kept), "a candidate that never became healthy left its archive")
+
+        // The daemon under test runs from class folders, which java cannot archive, so its file is written for it.
+        val healthy = run(env, CanaryChild { recorded(it).let { _ -> SelfCanaryChild().command(it) } })
+        assertEquals(0, healthy.code, healthy.said)
+        assertEquals("recorded", Files.readString(kept))
     }
 
     @Test

@@ -80,8 +80,8 @@ class SplicePluginTest {
         assertEquals(Files.readString(contractPath), bundledContract)
 
         val policyPath = listOf(
-            Path.of("src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
-            Path.of("app/src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
+            Path.of("../features/desktop/src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
+            Path.of("features/desktop/src/main/resources/claude-code-desktop-policy/ccd-policy.json"),
         ).first { Files.isRegularFile(it) }
         val bundledPolicy = requireNotNull(
             loader.getResourceAsStream("splice/plugin/skills/splice-desktop-policy/references/ccd-policy.json"),

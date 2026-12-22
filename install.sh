@@ -1065,6 +1065,7 @@ restore_previous_artifacts() {
   RESTORE_BY_HAND=""
   # The release links and slots first, then the live files they describe.
   undo_publication
+  rm -f "$SHARE_DIR/splice.jsa"
   if [ "$HAD_JAR" = 1 ] && [ -n "$JAR_LINK" ]; then
     # The live jar was a link into its release folder (after `splice upgrade`); a copy of it is not the same install.
     if ln -s "$JAR_LINK" "${JAR_DST}.restore.$$" && mv -f "${JAR_DST}.restore.$$" "$JAR_DST"; then :; else
@@ -1114,6 +1115,18 @@ roll_back() {
   exit 1
 }
 
+# record_archive — one more isolated boot, of the release's own copy, leaves the class archive the launcher hands to java
+# so each later start is faster. Java 21 takes an archive only while the jar it was recorded from is still at that path,
+# so it is recorded from the release folder, which keeps its name, and never from the staged download. A build from
+# before the archive leaves none, and splice starts as it did.
+record_archive() {
+  echo "splice: preparing faster daemon starts…"
+  SPLICE_BOOT_ARCHIVE="$RELEASE_DIR/splice.jsa" run_jar "$RELEASE_DIR/splice.jar" check-boot >/dev/null 2>&1 </dev/null || :
+  if [ -s "$RELEASE_DIR/splice.jsa" ]; then
+    ln "$RELEASE_DIR/splice.jsa" "$SHARE_DIR/splice.jsa" 2>/dev/null || rm -f "$SHARE_DIR/splice.jsa"
+  fi
+}
+
 commit_artifacts() {
   ORIG_JAVA_LINK="$(pointer_state "$JAVA_LINK")"
   MUTATING=1
@@ -1121,6 +1134,8 @@ commit_artifacts() {
   if ! mv -f "$JAR_TMP" "$JAR_DST" || ! mv -f "$SHIM_TMP" "$SHIM_DST"; then
     roll_back "failed to commit candidate artifacts"
   fi
+  # The class archive belongs to one jar: the old one goes with the jar it was recorded from (record_archive).
+  rm -f "$SHARE_DIR/splice.jsa"
 
   # 2b. The hub pair, when there is one, moved in like the jar after the installed pair is copied aside. A pair
   #     that cannot go in leaves none, so the daemon takes its in-process MCP path rather than run an older pair
@@ -1278,12 +1293,14 @@ publish_release() {
         "splice upgrade --rollback has no target until it is removed" >&2
     fi
   fi
+  rm -f "$RELEASE_DIR/splice.jsa"
   set_pointer current "${RELEASE_DIR##*/}" || roll_back "could not select the new release"
   # Commit point: current now names the new release, so the install is whole. Clear MUTATING before deleting displaced
   # copies or backups so a signal during settlement never rolls back into deleted state.
   MUTATING=0
   echo "splice: release copy kept at $RELEASE_DIR (splice upgrade --rollback target)"
   settle_publication
+  record_archive
   # 4b. The managed-install marker (UpgradeLayout's MANAGED_MARKER): this script laid the install down, so the daemon's updater may replace it when
   #     [daemon] auto_update = true. A jar copied into place by hand never carries it.
   printf 'install.sh\n' > "${SHARE_DIR}/managed-install" ||

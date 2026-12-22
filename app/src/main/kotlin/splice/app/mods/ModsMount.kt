@@ -21,6 +21,7 @@ import splice.core.util.SafeFailureText
 import splice.http.JsonReply
 import splice.mods.ModRequests
 import splice.mods.ModRows
+import splice.mods.command.MOD_CATALOG_PATH
 import splice.mods.install.InstalledMods
 import splice.mods.install.ModRefusal
 import splice.mods.ui.ModApp
@@ -28,9 +29,6 @@ import splice.mods.ui.ModRowNotices
 import splice.mods.ui.ModUiRequests
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.IOException
-
-/** The Kotlin mount of the mod contract's catalog path. */
-internal const val MOD_CATALOG_PATH = "/api/mods"
 
 internal class ModsMount(
     private val ports: ModPorts,

@@ -10,13 +10,13 @@ import splice.app.control.ManagedHead
 import splice.app.control.ServerMountPorts
 import splice.app.head.HeadRemovalFacts
 import splice.app.head.RegisteredSessions
-import splice.app.head.WrapperBinSource
-import splice.app.head.WrapperLinks
 import splice.core.config.UserHome
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.LogSink
 import splice.desktop.lane.ClaudeLane
 import splice.desktop.setup.DesktopAct
+import splice.launch.install.WrapperBinSource
+import splice.launch.install.WrapperLinks
 import splice.storage.config.ConfigService
 
 internal class HeadRetirementAssembly(

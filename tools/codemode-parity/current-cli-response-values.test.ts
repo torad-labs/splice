@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { cliResponseMemberValues, reviewedCliResponseMember } from "./current-cli-response-values";
 import type { CurrentInventory } from "./current-inventory";
+import { readCurrentRecord } from "./current-records";
 import type { CliRun, ObjectValue } from "./current-cli/types";
 import { sha256 } from "./qualification";
 
-const inventory: CurrentInventory = JSON.parse(readFileSync(resolve(import.meta.dir, "current-inventory.json"), "utf8"));
+const inventory: CurrentInventory = readCurrentRecord("inventory");
 const id = (kind: string, offset: number) => `codex-rs/protocol/src/models.rs#${kind}@${offset}`;
 const customInput = id("field_declaration", 44249), customOutput = id("field_declaration", 45059);
 function paired(items: ObjectValue[]) {

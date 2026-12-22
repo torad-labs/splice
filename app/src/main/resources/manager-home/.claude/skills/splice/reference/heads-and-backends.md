@@ -197,7 +197,7 @@ Each recipe below ends with these checks. Steps 3 to 5 need the person's yes.
    ```
 
 Source: app/src/main/kotlin/splice/app/cli/ConfigPreflight.kt; features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/DoctorCommand.kt
-(lines 64-67); app/src/main/kotlin/splice/app/cli/auth/KeyCommand.kt; `docs/wiki/providers-and-accounts.md#credential-locations` (keys.toml is read on every request); app/src/main/kotlin/splice/app/provider/ModelRosters.kt (lines 102-140, the models log line).
+(lines 64-67); features/setup/src/main/kotlin/splice/setup/auth/KeyCommand.kt; `docs/wiki/providers-and-accounts.md#credential-locations` (keys.toml is read on every request); app/src/main/kotlin/splice/app/provider/ModelRosters.kt (lines 102-140, the models log line).
 Details of each verb: `cli.md`.
 
 ## 6. Recipes

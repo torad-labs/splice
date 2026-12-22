@@ -253,7 +253,7 @@ Accounts, a second login and pools: `accounts-sessions-console.md`.
 
 Source: TopologySchema.kt (AuthConfig, lines 49-62); AuthKind.kt; integrations/providers/openai/src/main/kotlin/splice/provider/openai/ApiKeyAuthProvider.kt
 (lines 106-111); core/src/main/kotlin/splice/core/auth/Credentials.kt (lines 19-22);
-app/src/main/kotlin/splice/app/cli/auth/CliSignIn.kt (lines 44-49, the env name derives from the head key).
+features/setup/src/main/kotlin/splice/setup/auth/CliSignIn.kt (lines 44-49, the env name derives from the head key).
 
 ### 5.2 Model rows: [[providers.<key>.models]]
 

@@ -29,10 +29,12 @@ private const val CANARY_TIMEOUT_MS = 90_000L
 internal class BootCanary(
     private val env: EnvReader,
     private val said: TerminalOutput = TerminalOutput(::println),
-    private val child: CanaryChild = SelfCanaryChild(),
+    private val archive: BootArchive? =
+        env(SPLICE_BOOT_ARCHIVE)?.takeIf(String::isNotBlank)?.let { BootArchive(Path.of(it)) },
+    private val child: CanaryChild = SelfCanaryChild(recordsArchive = archive != null),
     private val timeoutMs: Long = CANARY_TIMEOUT_MS,
 ) {
-    private val runner = CanaryRunner(env, said, timeoutMs)
+    private val runner = CanaryRunner(env, said, timeoutMs, archive)
 
     fun check(): Int {
         val user = ConfigPreflight(env).inspect()

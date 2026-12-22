@@ -19,11 +19,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.head.HeadRemovalFacts
-import splice.app.head.WrapperLinks
 import splice.client.HeadFolderLayout
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.util.SafeFailureText
 import splice.desktop.lane.HEAD_LANE
+import splice.launch.install.WrapperLinks
 import splice.sessions.registry.SessionRecord
 import splice.storage.config.StatePaths
 import splice.storage.retired.CommandRetirement

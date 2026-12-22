@@ -3,8 +3,10 @@
 // sat beside Install because that verb owned the argv-shaped cases.
 package splice.app.cli
 
-import splice.app.cli.status.CONSOLE_NO_BROWSER
-import splice.app.cli.status.CONSOLE_PILOT_USAGE
+import splice.daemonclient.command.END_OF_FLAGS
+import splice.sessions.command.peer.PEER_USAGE
+import splice.setup.status.CONSOLE_NO_BROWSER
+import splice.setup.status.CONSOLE_PILOT_USAGE
 
 /**
  * Builds one [Command] from the full argv — the value half of the verb table.
@@ -61,9 +63,6 @@ private val helpFlags = setOf("--help", "-h")
 
 /** `check-config --fix`: the fix session over every finding, then every warning, on a terminal. */
 internal const val CONFIG_FIX_FLAG = "--fix"
-
-/** Words after `--` are a verb's own text, never flags: `splice console fill e3 -- -h` types "-h" (Oct 16, 2026). */
-internal const val END_OF_FLAGS = "--"
 
 /** Each table entry owns its arguments and factory; help never reaches that factory. */
 private class CommandRegistration(val usage: String, private val factory: CommandFactory) : CommandFactory {
@@ -210,7 +209,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "console" to CommandRegistration(CONSOLE_PILOT_USAGE, CommandFactory { a -> Command.Console(a.drop(1)) }),
     // Kept for the machines that use it. Not in the usage text and not in the docs (Nov 13, 2026).
     "mcp" to CommandRegistration(
-        splice.app.cli.mcp.MCP_SERVICE_USAGE,
+        splice.setup.mcp.MCP_SERVICE_USAGE,
         CommandFactory { a -> Command.Mcp(a.drop(1)) },
     ),
     "restart" to CommandRegistration(
@@ -282,39 +281,39 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         CommandFactory { a -> Command.Trace(a.drop(1)) },
     ),
     // Oct 19, 2026: named peers (docs/specs/peer-messaging.md 5); the verb's own words are PeerCommand's to parse.
-    "peer" to CommandRegistration(splice.app.cli.peer.PEER_USAGE, CommandFactory { a -> Command.Peer(a.drop(1)) }),
-    "mod" to CommandRegistration(splice.app.cli.mod.MOD_USAGE, CommandFactory { a -> Command.Mod(a.drop(1)) }),
+    "peer" to CommandRegistration(PEER_USAGE, CommandFactory { a -> Command.Peer(a.drop(1)) }),
+    "mod" to CommandRegistration(splice.mods.command.MOD_USAGE, CommandFactory { a -> Command.Mod(a.drop(1)) }),
     "plugin" to CommandRegistration(
-        splice.app.cli.plugin.PLUGIN_USAGE,
+        splice.launch.plugin.PLUGIN_USAGE,
         CommandFactory { a -> Command.Plugin(a.drop(1)) },
     ),
     // Nov 15, 2026: server mode (docs/specs/server-mode.md); its nouns and verbs are its command's to parse.
     "server" to CommandRegistration(
-        splice.app.cli.server.SERVER_USAGE,
+        splice.server.command.SERVER_USAGE,
         CommandFactory { a -> Command.Server(a.drop(1)) },
     ),
     // Oct 24, 2026: LAN share (docs/specs/lan-share.md); each verb's own words are its command's to parse.
-    "share" to CommandRegistration(splice.app.cli.share.SHARE_USAGE, CommandFactory { a -> Command.Share(a.drop(1)) }),
+    "share" to CommandRegistration(splice.share.command.SHARE_USAGE, CommandFactory { a -> Command.Share(a.drop(1)) }),
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md); its verbs are its command's to parse.
     "desktop" to CommandRegistration(
-        splice.app.cli.desktop.DESKTOP_USAGE,
+        splice.setup.desktop.DESKTOP_USAGE,
         CommandFactory { a -> Command.Desktop(a.drop(1)) },
     ),
     "launch" to CommandRegistration(
-        splice.app.cli.launch.LAUNCH_USAGE,
+        splice.sessions.command.launch.LAUNCH_USAGE,
         CommandFactory { a -> Command.Launch(a.drop(1)) },
     ),
     "session" to CommandRegistration(
-        splice.app.cli.session.SESSION_USAGE,
+        splice.sessions.command.seat.SESSION_USAGE,
         CommandFactory { a -> Command.Session(a.drop(1)) },
     ),
     // Nov 17, 2026: the lane the terminal's `claude` runs on (docs/specs/door-default.md).
     "claude" to CommandRegistration(
-        splice.app.cli.claude.CLAUDE_USAGE,
+        splice.setup.claude.CLAUDE_USAGE,
         CommandFactory { a -> Command.Claude(a.drop(1)) },
     ),
     "remote" to CommandRegistration(
-        splice.app.cli.share.REMOTE_USAGE,
+        splice.share.command.REMOTE_USAGE,
         CommandFactory { a -> Command.Remote(a.drop(1)) },
     ),
 )

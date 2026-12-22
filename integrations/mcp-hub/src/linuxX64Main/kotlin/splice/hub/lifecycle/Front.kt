@@ -425,8 +425,6 @@ class HubFiles(private val dir: String) {
         StateWriteOutcome.AMBIGUOUS -> CheckpointOutcome.UNKNOWN
     }
 
-    fun saveState(text: String): Boolean = writeState(text) == CheckpointOutcome.COMMITTED
-
     /** The kept tools/list answer, or null when there is none. */
     fun listing(path: String?): JsonElement? = path?.let(::read)?.let { text ->
         JsonText.objectOrNull(text)?.get("tools")

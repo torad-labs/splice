@@ -25,6 +25,7 @@ import splice.core.testing.TestPorts
 import splice.core.topology.SHARE_NODE_TOKEN
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.share.command.ShareCommand
 import splice.share.server.ShareReach
 import splice.share.server.SharedDoorLaunch
 import splice.storage.config.StatePaths
@@ -174,6 +175,7 @@ internal class ShareStatusDaemonTest {
             out = TerminalOutput { out += it },
             err = TerminalOutput { err += it },
             env = env,
+            restarts = { error("status restarts nothing") },
             reachOf = { cfg, _, _ ->
                 val server = "http://192.168.1.42:${cfg.port}"
                 ShareReach(server, listOf(server))

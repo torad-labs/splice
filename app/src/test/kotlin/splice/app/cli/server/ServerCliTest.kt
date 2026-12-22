@@ -22,6 +22,7 @@ import splice.app.Daemon
 import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.server.command.ServerCommand
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.Socket

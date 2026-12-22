@@ -10,7 +10,7 @@ import java.nio.file.Path
 
 // why: register waits up to 10 s for the helper's record (spec 3.2), and revoke up to 5 s before SIGKILL; a webhook
 // test waits on the receiver's 10 s timeout. 20 s covers each with room for a loaded machine.
-public const val CALL_TIMEOUT_MS: Int = 20_000
+internal const val CALL_TIMEOUT_MS: Int = 20_000
 
 /** Resolves the harness owner and auto-attaches live agy or Desktop seatd-pipe before opening its peer credential. */
 internal class PeerStdioOwner(
@@ -112,9 +112,9 @@ internal class PeerStdioOwner(
     }
 }
 
-public data class ResolvedPeer(public val owned: OwnedPeer?, public val failure: PostReading? = null)
+internal data class ResolvedPeer(public val owned: OwnedPeer?, public val failure: PostReading? = null)
 
-public data class OwnedPeer(
+internal data class OwnedPeer(
     public val name: String,
     public val sessionId: String,
     public val owner: NativeProcess,
@@ -127,7 +127,7 @@ public data class OwnedPeer(
 /** What a stdio bridge reads from where it runs: the peers' settings folder, the control plane, the management key, the
  *  harness's working folder and its Codex thread. A bridge in its own process reads them from its own environment; the
  *  daemon answering a session's relay supplies its own store and port, and the relay's folder and thread. */
-public data class PeerStdioPlace(
+internal data class PeerStdioPlace(
     public val settings: Path,
     public val controlBase: String,
     public val mgmtKey: StdioMgmtKey,

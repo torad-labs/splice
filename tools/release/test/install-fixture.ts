@@ -64,6 +64,13 @@ case "$*" in
   *" shim-version") echo shim-test ;;
   *" version") sed -n '1s/^jar \\([^ ]*\\).*$/splice \\1/p' "$2" ;;
   *" check-boot")
+    if [ -n "\${FAKE_ARCHIVE:-}" ] && [ -n "\${SPLICE_BOOT_ARCHIVE:-}" ]; then
+      # Java 21 refuses an archive once the jar it was recorded from has left its path: only a release folder's stays.
+      case "$3" in
+        */releases/*/splice.jar) printf '%s' "$FAKE_ARCHIVE" > "$SPLICE_BOOT_ARCHIVE" ;;
+        *) printf 'recorded from %s' "$3" > "$SPLICE_BOOT_ARCHIVE" ;;
+      esac
+    fi
     if [ -n "\${FAKE_BOOT_SAID:-}" ]; then printf '%s\\n' "\$FAKE_BOOT_SAID"; fi
     exit "\${FAKE_BOOT_EXIT:-0}" ;;
   *" init")

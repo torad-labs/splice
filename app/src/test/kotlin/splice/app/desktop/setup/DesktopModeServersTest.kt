@@ -17,12 +17,9 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mcp.stdio.McpStdioResolution
-import splice.app.mcp.stdio.McpStdioTargets
 import splice.app.modes.PersonMcpNames
 import splice.core.mode.ModeSetting
 import splice.core.util.EnvReader
-import splice.core.util.LogSink
 import splice.desktop.setup.DesktopOwnMcp
 import splice.desktop.setup.DesktopProfileSync
 import splice.desktop.setup.SpliceDesktopMcp
@@ -41,6 +38,7 @@ import splice.modes.api.ModeTool
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeMcp
 import splice.modeshost.ModeRows
+import splice.setup.testing.StdioBridge
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path
@@ -175,8 +173,7 @@ class DesktopModeServersTest {
         assertEquals("true", ModeRows(held).row(checkNotNull(held.mode("harbor"))).getValue("server_taken").toString())
         assertNull(ModeMcp { held }.server("harbor", null, null), "the daemon's address for the name is theirs too")
         val seams = McpHarnessSyncSeams(osName = "Linux", frontLive = McpFrontCheck { _, _ -> false })
-        val reached = McpStdioTargets(home, paths, env, LogSink {}, seams).resolve("harbor")
-        val why = (reached as McpStdioResolution.Missing).why
+        val why = checkNotNull(StdioBridge(env, home, seams).refusal("harbor", paths))
         assertTrue("Claude Desktop starts it itself" in why, "the bridge reaches theirs, never the mode: $why")
     }
 

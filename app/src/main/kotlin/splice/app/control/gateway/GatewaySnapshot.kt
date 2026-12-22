@@ -10,7 +10,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.capability.WrapperSettings
 import splice.app.desktop.DaemonDesktop
 import splice.client.ManagedFile
 import splice.client.ManagedSettings
@@ -23,6 +22,7 @@ import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopPrograms
+import splice.setup.capability.WrapperSettings
 import splice.storage.config.ConfigService
 import splice.storage.config.InstallPaths
 import splice.storage.install.SeatdOnMachine

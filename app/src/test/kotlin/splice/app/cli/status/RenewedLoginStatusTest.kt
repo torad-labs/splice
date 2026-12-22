@@ -24,8 +24,6 @@ import splice.app.control.healthFor
 import splice.app.control.readinessFor
 import splice.app.probe.PlaygroundHeadFixture
 import splice.core.head.Head
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.util.LocalTimeText
 import splice.core.util.WallClock
 import splice.daemonclient.DaemonProbe
@@ -34,6 +32,7 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.playground.PlaygroundHead
 import splice.diagnostics.probe.PlaygroundProviders
 import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.setup.testing.StatusRows
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -67,10 +66,10 @@ class RenewedLoginStatusTest {
         val heads = mapOf("claudex" to running(head))
         val now = System.currentTimeMillis()
         val body = healthFor(heads, readinessFor(heads, configuredHeads = 1)).json(now)
-        val readings = StatusReadings(quotaResetAtEpochSeconds = DaemonProbe.parseHealth(body).quota.refusedUntil)
+        val refusedUntil = DaemonProbe.parseHealth(body).quota.refusedUntil
         val chicago = LocalTimeText(ZoneId.of("America/Chicago"))
-        val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock { now }, chicago)
-        return table.lines(lineup, readings)[1]
+        val table = StatusRows(WallClock { now }, chicago)
+        return table.lines(lineup, refusedUntil)[1]
     }
 
     /** One send of the head's own login, answered with the spent week. */

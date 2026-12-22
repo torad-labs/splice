@@ -13,7 +13,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-40"
+SPLICE_SHIM_VERSION="shim-41"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -217,6 +217,18 @@ real_path() {
     rp_hops=$((rp_hops + 1))
   done
   printf '%s' "$rp_file"
+}
+
+# shim-41: the class archive beside [$1], in START_ARCHIVE, or nothing. install.sh and `splice upgrade` record it from
+# the build's own boot check, and java then maps splice's classes instead of reading each from the jar. Only one at least
+# as new as the jar is passed: java turns its own shared classes off when the file is missing, and ignores one that
+# another jar or another java made.
+start_archive() {
+  START_ARCHIVE=""
+  sa_jar=$1
+  [ ! -L "$sa_jar" ] || sa_jar=$(real_path "$sa_jar")
+  sa_file=${sa_jar%.jar}.jsa
+  if [ -s "$sa_file" ] && [ -r "$sa_file" ] && [ ! "$sa_jar" -nt "$sa_file" ]; then START_ARCHIVE=$sa_file; fi
 }
 
 # One path's canonical spelling: the directory followed, or the path as it stands when it does not exist.
@@ -508,6 +520,9 @@ sd_reexec_rolled_back() {
 # java arguments are kept as quoted words and rebuilt here.
 sd_start() {
   eval "set -- $sd_argv"
+  # Looked for at every start: an install under a running supervisor brings its own.
+  start_archive "$JAR"
+  [ -z "$START_ARCHIVE" ] || set -- "-XX:SharedArchiveFile=$START_ARCHIVE" '-Xlog:cds*=off' "$@"
   # LISTEN_PID has to name the process that becomes java: the inner shell sets it to its own pid, and exec keeps
   # that pid. SPLICE_SUCCEEDS tells a daemon started beside another which one it takes over from, and
   # SPLICE_GENERATIONS which launcher supervises it: a daemon from a later build hands over only under its own.
@@ -717,6 +732,8 @@ exec_cli() {
     set -- -Djdk.console=java.base "-Duser.home=$SHIM_HOME" $ec_cli -jar "$ec_jar" "$@"
     set +f
   fi
+  start_archive "$JAR"
+  [ -z "$START_ARCHIVE" ] || set -- "-XX:SharedArchiveFile=$START_ARCHIVE" '-Xlog:cds*=off' "$@"
   exec_argv "$JAVA" "$@"
 }
 

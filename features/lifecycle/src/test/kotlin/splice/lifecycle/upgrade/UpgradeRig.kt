@@ -57,8 +57,19 @@ internal abstract class UpgradeRig {
             "gh" -> gh.exit(cmd)
             "diff" -> UpgradeExit(1, "--- release\n+++ live\n-echo stock\n+echo patched\n")
             "systemctl" -> systemctl(cmd, unitJar)
+            "env" -> checkBoot(cmd)
             else -> java(cmd)
         }
+    }
+
+    /** Whether the candidate's `check-boot` writes the class archive it is asked for: the path of the jar it ran from,
+     *  which Java 21 requires to stay. */
+    protected var recordsArchive = false
+
+    private fun checkBoot(cmd: List<String>): UpgradeExit {
+        val asked = cmd.single { it.startsWith("SPLICE_BOOT_ARCHIVE=") }.substringAfter("=")
+        if (recordsArchive) Files.writeString(Path.of(asked), cmd[cmd.indexOf("-jar") + 1])
+        return UpgradeExit(0, "")
     }
 
     protected fun systemctl(cmd: List<String>, unitJar: Path?): UpgradeExit = when (cmd[2]) {

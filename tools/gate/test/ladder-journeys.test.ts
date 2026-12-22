@@ -30,9 +30,9 @@ describe("a change to what a journey judges selects that journey", () => {
       "features/lifecycle/src/main/kotlin/splice/lifecycle/seatd/SeatdPin.kt",
       "features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeRelease.kt",
       "integrations/claude-code/src/main/kotlin/splice/client/desktop/DesktopAppConfig.kt",
-      "app/src/main/kotlin/splice/app/capability/CapabilityLook.kt",
-      "app/src/main/kotlin/splice/app/desktop/setup/SideBySideDesktop.kt",
-      "app/src/main/kotlin/splice/app/mcp/McpDesktopSync.kt",
+      "features/setup/src/main/kotlin/splice/setup/capability/CapabilityLook.kt",
+      "features/setup/src/main/kotlin/splice/setup/beside/SideBySideDesktop.kt",
+      "features/desktop/src/main/kotlin/splice/desktop/mcp/McpDesktopSync.kt",
     ]) {
       expect(selects(path, ENV), `${path} ${ENV}`).toBe(true);
       expect(selects(path, FULL), `${path} ${FULL}`).toBe(true);
@@ -60,7 +60,7 @@ describe("a change to what a journey judges selects that journey", () => {
       "features/accounts/src/main/kotlin/splice/accounts/Accounts.kt",
       "integrations/oauth/src/main/kotlin/splice/oauth/kimi/LoginKimi.kt",
       "integrations/providers/kimi/src/main/kotlin/splice/provider/kimi/KimiOAuth.kt",
-      "app/src/main/kotlin/splice/app/auth/ConsoleAccountsImpl.kt",
+      "features/auth/src/main/kotlin/splice/auth/ConsoleAccountsImpl.kt",
       "app/src/main/kotlin/splice/app/control/mount/AccountsMount.kt",
       "app/src/main/kotlin/splice/app/control/RosterAccountNames.kt",
       "app/src/main/kotlin/splice/app/control/gateway/GatewayProviderSnapshots.kt",

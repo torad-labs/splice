@@ -10,6 +10,8 @@ dependencies {
     implementation(project(":features-models"))
     implementation(project(":integrations-storage"))
     implementation(project(":integrations-http"))
+    // `splice server`, the operator's verbs, are calls on the daemon's control plane.
+    implementation(project(":integrations-daemon-client"))
     // a kept-alive turn's silences are waited out on the runtime's Waiter seam (ServerMode's constructor names it).
     implementation(project(":integrations-upstream"))
     implementation(libs.ktor.server.core)

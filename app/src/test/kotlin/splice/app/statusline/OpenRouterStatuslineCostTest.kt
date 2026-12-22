@@ -29,12 +29,12 @@ import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
+import splice.daemonclient.DaemonRestart
 import splice.head.awaitListening
 import splice.onboarding.AddLogin
 import splice.onboarding.AddPorts
 import splice.onboarding.AddPrompter
 import splice.onboarding.AddVerb
-import splice.onboarding.DaemonRestart
 import splice.onboarding.DaemonUpProbe
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

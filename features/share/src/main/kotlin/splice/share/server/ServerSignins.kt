@@ -19,7 +19,7 @@ import java.net.URI
 
 /** What `GET /server/signin` answers: everything a laptop needs to send its person to the identity provider. */
 @Serializable
-public data class ServerSigninConfig(
+internal data class ServerSigninConfig(
     val issuer: String,
     @SerialName("client_id") val clientId: String,
     @SerialName("authorization_endpoint") val authorizationEndpoint: String,
@@ -29,7 +29,7 @@ public data class ServerSigninConfig(
 
 /** What the laptop sends with the code: the PKCE [verifier], the [redirect] the code came back to, the [nonce] the
  *  authorization asked for, and the [device] this laptop signs in as. */
-public data class SigninTrade(
+internal data class SigninTrade(
     val code: String,
     val verifier: String,
     val redirect: String,
@@ -39,7 +39,7 @@ public data class SigninTrade(
     override fun toString(): String = "SigninTrade(redirect=$redirect, device=$device, code=<redacted>)"
 }
 
-public class ServerSignins(io: CoroutineDispatcher) {
+internal class ServerSignins(io: CoroutineDispatcher) {
     private val http = ShareHttp(io)
     private val json = SpliceJson.ignoreUnknown
 

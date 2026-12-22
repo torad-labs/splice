@@ -3,11 +3,8 @@
 // engine asks again 2 s and then 4 s later when this reads the answer as unavailable (final-design.md section 8).
 package splice.oauth
 
-import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.Parameters
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -35,20 +32,6 @@ internal class TokenEndpointReply(private val json: Json) {
         HttpStatus.BAD_GATEWAY,
         HttpStatus.SERVICE_UNAVAILABLE,
         HttpStatus.GATEWAY_TIMEOUT,
-    )
-
-    suspend fun postFormRefresh(
-        client: HttpClient,
-        tokenUrl: String,
-        refreshToken: String,
-        clientId: String,
-    ): HttpResponse = client.submitForm(
-        url = tokenUrl,
-        formParameters = Parameters.build {
-            append("grant_type", "refresh_token")
-            append("refresh_token", refreshToken)
-            append("client_id", clientId)
-        },
     )
 
     /** Keep failed refreshes diagnosable without copying an untrusted vendor response into logs. */

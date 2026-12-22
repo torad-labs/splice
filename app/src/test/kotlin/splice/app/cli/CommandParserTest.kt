@@ -4,6 +4,7 @@ package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CommandParserTest {
@@ -13,10 +14,10 @@ class CommandParserTest {
     @Test
     fun `internal ownership protocols reject incomplete or malformed declarations`() {
         val valid = arrayOf("record-launch", "42", "fixture", "http://127.0.0.1:3101", "session", "other")
-        org.junit.jupiter.api.Assertions.assertTrue(parser.parse(valid) is LaunchOwnerCommand)
+        assertTrue(parser.parse(valid) is LaunchOwnerCommand)
         // a launch inside tmux adds its pane and socket (console TMUX.md); one word of the pair is no declaration
         val inTmux = valid + arrayOf("%12", "/tmp/tmux-1000/default")
-        org.junit.jupiter.api.Assertions.assertTrue(parser.parse(inTmux) is LaunchOwnerCommand)
+        assertTrue(parser.parse(inTmux) is LaunchOwnerCommand)
         for (args in listOf(
             valid.dropLast(1).toTypedArray(),
             valid + arrayOf("%12"),
@@ -188,5 +189,23 @@ class CommandParserTest {
         // The console came back on Oct 10, 2026, opened by `splice console`; the old verb stays gone.
         assertEquals(Command.Console(), parser.parse(arrayOf("console")))
         assertEquals(null, parser.parse(arrayOf("dashboard")), "splice dashboard opened the removed console")
+    }
+
+    @Test
+    fun `CommandParser registers splice session and prints help cleanly`() {
+        val parser = CommandParser()
+        assertEquals(Command.Session(listOf("list", "--json")), parser.parse(arrayOf("session", "list", "--json")))
+        assertEquals(Command.Session(listOf("read", "worker-1")), parser.parse(arrayOf("session", "read", "worker-1")))
+        val help = parser.help(arrayOf("session", "--help"))
+        assertTrue(help != null && help.startsWith("usage: splice session "))
+        assertTrue(help!!.contains("list") && help.contains("read|screen") && help.contains("resume"))
+    }
+
+    @Test
+    fun `a bare login may keep the browser shut, and a named one may not`() {
+        val parser = CommandParser()
+        assertEquals(Command.Login(null, noBrowser = false), parser.parse(arrayOf("login")))
+        assertEquals(Command.Login(null, noBrowser = true), parser.parse(arrayOf("login", "--no-browser")))
+        assertEquals(null, parser.parse(arrayOf("login", "codex", "--no-browser")))
     }
 }

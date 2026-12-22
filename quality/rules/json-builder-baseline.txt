@@ -1,8 +1,8 @@
 # Monotone baseline for kt-no-new-json-builder (existing ad-hoc Json { ... } builders in src/main).
 # New occurrences are blocked at PreToolUse write time and in `bun tools/gate rules`. Reuse core SpliceJson.
-app/src/main/kotlin/splice/app/cli/desktop/DesktopWrapper.kt	1
-app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt	1
-app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsPriorStore.kt	1
+features/setup/src/main/kotlin/splice/setup/desktop/DesktopWrapper.kt	1
+features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt	1
+features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt	1
 app/src/main/kotlin/splice/app/head/SessionFallbackStore.kt	1
 app/src/main/kotlin/splice/app/retire/HeadBackup.kt	1
 core/src/main/kotlin/splice/core/parse/AnthropicParse.kt	1

@@ -21,11 +21,7 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.status.StatusReadings
-import splice.app.cli.status.StatusTable
 import splice.app.provider.HeadReplies
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.usage.QuotaSnapshot
 import splice.core.usage.QuotaWindow
 import splice.core.util.LocalTimeText
@@ -52,6 +48,7 @@ import splice.head.turn.LiveTurnsByHead
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource
 import splice.head.turn.TurnState
+import splice.setup.testing.StatusRows
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId
@@ -756,9 +753,9 @@ internal class HoldBoundsThroughHeadsTest : HoldRouteFixtures() {
                     """"login":"${held.login}","cause":"${held.cause}","heapBytes":${held.heapBytes}}]}}""",
             )
             val times = LocalTimeText(ZoneId.of("America/Chicago"))
-            val row = StatusTable(CliPalette(ColorDepth.NONE), times = times).lines(
+            val row = StatusRows(times = times).lines(
                 STATUS_LINEUP,
-                StatusReadings(held = health.held),
+                held = health.held,
             )[1]
             assertTrue("1 turn held until ${times.at(reset.epochSecond)}" in row, row)
             assertTrue(" MB kept" in row, row)

@@ -2,12 +2,13 @@ package splice.app.cli
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import splice.core.terminal.TerminalOutput
 import splice.sessions.list.SessionAccountKeys
 import splice.sessions.list.SessionAccountLine
 
 /** The CLI joins the daemon's session accounts by head AND session id (review of adf35c39e, finding 2). */
 class DaemonSessionAccountsTest {
-    private val accounts = DaemonSessionAccounts()
+    private val accounts = DaemonSessionAccounts(TerminalOutput { })
 
     private fun row(head: String, availability: String, account: String?, pin: String?): String {
         val fields = listOfNotNull(

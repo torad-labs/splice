@@ -48,6 +48,16 @@ step "doctor: prerequisites ✓, no ✗ anywhere" doctor_prereqs
 # ── 5. cold start: `splice restart` is the CLI's boot verb (`status` only reports) ──────────────
 step "daemon cold start: /health ok, every head ready" cold_start
 step "/api/heads lists all three heads running" api_heads
+# install.sh recorded the class archive as it checked the jar, and the daemon it installed starts on it.
+starts_on_archive() {
+  local archive pid
+  archive="${SPLICE_SHARE_DIR:-$HOME/.local/share/splice}/splice.jsa"
+  [ -s "$archive" ] || { echo "no class archive at $archive"; return 1; }
+  pid="$(pgrep -u "$(id -un)" -f 'splice.jar daemon' | head -1)"
+  tr '\0' '\n' < "/proc/$pid/cmdline" | grep -F -- "-XX:SharedArchiveFile=" || { echo "the daemon started without it"; return 1; }
+  grep -qF "$archive" "/proc/$pid/maps" || { echo "java refused the archive"; return 1; }
+}
+step "the daemon starts on the class archive install.sh recorded" starts_on_archive
 
 # ── 6. the wire contract, per head, through the real translators ───────────────────────────────
 probe() { # head port model

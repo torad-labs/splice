@@ -43,7 +43,7 @@ internal interface CodexThread {
 }
 
 /** The names of codex peers: `codex-` and the thread id, lowercase, which is how Codex spells a thread id. */
-public class CodexNames {
+internal class CodexNames {
     /** The canonical thread id in [text], or null when it is not a thread id. */
     public fun thread(text: String): String? = text.trim().lowercase().takeIf { THREAD_ID.matches(it) }
 

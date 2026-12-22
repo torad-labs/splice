@@ -59,7 +59,7 @@ Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop
 ```
 
 The managed `processWrapper` names `<state>/desktop-launch` and `parentSettingsBehavior` is `"merge"`
-(`splice desktop wrapper` shows both). [The wrapper](../../app/src/main/resources/desktop-launch.sh)
+(`splice desktop wrapper` shows both). [The wrapper](../../features/desktop/src/main/resources/desktop-launch.sh)
 passes the harness map to the installed companion. For an enabled Antigravity family, the
 [pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/feature-daemon/src/features/harnesses/default-profiles.json#L173-L184)
 and [local plan](https://github.com/torad-labs/seatd/blob/v0.1.2/packages/pipe-plan/src/pipe-local-defaults.json)

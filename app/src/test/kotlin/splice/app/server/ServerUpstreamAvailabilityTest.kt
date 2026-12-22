@@ -17,7 +17,6 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import splice.app.Daemon
-import splice.app.cli.server.ServerCommand
 import splice.app.desktop.Format
 import splice.app.desktop.FormatProvider
 import splice.core.client.SPLICE_CLIENT_HEADER
@@ -25,6 +24,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.head.awaitListening
+import splice.server.command.ServerCommand
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader

@@ -143,7 +143,6 @@ public class Daemon internal constructor(
     internal val serverDrainSeconds: Int get() = topology.server.drainSeconds
 
     internal val modes: DaemonModes? get() = controlPlane.modes
-    internal val modEvents get() = controlPlane.modRunner.events
 
     // Topology TOML ([daemon] + [defaults]) feeds the headOverrides layer so reasoning
     // display is operator-editable without recompiling. Env and runtime PATCH still win.

@@ -173,6 +173,7 @@ internal class UpgradeCommand(
             throw failure
         }
         output.line("  $GREEN✓$RESET ${"staged".padEnd(UPGRADE_PAD)} $version -> $dir")
+        release.recordArchive(dir.resolve(JAR_ASSET))
         if (!waitIfRequested(a)) {
             layout.settleAside(dir, aside, activated = false)
             return Upgraded.Ok(false)

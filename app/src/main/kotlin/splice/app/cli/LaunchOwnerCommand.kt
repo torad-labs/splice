@@ -4,6 +4,7 @@ package splice.app.cli
 import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.LaunchDoors
 import splice.core.topology.Topology
+import splice.daemonclient.DaemonSettings
 import splice.storage.process.LaunchDeclaration
 import splice.storage.process.LaunchOwners
 import splice.storage.process.LaunchTerminal
@@ -39,7 +40,7 @@ internal class LaunchOwnerCommand(private val args: List<String>) : Command() {
 
     private fun resolveHead(topology: Topology, selector: String, baseUrl: String, kind: String): String? {
         if (kind != "session") return topology.resolveHeadKey(selector)
-        val doors = LaunchDoors(topology.remote, AdminSupport.controlPort(topology))
+        val doors = LaunchDoors(topology.remote, DaemonSettings(warned).controlPort(topology, environment))
         return onGateway(topology, selector, baseUrl, doors)
             ?: onDoorOrRemote(doors, selector, baseUrl)
             ?: localHead(topology, baseUrl)

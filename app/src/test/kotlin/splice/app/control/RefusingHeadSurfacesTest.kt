@@ -14,19 +14,16 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.app.cli.status.StatusReadings
-import splice.app.cli.status.StatusTable
 import splice.app.control.api.HeadResolver
 import splice.core.head.Head
 import splice.core.head.HeadHealth
 import splice.core.head.RefusingReading
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.setup.testing.StatusRows
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -103,8 +100,8 @@ class RefusingHeadSurfacesTest {
             listOf(GatewayProvider("p", servedModels = 1, booksKey = "claudex")),
         )
 
-        val row = StatusTable(CliPalette(ColorDepth.NONE))
-            .lines(lineup, StatusReadings(refusing = mapOf("claudex" to REASON)))
+        val row = StatusRows()
+            .lines(lineup, refusing = mapOf("claudex" to REASON))
             .single { it.contains("claudex") }
 
         assertTrue(row.contains("refusing every turn: $REASON"), row)

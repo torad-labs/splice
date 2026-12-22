@@ -65,6 +65,7 @@ include(
     ":features-desktop",
     ":features-modes",
     ":features-auth",
+    ":features-setup",
     ":app",
     ":quality-architecture",
     ":quality-compiler-plugin",
@@ -123,6 +124,7 @@ project(":features-mods").projectDir = file("features/mods")
 project(":features-desktop").projectDir = file("features/desktop")
 project(":features-modes").projectDir = file("features/modes")
 project(":features-auth").projectDir = file("features/auth")
+project(":features-setup").projectDir = file("features/setup")
 project(":app").projectDir = file("app")
 project(":quality-architecture").projectDir = file("quality/architecture")
 project(":quality-compiler-plugin").projectDir = file("quality/compiler-plugin")

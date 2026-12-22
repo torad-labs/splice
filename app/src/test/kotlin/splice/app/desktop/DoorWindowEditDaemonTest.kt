@@ -25,18 +25,17 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.SideBySideDesktop
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
 import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.desktop.record.DesktopKey
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.setup.testing.BesideDesktop
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress
@@ -93,8 +92,7 @@ class DoorWindowEditDaemonTest {
                 DesktopFixtures.within(tmp.resolve("etc/managed-settings.json")) {
                     // Claude (Splice) set up on the door before the daemon starts, as `splice launch claude-desktop`
                     // leaves it: the configuration the daemon writes Desktop's model list into.
-                    val profile = SideBySideDesktop(env = env, out = TerminalOutput {}, err = TerminalOutput {})
-                        .prepareProfile("http://127.0.0.1:$controlPort/door")
+                    val profile = BesideDesktop(env).prepareProfile("http://127.0.0.1:$controlPort/door")
                     val desktop = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
                     val paths = StatePaths(baseOverride = tmp.resolve("state"), envReader = env)
                     runBlocking { edited(paths, desktop, file, boot) }

@@ -14,6 +14,7 @@ import { coreCorpusFindings } from "./current-core-corpus";
 import { apiWitnessFindings, type ApiCaseWitness } from "./current-core-api-witness";
 import { cliControlFindings } from "./current-cli-proof";
 import { currentHistoryFindings } from "./current-history";
+import { currentRecordBytes } from "./current-records";
 import { sourceCliWitnessFindings, type CliSourceCaseWitness } from "./current-cli-source-profile";
 import type { CompilerScopeIdentity } from "./current-compiler-scope";
 import { recordHandledError } from "../gate/src/lib/handled-error";
@@ -65,8 +66,8 @@ export async function loadCurrentInputs(sourceRepo?: string, compilerBindings?: 
   findings: string[]; hashes: { referenceLockSha256: string; dispositionsSha256: string; harnessSha256: string };
 }> {
   const [lockBytes, inventoryBytes, dispositionBytes, contractBytes] = await Promise.all([
-    readFile(resolve(directory, "current-reference.json")), readFile(resolve(directory, "current-inventory.json")),
-    readFile(resolve(directory, "current-dispositions.json")), readFile(resolve(directory, "contract.json")),
+    readFile(resolve(directory, "current-reference.json")), currentRecordBytes("inventory"),
+    currentRecordBytes("dispositions"), readFile(resolve(directory, "contract.json")),
   ]);
   const lock: CurrentReference = JSON.parse(lockBytes.toString()), inventory: CurrentInventory = JSON.parse(inventoryBytes.toString()), dispositions: Dispositions = JSON.parse(dispositionBytes.toString());
   const findings: string[] = [];

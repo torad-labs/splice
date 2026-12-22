@@ -1,0 +1,87 @@
+// NEW: the steps of `splice setup` that change the machine (SetupEffects), and `splice add` as setup runs it
+// (CommandAdd). Split from SetupCommand.kt (Nov 23, 2026, concentration), which keeps the flow.
+package splice.setup.wizard
+
+import splice.client.ManagedSettings
+import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
+import splice.launch.install.GeminiShim
+import splice.launch.install.GeminiShimLaid
+import splice.lifecycle.seatd.SeatdCompanion
+import splice.lifecycle.seatd.SeatdInstaller
+import splice.onboarding.AddProfiles
+import splice.setup.HostSteps
+import splice.setup.SetupHost
+import splice.setup.desktop.DesktopCommand
+
+/** `splice desktop on`, as `setup --update` runs it: true when Desktop was put on splice. */
+internal fun interface DesktopOn {
+    suspend operator fun invoke(): Boolean
+
+    suspend fun enable(result: SetupSeatd.Result): Boolean = when (result) {
+        SetupSeatd.Result.READY -> invoke()
+        SetupSeatd.Result.CANCELLED -> false
+    }
+}
+
+internal class EnableDesktop(private val host: SetupHost, private val env: EnvReader) : DesktopOn {
+    override suspend fun invoke(): Boolean = DesktopCommand(
+        env,
+        host.out,
+        host.err,
+        host.daemon,
+    ).run(listOf("on", "--yes")) == 0
+}
+
+/** Desktop-gateway and managed-settings seams bundled for [SetupEffects]. */
+internal data class DesktopEffects(
+    val on: DesktopOn,
+    val managed: ManagedSettings = ManagedSettings(),
+)
+
+/** The steps of `setup` that change the machine, beside install: the profile add,
+ *  the daemon restart and the launchers. Not prompts, which is the line SetupPrompts draws. Each reads through [env],
+ *  not a fresh `EnvReader(System::getenv)`, so a test's hermetic environment is the one every step sees (V4-177). */
+internal class SetupEffects(
+    private val host: SetupHost,
+    private val env: EnvReader,
+    /** The `splice add` arguments each plan's answers add (SetupHeadChoices): its models and their windows. */
+    private val choices: MutableMap<String, List<String>> = mutableMapOf(),
+    private val add: ProfileAdd = CommandAdd(host.steps, choices),
+    val restart: DaemonRestart = host.restart,
+    private val launchers: SetupLaunchers = SetupLaunchers(env),
+    val seatd: SeatdCompanion = SeatdInstaller(env),
+    val desktop: DesktopEffects = DesktopEffects(
+        on = EnableDesktop(host, env),
+    ),
+) {
+    fun heads(profiles: AddProfiles, prompts: SetupPrompts, env: EnvReader): SetupHeads =
+        SetupHeads(profiles, prompts, add, restart, env, host.out)
+
+    fun launchers(): SetupLaunchers = launchers
+
+    /** Upkeep, never an offer: the shim is laid again where it is missing or stale. Returns what the lay did. */
+    fun refreshGeminiShim(): GeminiShimLaid = GeminiShim(env).lay()
+
+    /** `splice doctor`, once, at the end of setup: with no plan connected as much as with three. */
+    fun checkup(env: EnvReader) = add.checkup(env)
+
+    /** What each plan's add carries beyond `--yes`, from the person's answers. */
+    fun choose(answers: Map<String, HeadChoice>) {
+        choices.clear()
+        answers.forEach { (name, choice) -> choices[name] = choice.addArgs }
+    }
+}
+
+/** `splice add <profile> --yes` as setup runs it. Each add would restart the daemon and end on `splice doctor`: setup
+ *  restarts once after its last plan and runs the checkup once too. Until Nov 11, 2026 a setup that added three plans
+ *  printed the whole report three times. */
+private class CommandAdd(
+    private val steps: HostSteps,
+    private val choices: Map<String, List<String>>,
+) : ProfileAdd {
+    override suspend fun invoke(name: String): Boolean =
+        steps.add(name, listOf("--yes") + choices[name].orEmpty())
+
+    override fun checkup(env: EnvReader) = steps.checkup(env)
+}

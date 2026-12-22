@@ -25,6 +25,8 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.http.JsonReply
+import splice.launch.install.WrapperBinSource
+import splice.launch.install.WrapperLinks
 import splice.storage.config.StatePaths
 import splice.storage.retired.RetiredHead
 import splice.storage.retired.RetiredHeads

@@ -28,7 +28,6 @@ public class RetryLedger(private val probes: LoginProbeClock? = null) {
     private val exchanges = mutableMapOf<String, Int>()
     private val lastExchange = mutableMapOf<String, Exchange>()
     private val refreshed = mutableSetOf<String>()
-    private val logins = linkedSetOf<String>()
 
     /** Sends made outside holds, the first send included. */
     internal var attempts: Int = 0
@@ -38,14 +37,10 @@ public class RetryLedger(private val probes: LoginProbeClock? = null) {
     public var login: String = ""
         private set
 
-    /** The logins this turn was sent on, in order. */
-    internal val loginsTried: List<String> get() = logins.toList()
-
     /** One send left for the provider. A send that ends a hold, its probe or its resume, counts toward no budget:
      *  a hold is bounded by its seven days and its missed resets instead. */
     internal fun sent() {
         if (!holding) attempts += 1
-        logins += login
     }
 
     /** When this turn's first hold began, on the wall clock; null until it holds. */

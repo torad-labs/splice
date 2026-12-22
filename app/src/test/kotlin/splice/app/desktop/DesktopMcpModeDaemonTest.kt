@@ -29,8 +29,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.cli.mcp.McpStdioCommand
-import splice.app.cli.mcp.McpStdioPipes
 import splice.app.control.engine.ControlRouteClaims
 import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
@@ -41,9 +39,12 @@ import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.lifecycle.seatd.RuntimeFixture
 import splice.mcp.harness.McpFrontCheck
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.modeshost.ModeBoot
+import splice.mods.testing.ModVerbs
+import splice.setup.testing.StdioBridge
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -283,16 +284,16 @@ class DesktopMcpModeDaemonTest {
 
         val errors = mutableListOf<String>()
         val err = TerminalOutput { errors += it }
-        val badEncoding = McpStdioPipes(latin1.inputStream(), ByteArrayOutputStream())
-        assertEquals(1, bridge(fixture, err, badEncoding).run(listOf(server)))
+        assertEquals(1, bridge(fixture).run(server, latin1.inputStream(), ByteArrayOutputStream(), err))
         assertTrue(errors.any { "UTF-8" in it }, "$server: $errors")
     }
 
     private suspend fun feedStdio(fixture: ModeDesktopFixture, server: String, request: String): JsonObject {
         val stdout = ByteArrayOutputStream()
         val errors = mutableListOf<String>()
-        val pipes = McpStdioPipes((request + "\n").byteInputStream(), stdout)
-        assertEquals(0, bridge(fixture, TerminalOutput { errors += it }, pipes).run(listOf(server)), "$server: $errors")
+        val asked = (request + "\n").byteInputStream()
+        val ran = bridge(fixture).run(server, asked, stdout, TerminalOutput { errors += it })
+        assertEquals(0, ran, "$server: $errors")
         return json.parseToJsonElement(stdout.toString(Charsets.UTF_8).trim()).jsonObject
     }
 
@@ -390,11 +391,11 @@ class DesktopMcpModeDaemonTest {
     ) {
         val provider = ModeDesktopProvider()
         val home = Files.createDirectories(tmp.resolve("home"))
-        splice.app.RuntimeFixture.install(home)
+        RuntimeFixture.install(home)
         val config = tmp.resolve("splice.toml").also { Files.writeString(it, toml(tmp, provider.baseUrl, modes)) }
         val fixture = mapOf(
             "HOME" to home.toString(),
-            "SPLICE_BUN" to splice.mods.install.ModBun().atInstall()?.toString(),
+            "SPLICE_BUN" to ModVerbs().bun()?.toString(),
             "XDG_CONFIG_HOME" to tmp.resolve("config").toString().takeIf { xdg },
             "SPLICE_STATE_DIR" to state.toString(),
             "SPLICE_CONFIG" to config.toString(),
@@ -461,7 +462,7 @@ class DesktopMcpModeDaemonTest {
         val out = ByteArrayOutputStream()
         val err = mutableListOf<String>()
         val input = ByteArrayInputStream(lines.joinToString("\n", postfix = "\n").toByteArray())
-        val ran = bridge(fixture, TerminalOutput { err += it }, McpStdioPipes(input, out)).run(listOf("visual"))
+        val ran = bridge(fixture).run("visual", input, out, TerminalOutput { err += it })
         assertEquals(0, ran, err.toString())
         return out.toString(Charsets.UTF_8).lines().filter(String::isNotBlank).map { json.parseToJsonElement(it) }
             .associate { reply ->
@@ -474,17 +475,16 @@ class DesktopMcpModeDaemonTest {
     /** What the bridge says on stderr when it can't reach `visual`. */
     private suspend fun refusal(fixture: ModeDesktopFixture): String {
         val err = mutableListOf<String>()
-        val pipes = McpStdioPipes(ByteArrayInputStream(ByteArray(0)), ByteArrayOutputStream())
-        assertEquals(1, bridge(fixture, TerminalOutput { err += it }, pipes).run(listOf("visual")))
+        val nothing = ByteArrayInputStream(ByteArray(0))
+        val ran = bridge(fixture).run("visual", nothing, ByteArrayOutputStream(), TerminalOutput { err += it })
+        assertEquals(1, ran)
         return err.joinToString("\n")
     }
 
-    private fun bridge(fixture: ModeDesktopFixture, err: TerminalOutput, pipes: McpStdioPipes) = McpStdioCommand(
-        err = err,
+    private fun bridge(fixture: ModeDesktopFixture) = StdioBridge(
         env = fixture.env,
-        homeOverride = fixture.home,
+        home = fixture.home,
         seams = McpHarnessSyncSeams(frontLive = McpFrontCheck { _, _ -> false }, controlPortOverride = controlPort),
-        pipes = pipes,
     )
 
     private suspend fun get(mgmt: String, path: String): JsonObject {

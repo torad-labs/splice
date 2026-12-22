@@ -5,11 +5,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.peer.PeerExit
 import splice.app.plugin.SPLICE_PLUGIN_SENTINEL
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.daemonclient.command.VerbExit
+import splice.launch.plugin.PluginCommand
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -106,13 +107,13 @@ class PluginCommandTest {
         assertFalse(Files.exists(installed))
         assertTrue(err.isEmpty(), err.toString())
 
-        assertEquals(PeerExit.BAD_USAGE, cli.run(emptyList()))
-        assertEquals(PeerExit.BAD_USAGE, cli.run(listOf("bogus")))
-        assertEquals(PeerExit.BAD_USAGE, cli.run(listOf("install", "--dir")))
-        assertEquals(PeerExit.BAD_USAGE, cli.run(listOf("install", "--unknown")))
-        assertEquals(PeerExit.BAD_USAGE, cli.run(listOf("status", "extra")))
-        assertEquals(PeerExit.BAD_USAGE, cli.run(listOf("show", "does-not-exist")))
-        assertEquals(PeerExit.BAD_USAGE, cli.run(listOf("show", "a", "b")))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(emptyList()))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(listOf("bogus")))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(listOf("install", "--dir")))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(listOf("install", "--unknown")))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(listOf("status", "extra")))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(listOf("show", "does-not-exist")))
+        assertEquals(VerbExit.BAD_USAGE, cli.run(listOf("show", "a", "b")))
         assertTrue(err.any { "unknown skill 'does-not-exist'" in it }, err.toString())
         assertTrue(err.any { it.startsWith("usage: splice plugin ") }, err.toString())
     }

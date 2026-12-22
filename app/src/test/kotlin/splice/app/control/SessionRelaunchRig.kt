@@ -19,7 +19,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.sessions.SessionsRelaunchCommand
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.client.wrap.WrapStateStore
@@ -53,6 +52,7 @@ import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
+import splice.sessions.testing.SessionVerbs
 import splice.storage.config.ConfigService
 import splice.storage.config.InstallPaths
 import splice.storage.config.MgmtKey
@@ -210,13 +210,12 @@ internal abstract class SessionRelaunchRig {
                 "SPLICE_CONFIG" to home.resolve("splice.toml").toString(),
                 "HOME" to home.toString(),
             )
-            val exit = SessionsRelaunchCommand(
+            val exit = SessionVerbs().relaunch(
                 env = { name -> env[name] },
-                out = TerminalOutput { said += it },
                 sessions = registry(),
                 environment = processes,
-                ancestors = SessionsRelaunchCommand.Ancestors { emptySet() },
-            ).run()
+                out = TerminalOutput { said += it },
+            )
             return exit to said
         }
     }

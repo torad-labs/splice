@@ -4,8 +4,6 @@
 // bearer (LocalProbeInputs), the same transport the boot refusal probes with.
 package splice.app
 
-import splice.app.capability.CapabilityLook
-import splice.app.capability.CapabilityTools
 import splice.client.wrap.WrappedHead
 import splice.codemode.nativehost.NativeHostArtifact
 import splice.core.config.UserHome
@@ -25,6 +23,8 @@ import splice.diagnostics.doctor.codemode.CodeModeHostRead
 import splice.diagnostics.doctor.codemode.CodeModeHostReading
 import splice.diagnostics.doctor.codemode.CodeModePreflight
 import splice.diagnostics.probe.LocalProbeInputs
+import splice.setup.capability.CapabilityLook
+import splice.setup.capability.CapabilityTools
 import splice.topology.TopologyStatePaths
 import splice.upstream.codemode.availability.CodeModeAvailability
 import splice.upstream.transport.JdkLocalHttp

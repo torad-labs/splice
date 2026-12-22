@@ -4,7 +4,6 @@
 // V4-220 item 4: and the console's upgrade, run in its own user scope.
 package splice.app
 
-import splice.app.capability.CapabilityAftercare
 import splice.app.cli.ConfigFixOffer
 import splice.app.daemon.BootRead
 import splice.core.GATEWAY_VERSION
@@ -34,6 +33,7 @@ import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
 import splice.lifecycle.upgrade.aftercare.AftercareStep
+import splice.setup.capability.CapabilityAftercare
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
 import splice.topology.BootSettings

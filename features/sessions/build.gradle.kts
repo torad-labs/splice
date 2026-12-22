@@ -18,6 +18,8 @@ dependencies {
     implementation(project(":integrations-storage"))
     implementation(project(":integrations-upstream"))
     implementation(project(":features-launch"))
+    // `splice launch` and `splice session` name the providers with quota left.
+    implementation(project(":features-accounts"))
     implementation(project(":features-share"))
     api(project(":integrations-http"))
     // `splice sessions` reads splice.toml's head ports to name each session's head; never materializes it.
@@ -27,10 +29,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.ktor.client.core)
     api(libs.ktor.server.core)
+    testImplementation(testFixtures(project(":core")))
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
-// As in :app:test, leave space for the control socket under Codex home on macOS.
+// Leave space for the control socket under Codex home on macOS, whose /tmp is a link the peer journal refuses.
 tasks.test {
-    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/tmp")
+    if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/private/tmp")
 }

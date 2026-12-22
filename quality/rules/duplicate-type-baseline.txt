@@ -12,7 +12,7 @@ DaemonHealth	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/Upgrade
 DaemonHealth	integrations/daemon-client/src/main/kotlin/splice/daemonclient/DaemonHealth.kt
 Door	app/src/main/kotlin/splice/app/control/mount/ControlGuard.kt
 Door	features/turns/src/main/kotlin/splice/head/ClientAuth.kt
-DoorAsk	app/src/main/kotlin/splice/app/cli/desktop/DoorOpening.kt
+DoorAsk	features/setup/src/main/kotlin/splice/setup/desktop/DoorOpening.kt
 DoorAsk	features/desktop/src/main/kotlin/splice/desktop/DoorAsk.kt
 EconomicsTurnCounts	features/turns/src/main/kotlin/splice/head/usage/EconomicsBuckets.kt
 EconomicsTurnCounts	features/usage/src/main/kotlin/splice/usage/economics/HeadEconomicsSource.kt
@@ -28,7 +28,7 @@ HeadResolver	app/src/main/kotlin/splice/app/control/api/HeadResolver.kt
 HeadResolver	features/lifecycle/src/main/kotlin/splice/lifecycle/heads/HeadContracts.kt
 HeadRestart	features/accounts/src/main/kotlin/splice/accounts/signin/ConsoleAccounts.kt
 HeadRestart	features/turns/src/main/kotlin/splice/head/turn/CancellationSeal.kt
-Heard	app/src/main/kotlin/splice/app/desktop/pipe/DesktopPipe.kt
+Heard	features/setup/src/main/kotlin/splice/setup/pipe/DesktopPipe.kt
 Heard	features/server/src/main/kotlin/splice/server/ledger/LedgerRows.kt
 Heard	integrations/providers/antigravity/src/main/kotlin/splice/provider/antigravity/DesktopAcp.kt
 Held	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeTransfer.kt
@@ -46,7 +46,7 @@ LaunchEffort	features/launch/src/main/kotlin/splice/launch/LaunchTypes.kt
 LaunchEffort	features/launch/src/main/kotlin/splice/launch/recipe/LaunchEffort.kt
 LaunchTelemetry	features/launch/src/main/kotlin/splice/launch/TeamServerLaunch.kt
 LaunchTelemetry	features/launch/src/main/kotlin/splice/launch/recipe/LaunchTelemetry.kt
-Launcher	app/src/main/kotlin/splice/app/cli/claude/ClaudeLaunchers.kt
+Launcher	features/setup/src/main/kotlin/splice/setup/claude/ClaudeLaunchers.kt
 Launcher	app/src/main/kotlin/splice/app/daemon/Succession.kt
 LimitWindow	core/src/main/kotlin/splice/core/failure/ProviderFacts.kt
 LimitWindow	features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/accounts/LoginNotices.kt
@@ -54,14 +54,12 @@ ListedModels	core/src/main/kotlin/splice/core/model/DiscoveredModel.kt
 ListedModels	features/onboarding/src/main/kotlin/splice/onboarding/AddCheck.kt
 ModeHooks	features/modes/src/main/kotlin/splice/modeshost/ModeHooks.kt
 ModeHooks	modes/api/src/main/kotlin/splice/modes/api/ModeHooks.kt
-ModeRows	app/src/main/kotlin/splice/app/cli/setup/SetupModes.kt
+ModeRows	features/setup/src/main/kotlin/splice/setup/wizard/SetupModes.kt
 ModeRows	features/modes/src/main/kotlin/splice/modeshost/ModeRows.kt
 ModelDiscovery	features/desktop/src/main/kotlin/splice/desktop/catalog/DoorCatalog.kt
 ModelDiscovery	features/models/src/main/kotlin/splice/models/discovery/ModelDiscovery.kt
 MuseOAuth	app/src/main/kotlin/splice/app/provider/muse/MuseOAuth.kt
 MuseOAuth	integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseOAuth.kt
-PeerAnswer	app/src/main/kotlin/splice/app/cli/peer/PeerExit.kt
-PeerAnswer	features/sessions/src/main/kotlin/splice/sessions/peercontrol/PeerParts.kt
 Pending	features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexIpcRpc.kt
 Pending	integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt
 ProjectRegistration	features/desktop/src/main/kotlin/splice/desktop/ProjectRegistration.kt

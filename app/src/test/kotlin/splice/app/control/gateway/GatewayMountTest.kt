@@ -41,7 +41,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.io.TempDir
-import splice.app.capability.WrapperSettings
 import splice.app.control.ClaudeLink
 import splice.app.control.ControlAuth
 import splice.app.control.DaemonWrap
@@ -75,6 +74,7 @@ import splice.models.catalog.CatalogBuild
 import splice.models.catalog.CatalogSource
 import splice.models.catalog.GatewayModelPolicy
 import splice.provider.antigravity.ANTIGRAVITY_KEY
+import splice.setup.capability.WrapperSettings
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

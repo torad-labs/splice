@@ -54,7 +54,7 @@ export async function harnessHash(directory: string): Promise<string> {
     for (const entry of await readdir(path, { withFileTypes: true })) {
       const next = resolve(path, entry.name);
       if (entry.isDirectory()) await walk(next);
-      else if (/\.(?:ts|json|jsonl|rs|kt|sh|toml|lock)$/.test(entry.name) && !/^progress(?:-current)?\.json$/.test(entry.name) && entry.name !== "contract.json") files.push(next);
+      else if (/\.(?:ts|json|json\.gz|jsonl|rs|kt|sh|toml|lock)$/.test(entry.name) && !/^progress(?:-current)?\.json$/.test(entry.name) && entry.name !== "contract.json") files.push(next);
     }
   };
   await walk(directory);

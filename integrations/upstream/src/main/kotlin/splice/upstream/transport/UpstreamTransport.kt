@@ -191,17 +191,6 @@ public class UpstreamTransport(private val trust: X509TrustManager? = null) {
             maxRequestsPerHost = UPSTREAM_MAX_REQUESTS
         }
 
-    /** Exponential backoff, jittered ±[jitterPct]% (codex shape — synchronized retry herds re-collide
-     *  without it), capped at [capMs]; a server Retry-After rides in as a FLOOR via minDelayMs (G3).
-     *  Sleeps through [waiter] so a test can replace the WAIT without re-authoring the CURVE. The
-     *  base/cap/jitter are the generic bounded curve an unpredicted failure falls onto (V4-110). */
-    public fun defaultBackoff(
-        waiter: Waiter,
-        baseMs: Long = DEFAULT_BACKOFF_BASE_MS,
-        capMs: Long = DEFAULT_BACKOFF_CAP_MS,
-        jitterPct: Int = DEFAULT_JITTER_PCT,
-    ): RetryBackoff = UpstreamBackoff(waiter, baseMs, capMs, jitterPct).backoff()
-
     /** [defaultBackoff] over a curve read at every sleep, so a widened cap or base governs the next attempt. */
     public fun liveBackoff(waiter: Waiter, curve: LiveRetryCurve): RetryBackoff =
         LiveUpstreamBackoff(waiter, curve).backoff()

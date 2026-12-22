@@ -102,8 +102,6 @@ internal class PageAssembly(
         }
     }
 
-    val pendingOffset: Long? get() = pending?.at
-
     /** Completed messages only. An incremental metadata index can count them without flushing a split reply. */
     fun drain(): List<TranscriptMessage> = ledger.drain()
 

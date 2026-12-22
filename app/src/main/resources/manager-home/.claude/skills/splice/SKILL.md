@@ -135,6 +135,6 @@ effort chips, Compact and Stop stay the person's. The grammar is in `reference/c
    field, a default or a command.
 
 Source: app/src/main/kotlin/splice/app/cli/CommandParser.kt (lines 64-70, 181-186) and Cli.kt (lines 13-18);
-app/src/main/kotlin/splice/app/cli/auth/KeyCommand.kt (lines 1-6, 121-127);
+features/setup/src/main/kotlin/splice/setup/auth/KeyCommand.kt (lines 1-6, 121-127);
 app/src/main/resources/manager-home/.claude/settings.json; docs/wiki/disk-and-privacy.md, "What splice keeps on your disk".
 Verified on a private instance, 2026-10-15, Claude Code 2.1.301; see manager-home/CLAUDE.md and .claude/settings.json.

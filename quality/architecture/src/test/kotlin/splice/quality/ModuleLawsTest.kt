@@ -169,11 +169,17 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-upstream",
         ":features-launch",
         ":features-share",
+        ":features-accounts",
     ),
     ":features-models" to setOf(":core", ":integrations-http", ":integrations-storage", ":integrations-upstream"),
     // sign-in, refresh, the account pool and their console routes; the pool is a read model every
     // operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
-    ":features-accounts" to setOf(":core", ":integrations-http", ":integrations-storage"),
+    ":features-accounts" to setOf(
+        ":core",
+        ":integrations-http",
+        ":integrations-storage",
+        ":integrations-daemon-client",
+    ),
     // usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
     // loop ticks on the upstream runtime's Ticker.
     ":features-usage" to setOf(
@@ -223,6 +229,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":integrations-http",
         ":integrations-topology",
         ":integrations-storage",
+        ":integrations-daemon-client",
     ),
     // the daemon's knobs and splice.toml, read and written as data.
     ":features-configuration" to setOf(
@@ -260,6 +267,8 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-launch",
         ":integrations-upstream",
         ":integrations-storage",
+        ":integrations-daemon-client",
+        ":integrations-oauth",
     ),
     // Server pools read model lists. Tests exercise the real chat readiness probe and shared-head relay.
     ":features-server" to setOf(
@@ -271,6 +280,7 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-launch",
         ":integrations-upstream",
         ":integrations-storage",
+        ":integrations-daemon-client",
     ),
     ":features-mods" to setOf(
         ":core",
@@ -282,6 +292,8 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-launch",
         ":features-sessions",
         ":features-turns",
+        ":integrations-daemon-client",
+        ":integrations-topology",
     ),
     ":features-desktop" to setOf(
         ":core",
@@ -334,6 +346,36 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-onboarding",
         ":features-turns",
         ":features-usage",
+    ),
+    // the commands that set splice up on a machine and say how it stands. Tests sign a provider in with its own shapes
+    // and list the modes a build carries.
+    ":features-setup" to setOf(
+        ":modes-ccdsession",
+        ":modes-tableapp",
+        ":modes-visual",
+        ":core",
+        ":modes-api",
+        ":integrations-claude-code",
+        ":integrations-daemon-client",
+        ":integrations-http",
+        ":integrations-mcp",
+        ":integrations-oauth",
+        ":integrations-providers-antigravity",
+        ":integrations-storage",
+        ":integrations-terminal",
+        ":integrations-topology",
+        ":integrations-upstream",
+        ":features-accounts",
+        ":features-auth",
+        ":features-desktop",
+        ":features-diagnostics",
+        ":features-launch",
+        ":features-lifecycle",
+        ":features-onboarding",
+        ":features-sessions",
+        ":features-share",
+        ":features-usage",
+        ":integrations-providers-codex",
     ),
     // the modes (modes/README.md): the contract and catalog speak core only, and every mode, by one pattern line, reaches
     // core and the contract and nothing else. An exact line wins over the pattern, as in gradle/module-law.txt.

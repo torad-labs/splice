@@ -67,4 +67,26 @@ describe("install.sh refuses a candidate that fails its isolated boot check", ()
     expect(readFileSync(join(box.share, "releases", "9.9.9", "splice.jar"), "utf8")).toBe(jarBytes("9.9.9", "new"));
     expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("9.8.0");
   });
+
+  test("the class archive a boot check records stays beside its own jar, live and in its release", async () => {
+    const box = sandbox();
+    const live = join(box.share, "splice.jsa");
+    const slot = join(box.share, "releases", "9.9.9", "splice.jsa");
+
+    const first = await install(box, { FAKE_ARCHIVE: "first build" });
+    expect(first.code, first.out).toBe(0);
+    expect(readFileSync(live, "utf8")).toBe("first build");
+    expect(readFileSync(slot, "utf8")).toBe("first build");
+
+    const refused = await install(box, { FAKE_ARCHIVE: "refused build", FAKE_BOOT_EXIT: "1" });
+    expect(refused.code).toBe(1);
+    expect(readFileSync(live, "utf8")).toBe("first build");
+    expect(Object.keys(tree(box.share)).filter((path) => path.endsWith(".jsa")).length).toBe(2);
+
+    // A build that records none must not start on the archive of the jar it replaced.
+    const none = await install(box);
+    expect(none.code, none.out).toBe(0);
+    expect(existsSync(live)).toBe(false);
+    expect(existsSync(slot)).toBe(false);
+  });
 });

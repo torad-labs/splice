@@ -35,9 +35,6 @@ internal class AvailabilityReasonText(private val times: LocalTimeText = LocalTi
     fun allModelsHeldReason(earliestReset: Long?): String =
         earliestReset?.let { "all models held until ${times.at(it)}" } ?: "all models held"
 
-    fun resetSuffix(resetEpochSeconds: Long?): String =
-        resetEpochSeconds?.let { "resets ${times.at(it)}" } ?: ""
-
     private fun unauthenticatedReason(counts: AccountCounts, accounts: List<AccountStatusView>): String {
         val base = loginCounts(counts)
         val detail = accounts.firstNotNullOfOrNull { it.unavailableReason } ?: "not signed in"

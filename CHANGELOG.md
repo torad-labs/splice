@@ -22,6 +22,10 @@
 - A project's own tools no longer fail with "project tool is no longer authorized". Splice checked the session again on
   every call and could refuse a tool it had just offered. Now only withdrawing the folder's trust in Claude Code stops
   a call, and the message says so.
+- A session resumed after a crash or a reboot gets its project's tools back. The dead process's leftover registration
+  made Splice withhold them from that session until the file was gone.
+- A project's tools and mods keep working while `splice restart` waits for MCP servers to stop. They went away about
+  three seconds before the next daemon took over.
 - The result of a project's tool, a mode's or an advisor's reaches the model. When the model called one together
   with Claude Code's own tools, the result was dropped if Claude Code sent the conversation back without its thinking,
   as Haiku sessions do.

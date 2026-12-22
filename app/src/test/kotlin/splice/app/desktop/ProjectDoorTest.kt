@@ -145,6 +145,7 @@ private class ProjectFixture(private val home: Path, tmp: Path) {
         Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"))
         assertEquals(OFFERED, ask(key))
         assertEquals(OFFERED, ask(desktopKey.get()))
+        resumedRequests(key)
         desktopRequests(desktopKey.get())
         assertEquals(HIDDEN, ask(key, path = SHARE))
         assertEquals(HIDDEN, ask(key, claim = Claim(extra = "X-Forwarded-For: 127.0.0.1")))
@@ -166,6 +167,17 @@ private class ProjectFixture(private val home: Path, tmp: Path) {
         provider.revoke = true
         assertEquals(REVOKED, ask(key))
         assertEquals(HIDDEN, ask(key))
+    }
+
+    /** A session resumed after a crash or a reboot keeps the dead process's registration beside its own, and one resumed
+     *  while its last process is still ending has two live ones. */
+    private fun resumedRequests(key: String) {
+        val ended = ProcessBuilder(executable.toString(), "-c", "read -r line").directory(root.toFile()).start()
+        val leftover = register(ended.pid(), stale = false)
+        assertEquals(OFFERED, ask(key), "another live process of the same session")
+        ended.destroyForcibly().waitFor()
+        assertEquals(OFFERED, ask(key), "a dead process's leftover registration")
+        Files.delete(leftover)
     }
 
     private fun desktopRequests(key: String) {

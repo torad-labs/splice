@@ -7,6 +7,8 @@ import splice.client.ClaudeFolderGrant
 import splice.client.mcp.ClaudeCodeVersionsDir
 import splice.client.wrap.UNWRAPPED_CLAUDE
 import splice.core.config.UserHome
+import splice.core.util.Cancellables
+import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.mods.ProjectTrust
 import splice.sessions.peer.codex.NativeProcess
@@ -48,11 +50,13 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
     }
     private val grant = ClaudeFolderGrant()
 
-    /** The live client process registered for session [id] in [root], when the operator trusts [root]. */
-    public fun trusted(id: String, root: Path): NativeProcess? = live(id)?.takeIf { it.second == root }?.first
+    /** The live client processes registered for session [id] in [root], when the operator trusts [root]. A session
+     *  picked up again while its last process is still ending has two. */
+    public fun trusted(id: String, root: Path): List<NativeProcess> =
+        live(id).filter { it.second == root }.map { it.first }
 
-    /** The trusted folder of live session [id], or null when it has no single live registration or no grant. */
-    override fun folder(id: String): Path? = live(id)?.second
+    /** The trusted folder of live session [id], or null when its live registrations name no single one or no grant. */
+    override fun folder(id: String): Path? = live(id).map { it.second }.distinct().singleOrNull()
 
     /** Whether the operator's own config trusts [root], a real path. */
     override fun granted(root: Path): Boolean {
@@ -61,19 +65,25 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
         return grant.trusted(settings, root)
     }
 
-    private fun live(id: String): Pair<NativeProcess, Path>? {
+    private fun live(id: String): List<Pair<NativeProcess, Path>> {
         val config = home.resolve(UserHome.CLAUDE_DIR)
         val sessions = config.resolve("sessions")
         // Claude commonly creates .claude and registration files under umask 002. Authority
         // comes from the private sessions directory and the separate, protected .claude.json.
-        if (!safe(home) || !owned(config)) return null
-        if (!safe(sessions)) return null
-        val settings = read(home.resolve(".claude.json"), TRUST_BYTES)
+        if (!safe(home) || !owned(config)) return emptyList()
+        if (!safe(sessions)) return emptyList()
+        val settings = read(home.resolve(".claude.json"), TRUST_BYTES) ?: return emptyList()
         val found = Files.newDirectoryStream(sessions, "*.json").use { files ->
-            files.asSequence().mapNotNull { file -> registration(file, id) }.toList().singleOrNull()
+            files.asSequence().mapNotNull { file -> readable(file, id) }.toList()
         }
-        return found?.takeIf { settings != null && grant.trusted(settings, it.second) }
+        return found.filter { grant.trusted(settings, it.second) }
     }
+
+    /** One registration that cannot be read says nothing of the session's others. */
+    private fun readable(file: Path, id: String): Pair<NativeProcess, Path>? =
+        Cancellables.runCatchingBestEffort { registration(file, id) }
+            .onFailure { HandledFailures.record("door.project.registration", it) }
+            .getOrNull()
 
     private fun registration(file: Path, id: String): Pair<NativeProcess, Path>? {
         val pid = file.fileName.toString().removeSuffix(".json").toLongOrNull() ?: return null
@@ -88,6 +98,8 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
 
     private fun process(pid: Long, row: JsonObject): NativeProcess? {
         if (pid <= 0 || row["pid"] != JsonPrimitive(pid)) return null
+        // A client that crashed, or that a reboot ended, leaves its registration beside the resumed session's own.
+        if (linux && !Files.exists(proc.process(pid))) return null
         val live = LiveProcess(pid, linux, home.fileSystem.userPrincipalLookupService)
         if (live.owner != user || live.running?.let(::installedClient) != true) return null
         return NativeProcess(
@@ -159,5 +171,7 @@ private class LiveProcess(pid: Long, linux: Boolean, lookup: UserPrincipalLookup
     } else {
         handle?.user()?.orElse(null)?.let(lookup::lookupPrincipalByName)
     }
-    val running: Path? = if (linux) proc.executable(pid) else handle?.command()?.orElse(null)?.let(Path::of)
+    val running: Path? by lazy {
+        if (linux) proc.executable(pid) else handle?.command()?.orElse(null)?.let(Path::of)
+    }
 }

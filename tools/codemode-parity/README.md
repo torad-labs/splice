@@ -103,8 +103,8 @@ Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
 The 0.179 ledger lists 35,553 source units. 442 are compared with Splice through named
-mandatory cases, 927 belong to the packaged host, and 31,851 are context that a source
-predicate excludes. The other 2,333 are unreviewed, and 64 references are unresolved.
+mandatory cases, 927 belong to the packaged host, and 32,952 are context that a source
+predicate excludes. The other 1,232 are unreviewed, and 57 references are unresolved.
 These are completeness blockers for `inventory-check` and `qualify-current`. Each one
 needs a concrete witness or an explicit source predicate; a path or file name is not one.
 

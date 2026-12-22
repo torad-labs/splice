@@ -604,8 +604,9 @@ public class Daemon internal constructor(
         // A hosted MCP child takes up to two seconds to die. It dies first, while the heads still take turns: after
         // them, that wait was part of the stretch in which no daemon serves (2.4 to 2.5 s of it in eight of the
         // thirteen hand-overs of Nov 12, 2026).
-        controlPlane.modRunner.beginHandover(config.getConfig().controlPort, mgmtKey)
         controlPlane.ownership.quiet()
+        // The mods stop after that wait: a turn taken during it is offered their tools and can call them.
+        controlPlane.modRunner.beginHandover(config.getConfig().controlPort, mgmtKey)
         headProbes.fenceStarts()
         controlPlane.ownership.fence()
         retireListeners()

@@ -18,9 +18,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -29,6 +34,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.e2e.AnthropicFrames
 import splice.app.e2e.RecordingAnthropic
+import splice.client.mcp.McpAccessKey
 import splice.core.client.LAUNCH_OWNER_HEADER
 import splice.core.client.LAUNCH_PROOF_HEADER
 import splice.core.client.SESSION_HEADER
@@ -92,6 +98,25 @@ class ModSessionHandoverTest {
             }
         } finally {
             launch.destroyForcibly().waitFor()
+        }
+    }
+
+    @Test
+    fun `mods keep running while a hand-over waits for an MCP server that is slow to stop`() = isolated {
+        val events = ModEventsTestRig(root)
+        val verdict = root.resolve("mod-while-server-stopped")
+        SessionDaemon(root, events).use { daemon ->
+            val stopped = events.runner.paths.modsDir.resolve("data/steady/stopped")
+            daemon.declareSlowServer(stopped, verdict)
+            daemon.start()
+            daemon.installSteady()
+            daemon.reachSlowServer()
+
+            daemon.retire()
+
+            // the heads still take turns while the server stops, and a turn can call a mod's tool
+            assertEquals("running", Files.readString(verdict).trim())
+            events.runner.eventually { true.takeIf { Files.exists(stopped) } }
         }
     }
 
@@ -281,6 +306,60 @@ private class SessionDaemon(
     }
 
     suspend fun install() = events.install(client, "recorder", base = base)
+
+    /** An MCP server that takes a second to stop and then says whether the mod had already stopped. */
+    fun declareSlowServer(modStopped: Path, verdict: Path) {
+        val script = """
+            leave() { sleep 1; if [ -e "$1" ]; then echo stopped > "$2"; else echo running > "$2"; fi; exit 0; }
+            trap 'leave "$1" "$2"' TERM
+            while read -r line; do
+              id=$(printf '%s' "${'$'}line" | sed -nE 's/.*"id":("[^"]*"|[0-9]+).*/\1/p')
+              case "${'$'}line" in *'"initialize"'*)
+                printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18",' "${'$'}id"
+                printf '"capabilities":{"tools":{}},"serverInfo":{"name":"slow","version":"1"}}}\n';;
+              esac
+            done
+            leave "$1" "$2"
+        """.trimIndent()
+        val config = buildJsonObject {
+            putJsonObject("mcpServers") {
+                putJsonObject("slow") {
+                    put("command", "bash")
+                    putJsonArray("args") { listOf("-c", script, "slow", "$modStopped", "$verdict").forEach(::add) }
+                }
+            }
+        }
+        Files.writeString(home.resolve(".claude.json"), config.toString())
+    }
+
+    suspend fun reachSlowServer() {
+        val access = McpAccessKey(paths.stateDir, paths.mgmtKeyFile, source = { key.get() })
+        val answer = client.post("$base/mcp/slow") {
+            bearerAuth(access())
+            header("Accept", "application/json, text/event-stream")
+            header("Content-Type", "application/json")
+            setBody(
+                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18",""" +
+                    """"capabilities":{},"clientInfo":{"name":"test","version":"1"}}}""",
+            )
+        }
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+    }
+
+    suspend fun installSteady() {
+        val source = events.runner.fixture(
+            "steady",
+            """
+            import { writeFileSync } from "node:fs";
+            export function register(on) {
+              on("mod.start", async ($) => { $.log("up"); });
+              on("mod.stop", async () => { writeFileSync(Bun.env.SPLICE_MOD_DATA + "/stopped", ""); });
+            }
+            """.trimIndent(),
+        )
+        events.runner.install(client, source, base = base)
+        events.runner.eventually { true.takeIf { "up" in events.runner.log("steady") } }
+    }
 
     suspend fun installBackgroundChild(): ProcessHandle {
         val source = events.runner.fixture(

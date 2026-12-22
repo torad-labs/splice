@@ -80,11 +80,12 @@ internal class DoorProject(
         if (!Files.isDirectory(mods, NOFOLLOW_LINKS) || !Files.isDirectory(mods.parent, NOFOLLOW_LINKS)) return null
         val root = candidate.toRealPath()
         if (root.parent == null || root == home.toRealPath()) return null
-        return verified(ProjectRegistration(home).trusted(id, root), root)
+        return ProjectRegistration(home).trusted(id, root).mapNotNull { verified(it, root) }.singleOrNull()
     }
 
-    private fun verified(process: NativeProcess?, root: Path): Bound? {
-        if (process == null || !owners.live(process)) return null
+    /** [process] as the caller: on Linux only the one that holds this request's connection. */
+    private fun verified(process: NativeProcess, root: Path): Bound? {
+        if (!owners.live(process)) return null
         // macOS has no per-socket or working-directory lookup. The live registration Claude Code keeps for the
         // process and the operator's grant decide, as they decide Claude Code's own project servers and hooks.
         val linux = Files.isDirectory(proc.self)

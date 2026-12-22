@@ -620,7 +620,7 @@ public class Daemon internal constructor(
         controlPlane.modLaunches.stop()
         controlPlane.modTracking.stop()
         controlPlane.modRunner.leave(controlPlane.modSessions.confirmations)
-        closeBackground()
+        closeBackground(HANDOVER_RECORDS_MS)
         // #525 (2026-11-13): the lock is freed when this returns, and the next daemon boots from there. No line said
         // how long this daemon still held it: the stretch from the heads' hand-over to the next daemon's first line
         // read 0.22 s at one restart of that day and 0.44 s at the next two, and nothing told this daemon's part of
@@ -677,7 +677,7 @@ public class Daemon internal constructor(
             controlPlane.modRunner.stop()
 
             // A daemon that handed over closed these then, before the next daemon opened its own.
-            if (!retired) closeBackground()
+            if (!retired) closeBackground(Long.MAX_VALUE)
             stopped = true
         }
     }
@@ -698,14 +698,19 @@ public class Daemon internal constructor(
     /** What runs beside the heads, closed once the heads no longer take turns. Probe cancellation runs AFTER the
      *  heads have drained: the probe scope is the scope ProviderAssembly hands every provider, so cancelling it first
      *  means a SingleFlight token refresh raised by a turn still streaming inside the drain is cancelled by a job
-     *  that turn does not own — a foreign CancellationException in a live turn. */
-    private suspend fun closeBackground() {
+     *  that turn does not own — a foreign CancellationException in a live turn. The performance recorder waits for its
+     *  queued writes for [recordsMs] at most. */
+    private suspend fun closeBackground(recordsMs: Long) {
         prices.close()
         headProbes.stop()
         managedHeadFactory.closeEvidenceLoads()
         controlPlane.cancelProbes()
         antigravity.close()
-        performance.close()
+        performance.close(recordsMs)
         topologyWindows.close()
     }
 }
+
+// why: no daemon serves until the retiring one lets go, and a close takes about 0.1 s. On Dec 22, 2026 a busy disk held
+// one for 11 s. Writes still queued after this land while the kept turns finish.
+private const val HANDOVER_RECORDS_MS = 1_000L

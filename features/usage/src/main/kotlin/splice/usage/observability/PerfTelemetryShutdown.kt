@@ -22,6 +22,7 @@ internal class PerfTelemetryShutdown(
     suspend fun close(
         stopDelivery: PerfCloseAction,
         stopExport: PerfExportStop,
+        settle: PerfSettle,
         closeOwners: PerfPhaseClose,
     ) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(SHUTDOWN_TOTAL_MS)
@@ -34,11 +35,10 @@ internal class PerfTelemetryShutdown(
                 throw failure
             }
             stopExport.close(min(EXPORT_CLOSE_MS, remainingMs(deadline)))
-            val phase = withTimeoutOrNull(min(PRODUCER_STOP_MS, remainingMs(deadline))) {
+            // A periodic checkpoint keeps the phase until its write has landed. When slow storage holds that write, the
+            // owners close without a final checkpoint: failing here would fail the daemon's hand-over with it.
+            val phase = withTimeoutOrNull(settle.leftMs(min(PRODUCER_STOP_MS, remainingMs(deadline)))) {
                 PerfWorkPhase.checkpoint()
-            } ?: run {
-                caller.ensureActive()
-                throw IOException("performance checkpoint phase did not settle before owner cleanup")
             }
             phase.use {
                 Cancellables.withCleanup({ closeOwners.close(it) }) { caller.ensureActive() }
@@ -56,7 +56,8 @@ internal fun interface PerfExportStop {
 }
 
 internal fun interface PerfPhaseClose {
-    fun close(phase: PerfWorkPhase.Lease)
+    /** [phase] is null when a checkpoint in flight did not give it back in time. */
+    fun close(phase: PerfWorkPhase.Lease?)
 }
 
 // why: Bound final exporter close to twenty seconds after producer stop before releasing dependent owners.

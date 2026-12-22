@@ -177,11 +177,14 @@ internal class PerfAggregateStore(directory: Path, private val identity: PerfIde
         issue(PerfIssue("checkpoint_pages_unflushed", HISTORY_SINK, count.toLong()))
     }
 
-    override fun close() {
+    override fun close(): Unit = close(AGGREGATE_CLOSE_SETTLE_MS)
+
+    /** Closes once the queued checkpoint has landed, or after [settleMs] without it; the session then reads unclean. */
+    public fun close(settleMs: Long) {
         synchronized(this) { closed = true }
         if (!writable) return
         try {
-            val settled = AsyncFileIo.awaitFile(files.checkpoint)
+            val settled = AsyncFileIo.awaitFile(files.checkpoint, settleMs)
             val status = sink.status()
             if (status.pending > 0L) return
             val clean = settled && status.failed + status.dropped == 0L && unflushedPages == 0
@@ -311,3 +314,6 @@ private class StoreAppendCharge(snapshot: PerfAggregateSnapshot, writerAvailable
         }
     }
 }
+
+// why: slow storage cannot hold a store closed on its own longer than this.
+private const val AGGREGATE_CLOSE_SETTLE_MS = 5_000L

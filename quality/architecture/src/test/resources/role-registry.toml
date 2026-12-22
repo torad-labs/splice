@@ -145,8 +145,8 @@ PerfCloseAction is one phase in PerfCleanup's ordered telemetry shutdown, includ
 
 [[groups]]
 signature = "(PerfWorkPhase.Lease)->Unit"
-names = ["PerfSamplingWork", "PerfPhaseClose", "PerfCheckpointPass"]
-reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfPhaseClose performs final checkpoints and closes dependent owners only after those producers and alert delivery have stopped. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles could close sources while draining a page, or leave shutdown resources alive after one extra sample."""
+names = ["PerfSamplingWork", "PerfCheckpointPass"]
+reason = """PerfSamplingWork executes one admitted periodic telemetry sample while producers remain live: configuration persistence, runtime/gate observations, coverage, alert evaluation and an aggregate checkpoint. PerfCheckpointPass submits one admitted page during the bounded final drain; it neither samples live producers nor closes the owner graph. Each receives an exclusive performance-work phase, whose caller releases it unless persistence takes ownership. Exchanging these roles would sample stopped producers while draining a page, or skip a live sample for a page alone."""
 
 # ── 35 names, () -> Boolean ───────────────────────────────────────────────────────────────────────
 [[groups]]

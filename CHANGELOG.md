@@ -25,6 +25,8 @@
   a call, and the message says so.
 - A session resumed after a crash or a reboot gets its project's tools back. The dead process's leftover registration
   made Splice withhold them from that session until the file was gone.
+- A busy disk no longer holds up `splice restart`. The old daemon could wait up to 20 seconds for its performance
+  records to be saved before the next one could start, or fail to hand over at all. It now waits one second at most.
 - A project's tools and mods keep working while `splice restart` waits for MCP servers to stop. They went away about
   three seconds before the next daemon took over.
 - A project's tools work in an answer that is still going when Splice restarts. The call waits for the project's mods to

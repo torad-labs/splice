@@ -760,4 +760,37 @@ describe("Tier 1 Environment E2E Matrix", () => {
     expect(seatdOutput(program)).toBe("published");
     expect(readFileSync(join(sb.state, "seatd.json"), "utf8")).toContain("declined");
   }, 150_000);
+
+  // ── 9. A missing seatd is an error; an older copy, which an upgrade's aftercare refreshes, is not ────────────
+  test("9. splice doctor fails without seatd and only warns about an older copy of it", async () => {
+    const sb = newSandbox();
+    sb.seedInstalled(artifacts.jarPath, artifacts.shimFile);
+    sb.seedMinimalProviderTopology();
+    const seatdRow = async () => {
+      const report = join(sb.box.work, "doctor.json");
+      const run = await runQuiet([join(sb.box.bin, "splice"), "doctor", "--json", "--out", report], {
+        cwd: sb.box.work,
+        env: sb.env(),
+        timeoutMs: 60_000,
+      });
+      const { checks } = JSON.parse(readFileSync(report, "utf8")) as {
+        checks: { id: string; status: string; detail: string; fix?: string }[];
+      };
+      rmSync(report);
+      return { code: run.code, row: checks.find((check) => check.id === "tools/seatd") };
+    };
+
+    const missing = await seatdRow();
+    expect(missing.code).toBe(1);
+    expect(missing.row?.status).toBe("fail");
+    expect(missing.row?.detail).toContain("required, but not installed");
+    expect(missing.row?.fix).toContain("splice setup --update");
+
+    const older = join(sb.box.share, "seatd", "0.0.9");
+    cpSync(dirname(r2.fixtureProgram), older, { recursive: true, verbatimSymlinks: true });
+    const outdated = await seatdRow();
+    expect(outdated.row?.status).toBe("warn");
+    expect(outdated.row?.detail).toContain("an older copy of splice's (0.0.9)");
+    expect(seatdRequests()).toBe(0);
+  }, 150_000);
 });

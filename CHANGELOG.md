@@ -4,6 +4,9 @@
 
 ### Fixed
 - Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
+- `splice doctor` now fails when `seatd` is missing, because Splice requires it. If you upgrade from 0.7.3 or earlier
+  without `seatd`, the upgrade is undone. Run `splice setup --update` first to install it. An older copy that Splice
+  installed is still a warning, and the upgrade refreshes it.
 
 ### Highlights
 - **Message a session on another machine over Tailscale.** `splice peer send walk-a@build-box "…"` reaches the session

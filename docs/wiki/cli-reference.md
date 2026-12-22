@@ -126,7 +126,7 @@ The guided `splice setup` and `splice setup --update`, and the seatd offer, are 
 6. Restarts the daemon. If `splice.service` is active and runs this install, it uses `systemctl --user restart`; otherwise it runs `splice restart` on the installed jar. It then waits up to a minute for `/health` to report the new version with its heads ready.
 7. Runs the new jar's `doctor`.
 
-If the restart or the doctor fails, the previous release is switched back in and restarted at once, and the command exits 1. A release that came up and then failed is recorded as refused, so auto-update won't install it again. On success, the aftercare runs. See [Upgrade the release](upgrading-to-0.7.0.md#1-upgrade-the-release).
+If the restart or the doctor fails, the previous release is switched back in and restarted at once, and the command exits 1. A release that came up and then failed is recorded as refused, so auto-update won't install it again. A missing `seatd` fails the doctor. Upgrading from 0.7.3 or earlier doesn't install one, so run `splice setup --update` first if `splice doctor` says it isn't installed. On success, the aftercare runs. See [Upgrade the release](upgrading-to-0.7.0.md#1-upgrade-the-release).
 
 ```text
 splice upgrade: from https://splice.torad.ai/download/latest

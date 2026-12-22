@@ -25,16 +25,16 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     fun `a machine without Desktop still requires seatd and sees how to install it`() {
         val row = CapabilityTools(bare()).readings().single()
         assertEquals("seatd", row.name)
-        assertEquals(ToolLevel.WARN, row.level)
+        assertEquals(ToolLevel.FAIL, row.level)
         val item = CapabilityGaps(bare(), claudeWrapped = false).afterUpgrade().single().text
         assertTrue("splice setup --update" in item && "splice desktop on" in item, item)
     }
 
     @Test
-    fun `Desktop on without the companion is a warning with a fix`() {
+    fun `Desktop on without the companion is a failure with a fix`() {
         val facts = bare().copy(desktop = desktop(mode = DesktopMode.APP))
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
-        assertEquals(ToolLevel.WARN, row.level)
+        assertEquals(ToolLevel.FAIL, row.level)
         assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
     }
 
@@ -43,7 +43,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a regular app on the person's own configuration still needs seatd and is told of Claude (Splice)`() {
         val theirs = bare().copy(desktop = desktop(mode = DesktopMode.OTHER))
-        assertEquals(ToolLevel.WARN, CapabilityTools(theirs).readings().single { it.name == "seatd" }.level)
+        assertEquals(ToolLevel.FAIL, CapabilityTools(theirs).readings().single { it.name == "seatd" }.level)
         val told = CapabilityGaps(theirs, claudeWrapped = false).all().map { it.text }
         assertTrue(told.any { "Claude (Splice) gateway mode" in it }, told.toString())
         val managed = bare().copy(desktop = desktop(mode = DesktopMode.OTHER).copy(managedDesktop = true))
@@ -346,6 +346,8 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
 
         assertTrue(CapabilityGaps(facts, false).afterUpgrade().any { it.kind == GapKind.SEATD })
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
+        // A failure here would put the old release back before its upgrade's aftercare could refresh this copy.
+        assertEquals(ToolLevel.WARN, row.level)
         assertTrue("an older copy of splice's (0.0.9)" in row.said, row.said)
         assertTrue("splice setup --update" in row.fix.orEmpty(), row.fix)
     }

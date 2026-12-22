@@ -34,6 +34,7 @@
     ".campaign/checks/signin-e2e/tsconfig.json",
     ".campaign/checks/gateway-no-heads/tsconfig.json",
     ".campaign/checks/wiki-docs/tsconfig.json",
+    "features/desktop/tsconfig.json",
     "mods/tsconfig.json"
   ],
   "excused": {},

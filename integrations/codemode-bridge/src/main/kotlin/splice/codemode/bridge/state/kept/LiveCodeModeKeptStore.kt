@@ -6,6 +6,7 @@ package splice.codemode.bridge.state.kept
 
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeRegistry
+import splice.codemode.bridge.clientscripts.ClientScriptOutputs
 import splice.codemode.bridge.history.CodeModeUpstreamHistory
 import splice.codemode.bridge.state.CodeModeTurnLocks
 
@@ -15,6 +16,7 @@ internal class LiveCodeModeKeptStore(
     private val registry: CodexCodeModeRegistry,
     private val history: CodeModeUpstreamHistory,
     private val locks: CodeModeTurnLocks,
+    private val clientScripts: ClientScriptOutputs,
 ) : CodeModeKeptStore {
     private val artifacts = CodeModeStoreArtifacts()
 
@@ -25,6 +27,8 @@ internal class LiveCodeModeKeptStore(
         val heldDigests = registry.files.held.digests()
         registry.trimmer.trimBefore(beforeMs, active)
         history.kept.trimBefore(beforeMs, active, heldDigests)
+        // A live conversation's outputs stay in memory, so clearing the disk changes nothing it sends.
+        clientScripts.trimBefore(beforeMs)
     }
 
     override fun clear() {

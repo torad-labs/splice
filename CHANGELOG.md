@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **`[desktop] client_scripts`: Desktop Code sessions can run GPT's scripts themselves (off by default).** Each script is
+  one tool call, and its own calls run in the session beside it, so a script is no longer parked between requests or cut
+  short when its session moves on. See
+  [GPT scripts in Desktop Code sessions](docs/wiki/configuration-reference.md#gpt-scripts-in-desktop-code-sessions).
+
 ### Fixed
 - Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
 - `splice doctor` now fails when `seatd` is missing, because Splice requires it. If you upgrade from 0.7.3 or earlier

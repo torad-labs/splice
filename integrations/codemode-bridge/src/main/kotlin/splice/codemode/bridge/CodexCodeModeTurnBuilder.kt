@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import splice.codemode.bridge.branch.CodeModeClearedCandidates
 import splice.codemode.bridge.callbacks.CodeModeClientResults
 import splice.codemode.bridge.catalog.CodeModeCatalogMessages
+import splice.codemode.bridge.clientscripts.ClientScriptCalls
 import splice.codemode.bridge.request.CodeModePreparedSurface
 import splice.core.client.AgentConversationKey
 import splice.core.model.ModelTierSuffix
@@ -35,6 +36,7 @@ internal class CodexCodeModeTurnBuilder(
     private val catalogs = splice.codemode.bridge.catalog.CodeModeTurnCatalogs(settings, originalImageModels)
     private val operatorModels: Set<String> = CodexCodeModeModels.normalize(models.orEmpty())
     private val results = CodeModeClientResults(media)
+    private val scriptCalls = ClientScriptCalls()
 
     /** The provider's compaction flag is deliberately absent: the bridge rides a compaction exactly as it rides a
      *  turn, so a preparation that could read the flag could also diverge on it (see [eligible]). */
@@ -50,7 +52,9 @@ internal class CodexCodeModeTurnBuilder(
         // API client calling the door with its own tools) takes its tools directly, as on
         // a head with code mode off. Requiring one here ended every such turn as a 529 "fault in splice".
         val session = sessionId?.takeIf(String::isNotBlank) ?: return built
-        val resolved = availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy)
+        val resolved = scriptCalls.withoutTool(
+            availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy),
+        )
         if (!eligible(body, built, resolved) || !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)) {
             return built
         }
@@ -83,7 +87,8 @@ internal class CodexCodeModeTurnBuilder(
             ),
         )
         val disableParallel = body.typed.toolChoice?.disableParallelToolUse == true
-        return CodeModePreparedSurface.prepare(manager, body, built, turn, disableParallel)
+        val scripts = if (scriptCalls.offered(body)) manager.clientScriptResults(results) else null
+        return CodeModePreparedSurface.prepare(manager, body, built, turn, disableParallel, scripts)
     }
 
     // 2026-09-21 (cache law, QuirksConfig.compactEffort): a compaction is built EXACTLY like a turn.

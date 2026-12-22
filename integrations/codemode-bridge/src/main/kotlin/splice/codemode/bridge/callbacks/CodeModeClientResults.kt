@@ -24,11 +24,15 @@ import splice.upstream.codemode.CodeModeResultDisposition
 internal class CodeModeClientResults(private val media: ResponsesToolResultMedia) {
     private val legacyMarkers = CodeModeLegacyMarkers()
 
-    fun read(body: AnthropicTurnBody, loaded: CodeModeLoadedTools): List<CodeModeResult> = blocks(body).map { block ->
+    fun read(body: AnthropicTurnBody, loaded: CodeModeLoadedTools): List<CodeModeResult> =
+        blocks(body).map { block -> value(block, loaded) }
+
+    /** One answer as its script reads it. */
+    fun value(block: ToolResultBlock, loaded: CodeModeLoadedTools? = null): CodeModeResult {
         val dispositions = media.followUps(block).dispositions.iterator()
         val output = block.content.joinToString("") { part -> resultText(loaded, block.toolUseId, part, dispositions) }
         val value = CodeModeClientToolValues.value(block)
-        CodeModeResult(
+        return CodeModeResult(
             id = block.toolUseId,
             output = output,
             isError = block.isError == true,
@@ -38,7 +42,9 @@ internal class CodeModeClientResults(private val media: ResponsesToolResultMedia
     }
 
     fun media(body: AnthropicTurnBody): Map<String, List<JsonElement>> =
-        blocks(body).associate { block -> block.toolUseId to media.followUps(block).items }
+        blocks(body).associate { block -> block.toolUseId to media(block) }
+
+    fun media(block: ToolResultBlock): List<JsonElement> = media.followUps(block).items
 
     fun legacy(body: AnthropicTurnBody): List<CodeModeResult> = blocks(body).map { block ->
         CodeModeResult(
@@ -56,7 +62,7 @@ internal class CodeModeClientResults(private val media: ResponsesToolResultMedia
     /** Text remains text. Every other part keeps an explicit marker, including the renderer's actual image verdict.
      *  A screenshot must never refuse every future replay or silently disappear from a script's result. */
     private fun resultText(
-        loaded: CodeModeLoadedTools,
+        loaded: CodeModeLoadedTools?,
         toolUseId: String,
         part: ContentBlock,
         dispositions: Iterator<ImageDisposition>,
@@ -64,7 +70,7 @@ internal class CodeModeClientResults(private val media: ResponsesToolResultMedia
         is TextBlock -> part.text
         is ImageBlock -> imageMarker(toolUseId, part.source, dispositions.next())
         is DocumentBlock -> omitted(toolUseId, "document", part.source, DOCUMENT_REASON)
-        is UnknownBlock -> loaded.text(part)
+        is UnknownBlock -> loaded?.text(part)
             ?: omitted(toolUseId, "non-text content", null, DOCUMENT_REASON)
         is RedactedThinkingBlock, is ThinkingBlock, is ToolResultBlock, is ToolUseBlock ->
             omitted(toolUseId, "non-text content", null, DOCUMENT_REASON)

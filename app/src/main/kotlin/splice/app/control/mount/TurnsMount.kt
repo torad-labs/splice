@@ -14,6 +14,7 @@ import splice.app.control.TurnMountPorts
 import splice.app.control.TurnsHeadAdapter
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.api.HeadResolver
+import splice.app.control.codemode.ClientScriptRoute
 import splice.app.control.codemode.CodeModeInterruptRoute
 import splice.head.compact.CompactPayloads
 import splice.head.compact.CompactionInstructionsRoute
@@ -36,6 +37,7 @@ internal class TurnsMount(
     // usage-gateway-turns: a key's live turns are its provider's, read by the key its books are kept under.
     private val books = UsageHeadAdapter.consoleBooks(ports)
     private val codeModeInterrupt = CodeModeInterruptRoute(resolver, ports, guard)
+    private val clientScripts = ClientScriptRoute(ports, guard)
     private val compactPayloads = CompactPayloads(TurnsHeadAdapter.heads(heads))
     private val compactionRoute = CompactionInstructionsRoute(turnsLookup)
     private val captureRoutes = CaptureRoutes(
@@ -79,5 +81,6 @@ internal class TurnsMount(
         // Failure-handling slice 5: the console's try-now on a held login.
         HoldTryNowRoute(liveTurnsRoutes, guard).register(route)
         codeModeInterrupt.register(route)
+        clientScripts.register(route)
     }
 }

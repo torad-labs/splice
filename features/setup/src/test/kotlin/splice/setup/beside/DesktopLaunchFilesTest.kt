@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 class DesktopLaunchFilesTest {
     @TempDir
@@ -296,6 +297,41 @@ class DesktopLaunchFilesTest {
             f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
             assertEquals(prefix - setOf("--group", "crew-7") + f.words, f.args())
         }
+
+    @Test
+    fun `only a door session of an install that switched client scripts on loads the script mod`() =
+        UserHome.within(home) {
+            val f = DesktopFileRig(home)
+            val door = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door")
+            val mod = f.state.resolve("splice-scripts")
+            val flags = listOf("--allowedTools=mcp__splice-scripts__run", "--plugin-dir=$mod")
+            f.putIn(4567)
+            f.run(door)
+            assertFalse(f.args().any { it in flags }, "off unless switched on")
+            assertFalse(Files.exists(mod))
+
+            f.configure("[desktop]\nclient_scripts = true\n")
+            f.putIn(4567)
+            f.run(door)
+            assertEquals(flags, f.args().filter { it in flags })
+            assertEquals(f.wordsWithPeer, f.args().takeLast(f.wordsWithPeer.size + flags.size) - flags.toSet())
+            val module = mod.resolve("hooks/register.ts")
+            val written = Files.readString(module)
+            assertTrue("'http://127.0.0.1:4567/hooks/scripts'" in written, written.take(900))
+            assertFalse('@' + "steps@" in written || '@' + "auth_file@" in written)
+            assertFalse("Bearer" in written, "the key itself stays in its own file")
+
+            // A session that runs has this file open: laying it again the same must not reload the mod under it.
+            val stamp = FileTime.fromMillis(1_000)
+            Files.setLastModifiedTime(module, stamp)
+            f.putIn(4567)
+            assertEquals(stamp, Files.getLastModifiedTime(module))
+
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/remote-door"))
+            assertFalse(f.args().any { it in flags }, "another machine's door runs its own scripts")
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
+            assertFalse(f.args().any { it in flags })
+        }
 }
 
 // The variables the launcher has always been laid with, in order; a seat group adds none unless one is named.
@@ -311,5 +347,6 @@ private val LAUNCH_VARIABLES = listOf(
     "windows",
     "peer_mcp",
     "code_config_dir",
+    "script_mod",
     "SPLICE_STATE_DIR",
 )

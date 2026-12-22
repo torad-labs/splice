@@ -74,6 +74,13 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
   [ -n "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=1h
   # splice.toml's [desktop] code_config_dir: a door session's own Claude Code folder, whatever Desktop inherited.
   if [ -n "${code_config_dir:-}" ]; then export CLAUDE_CONFIG_DIR="$code_config_dir"; fi
+  # splice.toml's [desktop] client_scripts: the mod that runs GPT's scripts here, and leave to start one. Every call a
+  # script makes still meets this session's own permissions.
+  if [ -n "${script_mod:-}" ] && [ -d "$script_mod" ] && [ "$#" -ge 1 ]; then
+    program=$1
+    shift
+    set -- "$program" "--allowedTools=mcp__splice-scripts__run" "--plugin-dir=$script_mod" "$@"
+  fi
   if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
     case "$*" in
       *'"splice-peers"'*) ;;

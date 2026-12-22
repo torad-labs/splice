@@ -24,6 +24,10 @@ public class DesktopLaunchToml(private val env: EnvReader = EnvReader(System::ge
      *  daemon refuses boot on that finding), or cannot be read. */
     public fun seatGroup(): String? = read()?.config?.seatGroup
 
+    /** Whether Desktop Code sessions on the door load the mod that runs GPT's scripts; no where splice.toml is silent,
+     *  wrong (the daemon refuses boot on that finding) or unreadable. */
+    public fun clientScripts(): Boolean = read()?.config?.clientScripts ?: false
+
     /** What is wrong with the group splice.toml names, as the boot finding says it; null where nothing is. */
     public fun seatGroupFault(): String? =
         read()?.findings?.firstOrNull { it.path == SEAT_GROUP_PATH }?.let { "$SEAT_GROUP_PATH ${it.message}" }

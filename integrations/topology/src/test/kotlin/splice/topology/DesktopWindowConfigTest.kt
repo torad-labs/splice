@@ -68,6 +68,17 @@ class DesktopWindowConfigTest {
     }
 
     @Test
+    fun `client scripts are off unless switched on, and only true or false is a switch`() {
+        val silent = assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\ncode_window = 320000\n"))
+        assertEquals(false, silent.topology.desktop.clientScripts)
+        val on = assertInstanceOf(ConfigRead.Ready::class.java, read("[desktop]\nclient_scripts = true\n"))
+        assertEquals(DesktopConfig(clientScripts = true), on.topology.desktop)
+        for (value in listOf("\"true\"", "1", "\"\"")) {
+            assertEquals(listOf("desktop.client_scripts"), refusedAt("[desktop]\nclient_scripts = $value\n"), value)
+        }
+    }
+
+    @Test
     fun `a window of zero or below refuses boot at its key`() {
         assertEquals(listOf("desktop.code_window"), refusedAt("[desktop]\ncode_window = 0\n"))
         assertEquals(listOf("desktop.code_window"), refusedAt("[desktop]\ncode_window = -1\n"))

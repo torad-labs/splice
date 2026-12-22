@@ -214,6 +214,44 @@ class PeerMcpStdioTest {
         }
     }
 
+    // Dec 22, 2026: `/launch` registers the Claude Code it starts, and Claude Desktop's Code tab starts its own, so every
+    // one of its sessions was refused by these tools.
+    @Test
+    fun `a Claude Code session nothing registered sends as itself, never as the one it runs inside`() = runBlocking {
+        val state = Files.createDirectories(dir.resolve("state"))
+        Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")
+        val store = PeerStore(dir)
+        val proc = Files.createDirectories(dir.resolve("proc"))
+        val inner = ProcessHandle.current()
+        val outer = inner.parent().orElseThrow()
+        nameProcess(proc, inner, "claude")
+        nameProcess(proc, outer, "claude")
+        val caller = ProcessBuilder("/bin/sh", "-c", "read _").start()
+        try {
+            val owners = PeerOwnerProcesses(proc = proc, caller = caller.toHandle())
+            registerKey(store, "outer", checkNotNull(owners.capture(outer.pid())))
+            val bodies = mutableListOf<String>()
+            val bearers = mutableListOf<String>()
+            val stdio = PeerMcpStdio(
+                env = agyEnv(state),
+                processes = LivePeerStdioProcesses(owners),
+                post = agyAttachPost(store, checkNotNull(owners.capture(inner.pid())), bodies, bearers),
+                errors = TerminalOutput {},
+            )
+            assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+            assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+            val name = "cc-${inner.pid()}"
+            val body = Json.parseToJsonElement(bodies.single()).jsonObject
+            assertEquals(name, JsonScalars.str(body, "name"))
+            assertEquals(McpHarness.CLAUDE.definition.wire, JsonScalars.str(body, "harness"))
+            assertEquals(true, body["nativeInbox"]?.jsonPrimitive?.booleanOrNull)
+            val key = Files.readString(store.keyFile(name)).trim()
+            assertEquals(listOf(key, key), bearers)
+        } finally {
+            caller.destroyForcibly().waitFor()
+        }
+    }
+
     @Test
     fun `unregistered seatd-pipe self-heals with nativeInbox once daemon answers and keeps existing hooks`() =
         runBlocking {

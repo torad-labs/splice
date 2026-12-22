@@ -12,21 +12,21 @@ Agents coordinating through splice have four channels. Use them in this order, e
 
 | Order | Channel | Use it for | How |
 | --- | --- | --- | --- |
-| 1 | Claude Desktop's own session tools | Inside a Claude Desktop session, reaching another Claude Desktop session | Desktop's native session tools (`list_sessions`, `send_message` and the rest), when the session has them |
-| 2 | Splice peer messaging over Unix-domain sockets | Every agent-to-agent message between sessions, peers, Codex threads and harnesses | The `splice-peers` MCP tools (`list_peers`, `send_peer_message`, `peer_status`) or `splice peer list\|send\|inbox\|status` |
+| 1 | Straight to the session, over Unix-domain sockets | Every agent-to-agent message between sessions, peers, Codex threads and harnesses. It arrives in the middle of the session's turn | Between Claude Code sessions, Claude Desktop's included, `SendMessage` to the session's name. Otherwise the `splice-peers` MCP tools (`list_peers`, `send_peer_message`, `peer_status`) or `splice peer list\|send\|inbox\|status` |
+| 2 | Claude Desktop's own session tools | Waking a Desktop session that is not running, or a message that can wait | Desktop's `send_message`, or `SendMessage` to a `local_…` id. Desktop holds either until that session's current turn ends, and shows no sent time |
 | 3 | `seatd` seats, under splice's own commands | Starting, reading, screening, stopping and resuming sessions | `splice session list\|read\|screen\|stop\|resume`, the MCP tools `read_peer_session`, `stop_peer_session`, `resume_peer_session`, and `splice launch claude` |
 | 4 | `seatd`'s seated messaging (`seatd send-message`, `seatd inbox send`) | Input that comes from a person, an app or a voice assistant and should arrive in the seat as the person typing | `seatd`'s own CLI. Never the agent-to-agent channel |
 
-Splice keeps channel 2 and channel 4 apart in code: a peer send goes out only through splice's own sockets (or a harness's configured delivery), and nothing in the peer send path, the `splice-peers` tools or `splice session` runs `seatd send-message`, `seatd inbox send` or `seatd delivery-status`. A target that is a live `seatd` seat but has no splice peer socket is refused (`409`, "seat '…' has no Splice peer socket") rather than handed to `seatd` messaging. `seatd` itself is the optional runtime bundle that `splice setup`, `splice setup --update` and `splice desktop on` offer to install; see [Claude Desktop](claude-desktop.md#claude-desktop-on-splice).
+Splice keeps channel 1 and channel 4 apart in code: a peer send goes out only through splice's own sockets (or a harness's configured delivery), and nothing in the peer send path, the `splice-peers` tools or `splice session` runs `seatd send-message`, `seatd inbox send` or `seatd delivery-status`. A target that is a live `seatd` seat but has no splice peer socket is refused (`409`, "seat '…' has no Splice peer socket") rather than handed to `seatd` messaging. `seatd` itself is the optional runtime bundle that `splice setup`, `splice setup --update` and `splice desktop on` offer to install; see [Claude Desktop](claude-desktop.md#claude-desktop-on-splice).
 
-The bundled [`splice-peer` skill](#bundled-splice-skills-and-splice-plugin) teaches an agent this order, including the Desktop-first rule, which is guidance for the agent rather than something splice enforces.
+The bundled [`splice-peer` skill](#bundled-splice-skills-and-splice-plugin) teaches an agent this order, which is guidance for the agent rather than something splice enforces.
 
 ## Who can talk to whom
 
 | Participant | Seen in `ListAgents` as | Seen in `splice peer list` and `list_peers` as | How it joins |
 | --- | --- | --- | --- |
 | A Claude Code session on any splice head, the door, or plain `claude` | Its session name | A `seatd` seat row when it runs in a seat | Automatically, through the shared `~/.claude/sessions` registry |
-| Claude Code that splice launches, or that Claude Desktop's Code tab runs through the managed wrapper | Its session name | `cc-<pid>`, labelled with its seat name when it runs in a seat | Registered by splice against the Claude Code process, with `splice-peers` added to its MCP servers |
+| Claude Code that splice launches, or that Claude Desktop's Code tab runs through the managed wrapper | Its session name | `cc-<pid>`, labelled with its seat name when it runs in a seat | Registered by splice against the Claude Code process, at launch or, in Desktop's Code tab, at the first use of a `splice-peers` tool, which splice adds to its MCP servers |
 | An Antigravity (`agy`) session in Claude Desktop's Code tab | Its session name | `agy-<session id prefix or pid>` | Registered by `splice desktop acp` against the bridge process |
 | A named peer (a bot, a script, another agent harness) | The name you registered | The same name | `splice peer register <name>` or `splice peer attach` |
 | A native Codex conversation | `codex-<thread id>` | The same name, transport `codex` | `splice peer codex attach`, usually from Codex's hooks |

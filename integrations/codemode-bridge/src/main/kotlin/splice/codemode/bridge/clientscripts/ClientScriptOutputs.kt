@@ -2,9 +2,9 @@ package splice.codemode.bridge.clientscripts
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import splice.codemode.bridge.CodeModeStateLocation
+import splice.core.json.SpliceJson
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
@@ -32,7 +32,7 @@ internal data class ClientScriptOutput(
 internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clock: Clock, private val log: LogSink) {
     private val dir: Path = state.dir.resolve(OUTPUTS_DIR)
     private val journaling = state.journaling
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = SpliceJson.ignoreUnknown
     private val hot = LinkedHashMap<String, Pair<ClientScriptOutput, Int>>(HOT_INITIAL, LOAD_FACTOR, true)
     private var hotChars = 0L
 

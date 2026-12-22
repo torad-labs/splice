@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
  * The limit on what one tool result can add to the conversation. Codex applies it when it records a result for the
  * model, after the script's own max_output_tokens, so a script can ask for less than this and never for more.
  */
-public object NativeCodeModeHistory {
+public class NativeCodeModeHistory {
     public fun content(items: List<JsonObject>): List<JsonObject> =
         NativeCodeModeTruncation.inOrder(items, NATIVE_HISTORY_TOKENS)
 

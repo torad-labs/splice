@@ -59,6 +59,7 @@ internal class ClientScriptRun(
     private val monitor = Any()
     private val waiting = LinkedHashMap<String, ClientScriptCall>()
     private val notified = mutableListOf<String>()
+    private val history = NativeCodeModeHistory()
     private val media = mutableListOf<JsonElement>()
     private var answers = 0
 
@@ -94,7 +95,7 @@ internal class ClientScriptRun(
     fun answerCount(): Int = synchronized(monitor) { answers }
 
     fun notified(text: String) {
-        if (text.isNotBlank()) synchronized(monitor) { notified += NativeCodeModeHistory.text(text) }
+        if (text.isNotBlank()) synchronized(monitor) { notified += history.text(text) }
     }
 
     fun keep(step: CodeModeStep.Yielded): Unit = yielded.append(step)

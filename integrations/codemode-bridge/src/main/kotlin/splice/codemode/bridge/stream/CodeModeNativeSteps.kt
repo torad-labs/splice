@@ -28,12 +28,14 @@ internal class CodeModeNativeSteps(
     private val registry: CodexCodeModeRegistry,
     private val wall: CodeModeNativeWallTime,
 ) {
+    private val history = NativeCodeModeHistory()
+
     fun observation(cell: CodeModeCell): CodeModeNativeObservation? =
         (cell as? CodeModeNativeObservation) ?: (cell as? CodeModeStreamingCell)?.nativeObservation
 
     suspend fun notify(request: CodeModeAdvanceRequest, cell: CodeModeCell, step: CodeModeStep.Notified) {
         if (step.text.isBlank()) return
-        val text = NativeCodeModeHistory.text(step.text)
+        val text = history.text(step.text)
         val receipt = ResponsesAssistantText.item(text, AssistantPhase.COMMENTARY)
         val callId = observation(cell)?.notificationCallId ?: request.record.origin.outerCallId
         val notification = buildJsonObject {
@@ -90,9 +92,11 @@ internal class CodeModeNativeSteps(
 /** Matches core/tools/context.rs::function_tool_response and the limit Codex records it under, before the
  *  function/custom envelope is written. */
 internal object CodeModeFunctionOutput {
+    private val history = NativeCodeModeHistory()
+
     fun body(content: List<JsonObject>): JsonElement =
-        text(content.singleOrNull())?.let { JsonPrimitive(NativeCodeModeHistory.text(it)) }
-            ?: compact(JsonArray(NativeCodeModeHistory.content(content)))
+        text(content.singleOrNull())?.let { JsonPrimitive(history.text(it)) }
+            ?: compact(JsonArray(history.content(content)))
 
     /** Normalize both live and restored output before counting Responses entries. Only oversized text-only
      *  arrays use the scalar form; media and the order of nonempty text stay intact. */

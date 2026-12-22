@@ -102,9 +102,12 @@ public class PerfTelemetry(
         schedule.measured(metric, durationMs, owner)
     }
 
-    /** Called after heads/MCP stop. Flush while source data is still alive, then release dependent owners. */
-    public suspend fun close() {
+    /** Called after heads/MCP stop. Flush while source data is still alive, then release dependent owners. The
+     *  queued writes are awaited for [settleMs] in all: a hand-over gives little, because no daemon serves until it
+     *  is over. */
+    public suspend fun close(settleMs: Long = Long.MAX_VALUE) {
         val began = System.nanoTime()
+        val settle = PerfSettle(settleMs)
         try {
             shutdown.close(
                 { alerting.stopDelivery(cleanup) },
@@ -116,25 +119,27 @@ public class PerfTelemetry(
                     }
                     completed
                 },
-                ::closeOwners,
+                settle,
+                { phase -> closeOwners(phase, settle) },
             )
         } finally {
             cleanup.said(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began))
         }
     }
 
-    private fun closeOwners(phase: PerfWorkPhase.Lease) = cleanup.finish(
-        { finalCheckpoints(phase) },
-        { collection.closePersistence(cleanup) },
+    private fun closeOwners(phase: PerfWorkPhase.Lease?, settle: PerfSettle) = cleanup.finish(
+        { finalCheckpoints(phase, settle) },
+        { collection.closePersistence(cleanup, settle) },
         ::closeReaders,
         ::closeAdapters,
         { cleanup.run("accumulator") { collection.close() } },
     )
 
-    private fun finalCheckpoints(phase: PerfWorkPhase.Lease) = cleanup.finish(
+    private fun finalCheckpoints(phase: PerfWorkPhase.Lease?, settle: PerfSettle) = cleanup.finish(
         { cleanup.run("configuration_drain") { tracking.drain() } },
         { cleanup.run("configuration_checkpoint") { configuration.persist(clock()) } },
-        { cleanup.run("aggregate_checkpoint") { if (enabled) collection.checkpointFinal(phase) } },
+        { if (phase == null) cleanup.failed("checkpoint_unsettled") },
+        { cleanup.run("aggregate_checkpoint") { if (enabled) collection.checkpointFinal(phase, settle) } },
     )
 
     private fun closeReaders() = cleanup.finish({ cleanup.run("profiles") { inspection.stopProfiles() } })

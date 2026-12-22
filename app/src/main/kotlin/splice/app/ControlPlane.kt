@@ -405,7 +405,7 @@ internal class ControlPlane(
         val wiring = ConsolePortsWiring(topology, modelRosters, statePaths.configBackupsDir, log)
         val generic = services.accounts ?: wiring.accounts()
         return LiveConsoleWiring(
-            mod = ModPortsWiring(installedMods, modRunner, modLaunches),
+            mod = ModPortsWiring(installedMods, modRunner, modLaunches, modes?.projectCalls),
             session = SessionPortsWiring(
                 stores.activity,
                 teams,

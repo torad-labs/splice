@@ -229,6 +229,22 @@ class DesktopPolicyRoutesTest {
     }
 
     @Test
+    fun `malformed JSON leaves the saved and applied policy unchanged`() = runBlocking {
+        assertEquals(HttpStatusCode.OK, patch("""{"mcpToolTimeoutSec":600}""").status)
+        val savedBefore = Files.readString(overrides)
+        val appliedBefore = desktop()
+
+        val malformed = patch("""{"desktopHome":simple,"mcpToolTimeoutSec":670}""")
+        assertEquals(HttpStatusCode.BadRequest, malformed.status)
+        assertEquals(savedBefore, Files.readString(overrides))
+        assertTrue(appliedBefore == desktop(), "malformed JSON changed the applied configuration")
+
+        val mixed = patch("""{"desktopHome":"not-a-home","mcpToolTimeoutSec":670}""")
+        assertEquals(HttpStatusCode.OK, mixed.status)
+        assertEquals("670", desktop().str("mcpToolTimeoutSec"))
+    }
+
+    @Test
     fun `a mixed patch publishes valid changes and resets but retains each rejected key`() = runBlocking {
         val initial = patch("""{"codeDefaultPermissionMode":"plan","mcpToolTimeoutSec":600}""")
         assertEquals(HttpStatusCode.OK, initial.status)

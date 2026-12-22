@@ -144,14 +144,21 @@ internal class PerfCollection(
         }
     }
 
-    /** Drains the bounded dirty-minute backlog during shutdown under one shared deadline. */
-    internal fun checkpointFinal(phase: PerfWorkPhase.Lease): Unit = PerfCheckpointDrain(
-        accumulator = accumulator,
-        aggregate = aggregate,
-        checkpointPath = paths.perfAggregatesDir.resolve(AGGREGATE_CHECKPOINT_FILE),
-        phase = phase,
-        checkpointPass = PerfCheckpointPass(::checkpoint),
-    ).drain()
+    /** Drains the bounded dirty-minute backlog during shutdown under one shared deadline. Without a [phase] nothing
+     *  more can be written, and the backlog is reported as unflushed. */
+    internal fun checkpointFinal(phase: PerfWorkPhase.Lease?, settle: PerfSettle = PerfSettle(Long.MAX_VALUE)) {
+        if (phase == null) {
+            aggregate.reportUnflushedPages(accumulator.pendingCheckpointPages)
+            return
+        }
+        PerfCheckpointDrain(
+            accumulator = accumulator,
+            aggregate = aggregate,
+            checkpointPath = paths.perfAggregatesDir.resolve(AGGREGATE_CHECKPOINT_FILE),
+            phase = phase,
+            checkpointPass = PerfCheckpointPass(::checkpoint),
+        ).drain(settle.leftMs())
+    }
 
     public fun checkpointCoverage() { evidenceFiles.checkpointCoverage() }
 
@@ -177,15 +184,19 @@ internal class PerfCollection(
         return PerfStatusSnapshot(sinks, aggregate.costs.snapshot(), evidence.costs.snapshot(), issues)
     }
 
-    internal fun closePersistence(cleanup: PerfCleanup): Unit = cleanup.finish(
+    internal fun closePersistence(
+        cleanup: PerfCleanup,
+        settle: PerfSettle = PerfSettle(Long.MAX_VALUE),
+    ): Unit = cleanup.finish(
         { cleanup.run("evidence_stop") { if (enabled) heads.forEach { evidenceFiles.stopCoverage(it) } } },
         {
             cleanup.run("evidence_flush") {
-                if (!AsyncFileIo.awaitDirectory(paths.perfEvidenceDir)) cleanup.failed("evidence_unsettled")
+                val settled = AsyncFileIo.awaitDirectory(paths.perfEvidenceDir, settle.leftMs())
+                if (!settled) cleanup.failed("evidence_unsettled")
             }
         },
-        { cleanup.run("evidence") { evidenceFiles.close() } },
-        { cleanup.run("aggregate") { aggregate.close() } },
+        { cleanup.run("evidence") { evidenceFiles.close(settle.leftMs()) } },
+        { cleanup.run("aggregate") { aggregate.close(settle.leftMs()) } },
     )
 
     /** Readers/exporters have already drained; only now can their source reservation be released. */

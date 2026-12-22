@@ -97,6 +97,27 @@ exit 7
   }
 });
 
+test("a machine without a browser is told so, before any daemon starts", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "signin-browser-"));
+  const jar = join(scratch, "candidate.jar");
+  const report = join(scratch, "result.json");
+  try {
+    writeFileSync(jar, "");
+    writeFileSync(join(scratch, "java"), '#!/bin/sh\n: > "$0.started"\nexit 7\n', { mode: 0o755 });
+    const check = Bun.spawn([process.execPath, join(import.meta.dir, "../index.ts"), "signin",
+      "--kind", "kimi-oauth", "--jar", jar, "--json", report], {
+      env: { HOME: scratch, PATH: `${scratch}:/usr/bin:/bin`, PLAYWRIGHT_BROWSERS_PATH: join(scratch, "none") },
+      stdout: "pipe", stderr: "pipe",
+    });
+    const [code, stderr] = await Promise.all([check.exited, new Response(check.stderr).text()]);
+    expect(code, stderr).toBe(1);
+    expect(JSON.parse(readFileSync(report, "utf8")).kinds[0].steps[0].said).toBe("missing Chromium");
+    expect(existsSync(join(scratch, "java.started"))).toBe(false);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 for (const kind of ["client", "muse-oauth"]) {
   test(`${kind}: after B signs in, A's credential still identifies A, not the latest login`, async () => {
     const fixture = startStandIn(PROFILES[kind]!);

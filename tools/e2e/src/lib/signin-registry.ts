@@ -27,6 +27,8 @@ export interface KindReport {
 export interface Report {
   ok: boolean;
   jar: string;
+  /** The checked jar's bytes, so a report can stand for that jar on another machine. */
+  jarSha256: string;
   missing: string[];
   kinds: KindReport[];
 }

@@ -168,6 +168,9 @@ the first user message is the summary, the hash no longer matches, and nothing i
 - The person presses Esc, or the client goes away: the work is stopped and nothing is placed.
 - The head drains or stops: the work is stopped, nothing is placed, and the turn goes upstream as today, so the
   drain counts it from then on.
+- The head hands over to the next daemon and finishes the answers it was giving: the same, but for a project's tools.
+  Their calls go on, and one made from then on is run by the next daemon once the project's mods have loaded there. It
+  runs once: a mod answers the calls it has before it stops, and only a call it was never handed is sent on.
 - A second request of the same thread while the first still waits (Esc and send again does this) ends the wait
   with nothing placed, and both go on as today.
 
@@ -329,7 +332,9 @@ agent's call.
   client sends its results splice adds the capability's result beside them, in the order the calls were made. A
   failure with `on_failure = "closed"` refuses the request that carries the client's results. When the client's
   next request answers none of its calls (the person pressed Esc), the capability's call is left out with them. Work
-  under way is owed to that next request whether or not the request is offered the tool again.
+  under way is owed to that next request whether or not the request is offered the tool again. The result is written to
+  the record as it comes, so a request the next daemon takes gets it too, and waits for it while the daemon that works
+  the call still runs. If that daemon died first, the tool result says the work was lost.
 - **Failure.** With `on_failure = "open"` the tool result says the capability failed and why, and the model goes on.
   With `"closed"` the turn is refused as decision 6 says. A refusal from a worker that `may` refuse refuses the turn.
   Esc, the client leaving, a drain: decision 6.

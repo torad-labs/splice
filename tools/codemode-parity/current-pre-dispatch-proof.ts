@@ -12,6 +12,7 @@ import { executePreDispatchCandidate, type PreDispatchCandidate, type PreDispatc
 import { executePreDispatchProfile } from "./current-pre-dispatch-profile";
 import { preDispatchArtifact, preDispatchChecked, preDispatchDriver, preDispatchVerify, preDispatchWrite } from "./current-pre-dispatch-io";
 import { isErrno } from "../gate/src/lib/handled-error";
+import { hostCellIds } from "./current-cli/compare";
 
 export type PreDispatchOptions = {
   sourceBuild: Artifact; inventory: CurrentInventory; candidateJar: Identity; probeRunner: Identity; nativeHost: Identity;
@@ -64,10 +65,13 @@ async function nativeCandidateFacts(candidate: PreDispatchCandidate, runId: stri
   const events = rows(await preDispatchChecked(candidate.events)), pending = events.find(event => event.kind === "actual_notification_pending")!.value;
   const decoded = await json(candidate.nativeDecoded), protobuf = decoded.filter((frame: any) => frame.kind === "protobuf");
   const notices = protobuf.filter((frame: any) => frame.direction === "host-to-client" && frame.value.includes("notification {"));
-  assert.equal(notices.length, 1); assert.ok(notices[0].value.includes(`cell_id: "${pending.cellId}"`));
+  // The client and the model hold Splice's handle; the host and its packets hold the cell's own number at its end.
+  const hostCellId = String(hostCellIds([{ cellId: pending.cellId }])[0]!.cellId);
+  assert.match(hostCellId, /^[1-9][0-9]*$/, "pending notification does not name a cell by Splice's handle"); assert.notEqual(hostCellId, pending.cellId);
+  assert.equal(notices.length, 1); assert.ok(notices[0].value.includes(`cell_id: "${hostCellId}"`));
   assert.ok(notices[0].value.includes(`call_id: "${pending.callId}"`)); assert.ok(notices[0].value.includes(preDispatchScenario(runId).notice));
   const termination = protobuf.filter((frame: any) => frame.method === "Terminate" && frame.direction === "host-to-client");
-  assert.equal(termination.length, 1); assert.ok(termination[0].value.includes(`cell_id: "${pending.cellId}"`)); assert.ok(termination[0].value.includes("terminated {"));
+  assert.equal(termination.length, 1); assert.ok(termination[0].value.includes(`cell_id: "${hostCellId}"`)); assert.ok(termination[0].value.includes("terminated {"));
   assert.equal(protobuf.filter((frame: any) => frame.direction === "client-to-host" && frame.method === "Execute").length, 3);
   let durableNoticeCount = 0;
   for (const pin of candidate.files.filter(pin => pin.path.startsWith(resolve(candidate.directory, "records") + "/") && pin.path.endsWith(".jsonl"))) {
@@ -140,13 +144,13 @@ export async function preDispatchWitnessFindings(witness: PreDispatchWitness, ex
     for (const [type, origin] of Object.entries(candidate.classOrigins)) {
       assert.equal(origin, type.startsWith("splice.codemode.probes.") ? expected.probeRunner.path : expected.candidateJar.path, `${type} origin`);
     }
-    const runnerEntries: string[] = JSON.parse((await json(candidateFile(witness.candidate, "runner-entries.json"))).toString());
+    const runnerEntries: string[] = await json(candidateFile(witness.candidate, "runner-entries.json"));
     assert.ok(runnerEntries.length > 0 && runnerEntries.every(name => name.startsWith("splice/codemode/probes/") || name.startsWith("META-INF/") || name === "splice/" || name === "splice/codemode/"), "probe runner shadows production classes");
     assert.ok(runnerEntries.includes("splice/codemode/probes/CodeModeHttpInterruptProbe.class"), "probe runner lacks probe class");
-    const candidateEntries: string[] = JSON.parse((await json(candidateFile(witness.candidate, "candidate-entries.json"))).toString());
+    const candidateEntries: string[] = await json(candidateFile(witness.candidate, "candidate-entries.json"));
     assert.ok(candidateEntries.length > 0 && !candidateEntries.some(name => name.startsWith("splice/codemode/probes/") || name.startsWith("splice/dispatchprototype/")), "candidate jar shadows probe or fixture classes");
     const compile = await json(witness.candidate.compile); assert.equal(compile.command.exitCode, 0); assert.deepEqual(compile.compiler, expected.kotlinCompiler);
-    assert.deepEqual(compile.java, expected.java); assert.match(compile.version.stdout + compile.version.stderr, /kotlinc-jvm 2\.3\.21\b/);
+    assert.deepEqual(compile.java, expected.java); assert.match(compile.version.stdout + compile.version.stderr, /kotlinc-jvm 2\.4\.21\b/);
     assert.equal(compile.candidate.sha256, expected.candidateJar.sha256); assert.equal(compile.probeRunner.sha256, expected.probeRunner.sha256); assert.equal(compile.gradle, false);
     for (const pair of compile.sourceFiles) { await preDispatchVerify(pair.fixture); await preDispatchVerify(pair.source); assert.equal(pair.fixture.sha256, pair.source.sha256); }
     const fixtureNames = ["PendingDeliveryPrototype", "NativeStreamDecoder"];

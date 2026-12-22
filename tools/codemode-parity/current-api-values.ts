@@ -66,7 +66,7 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
     return bytes.subarray(before, unit.start).toString();
   };
   const rename = (name: string, attributes: string, all = "") => attributes.match(/\brename\s*=\s*"([^"]+)"/)?.[1] ??
-    (all === "lowercase" ? name.toLowerCase() : all === "snake_case" ? name.replace(/[A-Z]/g, (char, index) => (index ? "_" : "") + char.toLowerCase()) : name);
+    (all === "lowercase" ? name.toLowerCase() : all === "camelCase" ? name.replace(/^[A-Z]/, char => char.toLowerCase()).replace(/_([a-z0-9])/g, (_, char: string) => char.toUpperCase()) : all === "snake_case" ? name.replace(/[A-Z]/g, (char, index) => (index ? "_" : "") + char.toLowerCase()) : name);
   const memberType = async (member: SourceUnit, tuple = false): Promise<{ text: string; type?: SourceUnit }> => {
     const text = (await source(member.file)).subarray(member.start, member.end).toString(); assert.equal(sha256(text), member.sha256);
     const typeText = tuple ? text.slice(1, -1) : text.slice(text.indexOf(":") + 1);
@@ -116,11 +116,13 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
         // Multi-element tuple encodings need their own observation mechanism.
         if (payload.type && !payload.text.includes(",")) { emit(tuples[0]!, path); await walk(payload.type, value, path, depth + 1); }
       }
+      // A struct's or variant's own rename_all names its fields; an enum's names only its variants.
+      const fieldRule = (owner === type ? await attributes(type) : await attributes(owner, type)).match(/\brename_all\s*=\s*"([^"]+)"/)?.[1];
       for (const member of children(owner, ["field_declaration"])) {
         const memberAttributes = await attributes(member, owner);
         if (/\b(?:skip|skip_serializing)\b/.test(memberAttributes)) continue;
         const nested = await memberType(member), flattened = /\bflatten\b/.test(memberAttributes);
-        const key = rename(member.label, memberAttributes); if (!flattened && !Object.hasOwn(value, key)) continue;
+        const key = rename(member.label, memberAttributes, fieldRule); if (!flattened && !Object.hasOwn(value, key)) continue;
         const memberPath = flattened ? path : [...path, key]; emit(member, memberPath);
         if (!nested.type) continue;
         if (flattened) { await walk(nested.type, value, path, depth + 1); continue; }
@@ -144,9 +146,10 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
     }
     if (job.reference_input.operation === "model_metadata" && job.reference_path[0] === "models" && typeof job.reference_path[1] === "number") {
       const model = await resolveType("codex_protocol::openai_models::ModelInfo"); assert.ok(model);
-      for (const [wire, field] of [["id", "slug"], ["supports_original", "supports_image_detail_original"], ["use_responses_lite", "use_responses_lite"], ["model_messages", "model_messages"]]) if (job.reference_path.length === 3 && job.reference_path[2] === wire) {
+      for (const [wire, field] of [["id", "slug"], ["supports_original", "supports_image_detail_original"], ["use_responses_lite", "use_responses_lite"], ["model_messages", "model_messages"], ["tool_mode", "tool_mode"]]) if (job.reference_path.length === 3 && job.reference_path[2] === wire) {
         assert.ok(main.includes(`"${wire}":m.${field}`), "metadata projection no longer reads the actual source model field");
         const member: SourceUnit | undefined = children(model, ["field_declaration"]).find(unit => unit.label === field); assert.ok(member); emit(member, job.reference_path);
+        if (wire === "tool_mode") { const mode = await memberType(member); assert.ok(mode.type, "tool mode type changed"); await walk(mode.type, at(expected[index].result, job.reference_path), job.reference_path); }
       }
       // This is the complete typed CodeMode message subtree, not the unrelated
       // model roster or prompt fields sharing ModelMessages/ModelInfo.
@@ -163,6 +166,29 @@ export async function apiMemberValues(jobs: ApiJob[], expected: any[], actual: a
       const definition = await resolveType("codex_code_mode::ToolDefinition"); assert.ok(definition);
       const definitionsPath: Path = ["prepared_by_spec", job.reference_path[1]], definitions = at(expected[index].result, definitionsPath);
       if (Array.isArray(definitions)) for (const [item, value] of definitions.entries()) await walk(definition, value, [...definitionsPath, item]);
+    }
+    if (job.reference_input.operation === "tool_list") {
+      // The exec factory is the whole original file; its grammar is a constant inside that function.
+      assert.ok(main.includes('"exec":exec,"grouped":grouped,"sent":sent') && main.includes("let exec=tools::execute_spec::create_code_mode_tool("), "the tool list must come from the actual typed source factories");
+      const factory = build.driverSources.find(proof => proof.path.endsWith("/src/execute_spec.rs")); assert.ok(factory);
+      const factoryFile = "codex-rs/core/src/tools/code_mode/execute_spec.rs", bytes = await readFile(factory.path); assert.equal(sha256(bytes), factory.sha256); assert.ok(bytes.equals(await source(factoryFile)), "the exec factory is not the original file");
+      const type = await resolveType("codex_tools::ToolSpec"); assert.ok(type);
+      for (const key of ["exec", "grouped"]) await walk(type, expected[index].result[key], [key]);
+      const constant = inventory.units.find(unit => unit.file === factoryFile && unit.kind === "const_item" && unit.label === "CODE_MODE_FREEFORM_GRAMMAR"); assert.ok(constant);
+      const raw = bytes.subarray(constant.start, constant.end).toString().match(/=\s*r(#{0,16})"([\s\S]*)"\1\s*;/); assert.ok(raw, "exec grammar literal changed representation");
+      if (expected[index].result.exec.format.definition === raw[2]) emit(constant, ["exec", "format", "definition"], raw[2]!);
+    }
+    if (job.reference_input.operation === "script_value") {
+      assert.ok(main.includes("from_value::<codex_protocol::mcp::CallToolResult>(result)") && main.includes("from_value::<codex_protocol::models::ResponseInputItem>(v[\"item\"]"), "script values must come from the actual typed results");
+      if (job.reference_input.mcp) { const type = await resolveType("codex_protocol::mcp::CallToolResult"); assert.ok(type); await walk(type, expected[index].result.value, ["value"]); }
+      // An uploaded file reaches a script as its ID inside the joined text, so the member is seen as that exact fragment.
+      for (const item of Array.isArray(job.reference_input.item?.output) ? job.reference_input.item.output : []) {
+        const owner = await resolveType(`codex_protocol::models::${item.type === "input_audio" ? "AudioReference" : "ImageReference"}`); assert.ok(owner);
+        if (!["input_audio", "input_image"].includes(item.type) || typeof item.file_id !== "string") continue;
+        const variant = children(owner, ["enum_variant"]).find(unit => unit.label === "File"); assert.ok(variant);
+        const field = children(variant, ["field_declaration"]).find(unit => unit.label === "file_id"); assert.ok(field);
+        for (const unit of [variant, field]) emit(unit, ["value"], item.file_id);
+      }
     }
     if (job.reference_input.operation === "catalog_wait" && (!job.reference_path.length || job.reference_path[0] === "declaration")) {
       assert.ok(main.includes('"declaration":tools::wait_spec::create_wait_tool'), "wait wire observations require the actual typed source factory");

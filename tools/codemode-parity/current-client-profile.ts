@@ -6,6 +6,7 @@ import type { CurrentInventory } from "./current-inventory";
 import { capturedCommand } from "./current-command";
 import { sha256, type Artifact } from "./qualification";
 import { parseLosslessJson, type FunctionWitness } from "./current-witness";
+import { attributedFunction } from "./current-source-attributes";
 import { compareClientObservations, readPeerTrace } from "./current-client-observable";
 export { normalizeClientObservation } from "./current-client-observable";
 import { currentClientCases, expandedClientInput } from "./current-client/cases";
@@ -49,10 +50,15 @@ function byteOffset(bytes: Uint8Array, line: number, column: number): number {
 }
 export type GeneratedMacroBodyEntry = { kind:"generated-macro-body"; macro:{id:string;sha256:string}; function:string;count:number;entryRegion:number[];
   file:string;start:number;end:number;fileSha256:string;behavioralCoverage:false };
-export type SourceEntryMappings = { linked:FunctionWitness[];mappings:any[];generatedMacroBodies:GeneratedMacroBodyEntry[] };
+/** Entered code outside every named function: a closure in a function's attribute, such as a logging field of `tracing::instrument`,
+ *  or the closure that fills a static. It names the declaration it belongs to and credits nothing. */
+export type UncreditedBodyEntry = { kind:"attribute-body"|"static-initializer"; owner:{id:string;sha256:string}; function:string;count:number;entryRegion:number[];
+  file:string;start:number;end:number;fileSha256:string;behavioralCoverage:false };
+export type SourceEntryMappings = { linked:FunctionWitness[];mappings:any[];generatedMacroBodies:GeneratedMacroBodyEntry[];uncreditedBodies:UncreditedBodyEntry[] };
 export async function llvmSourceEntries(exported: any, inventory: CurrentInventory, sourceDirectory: string, sourceRepository: string): Promise<SourceEntryMappings> {
   const units = inventory.units.filter(unit => unit.kind === "function_item"), macros=inventory.units.filter(unit=>unit.kind==="macro_definition"),
-    files=new Set(inventory.files.map(file=>file.path)),source = new Map<string, Buffer>(), mappings: any[] = [],generatedMacroBodies:GeneratedMacroBodyEntry[]=[];
+    files=new Set(inventory.files.map(file=>file.path)),source = new Map<string, Buffer>(), mappings: any[] = [],generatedMacroBodies:GeneratedMacroBodyEntry[]=[],uncreditedBodies:UncreditedBodyEntry[]=[],
+    statics=inventory.units.filter(unit=>unit.kind==="static_item"||unit.kind==="const_item");
   for (const section of exported.data ?? []) for (const function_ of section.functions ?? []) {
     if (!(function_.count > 0)) continue;
     const entry = function_.regions.find((region: number[]) => region[7] === 0); if (!entry) continue;
@@ -75,11 +81,19 @@ export async function llvmSourceEntries(exported: any, inventory: CurrentInvento
       continue;
     }
     const unit = units.filter(unit => unit.file === file && unit.start <= start && end <= unit.end).sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
-    assert.ok(unit, `positive project-local LLVM function has no exact AST body mapping: ${file}:${start}-${end}`);
+    if (!unit) {
+      const initializer = statics.find(item => item.file === file && item.start < start && end < item.end);
+      const owner = initializer ?? attributedFunction(bytes, start, end, units.filter(item => item.file === file));
+      assert.ok(owner, `positive project-local LLVM function has no exact AST body mapping: ${file}:${start}-${end}`);
+      assert.equal(sha256(bytes.subarray(owner.start, owner.end)), owner.sha256, "LLVM owning declaration bytes differ");
+      uncreditedBodies.push({kind:initializer?"static-initializer":"attribute-body",owner:{id:owner.id,sha256:owner.sha256},function:function_.name,count:function_.count,
+        entryRegion:[...entry],file,start,end,fileSha256:sha256(bytes),behavioralCoverage:false});
+      continue;
+    }
     assert.equal(sha256(bytes.subarray(unit.start, unit.end)), unit.sha256); assert.equal(sha256(bytes), inventory.files.find(item => item.path === file)?.sha256);
     mappings.push({ id: unit.id, sha256: unit.sha256, function: function_.name, count: function_.count, entryRegion: entry, start, end, fileSha256: sha256(bytes) });
   }
-  return { linked: [...new Map(mappings.map(item => [item.id, { id: item.id, sha256: item.sha256 }])).values()].sort((a, b) => a.id.localeCompare(b.id)), mappings,generatedMacroBodies };
+  return { linked: [...new Map(mappings.map(item => [item.id, { id: item.id, sha256: item.sha256 }])).values()].sort((a, b) => a.id.localeCompare(b.id)), mappings,generatedMacroBodies,uncreditedBodies };
 }
 async function checkedBytes(proof: Artifact): Promise<Buffer> { const bytes = await readFile(proof.path); assert.equal(bytes.length, proof.bytes); assert.equal(sha256(bytes), proof.sha256); return bytes; }
 /** Re-run the profile decoder/exporter against the bound executable; stored positive JSON counts cannot authorize credit. */

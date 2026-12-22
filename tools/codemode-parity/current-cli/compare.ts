@@ -7,6 +7,7 @@ import { compareInterruption, sourceInterruption } from "./interruption-contract
 import { canonicalMcpSearchPackets } from "./mcp-search-contract";
 import { canonicalSelectedMcpCall, mcpSearchCallbackPlan, selectedMcpTranscript } from "./mcp-search-call";
 import { compareAvailabilityBoundary } from "./availability-contract";
+import { execItem, waitItem } from "./call-items";
 
 const callTypes = new Set(["function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output"]);
 const status = /^(Script (?:completed|failed|terminated|running with cell ID [^\n]+)\n)Wall time [0-9]+\.[0-9] seconds\nOutput:\n$/;
@@ -78,12 +79,11 @@ export function gatewayInput(scenario: CliScenario, mcp?: McpTranscript, freefor
   if (!scenario.interruption && interruption) throw Error("A generic scenario cannot claim user interruption");
   const actions = scenario.actions.map((action, index): ObjectValue => {
     const id = `probe-${scenario.id}-${index}`;
-    if (action.kind === "wait") return { type: "function_call", name: "wait", call_id: id, arguments: {
+    if (action.kind === "wait") return waitItem(id, {
       cell_id: action.cellId ?? "last_yielded_cell", yield_time_ms: action.yieldTimeMs ?? 1000, ...(action.terminate ? { terminate: true } : {}),
-    } };
-    const calls = [action.source, ...(action.followingSources ?? [])].map((input, extra) => ({
-      type: "custom_tool_call", name: "exec", call_id: id + (extra ? `-${extra}` : ""), input,
-    }));
+    }, action.members?.id, action.members);
+    const calls = [action.source, ...(action.followingSources ?? [])].map((input, extra) =>
+      execItem(id + (extra ? `-${extra}` : ""), input, action.members?.id, action.members));
     return calls.length > 1 ? { calls } : calls[0]!;
   });
   return {

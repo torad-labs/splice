@@ -56,7 +56,7 @@ export function apiBatches(jobs = apiJobs()): Array<{ caseId: string; inputSha25
     groups.set(entry, [...groups.get(entry) ?? [], job]);
   }
   return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([productionEntrypoint, jobs]) => {
-    const name = productionEntrypoint.includes("Arguments") ? "arguments" : productionEntrypoint.includes("Catalog") ? "catalog" : productionEntrypoint.includes("Metadata") ? "metadata" : "core";
+    const name = productionEntrypoint.includes("Arguments") ? "arguments" : productionEntrypoint.includes("Catalog") ? "catalog" : productionEntrypoint.includes("Metadata") ? "metadata" : productionEntrypoint.includes("ToolList") ? "tool_list" : "core";
     const inputSha256 = sha256(JSON.stringify(jobs));
     return { caseId: `core/api_${name}/${inputSha256.slice(0, 20)}`, inputSha256, productionEntrypoint, jobs };
   });

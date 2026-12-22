@@ -88,6 +88,7 @@ public object ModelMetadataProbe {
                 put("id", model.id); put("spellings", JsonArray(model.spellings.map(::JsonPrimitive)))
                 put("supports_original", model.supportsImageDetailOriginal)
                 put("use_responses_lite", model.useResponsesLite)
+                put("tool_mode", model.toolMode?.let(::JsonPrimitive) ?: JsonNull)
                 put("model_messages", model.modelMessages ?: JsonNull)
             }
         },

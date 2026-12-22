@@ -55,6 +55,16 @@ test("generated protobuf resolution requires exact include/build/schema paths an
  expect(names.has("fixture::grpc::Request::invented_helper")).toBe(false);
  expect(generatedProtoSymbols(files.filter(file=>!file.path.endsWith("build.rs")),()=> "fixture::grpc").size).toBe(0);
 });
+test("a second build system's import names the same generated messages only as the exact other half of the include",()=>{
+ const build={path:"codex-rs/protocol/build.rs",source:'glob::glob("src/grpc/*.proto"); tonic_prost_build::configure().compile_with_config();'};
+ const wire={path:"codex-rs/protocol/src/grpc/wire.proto",source:'syntax="proto3";package fixture.v1;message Request { string id=1; }'};
+ const names=(module:string)=>generatedProtoSymbols([{path:"codex-rs/protocol/src/grpc/mod.rs",source:module},build,wire],()=>"fixture::grpc");
+ const twin="fixture::grpc::made::fixture::v1::Request",include='#[cfg(not(other_build))] tonic::include_proto!("fixture.v1");';
+ const both=names('#[cfg(other_build)] pub use made::fixture::v1::*; '+include);
+ expect(both.get(twin)?.schema).toEqual(both.get("fixture::grpc::Request")!.schema);
+ expect(both.has("fixture::grpc::made::fixture::v1::Missing")).toBe(false);
+ for(const module of ['pub use made::fixture::v1::*; '+include,'#[cfg(third_build)] pub use made::fixture::v1::*; '+include,'#[cfg(other_build)] pub use made::fixture::v2::*; '+include,'#[cfg(other_build)] pub use made::fixture::v1::*; tonic::include_proto!("fixture.v1");'])expect(names(module).has(twin)).toBe(false);
+});
 test("identical control values cannot hide completion before held notification delivery",()=>{
  const input={fault_mode:"wait-missing-completed-notification"};
  const returned=(step_index:number)=>({type:"operation_returned",step_index});

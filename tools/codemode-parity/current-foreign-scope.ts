@@ -304,9 +304,10 @@ export function foreignMemberScope(files: ScopeFile[], raw: AstMatch[], temporar
     if (type.kind === "type_item") for (const ref of nodesWithin(type.file,type.start,type.end).filter(node => ["type_identifier", "scoped_type_identifier"].includes(node.ruleId))) {
       for (const target of contextualName(ref.text,type)) if (target !== type) members.push(...memberTargets(target, name, visited));
     }
-    if (!members.length && name === "default") {
+    const derived = ({ default: "Default", serialize: "Serialize", deserialize: "Deserialize" } as Record<string, string>)[name];
+    if (!members.length && derived) {
       const source = files.find(file => file.path === type.file)?.source ?? "", prefix = Buffer.from(source).subarray(Math.max(0, type.start - 1200), type.start).toString().split(/\n\s*\n/).at(-1) ?? "";
-      if (/#\[derive\([^\]]*\bDefault\b[^\]]*\)\]/.test(prefix)) members.push(type);
+      if (new RegExp(`#\\[derive\\([^\\]]*\\b${derived}\\b[^\\]]*\\)\\]`).test(prefix)) members.push(type);
     }
     const headers = type.kind === "trait_item" ? [type] :
       implementations(type).filter(item => item.kind === "impl_item" && /\sfor\s/.test(item.text.slice(0, item.text.indexOf("{"))));

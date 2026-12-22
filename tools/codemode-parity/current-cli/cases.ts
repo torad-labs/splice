@@ -29,6 +29,14 @@ export const controlScenarios: readonly CliScenario[] = [
     { kind: "exec", source: '// @exec: {"yield_time_ms": 1, "max_output_tokens": 1000}\nawait new Promise(r=>setTimeout(r,180)); text("splice-parity-empty-yield-suffix");' },
     { kind: "wait" },
   ] },
+  // OpenAI's service names, marks and places its own items. Codex keeps a prefixed ID and sends all three back.
+  { schema: 1, id: "call-members", actions: [
+    { kind: "exec", source: '// @exec: {"yield_time_ms": 1, "max_output_tokens": 1000}\ntext("splice-parity-members"); await new Promise(r=>setTimeout(r,180)); text("splice-parity-members-end");',
+      members: { id: "ctc_splice_parity", status: "completed", namespace: "functions" } },
+    { kind: "wait", members: { id: "fc_splice_parity", status: "completed", namespace: "functions" } },
+    // A cell ID that neither side gave out, so the whole wait item is the same on both.
+    { kind: "wait", cellId: "splice-parity-no-such-cell", members: { id: "fc_splice_parity_missing", status: "completed", namespace: "functions" } },
+  ] },
   { schema: 1, id: "silent", actions: [{ kind: "exec", source: '1+1;' }] },
 ];
 

@@ -5,18 +5,18 @@ import { sha256 } from "./qualification";
 export const preDispatchControl = {
   schema: 1,
   id: "cli-pre-dispatch/readiness-cancellation",
-  sourceRevision: "360319d8dee62d87e2d59fc0c21805d79519cfed",
-  sourceCliSha256: "9f373de14829ef33c372ae9751ec958394624be1be5d35f2031fcdcef7055a0c",
-  nativeHostSha256: "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
+  sourceRevision: "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+  sourceCliSha256: "21afd98ed7f9ad44771d6b48f85172d2e34a8bb133bdc297775f8771a9da548b",
+  nativeHostSha256: "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
   sourceUnit: {
-    id: "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@10757",
-    sha256: "ef71ef5a3668becd82c622f98d387c891188c62765cc3cd2c2e30a6e37fc8ef3",
-    file: "codex-rs/core/src/tools/code_mode/delegate.rs", start: 10757, end: 11068,
+    id: "codex-rs/core/src/tools/code_mode/delegate.rs#function_item@13543",
+    sha256: "9fc5df1a791601ca818c411a315ac6677dcafbda81ddbcf73b1d7fc478b73a00",
+    file: "codex-rs/core/src/tools/code_mode/delegate.rs", start: 13543, end: 13965,
   },
   symbols: {
-    ready: "_RNvMNtNtNtCsak7ms9wL4Bg_10codex_core5tools9code_mode8delegateNtB2_22CodeModeDispatchBroker28mark_cell_ready_for_dispatch",
-    wait: "_RNCNCNvNtNtNtCsak7ms9wL4Bg_10codex_core5tools9code_mode8delegate34wait_until_cell_ready_for_dispatch00Bb_",
-    remove: "_RNvNtNtNtCsak7ms9wL4Bg_10codex_core5tools9code_mode8delegate20remove_dispatch_gate",
+    ready: "_RNvMs2_NtNtNtCs7t0g1dy4qwK_10codex_core5tools9code_mode8delegateNtB5_22CodeModeDispatchBroker28mark_cell_ready_for_dispatch",
+    wait: "_RNCNCNvNtNtNtCs7t0g1dy4qwK_10codex_core5tools9code_mode8delegate34wait_until_cell_ready_for_dispatch00Bb_",
+    remove: "_RNvNtNtNtCs7t0g1dy4qwK_10codex_core5tools9code_mode8delegate20remove_dispatch_gate",
   },
   scheduling: {
     startup: "ptrace exec catchpoint through same-PID env wrapper",

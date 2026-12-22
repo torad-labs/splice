@@ -3,9 +3,12 @@ export type ObjectValue = { [key: string]: Json };
 export type AvailabilityToolMode = "direct" | "code_mode" | "code_mode_only";
 export type NativeHostExpectation = { kind: "required" } | { kind: "disabled"; feature: "code_mode_host" };
 
+/** Optional members that OpenAI's service puts on a call item. Codex sends them back; without them the item keeps its required members only. */
+export type CallMembers = { id: string; status: string; namespace: string };
+
 export type CliAction =
-  | { kind: "exec"; source: string; followingSources?: string[] }
-  | { kind: "wait"; cellId?: string; yieldTimeMs?: number; terminate?: boolean };
+  | { kind: "exec"; source: string; followingSources?: string[]; members?: CallMembers }
+  | { kind: "wait"; cellId?: string; yieldTimeMs?: number; terminate?: boolean; members?: CallMembers };
 
 export interface CliScenario {
   schema: 1;

@@ -95,13 +95,16 @@ export function assertUnacceptedClear(observed: any, nonce: string): void {
   assert.ok(typeof observed.oldRecordId === "string" && observed.oldRecordId.length > 0);
   assert.ok(Array.isArray(observed.beforeRecords) && observed.beforeRecords.length > 0);
   assert.ok(Array.isArray(observed.afterRecords));
-  const authority = (records: any[]) => records.map(({ updatedAt, ...record }) => record);
+  // A record's revision counts its saves, and refreshing updatedAt is one. Both may only grow; everything else must be identical.
+  const authority = (records: any[]) => records.map(({ updatedAt, revision, ...record }) => record);
   assert.deepEqual(authority(observed.afterRecords), authority(observed.beforeRecords),
     "unaccepted clear must retain original durable branch authority unchanged");
   observed.beforeRecords.forEach((record: any, index: number) => {
     const after = observed.afterRecords[index];
     assert.ok(Number.isFinite(record.updatedAt) && Number.isFinite(after.updatedAt) && after.updatedAt >= record.updatedAt,
       "request touch must retain a monotonic numeric timestamp");
+    assert.ok(Number.isSafeInteger(record.revision) && Number.isSafeInteger(after.revision) && after.revision >= record.revision,
+      "request touch must retain a monotonic integer revision");
   });
   const old = observed.beforeRecords.filter((record: any) => record.id === observed.oldRecordId);
   assert.equal(old.length, 1); assert.equal(old[0].outerCallId, observed.oldOuterCallId);

@@ -5,6 +5,10 @@ import {assertTokenizerCorpus}from"./current-tokenizer-fixtures";
 import {jsonCorpusFixtures,assertJsonCorpus}from"./current-json-fixtures";
 import {generatedProtoSymbols}from"./current-proto-scope";
 import {parseLosslessJson,assertObservableJsonKeyOrder}from"./current-witness";
+import {referenceSchemaSha256}from"./current-grpc-reference";
+import {readCurrentRecord}from"./current-records";
+import {sha256}from"./qualification";
+import type {CurrentInventory}from"./current-inventory";
 
 test("active gRPC client functions cannot be waived as transport context",()=>{
  expect(contextReason({id:"client",file:"codex-rs/code-mode/src/grpc_session/operations.rs",kind:"function_item",label:"wait",line:1,start:0,end:2,sha256:"a".repeat(64),ownership:"ported"})).toBeUndefined();
@@ -97,3 +101,8 @@ test("constant peer errors cannot hide changed Execute source, caller id, option
  expect(()=>compareClientObservations(result,result,input,[],[])).toThrow("omitted its actual Execute");
 });
 
+test("the reference driver, the inventory and Splice pin one protobuf schema",async()=>{
+ const schema=readCurrentRecord<CurrentInventory>("inventory").files.filter(file=>file.path.endsWith("/codex.code_mode.v1.proto"));
+ expect(schema.map(file=>file.sha256)).toEqual([referenceSchemaSha256]);
+ expect(sha256(await Bun.file(new URL("../../integrations/codemode/src/main/resources/splice/codemode/native/grpc/codex.code_mode.v1.proto",import.meta.url)).bytes())).toBe(referenceSchemaSha256);
+});

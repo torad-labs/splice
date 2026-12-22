@@ -8,6 +8,8 @@ import { resolve } from "node:path";
 import { sha256 } from "./qualification";
 import type { HostFrame, TraceEvent } from "./native-reference";
 
+/** The protobuf schema of the reference release; the inventory holds the same hash for Codex's own file. */
+export const referenceSchemaSha256 = "7914aae4e5e9cf291b91963da081b236319a90bebc5e52d42e1377b8968e0369";
 type Binding = { sessionId: string; metadata: grpc.Metadata; lease: any; subscription: any };
 type PendingDelegate = { binding: Binding; invocationId?: string; notificationId?: string };
 /** Independent official gRPC reference; never sends the lossy legacy stdio input_json representation. */
@@ -45,7 +47,7 @@ export class CurrentGrpcReference {
   }
   private async start(): Promise<void> {
     const schema = resolve(import.meta.dir, "../../integrations/codemode/src/main/resources/splice/codemode/native/grpc/codex.code_mode.v1.proto");
-    if (sha256(await readFile(schema)) !== "6f2807bacb88e3ac501a17b38e361610e5f96539b9d656c4726261b55d1a4136") throw new Error("current gRPC reference schema does not match pinned source");
+    if (sha256(await readFile(schema)) !== referenceSchemaSha256) throw new Error("current gRPC reference schema does not match pinned source");
     const definition = loader.loadSync(schema, { longs: String, enums: Number, defaults: false, oneofs: true });
     const packageDefinition: any = grpc.loadPackageDefinition(definition);
     await new Promise<void>((accept, reject) => { this.bridge.once("error", reject); this.bridge.listen(0, "127.0.0.1", accept); });

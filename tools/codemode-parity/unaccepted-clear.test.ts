@@ -4,7 +4,7 @@ import { assertClearedResults, assertUnacceptedClear } from "./gateway-cases";
 const nonce = "0123456789abcdef0123456789abcdef";
 function observation(): any {
   const record = { id: "retained-durable-record", outerCallId: `outer-${nonce}`, source: "text(await tools.Read({}));",
-    updatedAt: 1000,
+    updatedAt: 1000, revision: 16,
     results: { owned: { output: "accepted" } }, pending: [], issued: [{ calls: [{ clientId: "owned" }] }],
     nativeSegments: [{ items: [{ type: "reasoning", id: `rs-${nonce}` }] }] };
   const packet = [
@@ -43,6 +43,10 @@ test("rejects destroying retained authority or claiming an owned callback was un
   expect(() => assertUnacceptedClear(owned, nonce)).toThrow();
   const clock = observation(); clock.afterRecords = structuredClone(clock.beforeRecords); clock.afterRecords[0].updatedAt = 999;
   expect(() => assertUnacceptedClear(clock, nonce)).toThrow();
+  const saved = (edit: (record: any) => void) => { const value = observation(); value.afterRecords = structuredClone(value.beforeRecords); edit(value.afterRecords[0]); return () => assertUnacceptedClear(value, nonce); };
+  expect(saved(record => { record.updatedAt = 1007; record.revision = 18; })).not.toThrow();
+  for (const revision of [15, 16.5, "17", undefined]) expect(saved(record => { record.revision = revision; })).toThrow();
+  expect(saved(record => { record.revision = 18; record.source = "changed"; })).toThrow();
 });
 
 function acceptedClear(): any {

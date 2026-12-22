@@ -1,4 +1,4 @@
-/** Real Claude Code 2.1.310 -> isolated jar -> loopback scripted Responses SSE.
+/** Real Claude Code 2.1.355 -> isolated jar -> loopback scripted Responses SSE.
  * No live model, inherited credentials or production writes. Only synthetic fixture content is captured.
  * Importing this module does not start processes or listeners.
  */
@@ -15,8 +15,9 @@ import { assertNativeSequential } from "./interactive-sequential";
 import { isErrno, recordHandledError } from "../gate/src/lib/handled-error";
 import { waitForDaemonHealth } from "../e2e/src/lib/private-daemon.ts";
 
-// why: Claude Code 2.1.310 where its installer keeps it, in the home of whoever runs the qualification.
-export const CLIENT = resolve(homedir(), ".local/share/claude/versions/2.1.310");
+// why: Claude Code 2.1.355 where its installer keeps it, in the home of whoever runs the qualification. The installer keeps
+// only its last few versions, so a later qualification has to move this to one that is installed.
+export const CLIENT = resolve(homedir(), ".local/share/claude/versions/2.1.355");
 const MODEL = "gpt-6.1-sol";
 const SUMMARY = "PROBE_READABLE_REASONING: inspect the callback file, then run the Bash tool exactly once.";
 const SECOND_SUMMARY = "PROBE_SECOND_REASONING: read the already accepted effect file from the new model round.";
@@ -495,7 +496,7 @@ export async function main(argv: string[]): Promise<number> {
   const env = safeEnv(root); mkdirSync(env.TMPDIR!, { recursive: true });
   const v = Bun.spawnSync([CLIENT, "--version"], { cwd: root, env, stdout: "pipe", stderr: "pipe" });
   const version = v.stdout.toString().trim();
-  if (v.exitCode !== 0 || !version.startsWith("2.1.310 ")) throw new Error("required Claude Code version is not 2.1.310");
+  if (v.exitCode !== 0 || !version.startsWith("2.1.355 ")) throw new Error("required Claude Code version is not 2.1.355");
   const receipt: Obj = { kind: "splice-real-client-parity-probe", startedAt: new Date().toISOString(),
     probeVersion: PROBE_VERSION, probeSha256: await sha(fileURLToPath(import.meta.url)),
     invocationMode: "interactive-pty-v1", terminalColumns: 160, terminalRows: 60,

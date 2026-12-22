@@ -33,10 +33,23 @@ declare module 'claude-code' {
       ): Promise<{ status: number; ok: boolean; text: string }>
     }
     clock: { sleep(ms: number): Promise<unknown> }
+    ui: {
+      resolve(e: ToolRow): { Box: Element; Text: Element; Code: Element }
+      invalidate(event: 'ui.render'): unknown
+    }
+  }
+  type Element = (props: never) => null
+  type ToolRow = {
+    surface: 'terminal' | 'desktop' | 'vscode' | 'mobile'
+    props: { tool: string; tool_use_id: string; input: unknown; isRunning: boolean; isErrored: boolean; isExpanded?: boolean }
   }
   type Next = ((e: unknown) => Promise<unknown>) & { signal: AbortSignal }
   export type Register = (on: {
     (event: 'session.start', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown
+    (event: 'ui.render', matcher: { component: 'ToolUse' }, hook: ($: Engine, e: ToolRow, next: Next) => unknown): unknown
   }) => unknown
+  global {
+    const h: (tag: Element, props: Record<string, unknown> | null, ...children: unknown[]) => unknown
+  }
 }

@@ -73,6 +73,8 @@ internal data class LaunchTopology(
     val remote: Map<String, RemoteConfig> = emptyMap(),
     val harnesses: HarnessCatalog = HarnessCatalog(),
     val logins: List<ClaudeLoginLocation> = emptyList(),
+    /** `[daemon] client_scripts` as booted: whether a terminal session on the door runs GPT's scripts itself. */
+    val clientScripts: Boolean = true,
 )
 
 /** V4-162: which splice.toml version the daemon runs, and whether the file has moved past it in a way

@@ -20,6 +20,9 @@ internal class HeadCodeModeControls {
 
     internal fun bridge(head: String): CodexCodeModeBridge? = bridges[head]
 
+    /** Whether any provider here runs Code Mode. */
+    internal fun any(): Boolean = bridges.isNotEmpty()
+
     /** The next step of client-run script [run], on whichever head sent it; null when none holds it. */
     internal suspend fun clientStep(run: String, request: ClientScriptRequest): ClientScriptStep? =
         bridges.values.firstNotNullOfOrNull { it.clientScripts.step(run, request) }

@@ -17,7 +17,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -32,6 +34,7 @@ import splice.app.DaemonStartup
 import splice.core.auth.RefreshAttempt
 import splice.core.testing.TestPorts
 import splice.head.awaitListening
+import splice.launch.recipe.LaunchRecipeArgs
 import splice.storage.config.FileHeldKey
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -173,6 +176,30 @@ class GatewayNoHeadsDaemonTest {
             }
         }
 
+    @Test
+    fun `a terminal launch loads the script mod for a Code Mode provider, once, unless splice toml switches it off`() =
+        runBlocking {
+            try {
+                val config = responsesWithCodeMode()
+                val scripts = listOf(
+                    "--allowedTools=mcp__splice-scripts__run",
+                    "--plugin-dir=${statePaths.stateDir.resolve("splice-scripts")}",
+                )
+                running(config) {
+                    val first = launchArgv(listOf("-n", "probe"))
+                    assertEquals(scripts, first.subList(1, 3), "$first")
+                    assertEquals(listOf("-n", "probe"), first.takeLast(2))
+                    val given = LaunchRecipeArgs.callerArgs(first.drop(1), statePaths.stateDir, wrapped = true)
+                    assertEquals(first, launchArgv(given), "a relaunch names the mod once")
+                }
+                val off = config.replace("[providers.gamma]\n", "client_scripts = false\n[providers.gamma]\n")
+                assertFalse(running(off) { launchArgv(emptyList()) }.any { it in scripts })
+                assertFalse(running(toml(heads = false)) { launchArgv(emptyList()) }.any { it in scripts })
+            } finally {
+                stop()
+            }
+        }
+
     /** One turn of [case]: it reaches that provider alone, as its model, under its key and nobody's else. */
     @Test
     fun `a local laptop gateway follows the live roster for launches and the next tier turn`() = runBlocking {
@@ -256,6 +283,17 @@ class GatewayNoHeadsDaemonTest {
         withTimeout(20_000) {
             while (listed() != ids) delay(100.milliseconds)
         }
+    }
+
+    private suspend fun launchArgv(words: List<String>): List<String> {
+        val launch = client.post("http://127.0.0.1:$controlPort/launch/claude") {
+            header("Authorization", "Bearer ${MgmtKey(statePaths).get()}")
+            header("Content-Type", "application/json")
+            setBody("""{"args":${JsonArray(words.map(::JsonPrimitive))}}""")
+        }
+        val body = launch.bodyAsText()
+        assertEquals(200, launch.status.value, body)
+        return json.parseToJsonElement(body).jsonObject.getValue("argv").jsonArray.map { it.jsonPrimitive.content }
     }
 
     private suspend fun launchModel(): String {

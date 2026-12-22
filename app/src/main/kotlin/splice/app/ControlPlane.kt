@@ -32,6 +32,7 @@ import splice.app.control.ProcessReads
 import splice.app.control.ServerModeSource
 import splice.app.control.SessionPortsWiring
 import splice.app.control.UsagePortsWiring
+import splice.app.control.codemode.ClientScriptLaunch
 import splice.app.daemon.BootedTopology
 import splice.app.head.HeadProbeReadings
 import splice.app.head.LaunchSpeedWiring
@@ -59,6 +60,7 @@ import splice.client.wrap.WrappedHead
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
+import splice.desktop.setup.ClientScriptMod
 import splice.harness.workers.GathererHeads
 import splice.head.HeadDeps
 import splice.launch.RemoteCommands
@@ -373,6 +375,13 @@ internal class ControlPlane(
     ): LaunchService {
         val sharing = bound.host.sharing
         val modMcp = ModMcpLaunch(ownMcp, modLaunches, sharing, statePaths.stateDir, log)
+        val scripts = ClientScriptLaunch(
+            ClientScriptMod(statePaths),
+            port,
+            on = topology.launches.clientScripts,
+            codeMode = providerAssembly.codeModeControls::any,
+            log,
+        )
         claudeLogin.owner.places().map { it.head }.distinct().forEach(loginChanges::publish)
         return launch.service(
             sharing,
@@ -380,7 +389,7 @@ internal class ControlPlane(
             bound.live,
             modLaunches,
             plugins = LaunchPlugins(
-                peerLaunch = modMcp.asPeerLaunch(),
+                peerLaunch = LaunchService.PeerLaunch { _, recipe -> scripts.added(modMcp.added(recipe)) },
                 remotes = services.remotes,
                 speeds = speeds.of(heads, services.desktop?.servedProviders),
                 door = services.desktop?.claude,

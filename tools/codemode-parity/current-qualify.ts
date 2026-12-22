@@ -62,6 +62,7 @@ export async function qualifyCurrent(options: Map<string, string>): Promise<void
     executions, java, candidateConformant: true, qualified: false, seal: "", known_soft_spots: [
       "Deployment and interactive client execution are Linux only. Other packaged platforms are proven by source-linked native executable identity, not interactive deployment evidence.",
       "Ported function witnesses bind exact source bodies to named input cases and actual function-entry counters. This is not statement/branch coverage or an exhaustive scheduler interleaving proof; unlinked behavioral declarations block qualification.",
+      "Codex asks its local script host to truncate output; Splice truncates after joining observations. Above the host's limits for one observation (1 MiB of text, 8 MiB of images, 62 MiB of audio) Codex adds a note about the loss and Splice does not.",
       "Source-based standalone oracles retain data-type shims. Production gateway discovery, persistence and delivery are separate mandatory executions.",
       ...(inputs.provenance?.known_soft_spots ?? []),
       ...executions.flatMap(execution => execution.known_soft_spots ?? []),

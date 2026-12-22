@@ -103,8 +103,8 @@ Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
 The 0.179 ledger lists 35,553 source units. 442 are compared with Splice through named
-mandatory cases, 927 belong to the packaged host, and 33,692 are context that a source
-predicate excludes. The other 492 are unreviewed, and 55 references are unresolved.
+mandatory cases, 927 belong to the packaged host, and 33,869 are context that a source
+predicate excludes. The other 315 are unreviewed, and 55 references are unresolved.
 These are completeness blockers for `inventory-check` and `qualify-current`. Each one
 needs a concrete witness or an explicit source predicate; a path or file name is not one.
 
@@ -114,6 +114,13 @@ sub-agent tools. `current-reached-through.ts` then checks every recorded referen
 code reaches the unit by any route that passes none of them, the exclusion no longer applies
 and the unit counts as unreviewed. The rule only limits what a reviewed reason may claim.
 It excludes nothing itself.
+
+Known difference from Codex 0.179: Codex asks its local script host to truncate output by
+default, and Splice truncates it itself. The Claude client runs a script's tools between
+requests, so one answer can join several observations of a cell, and Splice truncates once,
+after joining. Up to the host's limits for one observation (1 MiB of text, 8 MiB of images,
+62 MiB of audio) both give the same text. Above them Codex drops the rest and adds a note
+about the loss; Splice does not.
 
 Candidate conformance runs before installation and exits successfully as
 `CANDIDATE_CONFORMANT` only after every candidate proof passes. Its sealed receipt

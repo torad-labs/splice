@@ -525,16 +525,17 @@ splice reads the setting each time it lays the launcher. Run `splice desktop on`
 
 ### GPT scripts in Desktop Code sessions
 
-`client_scripts = true` lets Desktop Code sessions on the door run GPT's scripts themselves. It is off unless you set it.
+Desktop Code sessions on the door run GPT's scripts themselves. This is on by default. To turn it off:
 
 ```toml
 [desktop]
-client_scripts = true
+client_scripts = false
 ```
 
-GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Normally splice parks a script each time it calls a tool and resumes it on the session's next request. With this setting, a session gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
+GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Elsewhere, and with the setting off, splice parks a script each time it calls a tool and resumes it on the session's next request. A Desktop Code session gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
 
 - The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
+- Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
 - Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.
 - It applies to Claude Desktop's Code tab on this machine's door. Terminal sessions, sessions on another machine's door, and agents that are not given the script tool keep the parked way. So does a conversation that already holds a parked script, until it is compacted.
 

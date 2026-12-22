@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **`[desktop] client_scripts`: Desktop Code sessions can run GPT's scripts themselves (off by default).** Each script is
+- **Desktop Code sessions run GPT's scripts themselves; `[desktop] client_scripts = false` turns it off.** Each script is
   one tool call, and its own calls run in the session beside it, so a script is no longer parked between requests or cut
   short when its session moves on. See
   [GPT scripts in Desktop Code sessions](docs/wiki/configuration-reference.md#gpt-scripts-in-desktop-code-sessions).

@@ -45,8 +45,9 @@ public data class DesktopConfig(
      *  when they take seatd's default placement. */
     val seatGroup: String? = null,
     /** `[desktop] client_scripts`: Desktop Code sessions run GPT's scripts themselves, through a mod Splice loads into
-     *  them. Off, and in every other client, Splice carries each script's calls across the session's requests. */
-    val clientScripts: Boolean = false,
+     *  them. On unless switched off; off, and in every other client, Splice carries each script's calls across the
+     *  session's requests. */
+    val clientScripts: Boolean = true,
 ) {
     /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
     public val millionVariantBar: Long
@@ -177,7 +178,7 @@ private class DesktopTableCheck {
     }
 
     private fun clientScripts(): Boolean {
-        val value = keys[CLIENT_SCRIPTS_KEY] ?: return false
+        val value = keys[CLIENT_SCRIPTS_KEY] ?: return true
         val written = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
         if (written == null) fault(listOf(CLIENT_SCRIPTS_KEY), TRUE_OR_FALSE, lines[CLIENT_SCRIPTS_KEY])
         return written ?: false

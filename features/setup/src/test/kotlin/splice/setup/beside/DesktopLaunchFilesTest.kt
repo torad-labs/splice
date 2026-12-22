@@ -41,7 +41,7 @@ class DesktopLaunchFilesTest {
                 "CLAUDE_CODE_HOST_AUTH_ENV_VAR" to selector,
             )
             f.run(vars)
-            assertEquals(prefix + if (url in doorUrls) f.wordsWithPeer else f.words, f.args())
+            assertEquals(prefix + if (url in doorUrls) f.doorWords else f.words, f.args())
             assertEquals(token, f.env("ANTHROPIC_AUTH_TOKEN"))
             assertEquals(api, f.env("ANTHROPIC_API_KEY"))
         }
@@ -139,7 +139,7 @@ class DesktopLaunchFilesTest {
                 "${f.state}/desktop-harnesses.json",
                 "--extra-settings",
                 "${f.state}/desktop-hooks.json",
-            ) + f.wordsWithPeer,
+            ) + f.doorWords,
             f.args(),
         )
         Files.delete(f.pipe)
@@ -290,7 +290,7 @@ class DesktopLaunchFilesTest {
             val caps = """{"modelSettings":{"ink":{"autoCompactWindow":409600}}}"""
             Files.writeString(f.state.resolve("desktop-code-windows.json"), caps)
             f.run(mapOf("ANTHROPIC_BASE_URL" to "http://localhost:4567/door"))
-            assertEquals(prefix + f.wordsWithPeer.first() + "--settings", f.args().take(prefix.size + 2))
+            assertEquals(prefix + f.doorWords.first() + "--settings", f.args().take(prefix.size + 2))
 
             // Taken out of splice.toml, the next lay passes no group.
             f.configure("[desktop]\n")
@@ -300,22 +300,21 @@ class DesktopLaunchFilesTest {
         }
 
     @Test
-    fun `only a door session of an install that switched client scripts on loads the script mod`() =
+    fun `every door session loads the script mod unless splice toml switches client scripts off`() =
         UserHome.within(home) {
             val f = DesktopFileRig(home)
             val door = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door")
             val mod = f.state.resolve("splice-scripts")
-            val flags = listOf("--allowedTools=mcp__splice-scripts__run", "--plugin-dir=$mod")
+            f.configure("[desktop]\nclient_scripts = false\n")
             f.putIn(4567)
             f.run(door)
-            assertFalse(f.args().any { it in flags }, "off unless switched on")
+            assertEquals(f.doorWords - f.scriptFlags.toSet(), f.args().takeLast(f.doorWords.size - f.scriptFlags.size))
             assertFalse(Files.exists(mod))
 
-            f.configure("[desktop]\nclient_scripts = true\n")
+            f.configure("[desktop]\n")
             f.putIn(4567)
             f.run(door)
-            assertEquals(flags, f.args().filter { it in flags })
-            assertEquals(f.wordsWithPeer, f.args().takeLast(f.wordsWithPeer.size + flags.size) - flags.toSet())
+            assertEquals(f.doorWords, f.args().takeLast(f.doorWords.size))
             val module = mod.resolve("hooks/register.ts")
             val written = Files.readString(module)
             assertTrue("'http://127.0.0.1:4567/hooks/scripts'" in written, written.take(900))
@@ -329,9 +328,9 @@ class DesktopLaunchFilesTest {
             assertEquals(stamp, Files.getLastModifiedTime(module))
 
             f.run(mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/remote-door"))
-            assertFalse(f.args().any { it in flags }, "another machine's door runs its own scripts")
+            assertFalse(f.args().any { it in f.scriptFlags }, "another machine's door runs its own scripts")
             f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
-            assertFalse(f.args().any { it in flags })
+            assertFalse(f.args().any { it in f.scriptFlags })
 
             assertTrue(DesktopPrograms(f.state).remove())
             assertFalse(Files.exists(mod), "removing Splice from Desktop takes the mod and its folder")

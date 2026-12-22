@@ -342,8 +342,8 @@ describe("splice.torad.ai's website", () => {
       const usage = [...literals.matchAll(/"([^"]*)"/g)].map((m) => m[1]!).join("");
       return usage.split(" | ").map((p) => p.trim().replace(/^\[|\]$/g, "").split(/\s+/)[0]!);
     };
-    const share = verbs("app/src/main/kotlin/splice/app/cli/share/ShareCommand.kt", "SHARE_USAGE");
-    const remote = verbs("app/src/main/kotlin/splice/app/cli/share/RemoteCommand.kt", "REMOTE_USAGE");
+    const share = verbs("features/share/src/main/kotlin/splice/share/command/ShareCommand.kt", "SHARE_USAGE");
+    const remote = verbs("features/share/src/main/kotlin/splice/share/command/RemoteCommand.kt", "REMOTE_USAGE");
     const all = words(page);
     const unknown = [
       ...[...all.matchAll(/\bsplice share (\w+)/g)].map((m) => m[1]!).filter((v) => !share.includes(v)).map((v) => `splice share ${v}`),

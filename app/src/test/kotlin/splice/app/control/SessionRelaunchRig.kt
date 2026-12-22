@@ -19,7 +19,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.sessions.SessionsRelaunchCommand
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.client.wrap.WrapStateStore
@@ -46,6 +45,7 @@ import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
 import splice.launch.recipe.LaunchService
 import splice.launch.wrap.WrappedClaudeLaunch
+import splice.sessions.command.relaunch.SessionsRelaunchCommand
 import splice.sessions.http.teams.SessionDriver
 import splice.sessions.registry.DarwinPs
 import splice.sessions.registry.PidAlive
@@ -216,6 +216,7 @@ internal abstract class SessionRelaunchRig {
                 sessions = registry(),
                 environment = processes,
                 ancestors = SessionsRelaunchCommand.Ancestors { emptySet() },
+                err = TerminalOutput {},
             ).run()
             return exit to said
         }

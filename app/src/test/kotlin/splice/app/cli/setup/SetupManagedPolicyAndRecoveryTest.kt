@@ -22,7 +22,6 @@ import splice.app.cli.desktop.DesktopCommandHooks
 import splice.app.cli.desktop.DesktopConfirm
 import splice.app.cli.desktop.DirectWritableProbe
 import splice.app.cli.desktop.ManagedSettingsInstaller
-import splice.app.cli.hook.StreamTerminal
 import splice.app.desktop.setup.DesktopProcessStarter
 import splice.app.desktop.setup.SideBySideDesktop
 import splice.app.desktop.setup.SideBySideUi
@@ -41,6 +40,7 @@ import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.onboarding.DaemonRestart
+import splice.sessions.command.hook.StreamTerminal
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.terminal.ConfirmPrompt

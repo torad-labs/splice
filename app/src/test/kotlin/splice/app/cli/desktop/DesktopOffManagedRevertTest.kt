@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.SetupAgyCheck
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
@@ -22,6 +21,7 @@ import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.desktop.setup.DesktopPrograms
+import splice.sessions.command.hook.StreamTerminal
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import java.net.InetSocketAddress

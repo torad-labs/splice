@@ -9,8 +9,6 @@ package splice.app.cli.desktop
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.app.LifecycleWiring
-import splice.app.cli.hook.StreamDevice
-import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.desktop.acp.DesktopAcpCommand
 import splice.core.server.RemoteAnswer
@@ -26,6 +24,8 @@ import splice.desktop.setup.RemoteDoorAsk
 import splice.desktop.setup.SharedRemoteDoors
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.sessions.command.hook.StreamDevice
+import splice.sessions.command.hook.StreamTerminal
 import splice.share.client.ShareAddress
 import splice.topology.TopologyStatePaths
 

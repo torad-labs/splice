@@ -189,4 +189,14 @@ class CommandParserTest {
         assertEquals(Command.Console(), parser.parse(arrayOf("console")))
         assertEquals(null, parser.parse(arrayOf("dashboard")), "splice dashboard opened the removed console")
     }
+
+    @Test
+    fun `CommandParser registers splice session and prints help cleanly`() {
+        val parser = CommandParser()
+        assertEquals(Command.Session(listOf("list", "--json")), parser.parse(arrayOf("session", "list", "--json")))
+        assertEquals(Command.Session(listOf("read", "worker-1")), parser.parse(arrayOf("session", "read", "worker-1")))
+        val help = parser.help(arrayOf("session", "--help"))
+        assertTrue(help != null && help.startsWith("usage: splice session "))
+        assertTrue(help!!.contains("list") && help.contains("read|screen") && help.contains("resume"))
+    }
 }

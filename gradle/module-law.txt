@@ -63,11 +63,11 @@
 :features-harness -> :core :features-turns :features-launch :integrations-http :integrations-upstream :integrations-storage
 # the session registry and its routes, and `splice sessions`, which names each session's head from
 # splice.toml.
-:features-sessions -> :core :integrations-daemon-client :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-launch :features-share
+:features-sessions -> :core :integrations-daemon-client :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-launch :features-share
 :features-models -> :core :integrations-http :integrations-storage :integrations-upstream
 # sign-in, refresh, the account pool and their console routes; the pool is a read model every
 # operator surface renders. CredentialPresence resolves `~` through :core's UserHome.
-:features-accounts -> :core :integrations-http :integrations-storage
+:features-accounts -> :core :integrations-daemon-client :integrations-http :integrations-storage
 # usage and perf, `splice perf` (which lists splice.toml's heads), and the plan-quota poller, whose
 # loop ticks on the upstream runtime's Ticker.
 :features-usage -> :core :integrations-http :features-accounts :features-turns :integrations-daemon-client :integrations-topology :integrations-upstream :integrations-storage :integrations-observability
@@ -80,7 +80,7 @@
 :features-diagnostics -> :core :integrations-http :integrations-daemon-client :integrations-topology :integrations-upstream :integrations-claude-code :integrations-dialects-openai-chat :features-accounts :features-auth :features-launch :features-turns :features-usage :integrations-storage
 # launching Claude Code against a head: the exec recipe, the Claude head's wrap, the resume hook,
 # and the wrapper commands `splice install` links to the launch shim from splice.toml's heads.
-:features-launch -> :core :integrations-claude-code :integrations-http :integrations-topology :integrations-storage
+:features-launch -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-storage :integrations-topology
 # the daemon's knobs and splice.toml, read and written as data.
 :features-configuration -> :core :integrations-http :integrations-storage :integrations-topology
 # `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass, and
@@ -90,13 +90,13 @@
 # LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its other
 # machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its relay keeps
 # a server's client alive through a silent head, and waits those silences out on the upstream runtime's Waiter.
-:features-share -> :core :integrations-topology :integrations-claude-code :integrations-http :features-launch :integrations-upstream :integrations-storage
+:features-share -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-oauth :integrations-storage :integrations-topology :integrations-upstream :features-launch
 # server mode (docs/specs/server-mode.md): the listener that makes this machine a team's front door, answering only
 # per-person keys, with the keys and each person's limits. It serves the directory, a command's launch and the turns
 # through core contracts and an HTTP relay supplied by app, timed on the upstream runtime's Waiter.
-:features-server -> :core :features-models :integrations-http :integrations-upstream :integrations-storage
+:features-server -> :core :integrations-daemon-client :integrations-http :integrations-storage :integrations-upstream :features-models
 # user and trusted-project TypeScript mods: install, supervision, event streams, handover and UI surfaces.
-:features-mods -> :core :integrations-claude-code :integrations-http :integrations-oauth :integrations-storage :integrations-upstream :features-launch :features-sessions :features-turns
+:features-mods -> :core :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-oauth :integrations-storage :integrations-topology :integrations-upstream :features-launch :features-sessions :features-turns
 # Claude Desktop 3P gateway door, model picker catalog, ACP bridge, policy, and side-by-side launcher.
 :features-desktop -> :core :modes-api :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-mcp :integrations-providers-antigravity :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-diagnostics :features-launch :features-lifecycle :features-models :features-mods :features-server :features-sessions :features-share :features-turns :features-usage
 # external JAR mode host loader, catalog, and mode MCP/route bridge (loads :modes-api, never concrete :modes-*).

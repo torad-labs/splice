@@ -10,7 +10,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.cli.AdminSupport
-import splice.app.cli.END_OF_FLAGS
 import splice.core.json.SpliceJson
 import splice.core.terminal.TerminalOutput
 import splice.core.util.JsonScalars
@@ -19,6 +18,7 @@ import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
 import splice.daemonclient.MgmtKeyRead
 import splice.daemonclient.PostReading
+import splice.daemonclient.command.END_OF_FLAGS
 
 /** The actions `splice console` takes, as its usage line prints them, after the one flag the bare command takes. */
 internal const val CONSOLE_PILOT_USAGE: String =

@@ -46,7 +46,6 @@ import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.peer.PeerLines
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.core.config.Knob
@@ -57,6 +56,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
+import splice.sessions.command.peer.PeerLines
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerStateFiles

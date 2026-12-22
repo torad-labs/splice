@@ -2,8 +2,8 @@
 // Non-TTY runs print the same structured options and return null without ever blocking on stdin.
 package splice.app.cli.setup
 
-import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
+import splice.sessions.command.hook.StreamTerminal
 
 /** One numbered choice in an interactive recovery or setup menu. */
 internal data class RecoveryOption(

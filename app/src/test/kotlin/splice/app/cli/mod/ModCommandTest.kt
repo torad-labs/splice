@@ -10,6 +10,7 @@ import splice.app.control.controlServerFor
 import splice.app.control.fixture
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.mods.command.ModCommand
 import splice.mods.install.InstalledMods
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey

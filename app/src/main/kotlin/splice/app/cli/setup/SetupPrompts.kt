@@ -16,8 +16,8 @@
 // one: a bundle of named values is not a wide function.
 package splice.app.cli.setup
 
-import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
+import splice.sessions.command.hook.StreamTerminal
 import splice.terminal.ConsolePresence
 import splice.terminal.KeyReader
 import splice.terminal.MultiSelectPrompt

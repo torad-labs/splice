@@ -9,7 +9,6 @@ package splice.app.desktop.acp
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.buildJsonObject
-import splice.app.cli.peer.PEER_NAME_ENV
 import splice.core.harness.HarnessCatalog
 import splice.core.harness.HarnessDefinition
 import splice.core.harness.HarnessPeerProtocol
@@ -24,6 +23,7 @@ import splice.desktop.acp.DesktopPeerSocketConfig
 import splice.desktop.acp.DesktopPeerSocketFactory
 import splice.provider.antigravity.DesktopAcp
 import splice.provider.antigravity.peer.DesktopPeerWiring
+import splice.sessions.command.peer.PEER_NAME_ENV
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.KeyStorePath
 import splice.topology.ConfigFindings

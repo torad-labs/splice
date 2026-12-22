@@ -8,7 +8,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.capability.CapabilityAftercare
 import splice.app.cli.desktop.DefaultDesktopHooks
-import splice.app.cli.hook.StreamTerminal
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -22,6 +21,7 @@ import splice.desktop.setup.SideBySideLaunchers
 import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.aftercare.AftercareStep
+import splice.sessions.command.hook.StreamTerminal
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions

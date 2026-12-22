@@ -7,11 +7,11 @@
 // desktop key on a terminal.
 package splice.app.cli.desktop
 
-import splice.app.cli.hook.STDOUT_FD
-import splice.app.cli.hook.StreamDevice
-import splice.app.cli.hook.StreamTerminal
 import splice.core.terminal.TerminalOutput
 import splice.desktop.record.DesktopKey
+import splice.sessions.command.hook.STDOUT_FD
+import splice.sessions.command.hook.StreamDevice
+import splice.sessions.command.hook.StreamTerminal
 import java.nio.file.Path
 
 internal class DesktopCredential(

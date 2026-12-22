@@ -1,7 +1,6 @@
 // NEW: recovery menus, post-enable managed-policy/agy checks, and interactive hooks for `splice desktop on`.
 package splice.app.cli.desktop
 
-import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.cli.setup.RecoveryOption
 import splice.app.cli.setup.SetupAgyCheck
@@ -17,6 +16,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.mcp.harness.McpHarnessDiscovery
+import splice.sessions.command.hook.StreamTerminal
 import splice.topology.TopologyStatePaths
 
 /** Syncs Antigravity (`agy`) MCP servers right after Claude Desktop is enabled when `agy` is installed. */

@@ -20,7 +20,6 @@ import splice.app.cli.desktop.DesktopCredential
 import splice.app.cli.desktop.DirectWritableProbe
 import splice.app.cli.desktop.ManagedInstallResult
 import splice.app.cli.desktop.ManagedSettingsInstaller
-import splice.app.cli.hook.StreamTerminal
 import splice.app.desktop.setup.DesktopRetire
 import splice.client.ManagedSettings
 import splice.client.PlatformPolicy
@@ -35,6 +34,7 @@ import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopPolicyDefaults
 import splice.desktop.setup.DesktopPrograms
 import splice.desktop.testing.DesktopFixtures
+import splice.sessions.command.hook.StreamTerminal
 import java.nio.file.Files
 import java.nio.file.Path
 

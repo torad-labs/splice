@@ -18,7 +18,6 @@ import splice.app.cli.desktop.ManagedSettingsInstaller
 import splice.app.cli.desktop.ManagedSettingsPriorStore
 import splice.app.cli.desktop.PrivilegeExit
 import splice.app.cli.desktop.PrivilegeRunner
-import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
@@ -39,6 +38,7 @@ import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.sessions.command.hook.StreamTerminal
 import splice.storage.config.InstallPaths
 import splice.storage.install.SeatdOnMachine
 import java.nio.file.Files

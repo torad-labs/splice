@@ -14,6 +14,9 @@ dependencies {
     api(project(":core"))
     api(project(":integrations-storage"))
     implementation(project(":integrations-http"))
+    // `splice mod` is a call on the daemon's control plane.
+    implementation(project(":integrations-daemon-client"))
+    implementation(project(":integrations-topology"))
     api(project(":integrations-upstream"))
     implementation(project(":integrations-claude-code"))
     implementation(project(":integrations-oauth"))

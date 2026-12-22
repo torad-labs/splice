@@ -18,6 +18,8 @@ dependencies {
     implementation(project(":integrations-storage"))
     implementation(project(":integrations-upstream"))
     implementation(project(":features-launch"))
+    // `splice launch` and `splice session` name the providers with quota left.
+    implementation(project(":features-accounts"))
     implementation(project(":features-share"))
     api(project(":integrations-http"))
     // `splice sessions` reads splice.toml's head ports to name each session's head; never materializes it.

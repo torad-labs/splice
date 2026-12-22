@@ -17,7 +17,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.mod.ModLines
 import splice.core.turn.ObservedRequest
 import splice.core.turn.ObservedResponse
 import splice.core.turn.ObservedStreamFrame
@@ -26,6 +25,7 @@ import splice.core.turn.ObservedTurnEnd
 import splice.core.turn.ObservedUsage
 import splice.launch.LaunchModSettings
 import splice.launch.ModsOff
+import splice.mods.command.ModLines
 import splice.mods.testing.HANDOVER_CAPACITY
 import java.nio.file.Path
 

@@ -2,16 +2,17 @@
 package splice.app.desktop.acp
 
 import splice.app.cli.AdminSupport
-import splice.app.cli.peer.PEER_KEY_FILE_ENV
-import splice.app.cli.peer.PEER_NAME_ENV
-import splice.app.cli.peer.PeerAnswer
-import splice.app.cli.peer.PeerCall
 import splice.core.mcp.McpHarness
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.command.ControlAnswer
+import splice.daemonclient.command.ControlRequest
+import splice.sessions.command.peer.PEER_KEY_FILE_ENV
+import splice.sessions.command.peer.PEER_NAME_ENV
+import splice.sessions.command.peer.PeerCall
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peerhost.PeerAttachNames
 import splice.sessions.peerhost.PeerRegistrationBody
@@ -59,7 +60,8 @@ internal class DesktopPeerIdentity(
             harness = harness,
         )
         val call = PeerCall(env, TerminalOutput { log("[antigravity] $it\n") }, ownerProcesses = processes)
-        val reply = (call.call("POST", "/api/peers", mgmtKey, body, ACP_PEER_REGISTER_TIMEOUT_MS) as? PeerAnswer.Ok)
+        val asked = ControlRequest("POST", "/api/peers", body, ACP_PEER_REGISTER_TIMEOUT_MS)
+        val reply = (call.call(asked, mgmtKey) as? ControlAnswer.Ok)
             ?.body
         val registeredName = reply?.let { JsonScalars.str(it, "name") }
         val keyFile = reply?.let { JsonScalars.str(it, "keyFile") }

@@ -10,7 +10,6 @@ import splice.app.capability.CapabilityAftercare
 import splice.app.cli.desktop.DaemonUp
 import splice.app.cli.desktop.DesktopCommand
 import splice.app.cli.desktop.DesktopConfirm
-import splice.app.cli.hook.StreamTerminal
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -19,6 +18,7 @@ import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.lifecycle.upgrade.UpgradeVerb
 import splice.lifecycle.upgrade.VersionedRestart
+import splice.sessions.command.hook.StreamTerminal
 import splice.storage.install.seatdPipeRepository
 import splice.terminal.ConfirmPrompt
 import splice.terminal.MultiSelectOutcome

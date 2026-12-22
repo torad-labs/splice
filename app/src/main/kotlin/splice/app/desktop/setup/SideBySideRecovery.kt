@@ -2,8 +2,6 @@
 package splice.app.desktop.setup
 
 import splice.app.cli.desktop.DaemonUp
-import splice.app.cli.hook.StreamDevice
-import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.RecoveryOption
 import splice.app.cli.setup.SetupManagedPolicy
 import splice.app.cli.setup.SetupRecovery
@@ -14,6 +12,8 @@ import splice.desktop.seatd.SeatdChoice
 import splice.desktop.seatd.SeatdConsent
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.sessions.command.hook.StreamDevice
+import splice.sessions.command.hook.StreamTerminal
 import splice.storage.process.ProcessContext
 import splice.storage.process.ProcessRunner
 import java.nio.file.Path

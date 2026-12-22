@@ -60,8 +60,6 @@ ModelDiscovery	features/desktop/src/main/kotlin/splice/desktop/catalog/DoorCatal
 ModelDiscovery	features/models/src/main/kotlin/splice/models/discovery/ModelDiscovery.kt
 MuseOAuth	app/src/main/kotlin/splice/app/provider/muse/MuseOAuth.kt
 MuseOAuth	integrations/providers/muse/src/main/kotlin/splice/provider/muse/MuseOAuth.kt
-PeerAnswer	app/src/main/kotlin/splice/app/cli/peer/PeerExit.kt
-PeerAnswer	features/sessions/src/main/kotlin/splice/sessions/peercontrol/PeerParts.kt
 Pending	features/sessions/src/main/kotlin/splice/sessions/peerhost/codex/CodexIpcRpc.kt
 Pending	integrations/mcp/src/main/kotlin/splice/control/mcp/McpPending.kt
 ProjectRegistration	features/desktop/src/main/kotlin/splice/desktop/ProjectRegistration.kt

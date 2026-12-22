@@ -17,6 +17,9 @@ internal class CanaryScratch(val root: Path, val port: Int) {
     val config: Path = configDir.resolve("splice").resolve("splice.toml")
     val stateDir: Path = root.resolve("state")
 
+    /** Where the candidate daemon records its class archive as it exits, when the check was asked for one. */
+    val archive: Path = root.resolve("splice.jsa")
+
     init {
         listOf(
             root,

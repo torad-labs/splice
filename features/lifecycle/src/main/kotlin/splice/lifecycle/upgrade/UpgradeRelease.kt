@@ -92,6 +92,17 @@ public class UpgradeRelease internal constructor(
             }
         }
 
+    /** The staged [jar] boots once in isolation and leaves its class archive beside itself, where the launcher looks, so
+     *  the restart onto it does not read every class from the jar. A release that cannot is started as before. */
+    internal fun recordArchive(jar: Path) {
+        val archive = jar.resolveSibling(ARCHIVE_ASSET)
+        val check = listOf("env", "SPLICE_BOOT_ARCHIVE=$archive", java, "-jar", jar.toString(), "check-boot")
+        val said = process(check, false)
+        if (said.code == 0 && Files.exists(archive)) {
+            output.line("  $GREEN✓$RESET ${"start archive".padEnd(UPGRADE_PAD)} recorded")
+        }
+    }
+
     /** The newest published version, learned the way a stage learns anything: the published sums, then the launch
      *  shim checked against them, whose SPLICE_GATEWAY_VERSION line the release workflow derives its tag from. No jar
      *  is run and nothing is activated; [staging] holds one small file the caller deletes. */

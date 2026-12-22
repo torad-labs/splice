@@ -21,6 +21,9 @@ private const val CANARY_POLL_MS = 150L
 
 // why: wait up to 5 seconds for the canary child to stop cleanly.
 private const val STOP_WAIT_SECONDS = 5L
+
+// why: a child asked for its class archive writes it as it exits, 0.6 s when idle and 3.6 s under load 27.
+private const val ARCHIVE_WAIT_SECONDS = 60L
 private const val DEFAULT_PATH = "/usr/bin:/bin"
 
 // why: cap a reported failure line at 240 characters.
@@ -30,6 +33,7 @@ internal class CanaryRunner(
     private val env: EnvReader,
     private val said: TerminalOutput,
     private val timeoutMs: Long,
+    private val archive: BootArchive? = null,
 ) {
     private val log = CanaryBootLog(said)
 
@@ -40,7 +44,7 @@ internal class CanaryRunner(
             closeInput(process)
             awaitAndReport(process, scratch)
         } finally {
-            stop(process)
+            stop(process, scratch)
         }
     }
 
@@ -158,11 +162,11 @@ internal class CanaryRunner(
         }
     }
 
-    private fun stop(process: Process) {
+    private fun stop(process: Process, scratch: CanaryScratch) {
         if (!process.isAlive) return
         process.destroy()
         val exited = try {
-            process.waitFor(STOP_WAIT_SECONDS, TimeUnit.SECONDS)
+            process.waitFor(if (archive == null) STOP_WAIT_SECONDS else ARCHIVE_WAIT_SECONDS, TimeUnit.SECONDS)
         } catch (failure: InterruptedException) {
             HandledFailures.record("cli.boot_canary.stop_wait", failure)
             false
@@ -171,6 +175,8 @@ internal class CanaryRunner(
             process.toHandle().descendants().forEach { it.destroyForcibly() }
             process.destroyForcibly()
             waitQuietly(process)
+        } else {
+            archive?.keep(scratch.archive)
         }
     }
 

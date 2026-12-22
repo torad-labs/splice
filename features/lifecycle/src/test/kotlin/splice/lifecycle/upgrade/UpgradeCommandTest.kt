@@ -51,6 +51,16 @@ internal class UpgradeCommandTest : UpgradeRig() {
     }
 
     @Test
+    fun `the class archive the new jar records lands beside it, where its launcher looks`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        bootArchive = "recorded"
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--to", "v9.9.9")) }
+        assertTrue(ok, out)
+        assertEquals("recorded", read(home, "releases/9.9.9/splice.jsa"))
+    }
+
+    @Test
     fun `a failed checksum activates nothing and touches no config`(@TempDir home: Path) {
         val intact = flatInstall(home)
         val tampered = mapOf("splice.jar" to "tampered".toByteArray(), "splice-launch" to "x".toByteArray())

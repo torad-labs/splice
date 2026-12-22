@@ -64,6 +64,7 @@ case "$*" in
   *" shim-version") echo shim-test ;;
   *" version") sed -n '1s/^jar \\([^ ]*\\).*$/splice \\1/p' "$2" ;;
   *" check-boot")
+    if [ -n "\${FAKE_ARCHIVE:-}" ]; then printf '%s' "$FAKE_ARCHIVE" > "$SPLICE_BOOT_ARCHIVE"; fi
     if [ -n "\${FAKE_BOOT_SAID:-}" ]; then printf '%s\\n' "\$FAKE_BOOT_SAID"; fi
     exit "\${FAKE_BOOT_EXIT:-0}" ;;
   *" init")

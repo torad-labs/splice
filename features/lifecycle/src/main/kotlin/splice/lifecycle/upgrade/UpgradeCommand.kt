@@ -141,6 +141,7 @@ internal class UpgradeCommand(
             output.line("  ${"version".padEnd(UPGRADE_PAD)} $version is already installed")
             return Upgraded.Ok(true)
         }
+        release.recordArchive(staging.resolve(JAR_ASSET))
         return layout.ensureCurrentRecorded().then { saved ->
             saved?.let {
                 output.line(

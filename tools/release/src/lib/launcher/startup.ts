@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveJdk21 } from "../../../../gate/src/lib/jdk.ts";
 import { type Arm, type Ctx, SELECTORS, read, javaRuns, delegated, selectorValue } from "./environment.ts";
@@ -247,6 +247,40 @@ export const startupArms: readonly Arm[] = [
       if (dumpFlags.at(-1) !== "-XX:+HeapDumpOnOutOfMemoryError") return "OOM must dump with custom JVM options";
       return JSON.stringify(daemon.slice(daemon.indexOf("daemon"))) === JSON.stringify(argv)
         ? null : "the admin daemon argv must remain unchanged";
+    },
+  },
+  {
+    // java turns its own shared classes off when the file is missing, so the launcher names an archive only when it is
+    // there and was recorded after the jar was.
+    name: "java starts on the class archive beside the jar, and only on one at least as new as the jar",
+    run: async (ctx) => {
+      const jar = join(ctx.dir, "home", ".local", "share", "splice", "splice.jar");
+      const archive = join(ctx.dir, "home", ".local", "share", "splice", "splice.jsa");
+      const passed = async (command: string): Promise<string | undefined> => {
+        rmSync(ctx.captures.javaArgv, { force: true });
+        await ctx.launch({ SPLICE_HEAD: "splice" }, [command]);
+        const run = javaRuns(ctx).find((args) => args.includes(command));
+        return run?.slice(0, run.indexOf("-jar")).find((flag) => flag.startsWith("-XX:SharedArchiveFile="));
+      };
+      ctx.cold();
+      const want = `-XX:SharedArchiveFile=${archive}`;
+      try {
+        for (const command of ["daemon", "status"]) {
+          rmSync(archive, { force: true });
+          const absent = await passed(command);
+          if (absent !== undefined) return `${command}: no archive exists, yet java got ${absent}`;
+          writeFileSync(archive, "archive");
+          utimesSync(jar, 1_000, 1_000);
+          const fresh = await passed(command);
+          if (fresh !== want) return `${command}: want ${want}, got ${fresh}`;
+          utimesSync(archive, 500, 500);
+          const stale = await passed(command);
+          if (stale !== undefined) return `${command}: the archive is older than the jar, yet java got ${stale}`;
+        }
+        return null;
+      } finally {
+        rmSync(archive, { force: true });
+      }
     },
   },
   {

@@ -12,7 +12,7 @@ internal fun interface CanaryChild {
     fun command(scratch: CanaryScratch): List<String>?
 }
 
-internal class SelfCanaryChild : CanaryChild {
+internal class SelfCanaryChild(private val recordsArchive: Boolean = false) : CanaryChild {
     override fun command(scratch: CanaryScratch): List<String>? {
         val base = SpliceSelf().command()
         val java = base.firstOrNull() ?: return null
@@ -26,5 +26,5 @@ internal class SelfCanaryChild : CanaryChild {
         "-Dsun.stdout.encoding=UTF-8",
         "-Dsun.stderr.encoding=UTF-8",
         "-Dsplice.noSystemBrowser=1",
-    )
+    ) + listOf("-XX:ArchiveClassesAtExit=${scratch.archive}").filter { recordsArchive }
 }

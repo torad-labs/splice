@@ -43,10 +43,10 @@ export type NativeProvenance = {
   }>;
 };
 /** These are implementation context, not supported Splice configuration or claimed Kotlin ports. */
-type ContextReview = { id: string; sha256: string; reason: string; evidence: Array<{ path: string; sha256: string; line: number; predicate: string }>; through?: ReachedThrough };
+type ContextReview = { id: string; sha256: string; reason: string; evidence: Array<{ path: string; sha256: string; line: number; predicate: string }>; through?: ReachedThrough[] };
 const contextReview: { schema: 1; sourceRevision: string; units: ContextReview[] } = readCurrentRecord("context");
 const contextReviews = new Map(contextReview.units.map(item => [item.id, item]));
-/** Pass one `reach` when checking many units of the same inventory; it is only read for a record that names an entry function. */
+/** Pass one `reach` when checking many units of the same inventory; it is only read for a record that names entry functions. */
 export function contextReason(unit: SourceUnit, inventory?: CurrentInventory, reach?: ScopeReach): string | undefined {
   if (["source-file", "impl_item", "mod_item"].includes(unit.kind)) return "AST accounting container: its exact source hash guards scope and anonymous content. It receives no coverage PASS; behavioral declarations inside the container require their own execution witness or native ownership proof.";
   const declaration = inventory && declarationContextReason(unit, inventory);

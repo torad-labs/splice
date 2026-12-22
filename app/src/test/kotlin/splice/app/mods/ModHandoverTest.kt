@@ -8,7 +8,6 @@ import io.ktor.client.request.post
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -228,8 +227,7 @@ class ModHandoverTest {
             rig.withOldGroup { old ->
                 rig.retire()
                 HttpClient(CIO).use { client ->
-                    // the old copy may still be answering a call it was handed, which takes up to 12 s
-                    val rows = withTimeout(25_000) { rig.awaitFailed(client) }
+                    val rows = rig.awaitMods(client, "failed")
                     val listed = ModVerbs().list(rows)
                     assertTrue(listed.contains("earlier copy"))
                     assertTrue(listed.contains("still running"))

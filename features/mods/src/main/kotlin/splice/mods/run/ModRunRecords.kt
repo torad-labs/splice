@@ -6,9 +6,9 @@ import splice.upstream.codemode.ProcessWaiter
 import java.io.IOException
 import java.nio.file.Path
 
-// why: give the orphaned guardian its stop and reap window without blocking the successor forever.
-// why: a copy that handed over answers the calls it has first, each within 12 s, and its stop takes 5 s more.
-private const val MOD_PREVIOUS_OWNER_GRACE_MS = 18_000L
+// why: a copy that handed over answers the calls it has first, each within 12 s, and its guardian takes 5 s more.
+private const val MOD_GUARDED_GRACE_MS = 18_000L
+private const val MOD_UNGUARDED_GRACE_MS = 6000L // why: nothing is left to end this group, so say so soon
 private const val MOD_START_TURN_MS = 5000L // why: a stuck launch cannot prevent the successor from responding
 private const val MOD_GROUP_SETTLE_MS = 100L // why: avoid spinning on the OS process table during retirement
 
@@ -36,7 +36,9 @@ internal class ModRunRecords(modsDir: Path, log: LogSink) {
 
     private suspend fun waitFor(old: ModRunOwner) {
         var pid = ownership.stillRunning(old) ?: return
-        val cleared = withTimeoutOrNull(MOD_PREVIOUS_OWNER_GRACE_MS) {
+        // Before the Bun guardian, the process in the record led its own group: nobody ends that one either.
+        val guarded = old.guardian != old.group && ModProcessIdentity.matches(old.guardian)
+        val cleared = withTimeoutOrNull(if (guarded) MOD_GUARDED_GRACE_MS else MOD_UNGUARDED_GRACE_MS) {
             while (true) {
                 waiter.wait(MOD_GROUP_SETTLE_MS)
                 pid = ownership.stillRunning(old) ?: break

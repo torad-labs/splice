@@ -6,11 +6,9 @@ import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -34,7 +32,6 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 private const val RECORDER = "recorder"
-private const val FAILED_POLL_MS = 100L // why: the wait it polls is 18 s long
 
 internal class ModHandoverTestRig(
     private val root: Path,
@@ -177,16 +174,6 @@ internal class ModHandoverTestRig(
         val answer = client.get(at) { bearerAuth(key.get()) }
         val rows = Json.parseToJsonElement(answer.bodyAsText()).jsonObject
         rows.takeIf { it.getValue("mods").jsonArray.single().jsonObject["state"]?.jsonPrimitive?.content == state }
-    }
-
-    /** The mod list once the recorder has failed, however long that takes. */
-    suspend fun awaitFailed(client: HttpClient): JsonObject {
-        while (true) {
-            val rows = Json.parseToJsonElement(client.get(modsUrl) { bearerAuth(key.get()) }.bodyAsText()).jsonObject
-            val state = rows.getValue("mods").jsonArray.single().jsonObject["state"]?.jsonPrimitive?.content
-            if (state == "failed") return rows
-            delay(FAILED_POLL_MS)
-        }
     }
 
     fun recorderProcess(): ProcessHandle = ProcessHandle.of(oldPid).orElseThrow()

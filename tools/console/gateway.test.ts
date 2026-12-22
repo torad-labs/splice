@@ -136,7 +136,8 @@ beforeAll(async () => {
   fixture = makeFixture();
   s = stub({
     "GET /api/gateway": () => fixture.state,
-    "POST /api/gateway/refresh": () => ({ ...fixture.state, refreshed: true }),
+    // slow enough that the filter below is typed in before the answer redraws the page
+    "POST /api/gateway/refresh": async () => { await Bun.sleep(400); return { ...fixture.state, refreshed: true }; },
     "PATCH /api/gateway/models": (_url: URL, body: unknown) => {
       const b = (body || {}) as Record<string, unknown>;
       if (b.preset === "all") {
@@ -228,6 +229,7 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
     // Search filters without losing focus
     const search = page.getByLabel("Filter models or providers");
     await search.fill("GPT-6.2");
+    await expect(page.getByRole("button", { name: "Refresh models" })).toBeEnabled();
     await expect(search).toBeFocused();
     await expect(page.locator("#gwProviders")).toContainText("GPT-6.2");
     await expect(page.locator("#gwProviders")).not.toContainText("Claude Opus 5.5");

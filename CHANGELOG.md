@@ -13,6 +13,7 @@
 - Claude Desktop reaches Splice's own MCP servers through a small relay (about 18 MB) where it ran a Java program for
   each. Quit and reopen Desktop to change over.
 - The MCP memory figures count Claude Desktop's Code sessions.
+- On the Gateway page, a models refresh no longer takes the cursor out of the filter you are typing in.
 - Request traces are still recorded when the disk is low. Splice stops saving prompts and answers first, and stops the
   records only at an eighth of that free space.
 - Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.

@@ -21,17 +21,17 @@ import java.time.Instant
 
 /** What a move does now: the [servers] an app has and Splice does not, and the apps to connect, of which [unconnected]
  *  are not yet. */
-public data class McpMove(
-    public val servers: List<DiscoveredMcpServer>,
-    public val apps: Set<McpHarness>,
-    public val unconnected: Set<McpHarness>,
+internal data class McpMove(
+    val servers: List<DiscoveredMcpServer>,
+    val apps: Set<McpHarness>,
+    val unconnected: Set<McpHarness>,
     private val anyServer: Boolean,
 ) {
     /** Whether there is anything to move: a server to take in, or an app to connect to the ones Splice has. */
-    public val needed: Boolean get() = servers.isNotEmpty() || (anyServer && unconnected.isNotEmpty())
+    val needed: Boolean get() = servers.isNotEmpty() || (anyServer && unconnected.isNotEmpty())
 }
 
-public class McpMoveAll(
+internal class McpMoveAll(
     private val home: Path,
     private val paths: StatePaths,
     private val env: EnvReader,
@@ -39,7 +39,7 @@ public class McpMoveAll(
 ) {
     private val registry = McpUserRegistry(paths)
 
-    public fun plan(): McpMove {
+    fun plan(): McpMove {
         val discovery = McpHarnessDiscovery(home, env, seams.osName)
         val held = McpGlobalRead(home, LogSink {}, McpServiceRegistry(home, env, paths), registry).invoke().keys
         // the first app to name a server has it: Claude Code's own first, as every other import takes them
@@ -52,7 +52,7 @@ public class McpMoveAll(
 
     /** [move] done: its servers in Splice, then every app connected. Throws IOException when the registry can't be
      *  written, and then no app was touched. */
-    public suspend fun run(move: McpMove): McpSyncReport {
+    suspend fun run(move: McpMove): McpSyncReport {
         val now = Instant.now().toString()
         if (move.servers.isNotEmpty()) registry.merge(move.servers.map { it.toRecord(now) })
         return McpHarnessSync(home, paths, env, LogSink {}, seams).sync(move.apps)

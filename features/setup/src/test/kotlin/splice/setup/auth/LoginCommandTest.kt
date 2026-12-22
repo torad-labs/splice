@@ -9,9 +9,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.auth.OAuthLoginChoice
+import splice.auth.OAuthLoginSpecs
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.wire.HttpStatus
+import splice.oauth.codex.LoginCodex
 import splice.setup.TestHost
 import splice.topology.TopologyLoader
 import java.nio.file.Files
@@ -56,7 +59,11 @@ class LoginCommandTest {
             Files.writeString(config, OAUTH_HEAD_TOML)
             assertEquals(config, TopologyLoader.configPath(TestHost.env))
             kotlinx.coroutines.runBlocking {
-                LoginCommand(TestHost.host, env, output = { out += it }).login("codex", label = "Private Email")
+                val codex = OAuthLoginSpecs { _, head, file, label, _ ->
+                    OAuthLoginChoice.Browser(LoginCodex().spec(head, file, label))
+                }
+                LoginCommand(TestHost.host.copy(signIns = codex), env, output = { out += it })
+                    .login("codex", label = "Private Email")
             }
         }
 

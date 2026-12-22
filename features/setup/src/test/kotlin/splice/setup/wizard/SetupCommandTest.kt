@@ -160,17 +160,19 @@ class SetupCommandTest {
     @Test
     fun `a starter offers diagnostics without recommending an empty gateway`(@TempDir home: Path) {
         var checkups = 0
+        // The lines are read bare, whatever terminal runs the suite.
+        val plain = EnvReader { if (it == "NO_COLOR") "1" else TestHost.env(it) }
         val log = captureStdout {
             withHome(home) {
                 seedShim(home)
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        TestHost.env,
+                        plain,
                         loginHead = NO_REAL_LOGIN,
                         effects = SetupEffects(
                             TestHost.host,
-                            TestHost.env,
+                            plain,
                             add = object : ProfileAdd {
                                 override suspend fun invoke(name: String): Boolean = error("nothing is ticked")
 

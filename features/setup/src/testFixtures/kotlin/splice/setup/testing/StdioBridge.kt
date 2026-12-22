@@ -1,6 +1,5 @@
 package splice.setup.testing
 
-import splice.core.config.StatePaths
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -9,6 +8,7 @@ import splice.setup.mcp.McpStdioCommand
 import splice.setup.mcp.McpStdioPipes
 import splice.setup.mcp.stdio.McpStdioResolution
 import splice.setup.mcp.stdio.McpStdioTargets
+import splice.storage.config.StatePaths
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Path

@@ -15,8 +15,6 @@ import splice.harness.agent.AgentSession
 import splice.harness.agent.AgentToolAnswer
 import splice.harness.agent.AgentToolPort
 import splice.modes.api.FoundMode
-import splice.modes.api.ModeAnswer
-import splice.modes.api.ModeCall
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeTool
 import splice.mods.ModNames
@@ -38,16 +36,15 @@ public class ProjectTools(
     paths: StatePaths,
     boot: ModeBoot,
     private val runner: ModRunner,
-    private val modes: DaemonModes,
     log: LogSink,
 ) {
     private val folders = checkNotNull(runner.projectFolders) { "the daemon's mod runner serves trusted projects" }
     private val projects = folders.projects
 
     /** The served projects' archives, for the routes, hooks and MCP servers beside these tools. */
-    public val jars: ProjectModes = boot.projectModes(paths, projects, log)
+    internal val jars: ProjectModes = boot.projectModes(paths, projects, log)
 
-    public suspend fun offer(session: AgentSession, head: String): AgentOffer {
+    internal suspend fun offer(session: AgentSession, head: String, modes: DaemonModes): AgentOffer {
         val raw = session.project?.root()?.path ?: return AgentOffer()
         val root = projects.projectRoot(raw)
         if (!projects.serve(raw)) return AgentOffer()
@@ -55,7 +52,7 @@ public class ProjectTools(
         val caller = ModeSessions.caller(session.caller)
         val archives = caller?.let { asking -> jars.catalog(root).filter { modes.state(it, head, asking).on } }
             .orEmpty()
-        val port = Port(root)
+        val port = Port(root, modes)
         val tools = runner.surfaces().filter { it.project?.root == root }.flatMap(port::mod) +
             archives.flatMap(port::archive)
         val prompts = archives.filter { it.manifest.kind == ModeKind.DOOR }.mapNotNull { it.prompt }
@@ -69,7 +66,7 @@ public class ProjectTools(
     private class ArchiveTarget(val mode: FoundMode, val tool: ModeTool) : Target()
 
     /** One offer's tools, answered by the same generation that declared them. */
-    private inner class Port(private val root: Path) : AgentToolPort {
+    private inner class Port(private val root: Path, private val modes: DaemonModes) : AgentToolPort {
         private val targets = mutableMapOf<String, Target>()
 
         fun mod(surface: ModSurface): List<AgentOfferedTool> = ModApp(surface).tools("model").mapNotNull { tool ->
@@ -134,11 +131,7 @@ public class ProjectTools(
         private fun archive(target: ArchiveTarget, input: JsonObject, session: AgentSession): AgentToolAnswer {
             val mode = target.mode
             val store = modes.store(jars.store(root, mode))
-            val call = ModeCall(target.tool.name, input, ModeSessions.from(session), store)
-            return when (val run = ModeFailure.run(mode.name) { mode.handler.answer(call) }) {
-                is ModeRun.Threw -> AgentToolAnswer(run.said, error = true)
-                is ModeRun.Done -> AgentToolAnswer(run.value.text, error = run.value is ModeAnswer.Error)
-            }
+            return ModeSessions.answer(mode, target.tool.name, input, session, store)
         }
     }
 }

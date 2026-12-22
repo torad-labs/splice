@@ -35,7 +35,7 @@ import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
-import splice.usage.sources.observability.PerfAggregateStore
+import splice.usage.testing.AggregateFixture
 import splice.usage.testing.WorkBudgetMark
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
@@ -67,14 +67,14 @@ class PerfCheckpointQueryTest {
         )
         // Ordinary long-lived owners plus the unchanged 8 MiB writer leave less than a 4 MiB query reply.
         checkNotNull(PerfWorkBudget.acquire(11L * 1_024 * 1_024 / 2)).use {
-            PerfAggregateStore(dir, identity, clock).use { store ->
-                queuedSnapshot(store, snapshot, dir)
+            AggregateFixture(dir, identity, clock).use { store ->
+                queuedSnapshot(store.history, snapshot, dir)
             }
         }
         budget.assertGivenBack()
     }
 
-    private fun queuedSnapshot(store: PerfAggregateStore, snapshot: PerfAggregateSnapshot, dir: Path) {
+    private fun queuedSnapshot(store: PerfHistory, snapshot: PerfAggregateSnapshot, dir: Path) {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         PerfQueryService(

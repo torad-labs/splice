@@ -23,11 +23,30 @@ val nativeHostResources = tasks.register<splice.release.NativeCodeModeHost>("sta
 }
 sourceSets.main { resources.srcDir(nativeHostResources.flatMap { it.destination }) }
 
+// The JVM qualification client and worker are fixtures, never a dependency of the native gateway.
+kotlin.target.compilations.named("testFixtures") {
+    associateWith(kotlin.target.compilations.getByName("main"))
+}
+kotlin.target.compilations.named("test") {
+    associateWith(kotlin.target.compilations.getByName("testFixtures"))
+}
+
+val referenceEngine = configurations.create("referenceEngine") {
+    isCanBeResolved = false
+    isCanBeConsumed = false
+}
+configurations.testFixturesImplementation { extendsFrom(referenceEngine) }
+configurations.testImplementation { extendsFrom(referenceEngine) }
+val referenceClasspath = configurations.create("referenceClasspath") {
+    isCanBeConsumed = false
+    extendsFrom(configurations.implementation.get(), configurations.runtimeOnly.get(), referenceEngine)
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":integrations-storage"))
     implementation(project(":integrations-observability"))
-    // JvmCodeModeRuntime implements the upstream-owned CodeModeRuntime port, so the port is API.
+    // NativeCodeModeRuntime implements the upstream-owned CodeModeRuntime port, so the port is API.
     api(project(":integrations-upstream"))
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.core)
@@ -38,19 +57,16 @@ dependencies {
     // grpc-api 1.85.1 pins a guava with an open advisory; splice.kotlin-common floors it for every module.
     implementation(libs.opentelemetry.api)
     api(libs.opentelemetry.sdk.trace)
-    // The legacy GraalJS worker is the reference implementation for tests and parity qualification; production
-    // (:app) excludes these GraalJS artifacts from its runtime classpath and ships only the pinned native host.
-    implementation(libs.graaljs.polyglot)
-    // The legacy worker runs on the machine building it, so only that platform's isolate library is needed. The
-    // release jar never carries GraalJS at all; -Psplice.allPlatforms controls only the native hosts (NativeCodeModeHost).
+    // Qualification runs locally; -Psplice.allPlatforms controls only the native hosts.
+    referenceEngine(libs.graaljs.polyglot)
     val hostPlatform = IsolatePlatforms.host(
         os = providers.systemProperty("os.name").get(),
         arch = providers.systemProperty("os.arch").get(),
     )
-    runtimeOnly("org.graalvm.js:js-isolate-$hostPlatform-community:${libs.versions.graaljs.get()}")
-    implementation(libs.graaljs.community)
+    referenceEngine("org.graalvm.js:js-isolate-$hostPlatform-community:${libs.versions.graaljs.get()}")
+    referenceEngine(libs.graaljs.community)
     // Statement boundaries and binding scopes come from the exact parser used by the worker.
-    implementation("org.graalvm.js:js-language:${libs.versions.graaljs.get()}")
+    referenceEngine("org.graalvm.js:js-language:${libs.versions.graaljs.get()}")
     testImplementation(libs.kotlinx.coroutines.test)
     testFixturesImplementation(libs.kotlinx.coroutines.core)
     testFixturesImplementation(platform(libs.junit.bom))
@@ -59,21 +75,25 @@ dependencies {
 
 // The stamp is Java deliberately: it is compiled AFTER the Kotlin bytes it identifies, avoiding a
 // self-referential fingerprint. Kotlin sees the checked-in Java bridge's stable method signatures.
-val identitySources = layout.buildDirectory.dir("generated/sources/worker-identity")
-val workerIdentity = tasks.register<splice.release.WorkerArtifactIdentity>("generateWorkerArtifactIdentity") {
-    classes.set(tasks.named<KotlinCompile>("compileKotlin").flatMap { it.destinationDirectory })
-    source.set(identitySources.map { it.file("splice/codemode/WorkerArchiveFingerprint.java") })
+// Keep each generated source off its Kotlin inputs. Separate stamps protect both packaged runtimes.
+fun stamp(compilation: String, name: String) {
+    val sources = layout.buildDirectory.dir("generated/sources/$name")
+    val compiled = tasks.named<KotlinCompile>("compile${compilation}Kotlin")
+    val taskName = "generate${compilation}WorkerArtifactIdentity"
+    val identity = tasks.register<splice.release.WorkerArtifactIdentity>(taskName) {
+        classes.set(compiled.flatMap { it.destinationDirectory })
+        className.set(name)
+        source.set(sources.map { it.file("splice/codemode/$name.java") })
+    }
+    tasks.named<JavaCompile>("compile${compilation}Java") {
+        dependsOn(identity)
+        source(sources)
+    }
 }
-// Only compileJava reads the generated stamp. As a main source directory it was also compileKotlin's input, absent on
-// that task's first run and present on the next, so the Gradle call after any fresh build recompiled this module and
-// :app above it (about 70 s of every macOS CI run until Dec 17, 2026). Kotlin needs only the checked-in bridge.
-tasks.named<JavaCompile>("compileJava") {
-    dependsOn(workerIdentity)
-    source(identitySources)
-}
+stamp("", "WorkerArchiveFingerprint")
+stamp("TestFixtures", "ReferenceArchiveFingerprint")
 
-// The worker is a child JVM started from a classpath string; the tests hand it this module's own
-// runtime classpath. :app's codeModePackagedTest hands the same property the shipped fat jar.
+// The child JVM uses the test classpath here and the separate qualification jar in :app:codeModeReferenceTest.
 tasks.test {
     jvmArgumentProviders.add(
         splice.testing.MachineLocalProperties(
@@ -111,6 +131,8 @@ artifacts {
 
 // The legacy GraalJS worker archive used only by qualification tests; never staged into a release.
 tasks.named<ShadowJar>("shadowJar") {
+    from(sourceSets.testFixtures.get().output)
+    configurations.set(listOf(referenceClasspath))
     archiveFileName.set("codemode-reference-worker.jar")
     destinationDirectory.set(layout.buildDirectory.dir("reference-worker"))
     mergeServiceFiles()

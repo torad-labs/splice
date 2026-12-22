@@ -57,7 +57,6 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import splice.topology.TopologyLoader
-import splice.usage.observability.PerfTelemetry
 import splice.usage.quota.ClientUserAgent
 import splice.usage.quota.QuotaCadence
 import splice.usage.quota.QuotaPoller
@@ -184,7 +183,6 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         topology: Topology,
         config: ConfigService,
         key: MgmtKey,
-        perf: PerfTelemetry?,
     ) = ControlPlane(
         DaemonEnvironment(paths, config, key, {}),
         {},
@@ -194,7 +192,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
             models = BootedModelSources(DeclaredHeads { mapOf(NATIVE_HEAD to DeclaredHead("native", null)) }),
         ),
         TokenUrlRefreshCall { _, _ -> error("native credentials must never be refreshed") },
-        telemetry = perf,
+        performanceHeads = setOf(NATIVE_HEAD),
     )
 
     private fun factory(
@@ -243,13 +241,13 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
     suspend fun rig(
         probes: QuotaProbes? = null,
         upstreamUrl: String = "https://synthetic.example",
-        performance: PerfTelemetry? = null,
     ): Rig {
         val file = topologyFile(upstreamUrl)
         val topology = TopologyLoader.read(file)
         val config = configuration(probes)
         val key = MgmtKey(paths)
-        val plane = plane(file, topology, config, key, performance)
+        val plane = plane(file, topology, config, key)
+        plane.performance.start()
         val model = ModelEntry("synthetic-model", contextWindow = 4_000)
         // A second model, as a session's helpers ask for: no login has a week of its own for it.
         val helper = ModelEntry("small-helper", contextWindow = 4_000)

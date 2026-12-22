@@ -86,6 +86,7 @@ class PerfAssemblyRoutesTest {
                 val settings = client.get("/api/perf/objectives") { bearerAuth(bearer) }
                 assertEquals(HttpStatusCode.OK, settings.status)
                 assertTrue("revision" in Json.parseToJsonElement(settings.bodyAsText()).jsonObject)
+                assertQueryErrors(client, bearer)
                 assertInstrumentation(client, bearer, telemetry)
                 assertFileIoRuntime(client, bearer, telemetry)
                 val scrape = client.get("/api/perf/metrics") { bearerAuth(bearer) }
@@ -110,6 +111,17 @@ class PerfAssemblyRoutesTest {
         } finally {
             telemetry.close()
         }
+    }
+
+    private suspend fun assertQueryErrors(client: HttpClient, bearer: String) {
+        val duplicate = client.get("/api/perf/series?head=one&head=two") { bearerAuth(bearer) }
+        assertEquals(HttpStatusCode.BadRequest, duplicate.status)
+        val reply = Json.parseToJsonElement(duplicate.bodyAsText()).jsonObject
+        assertEquals("duplicate_parameter", JsonScalars.str(reply, "reason"))
+        val invalid = client.get("/api/perf/observations?page_size=0") { bearerAuth(bearer) }
+        assertEquals(HttpStatusCode.BadRequest, invalid.status)
+        val error = Json.parseToJsonElement(invalid.bodyAsText()).jsonObject.getValue("error").jsonObject
+        assertEquals("invalid_query", JsonScalars.str(error, "code"))
     }
 
     private suspend fun assertInstrumentation(client: HttpClient, bearer: String, telemetry: PerfTelemetry) {

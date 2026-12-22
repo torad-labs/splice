@@ -7,10 +7,8 @@
 package splice.topology
 
 import splice.core.listen.IpLiterals
-import splice.core.topology.AuthKindRegistry
 import splice.core.topology.MAX_SERVER_DRAIN_MAX_SECONDS
 import splice.core.topology.PKCS8_BEGIN
-import splice.core.topology.ProviderConfig
 import splice.core.topology.SERVER_LISTEN_OWNER
 import splice.core.topology.ServerLedgerChecks
 import splice.core.topology.TLS_KEY_FORM
@@ -36,10 +34,10 @@ internal class ServerChecks(
     private val server = topology.server
 
     fun findings(): List<TopologyFinding> = if (server.declared) {
-        listen() + exclusive() + commands() + tls() + people() + limits() + client() + signin() + telemetry() +
-            ServerRoutingChecks(topology).findings() + ServerIdentityChecks(server).findings() +
-            ServerLedgerChecks(server).findings() + ServerAvailabilityChecks(topology).findings() +
-            ServerMeteringChecks(topology).findings()
+        listen() + exclusive() + ServerCommandCatalog(topology).findings() + tls() + people() + limits() +
+            client() + signin() + telemetry() + ServerRoutingChecks(topology).findings() +
+            ServerIdentityChecks(server).findings() + ServerLedgerChecks(server).findings() +
+            ServerAvailabilityChecks(topology).findings() + ServerMeteringChecks(topology).findings()
     } else {
         emptyList()
     }
@@ -62,50 +60,6 @@ internal class ServerChecks(
                 "answers only keys; turn sharing off (`splice share off`) or remove [server]",
         ).takeIf { topology.share.enabled },
     )
-
-    /** Decisions 2 and 3: every command is one a head here runs, or a provider of splice.toml (the gateway serves it at
-     *  the server's door with no head), on a provider that may serve a team. */
-    private fun commands(): List<TopologyFinding> {
-        val ofHeads = topology.heads.map { (key, head) -> head.claude.command ?: key }
-        val offered = (ofHeads + topology.providers.keys).distinct()
-        val has = offered.joinToString(", ").ifEmpty { "none" }
-        val none = "list at least one command to serve; the commands here are $has".takeIf { server.commands.isEmpty() }
-        val each = server.commands.mapNotNull { command ->
-            val keys = topology.resolveHeadKeys(command)
-            when {
-                command == SERVER_TABLE ->
-                    "no served command may be named '$SERVER_TABLE': that path on the listener is the server's own API"
-                keys.isEmpty() && command in topology.providers -> personalPlan(command, topology.providers[command])
-                keys.isEmpty() -> "'$command' is no command a head or provider here runs; the commands here are $has"
-                keys.size > 1 -> "'$command' names more than one head (${keys.joinToString(", ")}); name one"
-                else -> headCommand(command, keys.single())
-            }
-        }
-        return (listOfNotNull(none) + each).map { TopologyFinding(SERVER_COMMANDS, it) }
-    }
-
-    /** Why [command], which head [headKey] runs, may not be served: it is also another provider's key, so a grant naming it
-     *  would mean two providers (it keeps meaning the head's, and the other provider is reachable by no grant until one
-     *  of them is renamed), or its provider signs with a personal plan. */
-    private fun headCommand(command: String, headKey: String): String? {
-        val head = topology.heads[headKey] ?: return null
-        if (command in topology.providers && command != head.provider) {
-            return "'$command' is the command of head $headKey, which runs ${head.provider}, and also the key of " +
-                "another provider; rename one so that the name means one provider"
-        }
-        return personalPlan(command, topology.providers[head.provider])
-    }
-
-    /** Why [command], on [provider], may not be served to a team: its provider signs with a sign-in that is one
-     *  person's plan. An API key or a self-hosted provider signs with nothing personal, and is served. */
-    private fun personalPlan(command: String, provider: ProviderConfig?): String? {
-        val kind = provider?.auth?.kind ?: return null
-        val registered = AuthKindRegistry.from(kind)
-        if (registered == null && !AuthKindRegistry.isOAuth(kind)) return null
-        val login = registered?.signInLabel ?: kind
-        return "'$command' signs with a personal plan login ($login), and such a plan's terms are for one person, so " +
-            "it is not served to a team's keys; serve a command on an API-key or self-hosted provider"
-    }
 
     private fun tls(): List<TopologyFinding> {
         val certSet = !server.tlsCert.isNullOrBlank()
@@ -226,9 +180,8 @@ internal class ServerChecks(
     }
 }
 
-private const val SERVER_TABLE = "server"
+internal const val SERVER_TABLE = "server"
 private const val SERVER_SIGNIN = "$SERVER_TABLE.signin"
 private const val SERVER_LIMITS = "$SERVER_TABLE.limits"
-private const val SERVER_COMMANDS = "$SERVER_TABLE.commands"
 private const val SERVER_TLS_CERT = "$SERVER_TABLE.tls_cert"
 private const val SERVER_TLS_KEY = "$SERVER_TABLE.tls_key"

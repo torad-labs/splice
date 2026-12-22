@@ -15,11 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import splice.app.desktop.setup.DesktopRuntime
-import splice.app.desktop.setup.DesktopSwitch
 import splice.app.models.PoolCatalogRosters
-import splice.app.provider.CredentialBeat
-import splice.app.provider.CredentialChanged
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
 import splice.client.desktop.DoorSelectors
@@ -36,6 +32,7 @@ import splice.desktop.DESKTOP_ERROR_PREFIX
 import splice.desktop.DOOR_PATH
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
+import splice.desktop.DesktopService
 import splice.desktop.FailureSaidOnce
 import splice.desktop.NetworkCaller
 import splice.desktop.NetworkDoor
@@ -65,8 +62,10 @@ import splice.desktop.setup.DesktopAppMode
 import splice.desktop.setup.DesktopPolicyLayers
 import splice.desktop.setup.DesktopPolicyTarget
 import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
+import splice.desktop.setup.DesktopSwitch
 import splice.head.HeadModels
 import splice.http.RefusalVoice
 import splice.http.relay.RelaySpeaker
@@ -139,24 +138,18 @@ internal class DaemonDesktop(
     var opened: DesktopService? = null
         private set
 
-    /** The door's providers once [open] has run; null before. */
-    @Volatile
-    private var lineups: DesktopProviders? = null
+    private data class Publication(
+        val providers: ServingProviders,
+        val desktopOnly: ServingProviders,
+        val rosters: ModelRosters,
+        val lineups: DesktopProviders,
+        val door: String,
+    )
 
-    /** The gateway's served providers once [open] has run; null before. */
+    /** Readers see all sources together, and only after the initial catalog and picker have been published. */
     @Volatile
-    var servedProviders: ServingProviders? = null
-        private set
-
-    /** The providers only Desktop runs (Antigravity) once [open] has run; null before. */
-    @Volatile
-    private var desktopOnly: ServingProviders? = null
-
-    @Volatile
-    private var rosters: ModelRosters? = null
-
-    @Volatile
-    private var door: String? = null
+    private var publication: Publication? = null
+    val servedProviders: ServingProviders? get() = publication?.providers
     private val io = ProcessDispatchers().io()
     private val publishing = Mutex()
 
@@ -193,12 +186,7 @@ internal class DaemonDesktop(
             pools,
             LineupDrift { _, _ -> drifted() },
         )
-        this.servedProviders = providers
-        this.desktopOnly = desktopOnly
-        this.rosters = rosters
         withContext(io) { harnesses.publish() }
-        this.lineups = lineups
-        rosters.credentialChanged = CredentialChanged { republish() }
         val door = "http://127.0.0.1:$controlPort$DOOR_PATH"
         // A selector, by the prefixes the gateway reads as one provider's; an Anthropic ID never is one, whatever a
         // prefix looks like, since it is the person's own pick.
@@ -211,15 +199,9 @@ internal class DaemonDesktop(
         // Under the lock every republication takes: one a roster or a drift asks for while the door opens is written
         // before this one or after it, never between its catalog and Desktop's list.
         publishing.withLock {
-            val snapshot = lineups.readSnapshot()
-            publishCatalog(lineups, snapshot)
-            this.door = door
-            publish(door, lineups.withPublished(snapshot))
-        }
-        // Wired once the first catalog is published: a beat before it compared the logins with a catalog built for no
-        // provider, said every provider signed in had drifted, and published a second time.
-        rosters.credentialBeat = CredentialBeat {
-            failures.said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { lineups.check() })
+            val first = Publication(providers, desktopOnly, rosters, lineups, door)
+            publishCatalog(first, lineups.readSnapshot())
+            publication = first
         }
         val (lane, terminal) = claude.open(lineups, door, controlPort = controlPort)
         headLane.open(lineups)
@@ -237,6 +219,11 @@ internal class DaemonDesktop(
         opened = DesktopService(doorway, switch, lane, remote, lineups, records)
     }
 
+    suspend fun checkLogins() {
+        val source = publication?.lineups ?: return
+        failures.said(LOGINS_NOT_CHECKED, Cancellables.runCatchingBestEffort { source.check() })
+    }
+
     /** The model catalog built again from the providers signed in now and served from here on: a provider's credential
      *  changed (a sign-in, a sign-out, a key set), or Antigravity joined. Nothing before [open]. One publication at a
      *  time, catalog and Desktop's settings together, so the last one written is always read from the newest state. */
@@ -247,10 +234,8 @@ internal class DaemonDesktop(
         // or beat asked for it again.
         withContext(NonCancellable) {
             publishing.withLock {
-                val source = lineups ?: return@withLock
-                val snapshot = source.readSnapshot()
-                publishCatalog(source, snapshot)
-                door?.let { publish(it, source.withPublished(snapshot)) }
+                val active = publication ?: return@withLock
+                publishCatalog(active, active.lineups.readSnapshot())
             }
         }
     }
@@ -260,8 +245,10 @@ internal class DaemonDesktop(
      *  catalog before. What it was built from is kept all the same (PublishedCatalog.builtFrom), so no read
      *  asks for it again until a provider signs in or out; thrown, it was a republish and an UNCAUGHT trace at every
      *  read. */
-    private suspend fun publishCatalog(source: DesktopProviders, snapshot: DesktopLineup) =
-        failures.said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { source.publish(snapshot) })
+    private suspend fun publishCatalog(active: Publication, snapshot: DesktopLineup) {
+        failures.said(CATALOG_NOT_PUBLISHED, Cancellables.runCatchingBestEffort { active.lineups.publish(snapshot) })
+        publish(active.door, active.lineups.withPublished(snapshot))
+    }
 
     /** The door read other providers signed in, or other windows, than its catalog was built from: a login went
      *  missing or came back with no credential file changing, or a context window moved (an edit to splice.toml, a
@@ -279,7 +266,8 @@ internal class DaemonDesktop(
     private suspend fun republishIfDrifted() {
         withContext(NonCancellable) {
             publishing.withLock {
-                val source = lineups ?: return@withLock
+                val active = publication ?: return@withLock
+                val source = active.lineups
                 val snapshot = source.readSnapshot()
                 val now = source.windowsOf(snapshot)
                 val builtFrom = source.builtFrom()
@@ -293,29 +281,29 @@ internal class DaemonDesktop(
                     "signed in now differs from the published catalog (out: $out, in: $back)"
                 }
                 log("[models] $what; publishing again\n")
-                publishCatalog(source, snapshot)
-                door?.let { publish(it, source.withPublished(snapshot)) }
+                publishCatalog(active, snapshot)
             }
         }
     }
 
-    /** Re-writes the current model list and policy into every Desktop library pointing at [door], including newly
+    /** Re-writes the current model list and policy into every Desktop library pointing at the door, including newly
      *  created side-by-side (`library.beside()`) folders, without re-fetching upstream providers. */
     suspend fun publishAgain() {
         publishing.withLock {
-            val source = lineups ?: return
-            door?.let { publish(it, source.lineup()) }
+            val active = publication ?: return
+            publish(active.door, active.lineups.lineup())
         }
     }
 
     /** Re-queries every provider's live model endpoint (plus Antigravity when wired) and republishes the catalog. */
     suspend fun refreshModels() {
-        rosters?.resolve()
+        publication?.rosters?.resolve()
         onDemandDesktopRefresh?.refresh()
         republish()
     }
 
-    override fun antigravityServed(): Boolean? = desktopOnly?.invoke()?.any { it.key == ANTIGRAVITY_KEY }
+    override fun antigravityServed(): Boolean? =
+        publication?.desktopOnly?.invoke()?.any { it.key == ANTIGRAVITY_KEY }
 
     /** splice's policy for Desktop, the console's values among it (DesktopPolicyLayers). */
     override val policyLayers: DesktopPolicyLayers get() = library.layers
@@ -324,7 +312,7 @@ internal class DaemonDesktop(
      *  policy, its model list as it stands; how many configurations changed, or null before [open]. A change is kept
      *  as a write of splice's configuration, so [restartPending] says Desktop has yet to read it. */
     override suspend fun publishPolicy(reset: Set<String>): Int? = publishing.withLock {
-        val at = door ?: return@withLock null
+        val at = publication?.door ?: return@withLock null
         withContext(io) {
             val written = (listOf(library) + library.beside()).count { desktop ->
                 // Claude (Splice) on another machine's door names the relay beside this door (desktop-remote-door).
@@ -350,12 +338,12 @@ internal class DaemonDesktop(
      *  configuration when its library applies one on the door. Null when no Desktop is, where the door can't tell. */
     override fun restartPending(): Boolean? {
         app.relaunched()?.let { return !it }
-        val at = door ?: return null
+        val at = publication?.door ?: return null
         return if (library.beside().any { it.onDoor(at) != null }) !records.get().seenSinceWritten() else null
     }
 
     override suspend fun gatewayModels(): List<GatewayModel> {
-        val lineup = lineups?.lineup() ?: return emptyList()
+        val lineup = publication?.lineups?.lineup() ?: return emptyList()
         return DoorCatalog(lineup, topology.desktop).door
             .map { GatewayModel(it.desktopId, it.fact.label, it.provider.key) }
     }
@@ -364,7 +352,7 @@ internal class DaemonDesktop(
      *  Returns null before [open], or for a head that forwards each caller's own login (outside the door's catalog),
      *  so the head answers from its own live catalog in the same dual wire shape. */
     fun headModels(providerKey: String, headCatalog: ModelCatalog): HeadModels = HeadModels {
-        val source = lineups ?: return@HeadModels null
+        val source = publication?.lineups ?: return@HeadModels null
         val lineup = source.lineup()
         if (lineup.leftOut.any { it.provider == providerKey && it.forwardsClientAuth }) return@HeadModels null
         DoorCatalog(lineup.serving { it.key == providerKey }).forHead(headCatalog)

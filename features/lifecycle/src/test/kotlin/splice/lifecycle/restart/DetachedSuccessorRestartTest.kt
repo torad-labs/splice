@@ -17,25 +17,23 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 class DetachedSuccessorRestartTest {
-    private fun restarts(): DaemonRestarts = DaemonRestarts(
+    private fun restarts(successor: DaemonSuccessor): DaemonRestarts = DaemonRestarts(
         RestartAfterCompactions(
             CompactionsInFlight { emptyList() },
             CoroutineScope(Dispatchers.Default),
             LogSink {},
         ),
+        successor,
     )
 
     @Test
     fun `an unsupervised restart is taken on rather than refused`() {
         var drains = 0
         var launches = 0
-        val restarts = restarts()
-        restarts.wireSuccessor(
-            DaemonSuccessor {
-                launches++
-                true
-            },
-        )
+        val restarts = restarts {
+            launches++
+            true
+        }
         val shutdown = ShutdownDaemon { drains++ }
         val taken = restarts.take(now = false, shutdown, DaemonSupervised { false })
         assertInstanceOf(RestartTaken.Accepted::class.java, taken)
@@ -51,14 +49,11 @@ class DetachedSuccessorRestartTest {
 
     @Test
     fun `supervised restarts never arm a competing successor and failed launches never drain`() {
-        val restarts = restarts()
         var launches = 0
-        restarts.wireSuccessor(
-            DaemonSuccessor {
-                launches++
-                false
-            },
-        )
+        val restarts = restarts {
+            launches++
+            false
+        }
         val shutdown = ShutdownDaemon { error("a refused restart must not drain") }
         assertInstanceOf(RestartTaken.Refused::class.java, restarts.take(false, shutdown, DaemonSupervised { false }))
         assertEquals(1, launches)

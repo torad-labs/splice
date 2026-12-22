@@ -34,19 +34,18 @@ private const val CONTROL_STOP_TIMEOUT_MS = 500L
 // why: bound for cancelled control calls to unwind while Netty's event loop is still alive (#525).
 private const val CONTROL_CALL_UNWIND_MS = 200L
 
-/** Startup work that only runs on the live control application. */
-internal fun interface PrepareControlApplication {
-    operator fun invoke(app: Application)
+/** Route claims use the same mounts as the live engine, without starting any application work. */
+internal fun interface ControlMounts {
+    fun forApplication(app: Application?): List<ControlMount>
 }
 
 internal class ControlEngine(
     private val listen: ControlListen,
     private val guard: ControlGuard,
     private val readings: ControlReadings,
-    private val mounts: List<ControlMount>,
+    private val mounts: ControlMounts,
     private val modes: ControlMount,
     private val callDispatcher: CoroutineDispatcher,
-    private val prepare: PrepareControlApplication,
 ) {
     private val callFence = ActiveCallFence()
 
@@ -67,9 +66,8 @@ internal class ControlEngine(
                             callFence.leave(job)
                         }
                     }
-                    prepare(this)
                     routing {
-                        registerBuiltIns(this)
+                        registerBuiltIns(this, this@module)
                         modes.register(this)
                     }
                 }
@@ -92,9 +90,9 @@ internal class ControlEngine(
         }
     }
 
-    fun registerBuiltIns(route: Route) {
+    fun registerBuiltIns(route: Route, app: Application? = null) {
         route.get("/health") { call.respondText(readings.health.json(), ContentType.Application.Json) }
-        mounts.forEach { it.register(route) }
+        mounts.forApplication(app).forEach { it.register(route) }
     }
 
     fun stop(engine: EmbeddedServer<NettyApplicationEngine, *>?) {

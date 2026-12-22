@@ -20,6 +20,7 @@ import splice.codemode.bridge.state.save.CodeModeSaveHeap
 import splice.codemode.bridge.state.save.CodeModeSavePreparation
 import splice.codemode.bridge.state.save.CodeModeSaveSnapshots
 import splice.codemode.bridge.state.save.CodeModeSaveSnapshots.Prepared
+import splice.codemode.bridge.state.save.CodeModeSaveSnapshots.PreparedCell
 import splice.codemode.bridge.state.save.CodeModeStateWrite
 import splice.codemode.bridge.state.save.StateDiskSpace
 import splice.core.memory.HeapCapacityException
@@ -36,7 +37,6 @@ import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-import splice.codemode.bridge.state.save.CodeModeSaveSnapshots.Cell as PreparedCell
 /**
  * V4-340: a head's code-mode state is one owner-only file per conversation in [dir], so a save writes the
  * conversations that changed and never the others. The single file every older daemon wrote,

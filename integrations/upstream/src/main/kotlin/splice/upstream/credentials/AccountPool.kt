@@ -42,14 +42,14 @@ public class AccountPool(
     accounts: List<PoolAccount>,
     private val now: WallClock,
     private val evidenceLoads: AccountEvidenceLoads? = null,
+    refresh: AccountMembershipFactory? = null,
 ) {
     private val membership = AtomicReference(AccountMembership(accounts))
     private val membershipMonitor = Any()
     private val pins = PinBook()
 
-    /** Native login writes outside splice. Reconcile its generation before reading selector state. */
-    @Volatile
-    public var membershipRefresh: AccountMembershipRefresh? = null
+    /** Construct once, after the initial shared memberships and quota trackers have been reconciled. */
+    public val membershipRefresh: AccountMembershipRefresh? by lazy { refresh?.create(this) }
 
     /** True once more than one route (e.g. a legacy head and the gateway runtime) shares this pool, so restarting one
      *  head does not wipe live session stickiness, holds or blocks still serving the other route. */
@@ -72,19 +72,15 @@ public class AccountPool(
 
     private fun refreshAndReapPins(): AccountMembership {
         val current = refreshedMembership()
-        pins.letGo(current.byLabel, now(), onPinsLetGo)
+        pins.letGo(current.byLabel, now())
         return current
     }
 
     /** The pool's word that a login became one a waiting turn may take, and who hears it: the head's held turns may
      *  move to that login (failure-handling slice 5). */
     public val joins: PoolJoins = PoolJoins {
-        pins.letGo(currentMembership().byLabel, now(), onPinsLetGo)
+        pins.letGo(currentMembership().byLabel, now())
     }.also { it.hears(accounts) }
-
-    /** Hears the pins that let go at a limit reading, so the saved pins let go too and a restart does not restore them. */
-    @Volatile
-    public var onPinsLetGo: PinsLetGo? = null
 
     /** Publishes membership only. Existing session choices, order, cooldown objects and leased turns survive. A label
      *  the pool did not hold before is a login that joined, and so is a label that now sends another credential: on
@@ -397,13 +393,11 @@ public class AccountPool(
         pins.unpin(sessionId)
     }
 
-    /** Every pin as saved state: read it to keep the pins, set it to put them back after a daemon restart (Nov 3, 2026:
-     *  a Use now pin lived here alone, and every restart dropped it). A pin whose login the pool does not hold now is
-     *  kept, as one whose login leaves later is: [pinned] and [select] pass over it until that login is back. A property,
-     *  not functions: the class sits at detekt's 15-function ceiling. */
-    public var savedPins: SavedPins
-        get() = pins.saved()
-        set(saved) = pins.restore(saved)
+    /** Retain pins for temporarily absent logins. Selection skips them until the login returns. */
+    public val savedPins: SavedPins get() = pins.saved()
+
+    /** Restore the policy and its release listener atomically. A failed write restores only the pins. */
+    public fun restorePins(saved: SavedPins, changed: PinsLetGo? = null): Unit = pins.restore(saved, changed)
 
     /** The currently pinned label, or null when nothing is pinned. Safe for an operator surface —
      *  no credential material, just the label [select] already exposes elsewhere. */

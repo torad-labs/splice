@@ -48,8 +48,8 @@ class ModelRostersTest {
     // These sources answer in-process at once, so the deadline only has to outlast a loaded machine: at 200 ms,
     // three of four heads missed it during the Oct 25 pre-push, while the source that never answers still costs
     // exactly one deadline.
-    private fun rosters(tmp: Path, source: HeadModelsSource) =
-        ModelRosters(StatePaths(baseOverride = tmp), log, source, deadline = 5.seconds)
+    private fun rosters(tmp: Path, source: HeadModelsSource, changed: CredentialChanged? = null) =
+        ModelRosters(StatePaths(baseOverride = tmp), log, source, deadline = 5.seconds, credentialChanged = changed)
 
     @Test
     fun `a head's answer is its roster, and is kept for the next start`(@TempDir tmp: Path) = runBlocking {
@@ -89,8 +89,9 @@ class ModelRostersTest {
         runBlocking {
             var models = chat
             val notices = mutableListOf<String>()
-            val rosters = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Found(LIST_URL, models) })
-            rosters.credentialChanged = CredentialChanged { notices += it }
+            val rosters = rosters(tmp, HeadModelsSource { _, _ -> Discovery.Found(LIST_URL, models) }) {
+                notices += it
+            }
 
             rosters.resolve(mapOf("xai" to provider))
             rosters.resolve(mapOf("xai" to provider))

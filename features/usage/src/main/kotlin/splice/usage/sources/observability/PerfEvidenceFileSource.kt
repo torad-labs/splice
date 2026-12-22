@@ -23,7 +23,7 @@ import java.io.IOException
 import java.nio.file.Path
 import java.util.concurrent.Semaphore
 
-public class PerfEvidenceFileSource(
+internal class PerfEvidenceFileSource(
     private val directory: Path,
     private val clock: WallClock,
     private val sinks: PerfEvidenceSinkSource? = null,

@@ -14,10 +14,25 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.jar.JarFile
 import java.util.zip.ZipException
 
-private const val WORKER_CLASS_RESOURCE = "splice/codemode/CodeModeWorker.class"
-
 /** Process-wide pins are captured synchronously before prewarm and reused across runtime replacements. */
 public object WorkerArtifacts {
+    private val archive = WorkerArchive(
+        "splice/codemode/NativeCodeModeRuntime.class",
+        WorkerArchiveStamp.entries(),
+        WorkerArchiveStamp.fingerprint(),
+    )
+
+    public fun selectProcessState(stateDir: Path): Unit = archive.selectProcessState(stateDir)
+
+    public fun pinAtBoot(): Unit = archive.pinAtBoot()
+}
+
+/** The native runtime and qualification worker pin the archive that owns their own compiled classes. */
+internal class WorkerArchive(
+    private val resourceName: String,
+    private val entries: Array<String>,
+    private val loaded: String,
+) {
     // why: a pin lives as long as this process, so it is kept in the process's own state folder. A daemon a test boots
     // inside a home it lends the process pinned there, the test deleted the home when it ended, and every later worker
     // in that JVM started from a jar that was gone (Oct 26, 2026).
@@ -26,7 +41,7 @@ public object WorkerArtifacts {
         WorkerArtifactPins(daemonState.get() ?: StatePaths(homeDir = UserHome.processDir()).stateDir)
     }
     private val running by lazy {
-        val resource = ClassLoader.getSystemResource(WORKER_CLASS_RESOURCE)
+        val resource = ClassLoader.getSystemResource(resourceName)
         if (resource?.protocol == "jar") {
             val archive = Path.of(URI.create(resource.path.substringBefore("!/")))
             val dependencies = System.getProperty("java.class.path").split(File.pathSeparator)
@@ -60,7 +75,7 @@ public object WorkerArtifacts {
     }
 
     private fun ownsWorker(path: Path): Boolean = try {
-        JarFile(path.toFile()).use { it.getJarEntry(WORKER_CLASS_RESOURCE) != null }
+        JarFile(path.toFile()).use { it.getJarEntry(resourceName) != null }
     } catch (failure: ZipException) {
         // Java ignores non-archive files on a classpath too, regardless of their filename suffix.
         HandledFailures.record("codemode.workerArtifacts.inspectJar", failure)
@@ -68,8 +83,6 @@ public object WorkerArtifacts {
     }
 
     private fun verifiedArchive(archive: Path): Path {
-        val loaded = WorkerArchiveStamp.fingerprint()
-        val entries = WorkerArchiveStamp.entries()
         val pinned = pins.pin(archive)
         val captured = JarFile(pinned.toFile()).use { jar ->
             val digest = MessageDigest.getInstance("SHA-256")

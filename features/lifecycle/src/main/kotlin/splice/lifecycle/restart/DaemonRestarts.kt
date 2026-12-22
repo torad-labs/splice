@@ -19,15 +19,12 @@ public sealed class RestartTaken {
     public data class Accepted(val phase: RestartPhase) : RestartTaken()
 }
 
-public class DaemonRestarts(private val restart: RestartAfterCompactions) {
+public class DaemonRestarts(
+    private val restart: RestartAfterCompactions,
+    private val successor: DaemonSuccessor? = null,
+) {
     private val lock = Any()
-    private var successor: DaemonSuccessor? = null
     private var successorArmed = false
-
-    /** Assigned after the control server exists, before it binds its listener. */
-    public fun wireSuccessor(value: DaemonSuccessor) {
-        synchronized(lock) { successor = value }
-    }
 
     /** Takes a restart on; [now] skips the compaction wait, [waitAll] waits for every compaction even when the
      *  daemon [handsOver]. */
@@ -43,7 +40,7 @@ public class DaemonRestarts(private val restart: RestartAfterCompactions) {
                 supervised == null -> RestartTaken.Refused(RESTART_SUPERVISION_UNWIRED, unwired = true)
                 supervised() -> RestartTaken.Accepted(restart.request(now, shutdown, waitAll, handsOver))
                 successor == null -> RestartTaken.Refused(RESTART_UNSUPERVISED, unwired = false)
-                !successorArmed && successor?.start() != true ->
+                !successorArmed && !successor.start() ->
                     RestartTaken.Refused("could not arm a detached restart; the daemon remains up", unwired = false)
                 else -> {
                     successorArmed = true

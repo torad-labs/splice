@@ -199,8 +199,7 @@ internal class ModHandoverTestRig(
     suspend fun openSuccessor() {
         oldControl.stop()
         next.sessions.follow(next.runner.mods.presence)
-        next.runner.runner.handoverStarts = confirmation
-        next.runner.runner.start(recoveredSessions = boot)
+        next.runner.runner.start(recoveredSessions = boot, handoverStarts = confirmation)
         checkNotNull(nextControl).start()
     }
 

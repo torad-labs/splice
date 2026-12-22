@@ -53,7 +53,6 @@ internal class HeadAccountMembership(
     fun bind() {
         assembly.claudePoolChanges.bind(key, this)
         assembly.claudeServingHeads(key).forEach { source -> assembly.claudePoolChanges.follow(source, key) }
-        pool.membershipRefresh = this
     }
 
     /** Attaches another route key sharing this pool (e.g. gateway `anthropic` beside `[heads.claude]`), so live
@@ -120,7 +119,7 @@ internal class HeadAccountMembership(
             trackers.keys.filter { it !in labels }.forEach(::dropTracker)
             val next = current.map { memberFor(it, previous, held) }
             pool.members = next.ifEmpty { listOf(fallback) }
-            sharedPools.restoreOrder(key, pool, pool.members.map(PoolAccount::label))
+            sharedPools.restoreOrder(key, pool)
             publishAccounts(current)
             polling.update(current, trackers)
         }

@@ -617,7 +617,6 @@ private class FailoverRig(
             ),
         )
     }
-    private val pool = AccountPool(held, WallClock { System.currentTimeMillis() }).also { it.order = labels }
 
     /** Opened each time the pool's membership is read, which the head's door does when a turn's headers arrive. */
     @Volatile
@@ -631,12 +630,12 @@ private class FailoverRig(
      *  chosen. */
     private val atNextRead = AtomicReference<(() -> Unit)?>(null)
 
-    init {
-        pool.membershipRefresh = AccountMembershipRefresh {
+    private val pool = AccountPool(held, WallClock { System.currentTimeMillis() }) {
+        AccountMembershipRefresh {
             atNextRead.getAndSet(null)?.invoke()
             poolRead.countDown()
         }
-    }
+    }.also { it.order = labels }
     private val providerClient = HttpClient(CIO)
     private val perfFile = directory.resolve("perf.jsonl")
     private val head = HeadServer(

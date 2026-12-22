@@ -35,7 +35,6 @@ app/src/main/kotlin/splice/app/control/mount/ControlReplies.kt::ControlReplies
 app/src/main/kotlin/splice/app/control/perf/PerfBody.kt::PerfBody
 app/src/main/kotlin/splice/app/control/perf/PerfProfileInput.kt::PerfProfileInput
 app/src/main/kotlin/splice/app/control/perf/PerfReplyStatus.kt::PerfReplyStatus
-app/src/main/kotlin/splice/app/control/server/ServerCommandCatalog.kt::ServerCommandClassifier
 app/src/main/kotlin/splice/app/control/server/ServerConfigureRequest.kt::ServerConfigureReader
 app/src/main/kotlin/splice/app/control/server/ServerLifecycleBodies.kt::ServerLifecycleBodies
 app/src/main/kotlin/splice/app/daemon/DaemonMaterializer.kt::DaemonMaterializer
@@ -118,9 +117,6 @@ core/src/main/kotlin/splice/core/perf/SpeedCounters.kt::SpeedCounters
 core/src/main/kotlin/splice/core/perf/UsageMeasurementStamp.kt::UsageMeasurementStamp
 core/src/main/kotlin/splice/core/perf/observation/PerfDimensions.kt::PerfDimensions
 core/src/main/kotlin/splice/core/perf/observation/PerfHistogram.kt::PerfHistogram
-core/src/main/kotlin/splice/core/perf/observation/PerfLegacy1.kt::PerfLegacy1
-core/src/main/kotlin/splice/core/perf/observation/PerfLegacy2.kt::PerfLegacy2
-core/src/main/kotlin/splice/core/perf/observation/PerfLegacy3.kt::PerfLegacy3
 core/src/main/kotlin/splice/core/perf/observation/PerfLegacyMetrics.kt::PerfLegacyMetrics
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricRegistry.kt::PerfMetricRegistry
 core/src/main/kotlin/splice/core/perf/observation/PerfMetricSchema.kt::PerfMetricSchema
@@ -539,17 +535,8 @@ integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModePari
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeParityText.kt::CodeModeParityText
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeProbeControlServer.kt::CodeModeProbeControlServer
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/current/catalog/CodeModeGatewayMcpSearch.kt::CodeModeGatewayMcpSearch
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeFatalFrame.kt::CodeModeFatalFrame
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeFields.kt::CodeModeFields
 integrations/codemode/src/main/kotlin/splice/codemode/CodeModeHeap.kt::CodeModeHeap
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeTransport.kt::CodeModeTransport
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWire.kt::CodeModeWire
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWorker.kt::CodeModeCellLauncher
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWorker.kt::CodeModeWorker
-integrations/codemode/src/main/kotlin/splice/codemode/HostProtocol.kt::HostProtocol
-integrations/codemode/src/main/kotlin/splice/codemode/SharedCodeModeWorker.kt::SharedCodeModeWorker
 integrations/codemode/src/main/kotlin/splice/codemode/WorkerArtifacts.kt::WorkerArtifacts
-integrations/codemode/src/main/kotlin/splice/codemode/engine/CodeModeToolCatalog.kt::CodeModeToolCatalog
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeFrames.kt::NativeFrames
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeHostLaunch.kt::NativeHostLaunch
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeOutput.kt::NativeOutput
@@ -575,7 +562,6 @@ integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeRun
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeStartMeasurements.kt::NativeStartTiming
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeTraceParents.kt::NativeTraceParents
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/trace/NativeTracing.kt::NativeTraceContext
-integrations/codemode/src/main/kotlin/splice/codemode/wire/CodeModeFrames.kt::CodeModeFrames
 integrations/daemon-client/src/main/kotlin/splice/daemonclient/ControlPlaneClient.kt::ControlPlaneClient
 integrations/daemon-client/src/main/kotlin/splice/daemonclient/DaemonProbe.kt::DaemonProbe
 integrations/daemon-client/src/main/kotlin/splice/daemonclient/Unanswered.kt::Unanswered

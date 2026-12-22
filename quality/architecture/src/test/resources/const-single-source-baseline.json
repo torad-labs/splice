@@ -262,14 +262,9 @@
       "integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthJson.kt"
     ],
     "COPY FIELD_NAME": [
-      "integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWire.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolWireObjects.kt",
       "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeWire.kt"
-    ],
-    "COPY FIELD_OUTPUT": [
-      "integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWire.kt",
-      "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/CodexCodeModeHistoryCodec.kt"
     ],
     "COPY FIELD_PROPERTIES": [
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchIndex.kt",
@@ -294,7 +289,6 @@
       "integrations/providers/grok/src/main/kotlin/splice/provider/grok/GrokAuthJson.kt"
     ],
     "COPY FIELD_TOOLS": [
-      "integrations/codemode/src/main/kotlin/splice/codemode/CodeModeWire.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/request/ResponsesCodeModeProjection.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSearchOutput.kt",
       "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/tools/ToolSurfaceRecovery.kt",

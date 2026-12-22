@@ -262,6 +262,7 @@ private class DriftDoor(tmp: Path) {
             EndpointModels(env),
             ticker = hourly,
             credentialTicker = credentialBeat,
+            credentialChanged = { daemon.republish() },
         )
         daemon.open(
             providers = ServingProviders { listOf(xai, alt) },
@@ -272,7 +273,7 @@ private class DriftDoor(tmp: Path) {
         )
         daemon.opened?.claude?.toDoor(null)
         terminalKey = daemon.opened?.claude?.key?.get().orEmpty()
-        rosters.start(scope, emptyMap())
+        rosters.start(scope, emptyMap(), credentialBeat = daemon::checkLogins)
         hourly.waiting()
         credentialBeat.waiting()
         server.start(wait = false)

@@ -264,7 +264,7 @@ class CodeModeWorkerBootTest {
     fun `worker archive identity is pinned independently of its filename extension`(@TempDir root: Path) {
         for (name in listOf("worker.JAR", "worker.zip", "worker.archive")) {
             val archive = SwappedWorkerArchive(root, testClasspath, name)
-            val pinned = Path.of(WorkerArtifacts.pinClasspath(archive.classpath).substringBefore(File.pathSeparator))
+            val pinned = Path.of(referenceWorker.pinClasspath(archive.classpath).substringBefore(File.pathSeparator))
             assertTrue(pinned != archive.jar)
             assertEquals(archive.hash(archive.jar), archive.hash(pinned))
         }

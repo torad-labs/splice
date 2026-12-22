@@ -106,6 +106,7 @@ internal class ModelRosters(
     ticker: Ticker = ProcessTicker(),
     private val credentialTicker: Ticker = ProcessTicker(),
     clock: ElapsedClock = ProcessElapsedNow(),
+    private val credentialChanged: CredentialChanged? = null,
 ) : HeadDiscoveredModels {
 
     private val cache = RosterCache(statePaths)
@@ -125,14 +126,6 @@ internal class ModelRosters(
 
     /** One ask per head at a time, so a refresh and a recheck never publish out of order. */
     private val asking = ConcurrentHashMap<String, Mutex>()
-
-    /** Told when a head's credential or the roster it published changes; null until the daemon wires it. */
-    @Volatile
-    var credentialChanged: CredentialChanged? = null
-
-    /** Told at each beat of the credential recheck, after it; null until the daemon wires it. */
-    @Volatile
-    var credentialBeat: CredentialBeat? = null
 
     /** Each head's last fallback line: a later ask says it again only when it changed. A head that answers the
      *  same way every time (a local runtime with discovery off, a signed-out head) printed its line at every refresh
@@ -194,6 +187,7 @@ internal class ModelRosters(
         scope: CoroutineScope,
         heads: Map<String, ProviderConfig>,
         firstModels: Set<String> = emptySet(),
+        credentialBeat: CredentialBeat? = null,
     ): Job = scope.launch {
         launch {
             while (isActive && credentialTicker.awaitTick(CREDENTIAL_RECHECK_MS)) {

@@ -5,7 +5,6 @@
 package splice.desktop.setup
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.DesktopPolicyCatalog
 import splice.core.util.JsonScalars
@@ -28,8 +27,9 @@ public sealed class PolicyOverridesRead {
 
 public class DesktopPolicyOverrides(
     public val file: Path,
-    private val catalog: DesktopPolicyCatalog = DesktopPolicyCatalog(),
+    catalog: DesktopPolicyCatalog = DesktopPolicyCatalog(),
 ) {
+    private val settings = DesktopPolicySettings(catalog)
     private val json = Json { prettyPrint = true }
 
     /** The overrides held now. */
@@ -47,19 +47,10 @@ public class DesktopPolicyOverrides(
 
     /** [text], the file's, as the overrides it holds. */
     private fun held(text: String): PolicyOverridesRead {
-        val held = JsonScalars.objectOrNull(Json, text)
+        val held = JsonScalars.strictObjectOrNull(Json, text)
             ?: return PolicyOverridesRead.Unreadable("${file.fileName} is not a JSON object")
-        val kept = mutableMapOf<String, JsonElement>()
-        val ignored = mutableListOf<String>()
-        for ((key, value) in held) {
-            val kind = catalog.field(key)?.kind
-            if (kind == null || kind.refusal(value) != null) {
-                ignored += key
-            } else {
-                kept[key] = kind.normalized(value)
-            }
-        }
-        return PolicyOverridesRead.Held(JsonObject(kept), ignored)
+        val kept = settings.parse(held).set
+        return PolicyOverridesRead.Held(JsonObject(kept), held.keys.filterNot(kept::containsKey))
     }
 
     /** The overrides held now, or none when the file can't be read. */

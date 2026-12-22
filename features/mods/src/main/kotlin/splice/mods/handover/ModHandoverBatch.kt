@@ -35,6 +35,12 @@ public data class ModHandoverBatch(
 ) {
     public fun valid(): Boolean = bounded() && events.all { it.event.name in ModHandoverEvents.names }
 
+    /** A lost receipt for a batch we already accepted is not a lost delivery. */
+    internal fun droppedAfter(last: Long): Long {
+        val confirmed = uncertain?.takeIf { it.ordinal <= last }?.count ?: 0
+        return (dropped - confirmed).coerceAtLeast(0)
+    }
+
     private fun bounded(): Boolean =
         events.size + starts.size <= MOD_HANDOVER_BATCH_SIZE && (dropped >= 0 && ordinal >= 0) &&
             accepted.size <= MOD_HANDOVER_RECEIPT_CAP && accepted.keys == acceptedAgeMs.keys &&

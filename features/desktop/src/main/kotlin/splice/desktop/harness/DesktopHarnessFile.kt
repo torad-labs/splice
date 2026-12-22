@@ -8,10 +8,7 @@ package splice.desktop.harness
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import splice.core.harness.HarnessDefinition
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -71,7 +68,7 @@ public class DesktopHarnessFile(public val file: Path) {
 
     private fun held(text: String): HarnessFileRead {
         val name = file.fileName
-        val held = JsonScalars.objectOrNull(Json, text)
+        val held = JsonScalars.strictObjectOrNull(Json, text)
             ?: return HarnessFileRead.Unreadable("$name is not a JSON object")
         val version = JsonScalars.str(held, HARNESS_KEY_VERSION)
         if (version != HARNESS_FILE_VERSION.toString()) {
@@ -108,20 +105,17 @@ public class DesktopHarnessFile(public val file: Path) {
     private fun choiceOf(family: HarnessFamily, row: JsonObject?): HarnessChoice? {
         val id = JsonScalars.str(row, HARNESS_KEY_HARNESS)
         val harness = family.choices.firstOrNull { it.wire == id }
-        val enabled = switchOf(row?.get(HARNESS_KEY_ENABLED))?.takeIf { it || family.toggleable }
+        val enabled = words.switchOf(row?.get(HARNESS_KEY_ENABLED))?.takeIf { it || family.toggleable }
         return if (harness != null && enabled != null) HarnessChoice(harness, enabled) else null
     }
-
-    private fun switchOf(element: JsonElement?): Boolean? =
-        (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 }
 
 // What the file's schema is called by its readers: the one version this splice writes and reads.
 internal const val HARNESS_FILE_VERSION: Int = 1
 
 internal const val HARNESS_KEY_VERSION: String = "version"
-public const val HARNESS_KEY_FAMILIES: String = "families"
+internal const val HARNESS_KEY_FAMILIES: String = "families"
 internal const val HARNESS_KEY_FAMILY: String = "family"
-public const val HARNESS_KEY_HARNESS: String = "harness"
-public const val HARNESS_KEY_ENABLED: String = "enabled"
+internal const val HARNESS_KEY_HARNESS: String = "harness"
+internal const val HARNESS_KEY_ENABLED: String = "enabled"
 internal const val HARNESS_KEY_SET_BY: String = "set_by"

@@ -15,14 +15,14 @@ import splice.desktop.catalog.DoorCatalog
 
 /** One feature in one mode: [state] is works, partly, unavailable or unknown, and [reason] says why wherever it is
  *  not plainly working. */
-public data class DesktopFeature(
+internal data class DesktopFeature(
     public val name: String,
     public val mode: String,
     public val state: String,
     public val reason: String? = null,
 )
 
-public class DesktopFeatures(private val lineup: DesktopLineup) {
+internal class DesktopFeatures(private val lineup: DesktopLineup) {
     /** Every feature, standard mode's first, in the order Desktop's spec names them. */
     public fun list(): List<DesktopFeature> = MODES.flatMap { mode -> NAMES.map { name -> of(name, mode) } }
 

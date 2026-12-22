@@ -124,7 +124,7 @@ class McpToolSurfaceTest : McpHostFixture() {
 
     @Test
     fun `compact describe without a target keeps the catalog hint only without a policy`() = runBlocking {
-        boot().inProcess = InProcessMcp { _, _, _ -> local }
+        boot(inProcess = InProcessMcp { _, _, _ -> local })
         val missing = request(DESCRIBE).replace(""""tool":"",""", "")
         val hint = text(body(host.compact.post(SERVER, null, missing)))
         assertTrue(hint.startsWith("Unknown tool '' on $SERVER. Available tools: "), hint)
@@ -135,7 +135,7 @@ class McpToolSurfaceTest : McpHostFixture() {
 
     @Test
     fun `in-process listings and calls use the launch headers and never the MCP transport id`() = testApplication {
-        boot().inProcess = InProcessMcp { _, _, _ -> local }
+        boot(inProcess = InProcessMcp { _, _, _ -> local })
         val lookup = McpPolicyLookup { session, owner, head ->
             val launched = owner == "owner" && head == "team"
             if (session == "bound" && launched) surface("mcp__catalog__op_1").activeSurface else null
@@ -172,7 +172,7 @@ class McpToolSurfaceTest : McpHostFixture() {
     @Test
     fun `compact descriptions calls and unknown-tool hints never reuse a less restricted projection`() =
         runBlocking {
-            boot().inProcess = InProcessMcp { _, _, _ -> local }
+            boot(inProcess = InProcessMcp { _, _, _ -> local })
             val compact = host.compact
             val policy = surface("mcp__catalog__op_*")
             val raw = compact.post(SERVER, null, MCP_HOST_LIST)

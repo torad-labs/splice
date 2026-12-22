@@ -5,6 +5,9 @@
 // the map they resolve to are DesktopHarnesses'.
 package splice.desktop.harness
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import splice.core.harness.HarnessDefinition
 import splice.core.mcp.McpHarness
 
@@ -47,9 +50,11 @@ public enum class HarnessFamily(
 }
 
 /** The families by the ids the file and the API spell them in. */
-public class HarnessWords {
-    /** The family [wire] names, or null when none is. */
-    public fun family(wire: String?): HarnessFamily? = HarnessFamily.entries.firstOrNull { it.wire == wire }
+internal class HarnessWords {
+    fun switchOf(element: JsonElement?): Boolean? =
+        (element as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+
+    fun family(wire: String?): HarnessFamily? = HarnessFamily.entries.firstOrNull { it.wire == wire }
 }
 
 /** The daemon's harness map, and what of it the daemon serves now. */

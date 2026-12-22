@@ -112,7 +112,7 @@ internal class CodeModeSaveHeap(private val heap: HeapReservations) {
     /** Partition prepared graphs before any durable write, with no uncharged handoff interval. */
     fun retain(item: CodeModeSaveSnapshots.Prepared, peak: HeapLease) {
         val state = item.conversation
-        val records = state?.records ?: item.cells.map(CodeModeSaveSnapshots.Cell::snapshot)
+        val records = state?.records ?: item.cells.map(CodeModeSaveSnapshots.PreparedCell::snapshot)
         val sources = IdentityHashMap<CodeModeRecordSnapshot, CodeModeRecord>()
         item.sources.forEach { sources[it.snapshot] = it.record }
         records.filter { it.live.heapLease == null }.forEach { charge(it, sources[it], peak) }

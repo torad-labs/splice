@@ -22,6 +22,7 @@ private const val READS_FULL = "reads full"
 
 internal class PinBook {
     private var head: String? = null
+    private var changed: PinsLetGo? = null
     private val sessions = LinkedHashMap<String, String>()
 
     /** The limits each pinned login read when Use now was pressed and still reads, saved with the pins: a pin lets go at
@@ -67,7 +68,8 @@ internal class PinBook {
      *  a refused write put these back, lets it go at the first read. A login saved with nothing for it (a file from
      *  before [SavedPins.over]) is weighed against that first read. */
     @Synchronized
-    fun restore(pins: SavedPins) {
+    fun restore(pins: SavedPins, listener: PinsLetGo?) {
+        if (listener != null) changed = listener
         head = pins.head
         sessions.clear()
         pins.sessions.entries.toList().takeLast(MAX_SESSION_PINS).forEach { (session, label) ->
@@ -83,7 +85,7 @@ internal class PinBook {
      *  hold now keeps its pin until it is back. It reads each login's last observation, not a new one: the caller reconciles after observing
      *  account usage or before selecting an account. Mere previews never persist policy changes. */
     @Synchronized
-    fun letGo(accounts: Map<String, PoolAccount>, at: Long, changed: PinsLetGo?) {
+    fun letGo(accounts: Map<String, PoolAccount>, at: Long) {
         val pinned = pinnedLabels()
         pinnedOver.keys.retainAll(pinned)
         val before = HashMap(pinnedOver)

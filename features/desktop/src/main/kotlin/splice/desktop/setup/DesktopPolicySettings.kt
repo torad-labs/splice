@@ -1,9 +1,6 @@
-// NEW: desktop-policy-console. What [DesktopPolicyRoutes] reads and changes: a PATCH body checked key by key against
-// the keys the console sets (DesktopPolicyCatalog), and the policy as Settings draws it, group by group, each key with
-// its words, the values it takes, splice's default, the value Desktop is given and the console's own value. No
-// value carries a credential: a marketplace address with one is never taken (DesktopPolicyKind.Marketplaces).
-package splice.app.control.api.desktop
+package splice.desktop.setup
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -17,40 +14,51 @@ import splice.client.desktop.DesktopPolicyField
 import splice.client.desktop.DesktopPolicyGroup
 import splice.client.desktop.DesktopPolicyKind
 import splice.client.desktop.GatewayModel
-import splice.desktop.setup.DesktopPolicyLayers
-import splice.desktop.setup.PolicyOverridesRead
+import splice.core.util.JsonScalars
 
-/** A PATCH body read: the values to keep and the keys to put back to the default, or why it is refused. */
-internal sealed class PolicyPatch {
-    data class Changes(
-        val set: Map<String, JsonElement>,
-        val reset: Set<String>,
-        val refused: Map<String, String>,
-    ) : PolicyPatch()
+/** A single validation pass for console edits and for values read back from disk. Only a PATCH can reset a key. */
+public class DesktopPolicySettings(private val catalog: DesktopPolicyCatalog = DesktopPolicyCatalog()) {
+    public data class Edits(
+        public val set: Map<String, JsonElement>,
+        public val reset: Set<String>,
+        public val refused: Map<String, String>,
+    ) {
+        public val applied: Set<String> get() = set.keys + reset
 
-    /** Each refused key with why; [why] says it in one line. */
-    data class Refused(val why: String, val keys: Map<String, String>) : PolicyPatch()
-}
-
-internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog = DesktopPolicyCatalog()) {
-    /** [body], each key a value to keep or null to put it back to the default. */
-    fun parse(body: JsonObject): PolicyPatch {
-        if (body.isEmpty()) return PolicyPatch.Refused("name at least one policy key", emptyMap())
-        val refused = body.mapNotNull { (key, value) -> refusal(key, value)?.let { key to it } }.toMap()
-        if (refused.size == body.size) {
-            val (key, why) = refused.entries.first()
-            return PolicyPatch.Refused("$key: $why", refused)
+        /** Only a well-formed patch containing a valid edit can succeed partially. */
+        public fun refusal(): String? {
+            if (set.isNotEmpty() || reset.isNotEmpty()) return null
+            val first = refused.entries.firstOrNull() ?: return "name at least one policy key"
+            return "${first.key}: ${first.value}"
         }
-        val (reset, set) = (body - refused.keys).entries.partition { it.value is JsonNull }
-        val values = set.associate { (key, value) -> key to checkNotNull(catalog.field(key)).kind.normalized(value) }
-        return PolicyPatch.Changes(values, reset.mapTo(mutableSetOf()) { it.key }, refused)
+
+        public fun applyTo(held: JsonObject): JsonObject = JsonObject(held + set - reset)
     }
 
-    /** The console's values once [patch] is made of [held]. */
-    fun changed(held: JsonObject, patch: PolicyPatch.Changes): JsonObject = JsonObject(held + patch.set - patch.reset)
+    /** Reject duplicate keys and non-JSON tokens before kotlinx can discard their spelling. */
+    public fun patch(text: String): Edits? = JsonScalars.strictObjectOrNull(Json, text)?.let(::parse)
+
+    internal fun parse(body: JsonObject): Edits {
+        val kept = mutableMapOf<String, JsonElement>()
+        val reset = mutableSetOf<String>()
+        val refused = mutableMapOf<String, String>()
+        for ((key, value) in body) {
+            val field = catalog.field(key)
+            when {
+                key in catalog.locked -> refused[key] = "set by splice itself; the console does not change it"
+                field == null -> refused[key] = "not a Desktop policy key the console sets"
+                value is JsonNull -> reset += key
+                else -> {
+                    val why = field.kind.refusal(value)
+                    if (why == null) kept[key] = field.kind.normalized(value) else refused[key] = why
+                }
+            }
+        }
+        return Edits(kept, reset, refused)
+    }
 
     /** The policy as Settings draws it, from [layers] and the overrides file as [read] holds it. */
-    fun snapshot(
+    public fun snapshot(
         layers: DesktopPolicyLayers,
         read: PolicyOverridesRead,
         restartRequired: Boolean,
@@ -74,16 +82,6 @@ internal class DesktopPolicyRouteOps(private val catalog: DesktopPolicyCatalog =
             put("overrides_error", (read as? PolicyOverridesRead.Unreadable)?.why)
             put("ignored", JsonArray((read as? PolicyOverridesRead.Held)?.ignored.orEmpty().map(::JsonPrimitive)))
             put("restart_required", restartRequired)
-        }
-    }
-
-    private fun refusal(key: String, value: JsonElement): String? {
-        val field = catalog.field(key)
-        return when {
-            key in catalog.locked -> "set by splice itself; the console does not change it"
-            field == null -> "not a Desktop policy key the console sets"
-            value is JsonNull -> null
-            else -> field.kind.refusal(value)
         }
     }
 

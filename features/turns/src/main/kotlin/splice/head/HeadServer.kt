@@ -49,6 +49,7 @@ public class HeadServer(
     forwarded: ForwardHeaders = ForwardHeaders(emptyList()),
     /** Only this listener may hand a request for a different model to another head. */
     others: OtherHeads? = null,
+    models: HeadModels? = null,
 ) : Head {
 
     /** Everything a provider's turn needs, which a gateway's provider runtime builds too (TurnService). The turn path
@@ -60,11 +61,6 @@ public class HeadServer(
 
     /** Slice 2: every line this head writes a person comes from here (one voice). */
     internal val voice: HeadVoice get() = turns.voice
-
-    /** The daemon's published model list for this legacy head's `GET /v1/models`, assigned before the head starts;
-     *  null on a standalone head falls back to its own live catalog in the same dual wire shape. */
-    @Volatile
-    public var models: HeadModels? = null
 
     /** What this head alone owns beside the shared turn service: its legacy door. */
     private val clientAuth = ClientAuth(
@@ -81,7 +77,7 @@ public class HeadServer(
         { line -> deps.log("[${provider.key}] $line") },
         HeadHandlers(
             turns.diagnostics,
-            HeadModelListing(provider) { models },
+            HeadModelListing(provider, models),
             turns.admission,
             turns.countTokens,
         ),

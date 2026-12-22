@@ -15,6 +15,8 @@ import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.retry.InflightGate
 import splice.usage.alerts.AlertStore
 import splice.usage.perf.objectives.PerfAlertEngine
+import splice.usage.perf.objectives.PerfObjectiveStore
+import splice.usage.perf.query.PerfQuerySources
 import splice.usage.sources.PerfSourceFiles
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -30,6 +32,7 @@ public class PerfTelemetry(
     rows: PerfSourceFiles,
     alerts: AlertStore,
     private val log: LogSink,
+    attribution: PerfAttribution = PerfAttribution(),
     createIdentity: PerfIdentityFactory = PerfIdentityFactory { revision ->
         PerfIdentity(UUID.randomUUID().toString(), "unknown", GATEWAY_VERSION, revision)
     },
@@ -56,11 +59,11 @@ public class PerfTelemetry(
     public val runtime: PerfRuntimeSampling = PerfRuntimeSampling(identity, recorder, owners, enabled)
     public val configuration: PerfConfigHistory = PerfConfigHistory(paths.perfConfigurationFile)
     private val tracking = PerfConfigTracking(config, heads, identity.bootId, configuration)
-    public val sources: PerfLiveSources = collection.sources(configuration).also {
-        it.enabled = enabled
-        it.runtimeSource = runtime
-    }
-    public val inspection: PerfInspection = PerfInspection(paths, identity, sources)
+    private val objectives = PerfObjectiveStore(paths.perfObjectivesFile)
+    public val sources: PerfQuerySources =
+        collection.sources(configuration, runtime, objectives, attribution.names)
+    public val inspection: PerfInspection =
+        PerfInspection(paths, identity, sources, attribution.projects, objectives)
     private val scope = LifecycleScope(io)
     private val alerting = PerfAlerting(inspection.query, inspection.objectives, alerts, log, scope)
     public val alertEngine: PerfAlertEngine = alerting.engine
@@ -82,8 +85,6 @@ public class PerfTelemetry(
         collection.start()
         schedule.start()
     }
-
-    public fun accounts(names: PerfAccountNames) { sources.names = names }
 
     private fun tick(phase: PerfWorkPhase.Lease) {
         tracking.drain()

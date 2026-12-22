@@ -102,7 +102,8 @@ internal class ControlMcpWiring(
             log = log,
             inventory = inventory,
             hub = hub,
-        ).also { it.inProcess = own }
+            inProcess = own,
+        )
         return ControlMcp(host, inventory, McpAttached { hub.attached() }, McpHubVerdict(wiring.offReason))
     }
 

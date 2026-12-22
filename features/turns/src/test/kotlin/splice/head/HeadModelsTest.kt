@@ -133,7 +133,8 @@ internal class HeadModelsTest {
             provider = provider,
             listenPort = 0,
             deps = headDeps(tmp, upstream = UpstreamClient(totalTimeoutMs = 30_000), log = {}),
-        ).also { it.models = models }
+            models = models,
+        )
         head.start()
         return HttpClient(CIO).use { client ->
             try {

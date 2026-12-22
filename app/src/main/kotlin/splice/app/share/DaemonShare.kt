@@ -42,21 +42,22 @@ import splice.upstream.codemode.ProcessDispatchers
 import java.nio.file.Files
 import java.nio.file.Path
 
+internal fun interface SharePeersSource {
+    operator fun invoke(): SharePeers?
+}
+
 internal class DaemonShare(
     private val topology: Topology,
     private val log: LogSink,
     /** splice's state folder, where the first LAN-share build kept the machines that joined this one. */
     private val stateDir: Path,
+    private val peers: SharePeersSource,
 ) {
     /** What `splice login <server>` keeps of the servers a command here launches on with a key (server mode, F2). */
     private val logins = ServerLogins(StatePaths(baseOverride = stateDir).serverLoginsDir)
 
     @Volatile
     private var listener: ShareListener? = null
-
-    /** The peer routes the listener hands a tailnet peer's message to, once the control plane has built them. */
-    @Volatile
-    var peers: SharePeers? = null
 
     /** The commands this machine runs on another's heads, launched from [trees] under [policy]. */
     fun remotes(trees: RemoteTrees, policy: ClaudePolicy): RemoteCommands {
@@ -86,9 +87,9 @@ internal class DaemonShare(
     /** [peers] as they are at each request: answered 503 until the control plane has built them. */
     private inner class PeersWhenUp : SharePeers {
         override suspend fun send(machine: String, body: JsonObject?): SharePeerAnswer =
-            peers?.send(machine, body) ?: notUp()
+            peers()?.send(machine, body) ?: notUp()
 
-        override suspend fun list(machine: String): SharePeerAnswer = peers?.list(machine) ?: notUp()
+        override suspend fun list(machine: String): SharePeerAnswer = peers()?.list(machine) ?: notUp()
 
         private fun notUp(): SharePeerAnswer {
             val reason = "this machine's peer routes are not up yet; try again in a moment"

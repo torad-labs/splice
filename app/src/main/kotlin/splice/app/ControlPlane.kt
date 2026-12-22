@@ -41,6 +41,8 @@ import splice.app.models.PoolModelSnapshots
 import splice.app.mods.mcp.ModMcp
 import splice.app.mods.mcp.ModMcpLaunch
 import splice.app.provider.ClaudeAccountWiring
+import splice.app.provider.CodexCodeModeAssembly
+import splice.app.provider.CredentialChanged
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
@@ -57,14 +59,17 @@ import splice.client.wrap.WrappedHead
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
+import splice.harness.workers.GathererHeads
 import splice.head.HeadDeps
 import splice.launch.RemoteCommands
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modeshost.DaemonModes
+import splice.mods.events.ModSecretSources
 import splice.mods.run.ModCallRows
 import splice.oauth.codex.CodexRefresh
+import splice.sessions.registry.SessionSource
 import splice.storage.compaction.CompactionInstructions
 import splice.upstream.LifecycleScope
 import splice.upstream.codemode.ProcessDispatchers
@@ -104,7 +109,8 @@ internal class ControlPlane(
     private val compactionInstructions: CompactionInstructions = CompactionInstructions(),
     performanceHeads: Set<String> = emptySet(),
     modeFactory: ControlModes = ControlModes { null },
-    telemetry: splice.usage.observability.PerfTelemetry? = null,
+    modSecrets: ModSecretSources = ModSecretSources(daemon.statePaths.envReader),
+    rosterChanged: CredentialChanged? = null,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
@@ -113,10 +119,6 @@ internal class ControlPlane(
     private val boundary = DaemonBoundary()
     private val sessionWiring = ControlSessions(daemon)
     private val parts = ControlServerParts(daemon, topology)
-
-    /** The heads the Context Getter starts its gatherer on (docs/specs/harness.md, decision 9): handed to every head's
-     *  harness before [start], and given the launch service [start] makes. */
-    internal val gatherers = splice.app.head.LaunchedGatherers()
 
     /** 2026-09-22: every head's DISCOVERED models — Daemon.start() resolves them before any head is
      *  assembled, and each head's catalog reads its own through [buildInputs]. */
@@ -138,6 +140,7 @@ internal class ControlPlane(
             ),
             poolCatalogRosters,
         ),
+        credentialChanged = rosterChanged,
     )
 
     // Held here so Daemon can drop the app.provider + spi imports (concentration, 2026-08-19).
@@ -156,6 +159,7 @@ internal class ControlPlane(
 
     /** The control server's owner from construction to the stop: see [ControlOwnership]. */
     internal val ownership = ControlOwnership(boundary, log, shutdownDaemon)
+    internal val gatherers = GathererHeads(ownership::gatherer)
     private val userAgent = splice.usage.quota.ClientUserAgent(clientVersions::newestClaudeCodeUserAgent)
     private val claudeIdentities = splice.auth.claude.ClaudeIdentityRefresh(
         probeScope,
@@ -166,7 +170,7 @@ internal class ControlPlane(
     )
 
     private val wrap = WrappedHead(statePaths.homeDir)
-    private val loginChanges = ClaudePoolChanges()
+    private val loginChanges = ClaudePoolChanges(LoginJoined(ownership::joined))
     private val claudeLogin = ClaudeLoginWiring(
         statePaths,
         probeScope,
@@ -188,6 +192,7 @@ internal class ControlPlane(
     private val stores = ControlStores(
         daemon,
         probeScope,
+        modSecrets,
         modeServers = ModeServerNames(::modeServers),
     )
     private fun modeServers() = modes?.catalog?.modes?.map { it.manifest.server }?.toSet().orEmpty()
@@ -203,12 +208,13 @@ internal class ControlPlane(
     internal val modRunner = stores.modRunner
     internal val modProjects = stores.modProjects
 
-    internal val performance = telemetry ?: splice.usage.observability.PerfTelemetry(
+    internal val performance = splice.usage.observability.PerfTelemetry(
         config,
         performanceHeads,
         perfRows,
         alerts,
         log,
+        attribution = splice.usage.observability.PerfAttribution(ownership::projects, ownership::accountNames),
         createIdentity = splice.app.observability.PerfBuildIdentity::create,
     )
 
@@ -217,7 +223,14 @@ internal class ControlPlane(
         probeScope,
         log,
         refreshCall,
-        performance = performance,
+        codeMode = CodexCodeModeAssembly(
+            statePaths,
+            probeScope,
+            log,
+            performance = performance,
+            served = splice.mods.sessions.HeadlessSessionRows { modLaunches },
+            catalogs = ownership::catalogs,
+        ),
         claudeChanges = loginChanges,
         claudeAccounts = ClaudeAccountWiring(
             statePaths,
@@ -255,12 +268,19 @@ internal class ControlPlane(
         statePaths.envReader(splice.app.daemon.SPLICE_SUCCEEDS).let { predecessor ->
             splice.mods.handover.ModHandoverStarts(predecessor != null, predecessor?.toLongOrNull())
         },
-    ).also { modRunner.handoverStarts = it.starts }
+    )
 
-    internal fun prepareModObservations(providers: Map<String, splice.core.topology.ProviderConfig>) {
-        stores.rememberModCredentials(providers)
-        modRunner.start(recoveredSessions = modTracking.ready)
+    internal fun sessions(heads: Map<String, ManagedHead>, controlPort: Int): SessionSource =
+        sessionWiring.source(heads, LaunchDoors(topology.launches.remote, controlPort), console, foregroundTools)
+
+    internal fun prepareModObservations(sessions: SessionSource) {
+        modRunner.start(
+            ModCallRows(sessions, modLaunches, stores.modText, modSessions),
+            recoveredSessions = modTracking.ready,
+            handoverStarts = modTracking.starts,
+        )
     }
+
     internal val sessionFallbacks = stores.sessionFallbacks
     internal val playgroundProviders = stores.playgroundProviders
     internal val playground = stores.playground
@@ -296,6 +316,7 @@ internal class ControlPlane(
         headCount: Int,
         probes: HeadProbeReadings,
         services: ControlStart = ControlStart(),
+        sessions: SessionSource = sessions(heads, controlPort),
     ): ControlServer? {
         // Knob.DEBUG is the daemon-wide verbose-logging switch (env CLAUDEX_DEBUG / CODEX_PROXY_DEBUG):
         // when it is on, the daemon marks its own log so the extra verbosity can be told apart. This
@@ -303,14 +324,8 @@ internal class ControlPlane(
         if (config.getConfig().debug) log("[daemon] debug logging enabled\n")
         val sharing = mcp.planner(controlPort)
         val bound = mcp.host(sharing, heads.values.mapNotNull { it.launchSpec })
-        providerAssembly.codeModeCatalogs.attach(bound.host)
         val mcpServices = mcp.services(bound)
         val health = ControlHealth(topology, clientVersions, bound.verdict)
-        // One session source serves the sessions routes and the heads route's client pids. A session launched on a
-        // door (this machine's, on this control port, or a `[remote.*]` one) is placed on it (door-sessions).
-        val doors = LaunchDoors(topology.launches.remote, controlPort)
-        val sessions = sessionWiring.source(heads, doors, console, foregroundTools)
-        modRunner.attachSessions(ModCallRows(sessions, modLaunches, stores.modText, modSessions))
         val signals = health.signals(heads, sessions, probes, statePaths.homeDir)
         val guard = parts.guard()
         val listen = services.adopted.control(controlPort)
@@ -340,9 +355,6 @@ internal class ControlPlane(
             ),
             webhooks = stores.webhooks,
         )
-        providerAssembly.codeModeControls.liveness?.served =
-            splice.mods.sessions.HeadlessSessionRows { srv.ports.modLaunches }
-        providerAssembly.claudePoolChanges.onJoined = LoginJoined { head -> srv.sessionWake?.joined(head) }
         providerAssembly.claudePoolChanges.watch(probeScope, log)
         stores.loginAlerting(srv, topology).watch(probeScope)
         return if (ownership.bind(srv, controlPort, listen.handOn(guard))) {
@@ -373,7 +385,7 @@ internal class ControlPlane(
                 speeds = speeds.of(heads, services.desktop?.servedProviders),
                 door = services.desktop?.claude,
             ),
-        ).also { gatherers.attach(it, heads) }
+        )
     }
 
     private fun consolePorts(

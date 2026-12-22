@@ -100,10 +100,7 @@ public class ModCallRows(
     }
 }
 
-internal class ModCalls {
-    @Volatile
-    public var sessions: ModSessions? = null
-
+internal class ModCalls(private val sessions: ModSessions?) {
     public fun hostRows(): JsonArray = sessions?.list(null) ?: JsonArray(emptyList())
 
     /** A project package lists only its own project's sessions. */

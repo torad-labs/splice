@@ -48,6 +48,7 @@ import splice.app.head.ManagedHeadFactory
 import splice.app.head.ServedProviderAssembly
 import splice.app.head.books.QuotaPollSeams
 import splice.app.provider.AntigravityJoin
+import splice.app.provider.CredentialChanged
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
@@ -81,6 +82,7 @@ import splice.modeshost.ModeHooks
 import splice.modeshost.ModeServerRoutes
 import splice.modeshost.ModeTools
 import splice.modeshost.ProjectTools
+import splice.mods.events.ModSecretSources
 import splice.oauth.codex.CodexRefresh
 import splice.share.client.RemoteTrees
 import splice.storage.compaction.CompactionInstructions
@@ -132,10 +134,9 @@ public class Daemon internal constructor(
             statePaths.stateDir,
             stores.personMcpNames,
             boot.externalNames,
-        ).also { live ->
-            live.folder = boot.folder
-            live.projects = ProjectTools(statePaths, boot, stores.modRunner, live, log)
-        }
+            folder = boot.folder,
+            projects = ProjectTools(statePaths, boot, stores.modRunner, log),
+        )
     }
 
     /** `[server] drain_seconds` as booted, so [DaemonRun] scales its stop and handover deadlines to match (#885). */
@@ -194,7 +195,8 @@ public class Daemon internal constructor(
         },
         log,
         snapshot = snapshot,
-    ).also { it.compaction = compactionInstructions }
+        compaction = compactionInstructions,
+    )
 
     private val poolCatalogKeys = BooksKeys(topology).poolCatalogKeys()
     private val controlPlane = ControlPlane(
@@ -230,6 +232,8 @@ public class Daemon internal constructor(
         compactionInstructions = compactionInstructions,
         performanceHeads = BooksKeys(topology).all(),
         modeFactory = ControlModes(::modesFor),
+        modSecrets = ModSecretSources(statePaths.envReader, providers = topology.providers),
+        rosterChanged = CredentialChanged { republishDesktop() },
     ).also {
         // `[server.probe]` and `[server.upstreams.<provider>]`: set before any head (and so any pool) is built.
         // Assigned rather than passed: every constructor between here and the pools is at its width ceiling.
@@ -298,6 +302,10 @@ public class Daemon internal constructor(
         background = controlPlane.probeScope,
         onDemandDesktopRefresh = DesktopRosterRefresh { refreshDesktop() },
     )
+
+    private suspend fun republishDesktop() {
+        desktop.republish()
+    }
 
     private suspend fun refreshDesktop() {
         antigravity.refresh(controlPlane.probeScope, providers)
@@ -375,7 +383,7 @@ public class Daemon internal constructor(
     )
 
     /** LAN share: the commands this machine runs on another's heads, and the listener that offers its own. */
-    private val share = DaemonShare(topology, log, statePaths.stateDir)
+    private val share = DaemonShare(topology, log, statePaths.stateDir, controlPlane.ownership::peers)
 
     /** Server mode: a team's keys and the listener that answers them, when splice.toml has a `[server]`. */
     private val server = DaemonServer(
@@ -409,18 +417,25 @@ public class Daemon internal constructor(
         ClaudeAccountMigration(statePaths.stateDir, log).beforeDiscovery(topology)
         val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
         controlPlane.modelRosters.resolve(rosterProviders)
-        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
+        controlPlane.modelRosters.start(
+            controlPlane.probeScope,
+            rosterProviders,
+            firstModels(),
+            desktop::checkLogins,
+        )
     }
 
     public suspend fun start() {
         performance.start()
         // The key the operator's Prometheus scrapes /api/perf/metrics with, where it can be copied (exporters.md).
         if (config.getConfig().telemetryPrometheusEnabled) MetricsKey(mgmtKey).writeCredentials(statePaths, log)
-        controlPlane.prepareModObservations(topology.providers)
         val cfg = config.getConfig()
         // TOML feeds ConfigService's topology layer; state/env/runtime override it consistently.
         // Resolved before the head loop so every launch recipe points at the actual listener.
         val controlPort = cfg.controlPort
+        // Mods and control read the same live head map, including heads added as startup progresses.
+        val sessions = controlPlane.sessions(heads, controlPort)
+        controlPlane.prepareModObservations(sessions)
         // PER-HEAD BOOT ISOLATION (audit 2026-07-18): one head that fails to assemble (a valid
         // TOML the builder can't wire, e.g. a registered auth kind on an incompatible dialect) must
         // NOT abort the whole daemon with a stack trace to /dev/null. Log the degraded head and
@@ -465,7 +480,7 @@ public class Daemon internal constructor(
         server.open(heads, headServerFactory.served, desktop.team, modes?.let(::ModeServerRoutes), adopted.server())
         openDesktop(controlPort)
         joinAntigravity()
-        val control = controlPlane.start(
+        controlPlane.start(
             controlPort = controlPort,
             heads = heads,
             failedHeads = object : FailedHeads {
@@ -475,10 +490,9 @@ public class Daemon internal constructor(
             },
             headCount = topology.heads.size,
             probes = headProbes,
+            sessions = sessions,
             services = ControlStart(adopted, startup.handOver, providers, remotes, server, desktop, startup.accounts),
         ) ?: return closeListeners()
-        // Peers on the tailnet: the share listener opened above takes messages for the peer routes from here on.
-        share.peers = control.sharePeers
         // The launch composition above wires Claude's native login places and publishes them into the provider's pool.
         // Publish the door's catalog and Desktop configuration again so a login usable at boot (Claude Code's own
         // login) is in the models and Desktop's list from the first read, not only after the next roster beat.

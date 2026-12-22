@@ -7,7 +7,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.codemode.SharedWorkerChannel
-import splice.codemode.WorkerArtifacts
+import splice.codemode.referenceWorker
 import splice.upstream.LifecycleScope
 import splice.upstream.failure.CodeModeTimeoutException
 import java.lang.ProcessBuilder.Redirect
@@ -33,7 +33,7 @@ internal class CodeModeHostLauncher(
     private val ioDispatcher: CoroutineDispatcher,
 ) : AutoCloseable {
     private val closed = AtomicBoolean()
-    private val pinnedWorkerClasspath = WorkerArtifacts.pinClasspath(options.classpath)
+    private val pinnedWorkerClasspath = referenceWorker.pinClasspath(options.classpath)
     private val channels: MutableSet<SharedWorkerChannel> = ConcurrentHashMap.newKeySet()
 
     suspend fun open(): SharedWorkerChannel {

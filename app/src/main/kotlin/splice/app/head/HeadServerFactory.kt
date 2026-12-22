@@ -93,7 +93,8 @@ internal class HeadServerFactory(
         voiceFacts = voices.of(ctx.head.provider, ctx.providerCfg),
         forwarded = ctx.providerCfg.forwarded,
         deps = depsFor(ctx, stores, compactionRecordings, RouteScope(ctx.key, forwardClientAuth)),
-    ).also { it.models = models.forHead(ctx.head.provider, provider.catalog) }
+        models = models.forHead(ctx.head.provider, provider.catalog),
+    )
 
     /** gateway-no-heads: the provider's runtime for the gateway, over [stores] (the provider's books), built from the
      *  same deps a head's is. [scope] says which config layer it reads. It takes the console's registries for its key

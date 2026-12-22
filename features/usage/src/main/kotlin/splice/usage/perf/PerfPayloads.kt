@@ -34,7 +34,7 @@ public class PerfPayloads(
      *  window is 24h; an unknown one is refused with 400, never answered with a different window
      *  (the CLI refuses the same input). */
     public suspend fun summary(call: ApplicationCall) {
-        if (PerfQueryHttp.selected(call, null, "summary", clock())) {
+        if (PerfQueryHttp.refusedLegacy(call, "summary")) {
             return
         }
         val label = call.request.queryParameters["window"]

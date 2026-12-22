@@ -98,6 +98,7 @@ internal class TopologyWindows(
     /** Owned here, like AuthProbeLoop's: the local-runtime questions end with Daemon.stop ([close]). */
     private val scope: CoroutineScope = LifecycleScope(ProcessDispatchers().background()),
     private val snapshot: TopologySnapshot? = path?.let { TopologySnapshot(it) },
+    private val compaction: CompactionInstructions? = null,
 ) : RunningTopology {
 
     /** What one head booted with, or with [served] set, the gateway's build of a provider. */
@@ -140,11 +141,6 @@ internal class TopologyWindows(
          *  every head took its new declaration. */
         val candidate: Boolean = false,
     )
-
-    /** The daemon's one compaction resolver, handed each parsed [compaction] table so an edit serves the next
-     *  compaction (§7, Oct 12). Assigned by the daemon after construction; null in a rig. */
-    @Volatile
-    var compaction: CompactionInstructions? = null
 
     /** `[daemon] mcp_share` as the file says it now (MCP hub step 3); null while the file never said it. */
     @Volatile

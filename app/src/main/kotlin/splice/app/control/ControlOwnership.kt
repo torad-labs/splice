@@ -9,6 +9,10 @@ import splice.app.DaemonBoundary
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.share.server.SharePeers
+import splice.usage.perf.HeadAccountNames
+import splice.usage.perf.NoProjectTags
+import splice.usage.perf.ProjectTags
 
 internal class ControlOwnership(
     private val boundary: DaemonBoundary,
@@ -19,6 +23,21 @@ internal class ControlOwnership(
     private var closed = false
     private var owned: ControlServer? = null
     private var handOn: ControlHandOn? = null
+
+    /** Capture the adopted listener under the ownership lock; callbacks and I/O run outside it. */
+    private fun current(): ControlServer? = synchronized(gate) { owned }
+
+    fun gatherer(key: String) = current()?.gatherer(key)
+
+    fun catalogs() = current()?.catalogs
+
+    fun joined(head: String) { current()?.sessionWake?.joined(head) }
+
+    fun projects(): ProjectTags = current()?.requestProjects?.invoke() ?: NoProjectTags
+
+    fun accountNames(head: String): HeadAccountNames? = current()?.performanceNames?.forHead(head)
+
+    fun peers(): SharePeers? = current()?.takeIf { it.bound }?.sharePeers
 
     /** Takes the control port: [server] is adopted first, then bound. A port another process holds is not a crash: the
      *  daemon says so and asks to exit, and the stop then closes what was adopted. True when the listener is up. */
@@ -68,7 +87,7 @@ internal class ControlOwnership(
     /** #525: the first step of a hand-over. What rides on the adopted listener stops and the listener stays up
      *  ([ControlServer.quiet]); nothing is fenced, so the daemon serves until its heads retire. */
     fun quiet() {
-        synchronized(gate) { owned }?.quiet()
+        current()?.quiet()
     }
 
     /** #525: the stop boundary of a hand-over, which the daemon lock waits for. Anything adopted after is refused. A

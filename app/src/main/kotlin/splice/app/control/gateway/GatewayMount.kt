@@ -27,12 +27,12 @@ import kotlinx.serialization.json.put
 import splice.app.control.GatewayPorts
 import splice.app.control.mount.ControlGuard
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.DesktopService
 import splice.core.config.PatchResult
 import splice.core.json.SpliceJson
 import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
+import splice.desktop.DesktopService
 import splice.desktop.setup.DesktopAct
 import splice.models.catalog.GatewayModelPolicy
 import splice.storage.config.ConfigService

@@ -354,15 +354,14 @@ private class ChainDaemon(dir: Path) : AutoCloseable {
         fixture.modRunner = rig.runner.runner
     }
 
-    suspend fun open() {
+    suspend fun open(predecessor: ModHandoverStarts = ModHandoverStarts(false)) {
         server.start()
-        rig.runner.runner.start()
+        rig.runner.runner.start(handoverStarts = predecessor)
     }
 
     /** The successor opens first and waits for this daemon's last transfer batch, as a real successor does. */
     suspend fun handOverTo(next: ChainDaemon) {
-        next.rig.runner.runner.handoverStarts = next.starts
-        next.open()
+        next.open(next.starts)
         rig.runner.runner.beginHandover(next.port, next.key)
         rig.runner.runner.leave()
         rig.runner.runner.stop("handover")

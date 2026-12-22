@@ -44,6 +44,7 @@ public class DesktopPrograms(
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
     private val installPaths = InstallPaths(envReader = env)
     private val hooks = DesktopHooks(paths)
+    private val scripts = DesktopScripts(paths)
     private val relay = paths.stateDir.resolve(MCP_FILE + "-relay")
     private val codeLaunch = paths.stateDir.resolve("desktop-code-launch")
 
@@ -61,6 +62,9 @@ public class DesktopPrograms(
     public fun lay(door: String? = null): Path {
         val port = door?.let { URI(it).port } ?: Knob.CONTROL_PORT.count().toInt()
         val sessionHeader = hooks.lay(port)
+        // Laid files stay when the switch goes off: a session that loaded them still runs, and no new one is told of them.
+        val clientScripts = launchToml.clientScripts()
+        if (clientScripts) scripts.lay(port)
         val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
         SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
         val resolvedPipe = pipe ?: SeatdOnMachine(env).launcherPipe()
@@ -90,6 +94,7 @@ public class DesktopPrograms(
                     "windows" to DesktopCodeWindows(paths.stateDir).file.toString(),
                     "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
                     "code_config_dir" to launchToml.codeConfigDir(),
+                    "script_mod" to if (clientScripts) scripts.folder.toString() else "",
                     "mcp_url" to "http://127.0.0.1:$port/hooks/desktop-mcp",
                     "auth_file" to sessionHeader.toString(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
@@ -151,9 +156,11 @@ public class DesktopPrograms(
     }
 
     /** Every program taken away; whether there was one. */
-    public fun remove(): Boolean =
-        listOf(credential, launch, mcp, relay, codeLaunch, hooks.file, hooks.foreground)
-            .map(Files::deleteIfExists).any { it }
+    public fun remove(): Boolean {
+        val programs = listOf(credential, launch, mcp, relay, codeLaunch, hooks.file, hooks.foreground)
+            .map(Files::deleteIfExists)
+        return scripts.remove() || programs.any { it }
+    }
 
     /** The launcher for [variables]; with a [group], each seatd-pipe exec also names it. Without one the launcher is
      *  the template as it is, byte for byte, so an install that sets no group runs exactly what it ran before. */

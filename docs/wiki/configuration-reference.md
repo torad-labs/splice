@@ -523,6 +523,24 @@ Set it on a machine that caps CPU and memory per seatd group, so Desktop's sessi
 
 splice reads the setting each time it lays the launcher. Run `splice desktop on` (or restart the daemon) to lay it again; new Code sessions take the group, and sessions already running stay where they started. `splice desktop wrapper --check` reports a launcher that does not carry the group splice.toml names.
 
+### GPT scripts in Desktop Code sessions
+
+Desktop Code sessions on the door run GPT's scripts themselves. This is on by default. To turn it off:
+
+```toml
+[desktop]
+client_scripts = false
+```
+
+GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Elsewhere, and with the setting off, splice parks a script each time it calls a tool and resumes it on the session's next request. A Desktop Code session gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
+
+- The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
+- Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
+- Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.
+- It applies to Claude Desktop's Code tab on this machine's door. Terminal sessions, sessions on another machine's door, and agents that are not given the script tool keep the parked way. So does a conversation that already holds a parked script, until it is compacted.
+
+splice reads the setting each time it lays the launcher. Run `splice desktop on` or restart the daemon after changing it. New Code sessions follow it, and running ones stay as they started.
+
 ## Modes and capabilities
 
 `[modes.<name>]` ([ModeSetting.kt](../../core/src/main/kotlin/splice/core/mode/ModeSetting.kt)) takes:

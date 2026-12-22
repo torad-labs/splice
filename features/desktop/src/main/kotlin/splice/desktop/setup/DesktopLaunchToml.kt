@@ -6,6 +6,7 @@
 package splice.desktop.setup
 
 import splice.core.config.UserHome
+import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.desktop.DesktopRead
 import splice.core.topology.desktop.DesktopToml
 import splice.core.util.EnvReader
@@ -23,6 +24,10 @@ public class DesktopLaunchToml(private val env: EnvReader = EnvReader(System::ge
     /** The seatd group Desktop seats start in; null when splice.toml names none, names one seatd would refuse (the
      *  daemon refuses boot on that finding), or cannot be read. */
     public fun seatGroup(): String? = read()?.config?.seatGroup
+
+    /** Whether Desktop Code sessions on the door load the mod that runs GPT's scripts: they do unless splice.toml
+     *  switches it off, or states what is no switch (the daemon refuses boot on that finding). */
+    public fun clientScripts(): Boolean = (read()?.config ?: DesktopConfig()).clientScripts
 
     /** What is wrong with the group splice.toml names, as the boot finding says it; null where nothing is. */
     public fun seatGroupFault(): String? =

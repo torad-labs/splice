@@ -187,6 +187,7 @@ mirror_reasoning = false     # operator-locked off; TOML, state, env, and runtim
 # code_config_dir = "~/.claude-door"  # Claude Code's config folder for Code sessions on the door, in place of an
 #                                       inherited CLAUDE_CONFIG_DIR (a managed machine's); other launches keep theirs
 # seat_group = "agents"     # the seatd group Desktop Code sessions' seats start in; unset, seatd's own placement
+# client_scripts = false    # Desktop Code sessions run GPT's scripts themselves unless this switches it off
 
 # ── terminal launch profiles: `splice launch claude --profile <name>` ──
 # A Claude folder of the profile's own, rebuilt from your ~/.claude before each launch (never written there), so the

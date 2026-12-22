@@ -1,0 +1,326 @@
+package splice.codemode.bridge
+
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import splice.codemode.bridge.clientscripts.CLIENT_SCRIPT_TOOL
+import splice.codemode.bridge.clientscripts.ClientScriptRequest
+import splice.codemode.bridge.clientscripts.ClientScriptResult
+import splice.core.parse.AnthropicParse
+import splice.core.turn.GatewayCustomCall
+import splice.core.turn.RoundHandoffs
+import splice.core.turn.TurnOutcome
+import splice.core.turn.Usage
+import splice.core.util.JsonScalars
+import splice.upstream.BuiltTurn
+import splice.upstream.RoundResult
+import splice.upstream.codemode.CodeModeCell
+import splice.upstream.codemode.CodeModeResult
+import splice.upstream.codemode.CodeModeStep
+import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeCodeModeLifecycle
+import splice.upstream.codemode.NativeCodeModeNotification
+import splice.upstream.codemode.NativeCodeModeOptions
+
+/** A client that lists the script tool runs GPT's scripts itself; every other client keeps the parked path. */
+class ClientScriptsTest : CodeModeBridgeTestSupport() {
+    @Test
+    fun `a script reaches the client as one tool call and its tool calls never do`() = runTest {
+        val client = Client(Engine(CodeModeStep.Calls(listOf(call("n1", "Read"))), CodeModeStep.Completed("42")))
+        val round = client.round(exec("c1", "text(await tools.Read({}))"))
+
+        assertTrue(round.outcome.hasToolUse)
+        assertTrue(round.outcome.handoffs.customCalls.isEmpty())
+        val sent = round.sink.tools.single()
+        assertEquals(CLIENT_SCRIPT_TOOL, sent.name)
+        val input = Json.parseToJsonElement(sent.args.toString()).jsonObject
+        assertEquals("text(await tools.Read({}))", JsonScalars.str(input, "source"))
+
+        val run = JsonScalars.str(input, "run").orEmpty()
+        val step = checkNotNull(client.scripts.step(run, ClientScriptRequest()))
+        assertEquals(listOf("Read"), step.calls.map { it.name })
+        client.scripts.step(run, ClientScriptRequest(results = listOf(ClientScriptResult("n1", "file text"))))
+        val done = checkNotNull(client.scripts.step(run, ClientScriptRequest()))
+
+        assertEquals("file text", client.engine.given.single().output)
+        assertTrue(done.done.orEmpty().startsWith("Script completed"), done.done)
+        assertTrue(done.done.orEmpty().endsWith("42"), done.done)
+        assertEquals(done, client.scripts.step(run, ClientScriptRequest()), "a lost answer is given again")
+    }
+
+    @Test
+    fun `the model reads the exact output of its own call, also after a restart`() = runTest {
+        val content = listOf(
+            buildJsonObject { put("type", "input_text"); put("text", "seen") },
+            buildJsonObject {
+                put("type", "input_image"); put("image_url", "data:image/png;base64,$ONE_PIXEL"); put("detail", "high")
+            },
+        )
+        val client = Client(Engine(CodeModeStep.Completed("", content = content)))
+        val sent = client.round(exec("c1", "image(x)")).sink.tools.single()
+        client.scripts.step(run(sent.args.toString()), ClientScriptRequest())
+
+        val history = history(sent, "what the client kept")
+        val first = client.prepare(history = history).requestBody
+        val restarted = Client(Engine()).prepare(history = history).requestBody
+
+        val (asked, answered) = first.getValue("input").jsonArray.takeLast(2).map { it.jsonObject }
+        assertEquals("custom_tool_call", JsonScalars.str(asked, "type"))
+        assertEquals("exec", JsonScalars.str(asked, "name"))
+        assertEquals("image(x)", JsonScalars.str(asked, "input"))
+        assertEquals("c1", JsonScalars.str(asked, "call_id"))
+        assertEquals("custom_tool_call_output", JsonScalars.str(answered, "type"))
+        assertTrue("data:image/png;base64,$ONE_PIXEL" in answered.toString(), answered.toString())
+        assertFalse("what the client kept" in answered.toString(), answered.toString())
+        assertEquals(first, restarted)
+    }
+
+    @Test
+    fun `a call the person refused is answered in the client's words`() = runTest {
+        val client = Client(Engine())
+        val sent = client.round(exec("c1", "text(1)")).sink.tools.single()
+        val input = client.prepare(history = history(sent, "The user refused this")).requestBody
+            .getValue("input").jsonArray
+
+        assertEquals("The user refused this", JsonScalars.str(input.last().jsonObject, "output"))
+        assertEquals(0, client.engine.started)
+    }
+
+    @Test
+    fun `the model is offered the same tools with and without the script tool`() {
+        val with = Client(Engine()).prepare().requestBody
+        val without = Client(Engine()).prepare(scriptTool = false).requestBody
+        assertEquals(without, with)
+        assertFalse("splice-scripts" in with.toString())
+    }
+
+    @Test
+    fun `a client without the script tool, or with a parked script behind it, keeps the parked path`() = runTest {
+        val parked = """{"role":"assistant","content":[{"type":"tool_use","id":"toolu_splice_x","name":"Read",""" +
+            """"input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_splice_x",""" +
+            """"content":"old"}]}"""
+        for ((scriptTool, messages) in listOf(false to "", true to parked)) {
+            val client = Client(Engine(CodeModeStep.Calls(listOf(call("n1", "Read")))))
+            val round = client.round(exec("c1", "x"), scriptTool, messages)
+            assertEquals(listOf("Read"), round.sink.tools.map { it.name })
+        }
+    }
+
+    @Test
+    fun `a yielded script is read on by wait, and an unknown cell says so`() = runTest {
+        val client = Client(Engine(CodeModeStep.Yielded("stable", "first"), CodeModeStep.Completed("second")))
+        val running = client.finish(exec("c1", "yield_control(); text('second')"))
+        assertTrue(running.startsWith("Script running with cell ID stable"), running)
+        assertTrue(running.endsWith("first"), running)
+
+        val waited = client.finish(wait("c2", """{"cell_id":"stable"}"""))
+        assertTrue(waited.startsWith("Script completed"), waited)
+        assertTrue(waited.endsWith("second"), waited)
+
+        val gone = client.finish(wait("c3", """{"cell_id":"stable"}"""))
+        assertTrue("exec cell stable not found" in gone, gone)
+        val wrong = client.finish(wait("c4", "not json"))
+        assertTrue(wrong.isNotBlank())
+        assertEquals(1, client.engine.started)
+    }
+
+    @Test
+    fun `a yield while a call still runs is not an answer`() = runTest {
+        val client = Client(
+            Engine(
+                CodeModeStep.Calls(listOf(call("n1", "Read"), call("n2", "Read"))),
+                CodeModeStep.Yielded("stable", "half"),
+                CodeModeStep.Calls(listOf(call("n3", "Read"))),
+                CodeModeStep.Completed("whole"),
+            ),
+        )
+        val id = run(client.round(exec("c1", "x")).sink.tools.single().args.toString())
+        assertEquals(listOf("n1", "n2"), client.scripts.step(id, ClientScriptRequest())?.calls?.map { it.id })
+        client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1", "a"))))
+        assertEquals(
+            listOf("n3"),
+            client.scripts.step(id, ClientScriptRequest(have = listOf("n2")))?.calls?.map { it.id },
+        )
+        assertEquals(
+            listOf("n3"),
+            client.scripts.step(id, ClientScriptRequest(have = listOf("n2")))?.calls?.map { it.id },
+            "a step whose answer was lost is sent again",
+        )
+        val both =
+            listOf(ClientScriptResult("n2", "b"), ClientScriptResult("n3", "c"), ClientScriptResult("n1", "again"))
+        client.scripts.step(id, ClientScriptRequest(results = both))
+        val done = client.scripts.step(id, ClientScriptRequest())?.done.orEmpty()
+        assertTrue(done.endsWith("half\nwhole"), done)
+        assertEquals(listOf("a", "b", "c"), client.engine.given.map { it.output })
+    }
+
+    @Test
+    fun `progress and images reach the model after the script's output`() = runTest {
+        val engine = Engine(CodeModeStep.Calls(listOf(call("n1", "Read"))), CodeModeStep.Completed("ok"))
+        val client = Client(engine)
+        val sent = client.round(exec("c1", "x")).sink.tools.single()
+        val id = run(sent.args.toString())
+        client.scripts.step(id, ClientScriptRequest())
+        engine.notify("halfway")
+        val photo = Json.parseToJsonElement(
+            """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$ONE_PIXEL"}}""",
+        ).jsonObject
+        client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1", images = listOf(photo)))))
+        client.scripts.step(id, ClientScriptRequest())
+
+        val input = client.prepare(history = history(sent, "ok")).requestBody.getValue("input").jsonArray
+        val after = input.dropWhile { JsonScalars.str(it as? JsonObject, "type") != "custom_tool_call_output" }
+        assertTrue(after[0].toString().contains("Script completed"))
+        assertEquals("halfway", JsonScalars.str(after[1].jsonObject, "output"))
+        assertEquals("c1", JsonScalars.str(after[1].jsonObject, "call_id"))
+        assertTrue("tool_result n1" in after[2].toString(), after.toString())
+    }
+
+    @Test
+    fun `stopping the call ends the script, and a script this process never held is unknown`() = runTest {
+        val client = Client(Engine(CodeModeStep.Calls(listOf(call("n1", "Read")))))
+        val sent = client.round(exec("c1", "x")).sink.tools.single()
+        val id = run(sent.args.toString())
+        client.scripts.step(id, ClientScriptRequest())
+        client.scripts.step(id, ClientScriptRequest(stop = true))
+        assertTrue(client.engine.closed)
+        val told = client.prepare(history = history(sent, "[Request interrupted by user]")).requestBody
+        assertTrue("[Request interrupted by user]" in told.toString())
+        assertNull(client.scripts.step("0f0f0f0f-0000-0000-0000-000000000000", ClientScriptRequest()))
+    }
+
+    private inner class Client(val engine: Engine) {
+        private val bridge = bridge(engine)
+        val scripts = bridge.clientScripts
+        private val builder = CodexCodeModeTurnBuilder(bridge, media(), codeModeOnly = backendCodeModeOnly)
+
+        fun prepare(
+            scriptTool: Boolean = true,
+            messages: String = "",
+            history: List<JsonObject> = emptyList(),
+        ): BuiltTurn {
+            val names = listOf("Read") + listOf(CLIENT_SCRIPT_TOOL).filter { scriptTool }
+            val tools = names.joinToString { """{"name":"$it","description":"$it","input_schema":{"type":"object"}}""" }
+            val more = if (messages.isEmpty()) "" else ",$messages"
+            val body = AnthropicParse.parseAnthropicBody(
+                """{"model":"gpt-6-astra","max_tokens":128,"tools":[$tools],"messages":[{"role":"user",""" +
+                    """"content":"start"}$more]}""",
+            )
+            val plain = built("gpt-6-astra", lite = true)
+            val first = plain.requestBody.getValue("input").jsonArray
+            val declared = JsonArray(names.map { buildJsonObject { put("type", "function"); put("name", it) } })
+            val opening = JsonObject(first.first().jsonObject + ("tools" to declared))
+            val input = JsonArray(listOf(opening) + first.drop(1) + history)
+            val wire = plain.copy(requestBody = JsonObject(plain.requestBody + ("input" to input)))
+            return builder.prepare(body, "session", wire)
+        }
+
+        suspend fun round(call: GatewayCustomCall, scriptTool: Boolean = true, messages: String = ""): Round {
+            val sink = RecordingSink()
+            val prepared = prepare(scriptTool, messages)
+            val outcome = checkNotNull(prepared.roundInterceptor)
+                .intercept(prepared.requestBody.toString(), sink) { RoundResult.Outcome(success(call)) }.turn()
+            return Round(sink, outcome as TurnOutcome.Success)
+        }
+
+        suspend fun finish(call: GatewayCustomCall): String {
+            val id = run(round(call).sink.tools.single().args.toString())
+            return checkNotNull(scripts.step(id, ClientScriptRequest())?.done)
+        }
+    }
+
+    private data class Round(val sink: RecordingSink, val outcome: TurnOutcome.Success)
+
+    private fun run(input: String): String =
+        JsonScalars.str(Json.parseToJsonElement(input).jsonObject, "run").orEmpty()
+
+    private fun history(sent: SeenTool, output: String): List<JsonObject> = listOf(
+        buildJsonObject {
+            put(
+                "type",
+                "function_call",
+            ); put("call_id", sent.id); put("name", CLIENT_SCRIPT_TOOL); put("arguments", sent.args.toString())
+        },
+        buildJsonObject { put("type", "function_call_output"); put("call_id", sent.id); put("output", output) },
+    )
+
+    private fun success(call: GatewayCustomCall) = TurnOutcome.Success(
+        hasToolUse = false,
+        incomplete = false,
+        usage = Usage(),
+        handoffs = RoundHandoffs(customCalls = listOf(call)),
+    )
+
+    private fun exec(id: String, source: String) = GatewayCustomCall(
+        id,
+        "exec",
+        source,
+        buildJsonObject {
+            put("type", "custom_tool_call"); put("call_id", id); put("name", "exec"); put("input", source)
+        },
+    )
+
+    private fun wait(id: String, arguments: String) = GatewayCustomCall(
+        id,
+        "wait",
+        arguments,
+        buildJsonObject {
+            put("type", "function_call"); put("call_id", id); put("name", "wait"); put("arguments", arguments)
+        },
+    )
+
+    /** One engine cell that plays [steps], and what reached it. */
+    private class Engine(vararg steps: CodeModeStep) : NativeCodeModeLifecycle, NativeCodeModeCell {
+        private val steps = ArrayDeque(steps.toList())
+        private var options = NativeCodeModeOptions()
+        val given = mutableListOf<CodeModeResult>()
+        var started = 0
+        var closed = false
+        override val cellId = "stable"
+
+        suspend fun notify(text: String) {
+            options.notifications?.deliver(NativeCodeModeNotification("s", cellId, options.toolCallId.orEmpty(), text))
+        }
+
+        override suspend fun start(
+            source: String,
+            tools: Set<String>,
+            descriptions: Map<String, String>,
+        ): CodeModeCell = error("native lifecycle must be used")
+
+        override suspend fun startNativeSession(
+            sessionKey: String,
+            source: String,
+            tools: Set<String>,
+            descriptions: Map<String, String>,
+            options: NativeCodeModeOptions,
+        ): NativeCodeModeCell {
+            this.options = options
+            started++
+            return this
+        }
+
+        override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = observe(0)
+        override suspend fun observe(yieldTimeMs: Long): CodeModeStep = steps.removeFirst()
+        override suspend fun submitResults(results: List<CodeModeResult>) {
+            given += results
+        }
+        override suspend fun terminate(): CodeModeStep = CodeModeStep.Completed("", terminated = true)
+        override fun close() {
+            closed = true
+        }
+    }
+}
+
+private const val ONE_PIXEL =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="

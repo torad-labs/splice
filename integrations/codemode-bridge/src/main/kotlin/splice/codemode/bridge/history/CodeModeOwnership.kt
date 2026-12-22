@@ -87,5 +87,5 @@ internal class CodeModeOwnership(private val codec: CodexCodeModeHistoryCodec) {
 }
 
 private val CUSTOM_TYPES = setOf("custom_tool_call", TYPE_CUSTOM_OUTPUT)
-private const val TYPE_FUNCTION_OUTPUT = "function_call_output"
+internal const val TYPE_FUNCTION_OUTPUT = "function_call_output"
 private val FUNCTION_TYPES = setOf("function_call", TYPE_FUNCTION_OUTPUT)

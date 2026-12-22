@@ -359,6 +359,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/harness/DesktopHarnessFile.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
+    "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopScripts.kt" to mapOf("writeAtomic0600(" to 1),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
     "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
@@ -800,6 +801,9 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "writeAtomic0600(" to 1,
     ),
     "integrations/oauth/src/main/kotlin/splice/oauth/OAuthLoginReservation.kt" to mapOf("FileChannel.open(" to 1),
+    // One file per finished script the client ran: the output the model was given, so later requests repeat it exactly.
+    "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/clientscripts/ClientScriptOutputs.kt" to
+        mapOf("writeAtomic0600(" to 1),
     // #525 (2026-11-12): the empty hold file a retiring daemon keeps an OS lock on beside each conversation it
     // still answers.
     "integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/handover/CodeModeHoldFiles.kt" to

@@ -26,8 +26,12 @@ public class DesktopFileRig(private val home: Path) {
         "SPLICE_STATE_DIR" to state.toString(),
     )
     private val env = EnvReader { vars[it] }
-    public val wordsWithPeer: List<String> =
-        listOf(claude.toString(), "--mcp-config=${PeerMcpLaunch(env).inlineConfig()}") + words.drop(1)
+    public val scriptFlags: List<String> =
+        listOf("--allowedTools=mcp__splice-scripts__run", "--plugin-dir=${state.resolve("splice-scripts")}")
+
+    /** What a door session gets: the peer server and the script mod, then the words Desktop started it with. */
+    public val doorWords: List<String> =
+        listOf(claude.toString(), "--mcp-config=${PeerMcpLaunch(env).inlineConfig()}") + scriptFlags + words.drop(1)
 
     /** splice.toml as this home's splice reads it. */
     public fun configure(toml: String) {

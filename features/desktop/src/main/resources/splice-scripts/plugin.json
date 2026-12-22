@@ -1,0 +1,1 @@
+{ "name": "splice-scripts", "version": "1.0.0", "description": "Runs the tool calls of a GPT script inside this Claude Code session, for Splice" }

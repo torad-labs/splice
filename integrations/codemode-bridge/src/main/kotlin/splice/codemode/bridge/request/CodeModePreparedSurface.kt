@@ -6,6 +6,8 @@ import splice.codemode.bridge.CODE_MODE_TOOL_NAME
 import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.LEGACY_CODE_MODE_TOOL_NAME
+import splice.codemode.bridge.clientscripts.CLIENT_SCRIPT_TOOL
+import splice.codemode.bridge.clientscripts.ClientScriptResults
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.ToolSurfaceRules
 import splice.core.wire.ToolDefinition
@@ -25,24 +27,29 @@ internal object CodeModePreparedSurface {
         built: BuiltTurn,
         turn: CodexCodeModeBridge.Turn,
         disableParallel: Boolean,
+        /** Present when the client runs this turn's scripts itself. */
+        clientScripts: ClientScriptResults? = null,
     ): BuiltTurn {
         val active = manager.availability(turn.toolPolicy).codeMode
         val request = if (active) {
             // Initial declarations remain historical. Current nested membership is enforced by turn.tools.
             val surface = manager.injectTool(
                 built.requestBody,
-                body.typed.tools.map { it.name }.toSet(),
+                body.typed.tools.map { it.name }.toSet() - CLIENT_SCRIPT_TOOL,
                 turn.toolPolicy,
             )
             val choice = JsonPrimitive(if (body.typed.toolChoice?.type == "any") "required" else "auto")
-            CodexCodeModeInstructions.append(JsonObject(surface + ("tool_choice" to choice)), disableParallel)
+            val instructed =
+                CodexCodeModeInstructions.append(JsonObject(surface + ("tool_choice" to choice)), disableParallel)
+            manager.restoreClientScripts(instructed)
         } else {
             built.requestBody
         }
         return built.copy(
             meta = built.meta.copy(tools = built.meta.tools.copy(codeMode = active)),
             requestBody = request,
-            roundInterceptor = manager.interceptor(turn = turn, disableParallel = disableParallel),
+            roundInterceptor = clientScripts?.takeIf { active }?.let { manager.clientInterceptor(turn, it) }
+                ?: manager.interceptor(turn = turn, disableParallel = disableParallel),
         )
     }
 }

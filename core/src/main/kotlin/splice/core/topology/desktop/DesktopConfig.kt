@@ -23,6 +23,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.longOrNull
 import splice.core.capability.TomlValueRead
 import splice.core.model.CLAUDE_CODE_ONE_MILLION
@@ -43,6 +44,10 @@ public data class DesktopConfig(
     /** `[desktop] seat_group` as written: the seatd group Desktop Code sessions start their seats in, or null
      *  when they take seatd's default placement. */
     val seatGroup: String? = null,
+    /** `[desktop] client_scripts`: Desktop Code sessions run GPT's scripts themselves, through a mod Splice loads into
+     *  them. On unless switched off; off, and in every other client, Splice carries each script's calls across the
+     *  session's requests. */
+    val clientScripts: Boolean = true,
 ) {
     /** Bar a provider's real window must reach before splice advertises a 1M variant for it in Desktop's picker. */
     public val millionVariantBar: Long
@@ -145,7 +150,7 @@ private class DesktopTableCheck {
                 lines[CODE_WINDOW_1M_KEY] ?: lines[CODE_WINDOW_KEY] ?: tableLine,
             )
         }
-        return DesktopRead(DesktopConfig(standard, million, folder(), group()), findings)
+        return DesktopRead(DesktopConfig(standard, million, folder(), group(), clientScripts()), findings)
     }
 
     /** The folder `code_config_dir` states: null when the table is silent or the value cannot be one, with its
@@ -170,6 +175,13 @@ private class DesktopTableCheck {
         if (written != null && SEAT_GROUP_NAME.matches(written)) return written
         fault(listOf(SEAT_GROUP_KEY), GROUP_NAME, lines[SEAT_GROUP_KEY])
         return null
+    }
+
+    private fun clientScripts(): Boolean {
+        val value = keys[CLIENT_SCRIPTS_KEY] ?: return true
+        val written = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+        if (written == null) fault(listOf(CLIENT_SCRIPTS_KEY), TRUE_OR_FALSE, lines[CLIENT_SCRIPTS_KEY])
+        return written ?: false
     }
 
     // The launcher is a POSIX shell script, so an absolute path is one from the root; `~` is the person's home.
@@ -203,8 +215,10 @@ private const val CODE_WINDOW_KEY = "code_window"
 private const val CODE_WINDOW_1M_KEY = "code_window_1m"
 private const val CODE_CONFIG_DIR_KEY = "code_config_dir"
 private const val SEAT_GROUP_KEY = "seat_group"
+private const val CLIENT_SCRIPTS_KEY = "client_scripts"
 
-private val SETTING_KEYS = setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY)
+private val SETTING_KEYS =
+    setOf(CODE_WINDOW_KEY, CODE_WINDOW_1M_KEY, CODE_CONFIG_DIR_KEY, SEAT_GROUP_KEY, CLIENT_SCRIPTS_KEY)
 
 private const val NOT_A_SETTING = "is not a splice.toml setting; remove the line"
 private const val NOT_A_TABLE = "is not a table; write it as a [desktop] table"
@@ -212,6 +226,7 @@ private const val TABLE_TWICE = "[desktop] is already declared"
 private const val ALREADY_DECLARED = "already declared"
 private const val LIST_OF_TABLES = "is a list of tables; write it as one [desktop] table"
 private const val WHOLE_NUMBER = "must be a whole number of tokens"
+private const val TRUE_OR_FALSE = "must be true or false, without quotes"
 private const val POSITIVE = "must be positive"
 private const val FOLDER_PATH = "must be a folder's path, in quotes"
 private const val ANCHORED_PATH = "must be an absolute path or start with ~/"

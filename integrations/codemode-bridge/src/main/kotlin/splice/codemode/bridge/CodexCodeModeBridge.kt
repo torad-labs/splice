@@ -3,7 +3,14 @@ package splice.codemode.bridge
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import splice.codemode.bridge.callbacks.CodeModeClientResults
 import splice.codemode.bridge.catalog.CodeModeTurnCatalog
+import splice.codemode.bridge.clientscripts.ClientScriptContext
+import splice.codemode.bridge.clientscripts.ClientScriptHistory
+import splice.codemode.bridge.clientscripts.ClientScriptInterceptor
+import splice.codemode.bridge.clientscripts.ClientScriptResults
+import splice.codemode.bridge.clientscripts.ClientScriptSweep
+import splice.codemode.bridge.clientscripts.ClientScripts
 import splice.codemode.bridge.history.CodeModeHistorySweep
 import splice.codemode.bridge.history.CodeModeUpstreamHistory
 import splice.codemode.bridge.state.CodeModeSessionEnd
@@ -59,6 +66,11 @@ public class CodexCodeModeBridge(
         sweepInterval,
         closeSession = CodeModeSessionEnd(run::closeSession),
     )
+
+    /** The scripts a client with Splice's script mod runs itself. */
+    public val clientScripts: ClientScripts = ClientScripts(config, run, registry)
+    private val clientScriptSweep = ClientScriptSweep(clientScripts, config.log)
+    private val clientScriptHistory = ClientScriptHistory(json, clientScripts.outputs)
     private val retirement = CodeModeNativeRetirement(registry.changes::retireNative)
     private val wire = CodexCodeModeWire(json, config.log, retirement, config.state.replayReasoning)
     private val validation = CodexCodeModeValidation(config)
@@ -108,10 +120,22 @@ public class CodexCodeModeBridge(
         require(config.bounds.maxCalls?.let { it > 0 } != false) { "code-mode maxCalls must be positive" }
         require(config.bounds.maxRounds?.let { it > 0 } != false) { "code-mode maxRounds must be positive" }
         historySweep.start()
+        clientScriptSweep.start()
     }
 
+    /** [turn]'s scripts go to the client whole, each as one tool call. */
+    internal fun clientInterceptor(turn: Turn, results: ClientScriptResults): RoundInterceptor =
+        ClientScriptInterceptor(ClientScriptContext(turn, results), clientScripts, wire)
+
+    /** The scripts the client ran, back in the request as the calls the model made. */
+    internal fun restoreClientScripts(request: JsonObject): JsonObject = clientScriptHistory.restore(request)
+
+    internal fun clientScriptResults(rendering: CodeModeClientResults): ClientScriptResults =
+        ClientScriptResults(json, rendering)
+
     /** Repository-level maintenance surface (census, age-trim, clear) for this live Code Mode head. */
-    public fun keptStore(): CodeModeKeptStore = LiveCodeModeKeptStore(config.state, registry, history, controller.locks)
+    public fun keptStore(): CodeModeKeptStore =
+        LiveCodeModeKeptStore(config.state, registry, history, controller.locks, clientScripts.outputs)
 
     public fun interceptor(
         turn: Turn,
@@ -163,6 +187,7 @@ public class CodexCodeModeBridge(
         try {
             registry.onHeadStop()
         } finally {
+            clientScripts.clear()
             // Head stop releases child JVM workers even when the final durable write needs a retry.
             // The reusable provider opens a fresh runtime after its next start.
             run.end()
@@ -177,6 +202,7 @@ public class CodexCodeModeBridge(
      *  after a retire the provider's stop waits for the head's own last stop, which then ends ownership. */
     public fun onProviderStop() {
         historySweep.stop()
+        clientScriptSweep.stop()
         val waits = synchronized(ending) { finishing.also { if (it) providerStopDue = true } }
         if (!waits) registry.timed.finish { stopHead() }
     }

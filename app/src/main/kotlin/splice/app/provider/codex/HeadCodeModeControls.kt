@@ -1,6 +1,8 @@
 package splice.app.provider.codex
 
 import splice.codemode.bridge.CodexCodeModeBridge
+import splice.codemode.bridge.clientscripts.ClientScriptRequest
+import splice.codemode.bridge.clientscripts.ClientScriptStep
 import splice.codemode.bridge.state.kept.CodeModeKeptStore
 import java.util.concurrent.ConcurrentHashMap
 
@@ -17,6 +19,10 @@ internal class HeadCodeModeControls {
     }
 
     internal fun bridge(head: String): CodexCodeModeBridge? = bridges[head]
+
+    /** The next step of client-run script [run], on whichever head sent it; null when none holds it. */
+    internal suspend fun clientStep(run: String, request: ClientScriptRequest): ClientScriptStep? =
+        bridges.values.firstNotNullOfOrNull { it.clientScripts.step(run, request) }
 
     /** Repository-level maintenance handles for every currently open Code Mode head. */
     internal fun keptStores(): Map<String, CodeModeKeptStore> =

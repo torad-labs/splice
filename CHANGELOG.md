@@ -26,6 +26,9 @@
   made Splice withhold them from that session until the file was gone.
 - A project's tools and mods keep working while `splice restart` waits for MCP servers to stop. They went away about
   three seconds before the next daemon took over.
+- A project's tools work in an answer that is still going when Splice restarts. The call waits for the project's mods to
+  load again and then runs, where it failed with "no longer running"; the same goes for a call made while its mod
+  reloads. A result that was on its way when Splice restarted is no longer lost.
 - The result of a project's tool, a mode's or an advisor's reaches the model. When the model called one together
   with Claude Code's own tools, the result was dropped if Claude Code sent the conversation back without its thinking,
   as Haiku sessions do.

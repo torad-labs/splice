@@ -101,6 +101,8 @@ public data class RigWorkers(
     public val hooks: ModeHookPort = NoModeHooks,
     public val tools: AgentToolPort = NoAgentTools,
     public val policyResolver: ToolSurfacePolicyResolver? = null,
+    /** The process the head's daemon is, where a test has a second one. */
+    public val daemon: ProcessHandle = ProcessHandle.current(),
 )
 
 public class CapabilityRig(private val tmp: Path) : AutoCloseable {
@@ -179,7 +181,7 @@ public class CapabilityRig(private val tmp: Path) : AutoCloseable {
             tools = workers.tools,
             hooks = workers.hooks,
         ).takeIf { capabilities.isNotEmpty() || workers.hooks !== NoModeHooks || workers.tools !== NoAgentTools }
-            ?.let { HeadHarness().of(HEAD, it, LogSink { }, ElapsedClock(MonoClock::nowMs)) }
+            ?.let { HeadHarness(daemon = workers.daemon).of(HEAD, it, LogSink { }, ElapsedClock(MonoClock::nowMs)) }
         val server = HeadServer(
             provider = dialect(tuning()),
             listenPort = 0,

@@ -121,11 +121,19 @@ internal class ModSupervisor(
         intake.offer(delivery.copy(only = mod.name, received = true))
     }
 
+    /** The next daemon's copy takes over: no request reaches this one any more, and it stops once it has answered
+     *  those it has. A call it already runs is not cut, and never runs twice. */
     @Synchronized
-    fun stop(reason: String, forwarding: ModHandover? = null) {
+    fun handOver(reason: String, forwarding: ModHandover) {
+        hub.unbind(ModListener(mod.name, intake))
+        intake.handOver(forwarding)
+        retire(reason)
+    }
+
+    @Synchronized
+    fun stop(reason: String) {
         shutdown.complete(reason)
         hub.unbind(ModListener(mod.name, intake))
-        if (forwarding != null) intake.handOver(forwarding)
         intake.finish(reason)
         if (process == null) intake.close()
     }

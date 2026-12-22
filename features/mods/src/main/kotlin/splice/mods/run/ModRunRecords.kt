@@ -7,7 +7,8 @@ import java.io.IOException
 import java.nio.file.Path
 
 // why: give the orphaned guardian its stop and reap window without blocking the successor forever.
-private const val MOD_PREVIOUS_OWNER_GRACE_MS = 6000L
+// why: a copy that handed over answers the calls it has first, each within 12 s, and its stop takes 5 s more.
+private const val MOD_PREVIOUS_OWNER_GRACE_MS = 18_000L
 private const val MOD_START_TURN_MS = 5000L // why: a stuck launch cannot prevent the successor from responding
 private const val MOD_GROUP_SETTLE_MS = 100L // why: avoid spinning on the OS process table during retirement
 

@@ -11,7 +11,8 @@
 // the person's, and so is the --effort a launch adds there (Oct 28): a
 // relaunch starts at the effort its session started at, and adds none of its own beside it. The servers splice gives
 // every launch are splice's too, wherever a build put them: the file of the daemon's own servers (an mcp mode that is
-// on) and the peer server, each now the one word `--mcp-config=<value>` in front, the peer's after the binary (Nov 26).
+// on) and the peer server, each now the one word `--mcp-config=<value>` in front, the peer's after the binary (Nov 26). So are the words that
+// load the mod GPT's scripts run in (ScriptModWords, Dec 22).
 package splice.launch.recipe
 
 import kotlinx.serialization.json.Json
@@ -40,7 +41,8 @@ public object LaunchRecipeArgs {
      *  in splice's [state], with the plugin folders after it, less the servers splice gives every launch wherever a
      *  build of splice put them. A --dangerously-skip-permissions the launch put first stays. */
     public fun callerArgs(arguments: List<String>, state: Path, wrapped: Boolean): List<String> {
-        val launched = arguments.filterNot { splicesWord(it, state) }
+        val scriptMod = ScriptModWords(state).words
+        val launched = arguments.filterNot { splicesWord(it, state) || it in scriptMod }
         val skip = launched.take(1).filter { it == DANGEROUSLY_SKIP }
         var at = skip.size
         val settings = launched.getOrNull(at + 1)

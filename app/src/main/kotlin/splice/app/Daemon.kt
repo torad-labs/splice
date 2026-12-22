@@ -221,6 +221,7 @@ public class Daemon internal constructor(
                 topology.remote,
                 topology.harnessCatalog,
                 ClaudeLoginLocations(statePaths).read(topology),
+                clientScripts = topology.daemon.clientScripts != false,
             ),
             sharePort = topology.share.port,
             shareEnabled = topology.share.enabled,

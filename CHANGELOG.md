@@ -3,10 +3,11 @@
 ## Unreleased
 
 ### Added
-- **Desktop Code sessions run GPT's scripts themselves; `[desktop] client_scripts = false` turns it off.** Each script is
-  one tool call, and its own calls run in the session beside it, so a script is no longer parked between requests or cut
-  short when its session moves on. See
-  [GPT scripts in Desktop Code sessions](docs/wiki/configuration-reference.md#gpt-scripts-in-desktop-code-sessions).
+- **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
+  false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
+  longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
+  lines it changed. See
+  [GPT scripts in Claude Code sessions](docs/wiki/configuration-reference.md#gpt-scripts-in-claude-code-sessions).
 - **Move every MCP server to Splice in one step.** **Move all to Splice** under Settings → MCP servers, `splice mcp
   move`, a question in `splice setup` and one in the installer take in the servers of Claude Code, Claude Desktop,
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.

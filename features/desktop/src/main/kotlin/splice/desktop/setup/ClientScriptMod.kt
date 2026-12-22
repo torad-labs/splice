@@ -1,6 +1,7 @@
 package splice.desktop.setup
 
 import splice.client.mcp.CLAUDE_PLUGIN_DIR
+import splice.launch.recipe.ScriptModWords
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
@@ -9,10 +10,12 @@ import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** The Claude Code mod that runs a GPT script's tool calls inside the session (`[desktop] client_scripts`). A Desktop
- *  Code session on the door loads this folder as it starts. */
-internal class DesktopScripts(private val paths: StatePaths) {
-    val folder: Path = paths.stateDir.resolve("splice-scripts").toAbsolutePath()
+/** The Claude Code mod that runs a GPT script's tool calls inside the session (`[daemon] client_scripts`), laid in
+ *  splice's state folder. A Desktop Code session and a terminal session on the door load it as they start. */
+public class ClientScriptMod(private val paths: StatePaths) {
+    /** The folder, and the words that load it. */
+    public val launch: ScriptModWords = ScriptModWords(paths.stateDir)
+    private val folder: Path = launch.folder
     private val files = mapOf(
         "plugin.json" to folder.resolve(CLAUDE_PLUGIN_DIR).resolve("plugin.json"),
         "hooks.json" to folder.resolve("hooks").resolve("hooks.json"),
@@ -20,7 +23,7 @@ internal class DesktopScripts(private val paths: StatePaths) {
     )
 
     /** A running session reloads a mod whose file is written, so a file that already reads right is left alone. */
-    fun lay(port: Int) {
+    public fun lay(port: Int) {
         val values = mapOf(
             "@steps@" to "http://127.0.0.1:$port/hooks/scripts",
             "@auth_file@" to TurnKey(MgmtKey(paths)).headerFile().toAbsolutePath().toString(),
@@ -31,14 +34,6 @@ internal class DesktopScripts(private val paths: StatePaths) {
             Files.createDirectories(file.parent)
             if (PathProbe.text(file) != text) SecureFile.writeAtomic0600(file, text)
         }
-    }
-
-    fun remove(): Boolean {
-        val removed = files.values.map(Files::deleteIfExists).any { it }
-        // A Path is an Iterable of its own names, so plus() on a list would add those names instead of the folder.
-        files.values.map { it.parent }.distinct().forEach(Files::deleteIfExists)
-        Files.deleteIfExists(folder)
-        return removed
     }
 
     // The marks stand inside single-quoted strings of the module.

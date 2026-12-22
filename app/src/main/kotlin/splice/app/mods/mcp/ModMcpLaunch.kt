@@ -6,7 +6,6 @@ import splice.core.client.FOREGROUND_OWNER_ENV
 import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
 import splice.launch.LaunchRecipe
-import splice.launch.recipe.LaunchService
 import splice.mods.sessions.ModLaunches
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -24,8 +23,6 @@ internal class ModMcpLaunch(
     private val state: Path,
     private val log: LogSink,
 ) {
-    fun asPeerLaunch(): LaunchService.PeerLaunch = LaunchService.PeerLaunch { _, recipe -> added(recipe) }
-
     fun added(recipe: LaunchRecipe): LaunchRecipe {
         val owner = recipe.env[FOREGROUND_OWNER_ENV]
         val stored = owner?.let(launches::stored)

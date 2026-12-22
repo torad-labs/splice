@@ -154,8 +154,28 @@ maxInflight = "12"
 | `alert_command` | string array | unset | Program and arguments the daemon runs, without a shell, for alerts that cannot wait for the console (such as the last account that can serve a session nearing its limit); the alert text arrives on standard input. Only settable in the file: no route or console page writes it. |
 | `reserved_peer_names` | string array | empty | Peer names no peer may register, beside the built-in ones. Each must be a valid peer name. Read at boot. |
 | `antigravity` | bool | true | At boot, ask the installed `agy` for its models so Claude Desktop offers them; false never runs `agy`. Read at boot. |
+| `client_scripts` | bool | true | Claude Code sessions on this door [run GPT's scripts themselves](#gpt-scripts-in-claude-code-sessions). Restart. |
 
 The `mcp*Ms` host limits and the other serving knobs are not `[daemon]` keys; set them by their camelCase names under `[defaults]`. Retired `[daemon]` spellings (`fold_reasoning_models`, `fold_max_continue`, `fold_marker_text`, `fold_max_tier`) are config errors.
+
+### GPT scripts in Claude Code sessions
+
+Claude Code sessions on this machine's door run GPT's scripts themselves, in Claude Desktop's Code tab and in a terminal. This is on by default. To turn it off:
+
+```toml
+[daemon]
+client_scripts = false
+```
+
+GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Elsewhere, and with the setting off, splice parks a script each time it calls a tool and resumes it on the session's next request. A session on the door gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
+
+- The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
+- A terminal shows a script as its steps, each as it runs, with the lines an edit changed. The expanded view (`ctrl+o`, or `verbose`) adds the script.
+- Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
+- Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.
+- In a terminal it applies to sessions splice's launcher starts (`claude` on the door, `claude-splice`), while a provider here runs Code Mode. A Claude Code pointed at splice by hand, a session on another machine's door, one started with `--bare` or `--safe-mode`, and agents that are not given the script tool keep the parked way. So does a conversation that already holds a parked script, until it is compacted.
+
+Restart the daemon after changing it. New sessions follow it, and running ones stay as they started.
 
 ## Providers, models and prices
 
@@ -522,24 +542,6 @@ seat_group = "agents"
 Set it on a machine that caps CPU and memory per seatd group, so Desktop's sessions run under the same caps as the group's other seats. Give the group its caps with seatd (`seatd group-set agents --cpu-quota 400% --memory-max 32G`). A group seatd has no caps for still works: seatd makes it, without caps. The name must be one seatd accepts, lower-case letters, digits and `_` in runs joined by single dashes, at most 64 characters; the daemon refuses to start on any other, since seatd would start the session without a seat.
 
 splice reads the setting each time it lays the launcher. Run `splice desktop on` (or restart the daemon) to lay it again; new Code sessions take the group, and sessions already running stay where they started. `splice desktop wrapper --check` reports a launcher that does not carry the group splice.toml names.
-
-### GPT scripts in Desktop Code sessions
-
-Desktop Code sessions on the door run GPT's scripts themselves. This is on by default. To turn it off:
-
-```toml
-[desktop]
-client_scripts = false
-```
-
-GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Elsewhere, and with the setting off, splice parks a script each time it calls a tool and resumes it on the session's next request. A Desktop Code session gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
-
-- The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
-- Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
-- Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.
-- It applies to Claude Desktop's Code tab on this machine's door. Terminal sessions, sessions on another machine's door, and agents that are not given the script tool keep the parked way. So does a conversation that already holds a parked script, until it is compacted.
-
-splice reads the setting each time it lays the launcher. Run `splice desktop on` or restart the daemon after changing it. New Code sessions follow it, and running ones stay as they started.
 
 ## Modes and capabilities
 

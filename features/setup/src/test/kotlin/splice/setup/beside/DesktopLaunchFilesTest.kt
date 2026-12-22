@@ -358,7 +358,7 @@ class DesktopLaunchFilesTest {
             val f = DesktopFileRig(home)
             val door = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:4567/door")
             val mod = f.state.resolve("splice-scripts")
-            f.configure("[desktop]\nclient_scripts = false\n")
+            f.configure("[daemon]\nclient_scripts = false\n")
             f.putIn(4567)
             f.run(door)
             assertEquals(f.doorWords - f.scriptFlags.toSet(), f.args().takeLast(f.doorWords.size - f.scriptFlags.size))
@@ -386,7 +386,7 @@ class DesktopLaunchFilesTest {
             assertFalse(f.args().any { it in f.scriptFlags })
 
             assertTrue(DesktopPrograms(f.state).remove())
-            assertFalse(Files.exists(mod), "removing Splice from Desktop takes the mod and its folder")
+            assertTrue(Files.exists(module), "terminal sessions load the mod too, so Desktop going off leaves it")
         }
 }
 

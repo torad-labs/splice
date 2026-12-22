@@ -212,6 +212,10 @@ public data class DaemonConfig(
     // that is not installed is simply not served; false never runs agy and leaves Antigravity out of Desktop's lists.
     // Read when the daemon boots.
     val antigravity: Boolean? = null,
+    // Whether Claude Code sessions on this daemon's door, in Desktop and in a terminal, run GPT's scripts themselves,
+    // through a mod splice loads into them. Absent reads as on; false, and in every other client, splice carries each
+    // script's calls across the session's requests. Read when the daemon boots, and as Desktop's launcher is laid.
+    @SerialName("client_scripts") val clientScripts: Boolean? = null,
 )
 
 @Serializable

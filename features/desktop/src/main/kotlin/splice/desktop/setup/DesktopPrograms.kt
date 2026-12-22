@@ -44,7 +44,7 @@ public class DesktopPrograms(
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
     private val installPaths = InstallPaths(envReader = env)
     private val hooks = DesktopHooks(paths)
-    private val scripts = DesktopScripts(paths)
+    private val scripts = ClientScriptMod(paths)
     private val relay = paths.stateDir.resolve(MCP_FILE + "-relay")
     private val codeLaunch = paths.stateDir.resolve("desktop-code-launch")
 
@@ -94,7 +94,7 @@ public class DesktopPrograms(
                     "windows" to DesktopCodeWindows(paths.stateDir).file.toString(),
                     "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
                     "code_config_dir" to launchToml.codeConfigDir(),
-                    "script_mod" to if (clientScripts) scripts.folder.toString() else "",
+                    "script_mod" to if (clientScripts) scripts.launch.folder.toString() else "",
                     "mcp_url" to "http://127.0.0.1:$port/hooks/desktop-mcp",
                     "auth_file" to sessionHeader.toString(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
@@ -155,11 +155,11 @@ public class DesktopPrograms(
         if (held != text || mode != ownerOnlyExecutable) SecureFile.writeAtomic(file, text, ownerOnlyExecutable)
     }
 
-    /** Every program taken away; whether there was one. */
+    /** Every program taken away; whether there was one. The script mod stays: terminal sessions on the door load it too,
+     *  and one that runs would lose it. */
     public fun remove(): Boolean {
         val programs = listOf(credential, launch, mcp, relay, codeLaunch, hooks.file, hooks.foreground)
-            .map(Files::deleteIfExists)
-        return scripts.remove() || programs.any { it }
+        return programs.map(Files::deleteIfExists).any { it }
     }
 
     /** The launcher for [variables]; with a [group], each seatd-pipe exec also names it. Without one the launcher is

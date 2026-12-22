@@ -22,7 +22,42 @@ const imagesOf = (result: any): unknown[] => {
   return Array.isArray(result) ? result.filter(block => block?.type === 'image') : []
 }
 
+const TOOL = 'mcp__splice-scripts__run'
+
+// What a terminal shows for a script: the calls it made, in order, and the diff of each file it edited.
+type Shown = { title: string; about: string; state: 'running' | 'done' | 'failed'; diff: string; more: number }
+type Hunk = { oldStart: number; newStart: number; lines: string[] }
+const MOST_LINES = 24
+const MOST_SCRIPTS = 200
+
+const oneLine = (text: unknown): string => String(text ?? '').replace(/\s+/g, ' ').trim()
+
+const show = (call: Call): Shown => {
+  const { file_path, notebook_path, path, description, command, pattern, url, query, prompt } = call.input
+  const about = file_path ?? notebook_path ?? description ?? command ?? pattern ?? url ?? query ?? path ?? prompt
+  // An MCP tool is named mcp__<server>__<tool>; the last part says what it does.
+  const title = call.name.startsWith('mcp__') ? call.name.split('__').slice(2).join('__') : call.name
+  return { title, about: oneLine(about), state: 'running', diff: '', more: 0 }
+}
+
+const diffOf = (result: any): { diff: string; more: number } => {
+  const hunks: Hunk[] = Array.isArray(result?.structuredPatch) ? result.structuredPatch : []
+  let room = MOST_LINES
+  let diff = ''
+  let more = 0
+  for (const { oldStart, newStart, lines } of hunks) {
+    const kept = lines.slice(0, room)
+    room -= kept.length
+    more += lines.length - kept.length
+    const count = (mark: string) => kept.filter(line => line.startsWith(mark) || line.startsWith(' ')).length
+    if (kept.length) diff += `@@ -${oldStart},${count('-')} +${newStart},${count('+')} @@\n${kept.join('\n')}\n`
+  }
+  return { diff, more }
+}
+
 export const register: Register = on => {
+  const scripts = new Map<string, Shown[]>()
+
   on('session.start', async ($, e, next) => {
     await $.tool.register({
       name: 'run',
@@ -38,8 +73,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('tool.run', { tool: 'mcp__splice-scripts__run' }, async ($, e, next) => {
-    const { run, agentId } = e as unknown as { run?: unknown; agentId?: string }
+  on('tool.run', { tool: TOOL }, async ($, e, next) => {
+    const { run, agentId, tool_use_id: row } = e as unknown as { run?: unknown; agentId?: string; tool_use_id: string }
     if (typeof run !== 'string' || !/^[0-9a-f-]{36}$/.test(run)) {
       return { result: 'This tool is internal to Splice and ran nothing. Call the tool you need directly.' }
     }
@@ -68,10 +103,20 @@ export const register: Register = on => {
       }
     }
 
+    const shown: Shown[] = []
+    scripts.set(row, shown)
+    for (const old of scripts.keys()) {
+      if (scripts.size <= MOST_SCRIPTS) break
+      scripts.delete(old)
+    }
+
     const running = new Map<string, Promise<void>>()
     const context: string[] = []
     const serve = async (call: Call): Promise<void> => {
       const result: Record<string, unknown> = { id: call.id }
+      const seen = show(call)
+      shown.push(seen)
+      $.ui.invalidate('ui.render')
       try {
         const ran: any = await $.agent.call({ tool: call.name, input: call.input, agentId }, { signal: next.signal })
         const refused = ran.deny !== undefined
@@ -81,10 +126,13 @@ export const register: Register = on => {
         if (call.name === 'ToolSearch' && Array.isArray(ran.result?.matches)) result.loaded = ran.result.matches
         const images = refused ? [] : imagesOf(ran.result)
         if (images.length) result.images = images
+        if (!result.is_error) Object.assign(seen, diffOf(ran.result))
       } catch (failure) {
         result.text = failure instanceof Error ? failure.message : String(failure)
         result.is_error = true
       }
+      seen.state = result.is_error ? 'failed' : 'done'
+      $.ui.invalidate('ui.render')
       let body = JSON.stringify({ results: [result] })
       if (body.length > LARGEST_BODY && result.images) {
         delete result.images
@@ -130,5 +178,37 @@ export const register: Register = on => {
         return context.length ? { result: step.done, context } : { result: step.done }
       }
     }
+  })
+
+  // Claude Code would show the script as one line of escaped JSON. Desktop draws its own row.
+  on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
+    const { tool, tool_use_id: row, input, isExpanded, isRunning, isErrored } = e.props
+    if (tool !== TOOL || e.surface !== 'terminal') return next(e)
+    const { Box, Text, Code } = $.ui.resolve(e)
+    const steps = scripts.get(row) ?? []
+    const count = steps.length === 1 ? '1 step' : `${steps.length} steps`
+    const about = [isRunning ? 'running' : '', steps.length ? count : ''].filter(Boolean).join(', ')
+    const source = (input as { source?: unknown } | undefined)?.source
+    return h(
+      Box,
+      { flexDirection: 'column' },
+      h(Text, null, h(Text, { color: isErrored ? 'error' : isRunning ? 'inactive' : 'success' }, '● '), h(Text, { bold: true }, 'Script'), h(Text, { dimColor: true }, about && `  ${about}`)),
+      isExpanded && typeof source === 'string' ? h(Box, { paddingLeft: 4 }, h(Code, { source: source.trim(), language: 'javascript' })) : null,
+      ...steps.map(({ title, about, state, diff, more }) =>
+        h(
+          Box,
+          { flexDirection: 'column', paddingLeft: 2 },
+          h(
+            Text,
+            { wrap: 'truncate-end' },
+            h(Text, state === 'failed' ? { color: 'error' } : {}, title),
+            h(Text, { dimColor: true }, `  ${about}`),
+            state === 'done' ? null : h(Text, state === 'failed' ? { color: 'error' } : { dimColor: true }, `  ${state}`),
+          ),
+          diff ? h(Box, { paddingLeft: 2 }, h(Code, { source: diff, format: 'diff' })) : null,
+          more ? h(Text, { dimColor: true }, `  … ${more} more lines`) : null,
+        ),
+      ),
+    )
   })
 }

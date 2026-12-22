@@ -5,8 +5,10 @@
 // settings are in each rewrite, whoever lays it.
 package splice.desktop.setup
 
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import splice.core.capability.TomlTree
 import splice.core.config.UserHome
-import splice.core.topology.desktop.DesktopConfig
 import splice.core.topology.desktop.DesktopRead
 import splice.core.topology.desktop.DesktopToml
 import splice.core.util.EnvReader
@@ -25,25 +27,30 @@ public class DesktopLaunchToml(private val env: EnvReader = EnvReader(System::ge
      *  daemon refuses boot on that finding), or cannot be read. */
     public fun seatGroup(): String? = read()?.config?.seatGroup
 
-    /** Whether Desktop Code sessions on the door load the mod that runs GPT's scripts: they do unless splice.toml
-     *  switches it off, or states what is no switch (the daemon refuses boot on that finding). */
-    public fun clientScripts(): Boolean = (read()?.config ?: DesktopConfig()).clientScripts
+    /** Whether sessions on the door load the mod that runs GPT's scripts: they do unless splice.toml's
+     *  `[daemon] client_scripts` switches it off, or states what is no switch (the daemon refuses boot on that). */
+    public fun clientScripts(): Boolean {
+        val daemon = text()?.let(TomlTree::read)?.get("daemon") as? JsonObject
+        val stated = daemon?.get("client_scripts") ?: return true
+        return stated == JsonPrimitive(true)
+    }
 
     /** What is wrong with the group splice.toml names, as the boot finding says it; null where nothing is. */
     public fun seatGroupFault(): String? =
         read()?.findings?.firstOrNull { it.path == SEAT_GROUP_PATH }?.let { "$SEAT_GROUP_PATH ${it.message}" }
 
     /** The `[desktop]` table as splice.toml writes it. */
-    private fun read(): DesktopRead? {
+    private fun read(): DesktopRead? = text()?.let { DesktopToml.split(it).read }
+
+    private fun text(): String? {
         val file = TopologyLoader.configPath(env)
         if (!Files.isRegularFile(file)) return null
-        val text = try {
+        return try {
             Files.readString(file)
         } catch (failure: IOException) {
             HandledFailures.record("desktop.codeConfigDir.readConfig", failure)
-            return null
+            null
         }
-        return DesktopToml.split(text).read
     }
 }
 

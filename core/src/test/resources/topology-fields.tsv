@@ -23,6 +23,7 @@ daemon
 daemon.alert_command	
 daemon.antigravity	
 daemon.auto_update	
+daemon.client_scripts	
 daemon.control_port	
 daemon.effort	
 daemon.mcp_hosting	

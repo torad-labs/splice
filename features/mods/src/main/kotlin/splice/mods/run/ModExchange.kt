@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
 import splice.mods.install.InstalledMod
 import splice.mods.install.ModRefusal
+import splice.mods.install.ModWithdrawn
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicLong
 
@@ -86,7 +87,7 @@ internal class ModExchange(
 
     @Synchronized
     private fun enqueue(id: Long, name: String, bytes: ByteArray): Pending {
-        if (surface == null) throw refused(name, "no longer running")
+        if (surface == null) throw withdrawn(name)
         if (pending.size >= MOD_REQUEST_CAPACITY) throw refused(name, "too many pending requests")
         return Pending(name, bytes).also { pending[id] = it }
     }
@@ -127,8 +128,14 @@ internal class ModExchange(
             catalog.invalidate()
             pending.values.toList().also { pending.clear() }
         }
-        waiting.forEach { it.answer.completeExceptionally(refused(it.name, "no longer running")) }
+        waiting.forEach {
+            // one the mod was handed may have run, so nothing may ask it again
+            val why = if (it.sent) refused(it.name, "it stopped before it answered") else withdrawn(it.name)
+            it.answer.completeExceptionally(why)
+        }
     }
+
+    private fun withdrawn(request: String) = ModWithdrawn("Mod ${mod.name}: $request: no longer running")
 
     private fun refused(request: String, why: String) =
         ModRefusal("Mod ${mod.name}: $request: $why", ModRefusal.Kind.CONFLICT)

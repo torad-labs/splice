@@ -11,6 +11,7 @@ import splice.harness.threads.AgentBeside
 import splice.harness.threads.AgentCalls
 import splice.harness.threads.AgentRecords
 import splice.harness.threads.AgentStops
+import splice.harness.threads.CallOwners
 import splice.harness.threads.ThreadRecords
 import splice.harness.workers.ContextGetter
 import splice.harness.workers.GathererRun
@@ -23,7 +24,11 @@ import splice.upstream.codemode.ProcessDispatchers
 import java.net.http.HttpClient
 import java.time.Duration
 
-public class HeadHarness(private val clients: HttpClients = HttpClients()) {
+public class HeadHarness(
+    private val clients: HttpClients = HttpClients(),
+    /** The daemon the head runs in, which a call it works is recorded by. */
+    private val daemon: ProcessHandle = ProcessHandle.current(),
+) {
     /** The harness of head [head] over [inputs], logging to [log] and timing its holds by [clock]. */
     public fun of(head: String, inputs: HarnessInputs, log: LogSink, clock: ElapsedClock): TurnHarness {
         val client = clients.jdk(
@@ -42,7 +47,9 @@ public class HeadHarness(private val clients: HttpClients = HttpClients()) {
         val kept = AgentRecords(inputs.recordsDir?.resolve(KEPT_DIR), log)
         // The worker of a call made beside the client's outlives the turn that called it: the harness owns where it
         // runs.
-        val besides = AgentBeside(inputs.capabilities, inputs.tools, kept, answers, LifecycleScope(io))
+        val scope = LifecycleScope(io)
+        val besides =
+            AgentBeside(inputs.capabilities, inputs.tools, kept, answers, scope, CallOwners(daemon), log)
         val agent = AgentCalls(head, inputs.capabilities, inputs.tools, kept, answers, besides, stops)
         return Harness(agent, calls, records, log, clock, hooks)
     }

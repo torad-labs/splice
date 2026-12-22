@@ -1,12 +1,13 @@
 import type { CurrentInventory } from "./current-inventory";
 
-/** The function a reviewed exclusion says its unit is reached through, at its reviewed source. */
+/** A function that a reviewed exclusion says its unit is reached through, at its reviewed source. */
 export type ReachedThrough = { id: string; sha256: string };
 
 /**
- * Answers whether the inventory reaches a unit only by way of one named function. A record that excludes
- * everything behind Codex's approval review, for example, names that function here. If any other CodeMode
- * code reaches the unit too, the record's reason does not cover it and the unit counts as unreviewed.
+ * Answers whether the inventory reaches a unit only by way of the named functions. A record that excludes
+ * everything behind Codex's approval review, for example, names that function here. Two features that share
+ * a type each have a name in the list. If any other CodeMode code reaches the unit too, the record's reason
+ * does not cover it and the unit counts as unreviewed.
  * This limits what a reviewed reason may claim; it never excludes a unit by itself.
  */
 export class ScopeReach {
@@ -31,21 +32,23 @@ export class ScopeReach {
     }
   }
 
-  onlyThrough(id: string, entry: ReachedThrough): boolean {
-    if (this.hashes.get(entry.id) !== entry.sha256 || !this.required.has(entry.id) || !this.required.has(id)) return false;
-    let behind = this.behind.get(entry.id);
+  onlyThrough(id: string, entries: ReachedThrough[]): boolean {
+    if (!entries.length || !this.required.has(id)) return false;
+    if (entries.some(entry => this.hashes.get(entry.id) !== entry.sha256 || !this.required.has(entry.id))) return false;
+    const named = new Set(entries.map(entry => entry.id)), key = [...named].sort().join("\n");
+    let behind = this.behind.get(key);
     if (!behind) {
-      const otherwise = this.reached(entry.id);
-      behind = new Set([...this.reached()].filter(unit => unit === entry.id || !otherwise.has(unit)));
-      this.behind.set(entry.id, behind);
+      const otherwise = this.reached(named);
+      behind = new Set([...this.reached()].filter(unit => named.has(unit) || !otherwise.has(unit)));
+      this.behind.set(key, behind);
     }
     return behind.has(id);
   }
 
-  private reached(without?: string): Set<string> {
+  private reached(without = new Set<string>()): Set<string> {
     const seen = new Set(this.starts), queue = [...this.starts];
     for (let from = queue.pop(); from !== undefined; from = queue.pop()) {
-      if (from === without) continue;
+      if (without.has(from)) continue;
       for (const target of this.references.get(from) ?? []) if (!seen.has(target)) { seen.add(target); queue.push(target); }
     }
     return seen;

@@ -80,7 +80,7 @@ public sealed class ManagedUninstallResult {
     ) : ManagedUninstallResult()
 }
 
-public object ManagedSettingsOs {
+internal object ManagedSettingsOs {
     public fun backupStampNow(): String = BACKUP_STAMP.format(Instant.now())
 
     public fun canWriteDirectly(target: Path): Boolean {
@@ -157,6 +157,6 @@ private const val SUDO_WHY =
         "A settings file already there is backed up first."
 
 /** Runs the command under `sudo`, once why it asks is said on [said]. */
-public class SudoRunner(private val said: TerminalOutput) : PrivilegeRunner {
+internal class SudoRunner(private val said: TerminalOutput) : PrivilegeRunner {
     override fun invoke(command: List<String>): PrivilegeExit = ManagedSettingsOs.runPrivileged(command, said)
 }

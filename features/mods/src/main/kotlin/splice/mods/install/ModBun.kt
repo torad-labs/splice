@@ -8,17 +8,17 @@ import splice.storage.io.PathProbe
 import splice.storage.process.ExecutablePath
 import java.nio.file.Path
 
-public const val BUN_NOT_FOUND: String = "Bun not found"
+internal const val BUN_NOT_FOUND: String = "Bun not found"
 internal const val BUN_BE_BUN_ENV: String = "BUN_BE_BUN"
 
 /** Resolved Bun-compatible runtime for launching a mod and any extra environment variables it requires. */
-public data class ModBunRuntime(
+internal data class ModBunRuntime(
     public val executable: Path,
     public val env: Map<String, String> = emptyMap(),
 )
 
 /** CLI records its Bun at install time; the daemon can also discover one (or fall back to seatd-pipe) later. */
-public class ModBun(private val env: EnvReader = EnvReader(System::getenv)) {
+internal class ModBun(private val env: EnvReader = EnvReader(System::getenv)) {
     public fun atInstall(): Path? =
         path(env("SPLICE_BUN"))?.toAbsolutePath()?.normalize()
             ?: onPath("bun")

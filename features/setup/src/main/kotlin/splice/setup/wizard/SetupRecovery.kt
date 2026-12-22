@@ -6,23 +6,23 @@ import splice.core.terminal.TerminalOutput
 import splice.sessions.command.hook.StreamTerminal
 
 /** One numbered choice in an interactive recovery or setup menu. */
-public data class RecoveryOption(
+internal data class RecoveryOption(
     public val label: String,
     public val detail: String = "",
 )
 
 /** Reads one line from the terminal for a prompt; null on EOF or when no console is attached. */
-public fun interface LineReader {
+internal fun interface LineReader {
     public operator fun invoke(prompt: String): String?
 }
 
 /** Default console line reader; returns null when no controlling console is attached. */
-public object ConsoleLineReader : LineReader {
+internal object ConsoleLineReader : LineReader {
     override fun invoke(prompt: String): String? = System.console()?.readLine(prompt)
 }
 
 /** Presents numbered options on [out] and reads a choice only when [interactive] is a terminal. */
-public class SetupRecovery(
+internal class SetupRecovery(
     private val out: TerminalOutput,
     private val interactive: StreamTerminal,
     private val readLine: LineReader = ConsoleLineReader,

@@ -48,7 +48,7 @@ private const val MGMT_KEY_REFUSED = "the daemon refused the management key on d
     "changed after it started. Run `splice restart`, then `splice sessions relaunch` again"
 
 /** `splice sessions relaunch`. [ancestors] names the processes this command runs under, a session among them. */
-public class SessionsRelaunchCommand(
+internal class SessionsRelaunchCommand(
     private val env: EnvReader,
     private val out: TerminalOutput,
     err: TerminalOutput,
@@ -63,7 +63,7 @@ public class SessionsRelaunchCommand(
     private val daemon = LocalDaemon(env, err)
 
     /** The pids of this process and every process above it. */
-    public fun interface Ancestors {
+    fun interface Ancestors {
         public fun pids(): Set<Long>
     }
 

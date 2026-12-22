@@ -10,7 +10,7 @@ internal const val MOD_HANDOVER_CAPACITY: Int = 4096 // why: bound the backlog w
 
 // why: amortize local HTTP without holding the entire backlog in a body
 internal const val MOD_HANDOVER_BATCH_SIZE: Int = 64
-public const val MOD_HANDOVER_DROPPED: String = "handoverDropped"
+internal const val MOD_HANDOVER_DROPPED: String = "handoverDropped"
 
 // why: a retired daemon keeps retrying for up to 15 minutes, so a receipt outlives that by a margin and is never
 // dropped for being the seventeenth sender

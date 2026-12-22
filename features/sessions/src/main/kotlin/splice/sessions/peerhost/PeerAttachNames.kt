@@ -3,12 +3,12 @@ package splice.sessions.peerhost
 import splice.core.mcp.McpHarness
 import splice.core.topology.PEER_NAME_PATTERN
 
-public const val DEFAULT_ATTACH_PREFIX: String = "peer"
-public const val DESKTOP_PEER_BRIDGE: String = "seatd-pipe"
-public val agyBridgeOwner: Map<String, String> = mapOf(McpHarness.AGY.wire to DESKTOP_PEER_BRIDGE)
+internal const val DEFAULT_ATTACH_PREFIX: String = "peer"
+internal const val DESKTOP_PEER_BRIDGE: String = "seatd-pipe"
+internal val agyBridgeOwner: Map<String, String> = mapOf(McpHarness.AGY.wire to DESKTOP_PEER_BRIDGE)
 
 // why: peer names follow PEER_NAME_PATTERN (1 letter + up to 31 alnum/dash = 32 chars total).
-public const val MAX_ATTACH_NAME_LEN: Int = 32
+internal const val MAX_ATTACH_NAME_LEN: Int = 32
 
 /** Builds a valid peer name matching [PEER_NAME_PATTERN] from [prefix] and [suffix]. */
 public class PeerAttachNames {

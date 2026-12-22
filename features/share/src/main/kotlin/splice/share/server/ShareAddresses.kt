@@ -25,7 +25,7 @@ public fun interface HostLookup {
     public operator fun invoke(name: String): Array<InetAddress>
 }
 
-public class ShareAddresses(share: ShareConfig, machine: String, log: LogSink) {
+internal class ShareAddresses(share: ShareConfig, machine: String, log: LogSink) {
     private val resolver = ShareAddressResolver(
         share,
         machine,

@@ -14,6 +14,7 @@ import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.daemonclient.command.VerbExit
 import splice.launch.install.InstallCommand
 import splice.launch.install.InstallResult
@@ -29,7 +30,7 @@ public class RemoteCommand(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
     private val env: EnvReader,
-    restarts: ShareDaemonRestart,
+    restarts: DaemonRestart,
 ) {
     private val file = ShareTopologyFile(err, REMOTE_VERB, env)
     private val restart = ShareRestart(out, err, env, REMOTE_VERB, restarts)

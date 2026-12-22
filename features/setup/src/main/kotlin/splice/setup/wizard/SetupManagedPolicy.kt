@@ -16,7 +16,7 @@ import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
 /** Outcome of offering guided managed-policy setup. */
-public enum class ManagedPolicyOutcome {
+internal enum class ManagedPolicyOutcome {
     ALREADY_SET,
     INSTALLED,
     MANUAL_SHOWN,
@@ -25,7 +25,7 @@ public enum class ManagedPolicyOutcome {
     NON_INTERACTIVE,
 }
 
-public class SetupManagedPolicy(
+internal class SetupManagedPolicy(
     private val env: EnvReader,
     private val out: TerminalOutput,
     private val recovery: SetupRecovery,

@@ -47,8 +47,6 @@ import splice.app.provider.UpstreamFaultPlan
 import splice.auth.SignInPlanner
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
 import splice.core.topology.ClaudeWrapperConfig
 import splice.core.topology.Dialect
@@ -65,8 +63,7 @@ import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.head.usage.QuotaTracker
-import splice.setup.status.StatusReadings
-import splice.setup.status.StatusTable
+import splice.setup.testing.StatusRows
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
@@ -170,10 +167,11 @@ class SpentReadingSurfacesTest {
     /** The status row the CLI prints from what the daemon's /health said. */
     private fun statusLine(health: String): String {
         val view = DaemonProbe.parseHealth(health)
-        val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock(System::currentTimeMillis), chicago)
+        val table = StatusRows(WallClock(System::currentTimeMillis), chicago)
         return table.lines(
             lineup,
-            StatusReadings(quotaResetAtEpochSeconds = view.quota.refusedUntil, quotaFull = view.quota.full),
+            refusedUntil = view.quota.refusedUntil,
+            full = view.quota.full,
         )[1]
     }
 

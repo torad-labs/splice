@@ -4,12 +4,12 @@ package splice.setup.wizard
 
 import splice.client.ManagedSettings
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.onboarding.AddProfiles
-import splice.onboarding.DaemonRestart
 import splice.setup.HostSteps
 import splice.setup.SetupHost
 import splice.setup.desktop.DesktopCommand

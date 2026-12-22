@@ -11,7 +11,7 @@ import java.nio.file.Path
 private const val SESSION_NOTICE = "No session.start is replayed; new sessions announce their start."
 
 /** Operator-facing words for the management answers. No installed code runs to print them. */
-public class ModLines {
+internal class ModLines {
     public fun install(row: JsonObject): String = buildString {
         val name = name(row)
         appendLine("Installed $name ${value(row, "version")}. ${value(row, "description")}")

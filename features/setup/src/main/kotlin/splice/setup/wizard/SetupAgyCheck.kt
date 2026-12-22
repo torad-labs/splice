@@ -7,11 +7,11 @@ import splice.core.terminal.TerminalOutput
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
+import splice.daemonclient.DaemonRestart
 import splice.launch.install.GeminiShim
 import splice.launch.install.GeminiShimLaid
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
-import splice.onboarding.DaemonRestart
 import java.nio.file.Files
 import java.nio.file.Path
 

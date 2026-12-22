@@ -8,7 +8,7 @@ import splice.share.client.ShareHttp
 import java.net.URI
 
 /** A laptop's ask of a server's profile, with the key it holds or one it was handed. */
-public class ServerProfiles(
+internal class ServerProfiles(
     io: CoroutineDispatcher,
     /** The keys this laptop holds, each kept by `splice login <server>`. */
     private val logins: ServerLogins? = null,

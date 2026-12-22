@@ -50,13 +50,11 @@ import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
 import splice.core.config.Knob
 import splice.core.failure.HeadVoice
-import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.head.admission.AdmissionErrorBody
 import splice.http.ingress.HeapIngress
-import splice.sessions.command.peer.PeerLines
 import splice.sessions.peer.helper.HelperFile
 import splice.sessions.peer.helper.HelperFiles
 import splice.sessions.peer.helper.PeerStateFiles
@@ -79,6 +77,7 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.sessions.testing.PeerHostFixture
+import splice.sessions.testing.SessionVerbs
 import splice.share.client.PeerDestination
 import splice.share.client.PeerDestinations
 import splice.share.client.RemotePeer
@@ -337,7 +336,7 @@ class TailnetPeersTest {
         assertEquals(DESK, JsonScalars.str(remote, "machine"))
         listOf("socket", "pid", "sendTo", "webhook", "inbox").forEach { assertFalse(remote.containsKey(it), "$remote") }
         val lines = mutableListOf<String>()
-        PeerLines(TerminalOutput { lines += it }).peers(Json.parseToJsonElement(body).jsonObject)
+        lines += SessionVerbs().peerList(Json.parseToJsonElement(body).jsonObject)
         assertEquals("$REMOTE_SEAT (id: $REMOTE_SEAT · transport: native)  alive", lines[1])
         assertFalse(lines[1].contains(DESK), "the line a person reads needs no machine: ${lines[1]}")
     }
@@ -525,7 +524,7 @@ class TailnetPeersTest {
         val names = peers.map { JsonScalars.str(it, "name") }
         assertEquals(listOf(PEER, DESKTOP_NAME, "11112222@$DESK", "33334444@$DESK"), names)
         val lines = mutableListOf<String>()
-        PeerLines(TerminalOutput { lines += it }).peers(Json.parseToJsonElement(body).jsonObject)
+        lines += SessionVerbs().peerList(Json.parseToJsonElement(body).jsonObject)
         assertTrue(lines[1].startsWith(DESKTOP_NAME), lines[1])
     }
 

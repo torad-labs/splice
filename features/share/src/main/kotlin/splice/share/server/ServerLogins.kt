@@ -59,7 +59,7 @@ public class ServerSignedIn(
 
 /** The logins of the splice whose state [env] names, kept under `<state>/server-logins`: where every command of a laptop
  *  reads them, so `splice login`, `splice logout` and `splice remote` agree on the folder. */
-public class LaptopLogins(env: EnvReader) {
+internal class LaptopLogins(env: EnvReader) {
     public val logins: ServerLogins = ServerLogins(TopologyStatePaths(env).current().serverLoginsDir)
 }
 

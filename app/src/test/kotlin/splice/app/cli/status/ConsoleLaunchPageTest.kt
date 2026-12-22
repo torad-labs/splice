@@ -36,7 +36,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.daemonclient.MgmtKeyRead
-import splice.setup.status.ConsoleCommand
+import splice.setup.testing.ConsoleOpening
 import splice.storage.config.CONSOLE_LAUNCH_PAGE
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
@@ -58,7 +58,7 @@ class ConsoleLaunchPageTest {
     private val port: Int get() = control.listeningPort
     private val opened = mutableListOf<String>()
     private val said = mutableListOf<String>()
-    private val command = ConsoleCommand(browser = { opened += it; true }, out = { said += it })
+    private val command = ConsoleOpening(browser = { opened += it; true }, out = { said += it })
 
     @BeforeAll
     fun setUp(@TempDir tempDir: Path) {

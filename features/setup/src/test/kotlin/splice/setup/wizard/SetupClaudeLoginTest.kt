@@ -13,11 +13,11 @@ import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
-import splice.onboarding.DaemonRestart
 import splice.onboarding.DaemonUpProbe
 import splice.setup.TestHost
 import splice.setup.capability.Capabilities

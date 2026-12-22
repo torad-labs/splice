@@ -15,6 +15,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.daemonclient.DaemonHealth
+import splice.daemonclient.DaemonRestart
 import splice.onboarding.AddConsole
 import splice.onboarding.AddDoctor
 import splice.onboarding.AddLogin
@@ -22,7 +23,6 @@ import splice.onboarding.AddModelsVerb
 import splice.onboarding.AddPorts
 import splice.onboarding.AddPrompter
 import splice.onboarding.AddVerb
-import splice.onboarding.DaemonRestart
 import splice.onboarding.DaemonUpProbe
 import splice.onboarding.LocalRowsAnswer
 import splice.onboarding.LocalRuntimeRows

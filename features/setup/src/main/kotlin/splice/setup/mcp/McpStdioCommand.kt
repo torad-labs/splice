@@ -27,9 +27,9 @@ import java.nio.file.Path
 import java.time.Duration
 
 /** The bridge's stdin and stdout: the process's own, or a test's. */
-public data class McpStdioPipes(val input: InputStream = System.`in`, val output: OutputStream = System.out)
+internal data class McpStdioPipes(val input: InputStream = System.`in`, val output: OutputStream = System.out)
 
-public class McpStdioCommand(
+internal class McpStdioCommand(
     private val err: TerminalOutput,
     private val env: EnvReader,
     private val homeOverride: Path? = null,
@@ -75,7 +75,7 @@ public class McpStdioCommand(
 }
 
 /** The verb's usage, after `splice mcp`. */
-public const val MCP_STDIO_USAGE: String = "stdio NAME"
+internal const val MCP_STDIO_USAGE: String = "stdio NAME"
 
 // why: a loopback hub answers in milliseconds and a remote server within seconds; past ten the client is told the
 // server can't be reached rather than waiting on a connection that will not come.

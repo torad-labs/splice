@@ -19,12 +19,12 @@ import splice.storage.process.ProcessRunner
 import java.nio.file.Path
 
 /** Fallback action when the user chooses to open terminal `splice launch claude` instead of Desktop. */
-public fun interface TerminalClaudeFallback {
+internal fun interface TerminalClaudeFallback {
     public fun launch(): Int
 }
 
 /** Interactive terminal seams and recovery flows for side-by-side Desktop launches. */
-public data class SideBySideUi(
+internal data class SideBySideUi(
     public val stdin: StreamTerminal,
     public val recovery: SetupRecovery,
     public val managedPolicy: SetupManagedPolicy,
@@ -107,7 +107,7 @@ public data class SideBySideUi(
     }
 }
 
-public object DefaultSideBySideUi {
+internal object DefaultSideBySideUi {
     public fun create(env: EnvReader, out: TerminalOutput): SideBySideUi {
         val stdin = StreamDevice()
         val recovery = SetupRecovery(out, stdin)

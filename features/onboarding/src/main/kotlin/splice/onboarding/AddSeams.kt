@@ -8,6 +8,7 @@ package splice.onboarding
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 
 /** Answers a question with the operator's line, or [default] when there is no terminal. */
 public fun interface AddPrompter {
@@ -22,12 +23,6 @@ public fun interface AddLogin {
 /** Whether a daemon answers on the control port. */
 public fun interface DaemonUpProbe {
     public operator fun invoke(port: Int): Boolean
-}
-
-/** Restarts the daemon the plain way (`splice restart`: stop, then cold start from this shell). In
- *  app's cli package until LAYOUT-01; setup hands the same role to its own restart. */
-public fun interface DaemonRestart {
-    public operator fun invoke(): Boolean
 }
 
 /** A user-managed local runtime's answer about the rows an add declares: the window it serves for each row it reports

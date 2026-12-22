@@ -42,11 +42,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /** Spawns the resolved Claude Desktop executable with the isolated side-by-side environment. */
-public fun interface DesktopProcessStarter {
+internal fun interface DesktopProcessStarter {
     public fun start(command: List<String>, env: Map<String, String>): Int
 }
 
-public class SideBySideDesktop(
+internal class SideBySideDesktop(
     private val env: EnvReader,
     private val out: TerminalOutput,
     private val err: TerminalOutput,

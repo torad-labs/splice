@@ -9,7 +9,7 @@ import splice.core.usage.QuotaFull
 /** What status learns beyond the lineup: from the daemon's /health, keyed as the daemon keeps its books, the instant a
  *  quota refusal lifts, a spent plan window, the turns held and a provider refusing every turn; and, by provider key,
  *  the endpoint of a local runtime that does not answer. */
-public class StatusReadings(
+internal class StatusReadings(
     private val quotaResetAtEpochSeconds: Map<String, Long> = emptyMap(),
     private val runtimeNotAnswering: Map<String, String> = emptyMap(),
     private val quotaFull: Map<String, QuotaFull> = emptyMap(),
@@ -31,7 +31,7 @@ public class StatusReadings(
 /** What status learned about one provider beyond the lineup: the instant it stops refusing turns, epoch seconds
  *  (V4-398), the endpoint of its local runtime when that does not answer (V4-415), and its reading when it names a
  *  window fully used (V4-452). All null for one that is fine. */
-public data class ProviderWord(
+internal data class ProviderWord(
     public val quotaResetAtEpochSeconds: Long?,
     public val runtimeEndpoint: String? = null,
     public val quotaFull: QuotaFull? = null,

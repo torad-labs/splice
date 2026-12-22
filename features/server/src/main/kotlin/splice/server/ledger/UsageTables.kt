@@ -15,13 +15,13 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 
 /** The shapes a report is answered in. */
-public enum class ReportFormat(public val wire: String, public val contentType: String) {
+internal enum class ReportFormat(public val wire: String, public val contentType: String) {
     JSON("json", "application/json"),
     CSV("csv", "text/csv; charset=utf-8"),
     MD("md", "text/markdown; charset=utf-8"),
 }
 
-public object UsageTables {
+internal object UsageTables {
     // Every column of a group, in the order each shape prints them.
     private val columns = listOf(
         "key", "requests", "errors", "client_gone", "prompt_tokens", "cached_tokens", "completion_tokens",

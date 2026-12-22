@@ -21,7 +21,7 @@ import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
 import splice.sessions.peercontrol.PeerMcpWire
 
 /** Owner ancestry and liveness source for [PeerMcpBridge]. */
-public interface PeerStdioProcesses {
+internal interface PeerStdioProcesses {
     public fun ancestors(): List<NativeProcess>
 
     public fun live(owner: NativeProcess): Boolean
@@ -30,11 +30,11 @@ public interface PeerStdioProcesses {
 }
 
 /** Control-plane POST transport for [PeerMcpBridge]. */
-public fun interface PeerMcpPost {
+internal fun interface PeerMcpPost {
     public operator fun invoke(endpoint: String, bearer: String, body: String, timeoutMs: Int): PostReading
 }
 
-public class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = PeerOwnerProcesses()) :
+internal class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = PeerOwnerProcesses()) :
     PeerStdioProcesses {
     override fun ancestors(): List<NativeProcess> = processes.ancestors()
 
@@ -46,7 +46,7 @@ public class LivePeerStdioProcesses(private val processes: PeerOwnerProcesses = 
 }
 
 /** A stdio session picks its peer from kernel ancestry, never from tool arguments or an inherited key. */
-public class PeerMcpBridge(
+internal class PeerMcpBridge(
     private val processes: PeerStdioProcesses = LivePeerStdioProcesses(),
     private val post: PeerMcpPost = PeerMcpPost(ControlPlaneClient::post),
     place: PeerStdioPlace,

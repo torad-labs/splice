@@ -25,8 +25,8 @@ import splice.core.turn.ObservedTurnEnd
 import splice.core.turn.ObservedUsage
 import splice.launch.LaunchModSettings
 import splice.launch.ModsOff
-import splice.mods.command.ModLines
 import splice.mods.testing.HANDOVER_CAPACITY
+import splice.mods.testing.ModVerbs
 import java.nio.file.Path
 
 class ModHandoverTest {
@@ -85,7 +85,7 @@ class ModHandoverTest {
                 val mods = Json.parseToJsonElement(response.bodyAsText()).jsonObject
                 val dropped = mods.getValue("handoverDropped").jsonPrimitive.long
                 assertTrue(dropped >= 1)
-                assertTrue("Events dropped during daemon handover: $dropped." in ModLines().list(mods))
+                assertTrue("Events dropped during daemon handover: $dropped." in ModVerbs().list(mods))
             }
         }
     }
@@ -228,7 +228,7 @@ class ModHandoverTest {
                 rig.retire()
                 HttpClient(CIO).use { client ->
                     val rows = rig.awaitMods(client, "failed")
-                    val listed = ModLines().list(rows)
+                    val listed = ModVerbs().list(rows)
                     assertTrue(listed.contains("earlier copy"))
                     assertTrue(listed.contains("still running"))
                     assertTrue(listed.contains(old.pid().toString()))

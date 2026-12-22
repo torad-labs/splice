@@ -14,7 +14,7 @@ import splice.mods.run.ModListener
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
-public const val TAGGED_REQUEST: String = "request.tagged"
+internal const val TAGGED_REQUEST: String = "request.tagged"
 
 public data class RequestAnnotations(public val session: String, public val tags: JsonObject)
 

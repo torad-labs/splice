@@ -1,6 +1,6 @@
 // Nov 30, 2026 (0.7.0): `splice status` prints what the gateway serves. Each case here goes the whole way a person's
 // screen does: the daemon's own GET /api/gateway answer (GatewaySnapshot, over a DaemonDesktop opened on the providers
-// given), read by the CLI's GatewayLineupJson, drawn by StatusTable. Before, status walked splice.toml's heads: it
+// given), read by the CLI's GatewayLineupJson, drawn by the status table. Before, status walked splice.toml's heads: it
 // printed a row per head and missed a provider the gateway served with no head.
 package splice.app.cli.status
 
@@ -24,8 +24,6 @@ import splice.core.head.GateHealth
 import splice.core.head.RateLimitHealth
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.topology.AuthConfig
 import splice.core.topology.Dialect
 import splice.core.topology.ProviderConfig
@@ -39,7 +37,7 @@ import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
-import splice.setup.status.StatusTable
+import splice.setup.testing.StatusRows
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource
@@ -73,7 +71,7 @@ class GatewayStatusTest {
      *  build [unbuilt]. */
     private fun status(tmp: Path, topology: Topology, unbuilt: Map<String, String> = emptyMap()): List<String> {
         val lineup = checkNotNull(GatewayLineupJson().parse(gatewayAnswer(tmp, topology, unbuilt)))
-        return StatusTable(CliPalette(ColorDepth.NONE)).lines(lineup)
+        return StatusRows().lines(lineup)
     }
 
     private fun gatewayAnswer(tmp: Path, topology: Topology, unbuilt: Map<String, String> = emptyMap()): String {

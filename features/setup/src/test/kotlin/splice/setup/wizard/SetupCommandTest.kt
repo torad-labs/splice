@@ -22,13 +22,13 @@ import splice.core.topology.HeadConfig
 import splice.core.topology.ProviderConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.daemonclient.gateway.GatewayReadiness
 import splice.desktop.seatd.SeatdAdvice
 import splice.lifecycle.seatd.RuntimeFixture
 import splice.onboarding.AddProfiles
-import splice.onboarding.DaemonRestart
 import splice.setup.TestHost
 import splice.storage.config.DeprecatedHeads
 import splice.terminal.ConfirmPrompt

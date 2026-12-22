@@ -28,7 +28,7 @@ private const val ROTATE_MS = 30_000
 
 /** `splice rotate-key`: the one command that replaces the management key. [daemon] answers whether a daemon serves
  *  the control port, starting it when none does, as `splice console` does. */
-public class RotateKeyCommand(
+internal class RotateKeyCommand(
     env: EnvReader,
     private val out: TerminalOutput,
     err: TerminalOutput,

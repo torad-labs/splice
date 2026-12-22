@@ -6,9 +6,9 @@ package splice.setup
 import splice.auth.OAuthLoginSpecs
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.lifecycle.hub.HubUnits
 import splice.onboarding.AddPrompter
-import splice.onboarding.DaemonRestart
 
 /** Whether a daemon answers on the control port once this returns, starting one when none does. */
 public fun interface DaemonUp {

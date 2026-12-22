@@ -22,7 +22,7 @@ import java.nio.file.Path
 
 /** What a managed settings file held before Splice installed its wrapper there. */
 @Serializable
-public data class ManagedSettingsPrior(
+internal data class ManagedSettingsPrior(
     public val existed: Boolean,
     public val settings: JsonObject,
     @SerialName("installed_wrapper") public val installedWrapper: String? = null,
@@ -37,7 +37,7 @@ internal data class ManagedSettingsPriorBook(
     val entries: Map<String, ManagedSettingsPrior> = emptyMap(),
 )
 
-public class ManagedSettingsPriorStore(stateDir: Path) {
+internal class ManagedSettingsPriorStore(stateDir: Path) {
     private val ownStateDir: Path = stateDir.toAbsolutePath().normalize()
     private val file: Path = stateDir.resolve(MANAGED_PRIOR_FILE)
 

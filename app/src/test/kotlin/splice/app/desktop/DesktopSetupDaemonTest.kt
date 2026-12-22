@@ -29,7 +29,6 @@ import splice.app.Daemon
 import splice.client.desktop.DesktopAppConfig
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
-import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.EnvReader
 import splice.desktop.record.DesktopKey
@@ -37,9 +36,7 @@ import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
 import splice.lifecycle.seatd.RuntimeFixture
-import splice.setup.DaemonUp
-import splice.setup.beside.DesktopProcessStarter
-import splice.setup.beside.SideBySideDesktop
+import splice.setup.testing.BesideDesktop
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -185,12 +182,7 @@ class DesktopSetupDaemonTest {
         val fixtureEnv = EnvReader { fixture[it] }
         withDaemon(tmp, home, fixtureEnv) { _, mgmt ->
             val door = "http://127.0.0.1:$controlPort/door"
-            val sideBySide = SideBySideDesktop(
-                env = fixtureEnv,
-                out = TerminalOutput {},
-                err = TerminalOutput {},
-                daemon = { false },
-            )
+            val sideBySide = BesideDesktop(fixtureEnv)
             val profile = sideBySide.prepareProfile(door)
             val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val before = json.parseToJsonElement(Files.readString(configFile)).jsonObject
@@ -217,13 +209,7 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         // Claude (Splice) set up on the door before the daemon starts, as `splice launch claude-desktop` leaves it.
-        val profile = SideBySideDesktop(
-            env = fixtureEnv,
-            out = TerminalOutput {},
-            err = TerminalOutput {},
-            daemon = { false },
-        )
-            .prepareProfile("http://127.0.0.1:$controlPort/door")
+        val profile = BesideDesktop(fixtureEnv).prepareProfile("http://127.0.0.1:$controlPort/door")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
             val answer = patch(
                 mgmt,
@@ -252,7 +238,7 @@ class DesktopSetupDaemonTest {
     }
 
     @Test
-    fun `SideBySideDesktop launch populates inferenceModels via daemon publish`(@TempDir tmp: Path) {
+    fun `side-by-side launch populates inferenceModels via daemon publish`(@TempDir tmp: Path) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val xdg = Files.createDirectories(tmp.resolve("config"))
         val binDir = Files.createDirectories(tmp.resolve("bin"))
@@ -271,22 +257,11 @@ class DesktopSetupDaemonTest {
         )
         val fixtureEnv = EnvReader { fixture[it] }
         withDaemon(tmp, home, fixtureEnv) { statePaths, _ ->
-            val errLines = mutableListOf<String>()
-            val launched = mutableListOf<List<String>>()
-            val sideBySide = SideBySideDesktop(
-                env = fixtureEnv,
-                out = TerminalOutput {},
-                err = TerminalOutput { errLines += it },
-                daemon = DaemonUp { true },
-                starter = DesktopProcessStarter { cmd, _ ->
-                    launched += cmd
-                    0
-                },
-            )
-            assertEquals(0, sideBySide.launch(emptyList()))
-            assertTrue(errLines.isEmpty(), errLines.toString())
-            assertEquals(1, launched.size)
-            val configFile = sideBySide.profileDir().resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
+            val sideBySide = BesideDesktop(fixtureEnv, daemonUp = true)
+            assertEquals(0, sideBySide.launch())
+            assertTrue(sideBySide.errors.isEmpty(), sideBySide.errors.toString())
+            assertEquals(1, sideBySide.launched.size)
+            val configFile = sideBySide.profileDir.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val written = json.parseToJsonElement(Files.readString(configFile)).jsonObject
             val models = written.getValue("inferenceModels").jsonArray.map { it.jsonObject.str("name") }
             assertEquals(listOf("claude-opus-5-5"), models)

@@ -22,6 +22,7 @@ import splice.core.topology.ShareConfig
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.daemonclient.DaemonRestart
 import splice.daemonclient.command.VerbExit
 import splice.share.server.ShareAddresses
 import splice.share.server.ShareDirectory
@@ -43,7 +44,7 @@ public class ShareCommand(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
     env: EnvReader,
-    restarts: ShareDaemonRestart,
+    restarts: DaemonRestart,
     private val reachOf: ShareReachReader = ShareReachReader { share, machine, log ->
         ShareAddresses(share, machine, log).reach()
     },

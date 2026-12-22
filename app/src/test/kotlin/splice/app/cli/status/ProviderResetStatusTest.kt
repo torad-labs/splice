@@ -18,8 +18,6 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
 import splice.core.head.HeadHealth
-import splice.core.terminal.CliPalette
-import splice.core.terminal.ColorDepth
 import splice.core.util.LocalTimeText
 import splice.core.util.WallClock
 import splice.daemonclient.DaemonProbe
@@ -28,8 +26,7 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
-import splice.setup.status.StatusReadings
-import splice.setup.status.StatusTable
+import splice.setup.testing.StatusRows
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.time.Instant
@@ -59,10 +56,10 @@ class ProviderResetStatusTest {
     fun `a six-day provider reset replaces ready with its deadline in the machine's zone`() {
         // The zone is the machine's, so this pins Chicago explicitly instead of hoping the runner is there.
         val chicago = LocalTimeText(ZoneId.of("America/Chicago"))
-        val table = StatusTable(CliPalette(ColorDepth.NONE), WallClock { NOW_MS }, chicago)
+        val table = StatusRows(WallClock { NOW_MS }, chicago)
         val limited = table.lines(
             lineup,
-            StatusReadings(quotaResetAtEpochSeconds = mapOf("claude-muse" to RESET_SECONDS)),
+            refusedUntil = mapOf("claude-muse" to RESET_SECONDS),
         )[1]
         assertTrue(limited.contains("out of quota until Oct 4, 7:00 PM CDT"), limited)
         assertFalse(limited.contains("ready"), limited)
@@ -70,7 +67,7 @@ class ProviderResetStatusTest {
         assertTrue(ready.trimEnd().endsWith("ready") && "out of quota" !in ready, ready)
         val expired = table.lines(
             lineup,
-            StatusReadings(quotaResetAtEpochSeconds = mapOf("claude-muse" to NOW_MS / 1_000)),
+            refusedUntil = mapOf("claude-muse" to NOW_MS / 1_000),
         )[1]
         assertTrue(expired.contains("ready") && "out of quota" !in expired, expired)
     }

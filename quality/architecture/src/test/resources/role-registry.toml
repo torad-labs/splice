@@ -679,10 +679,10 @@ reason = """CodeModeJsonElement consumes one JSON tuple element at the given zer
 signature = "(JsonObject)->String?"
 names = [
     "OAuthAccountIdentity",
-    "PeerLine",
+    "ControlLine",
     "ReasoningEnvelopeEncoder",
 ]
-reason = """OAuthAccountIdentity is the "stable provider identity used only to recognize an existing credential, never printed" — it reads a secret-bearing auth.json and its null means the file's shape carries no identity. It has a sibling in the same file, OAuthAccountLabel, for the operator-visible label, which is exactly why the identity must not double as one. ReasoningEnvelopeEncoder mints a `redacted_thinking` envelope FOR THE WIRE; its KDoc makes the separateness deliberate — it is the inverse of ReasoningEnvelopeDecoder, the two are wired at different seams by different components, and "only the stream translator is entitled to mint an envelope". One reads credential material, the other writes a value that goes upstream: a shared port is the shape that puts the first into the second. PeerLine (added 2026-10-19, peer messaging) is the line `splice peer` PRINTS to the operator's terminal from the daemon's answer to one verb, or null to print nothing. Wiring OAuthAccountIdentity in its place would print a credential identity the KDoc says is never printed, and wiring the encoder would print a wire envelope, so it keeps a port of its own."""
+reason = """OAuthAccountIdentity is the "stable provider identity used only to recognize an existing credential, never printed" — it reads a secret-bearing auth.json and its null means the file's shape carries no identity. It has a sibling in the same file, OAuthAccountLabel, for the operator-visible label, which is exactly why the identity must not double as one. ReasoningEnvelopeEncoder mints a `redacted_thinking` envelope FOR THE WIRE; its KDoc makes the separateness deliberate — it is the inverse of ReasoningEnvelopeDecoder, the two are wired at different seams by different components, and "only the stream translator is entitled to mint an envelope". One reads credential material, the other writes a value that goes upstream: a shared port is the shape that puts the first into the second. ControlLine is the line a command such as `splice peer` or `splice accounts` PRINTS to the operator's terminal from the daemon's answer to one verb, or null to print nothing. Wiring OAuthAccountIdentity in its place would print a credential identity the KDoc says is never printed, and wiring the encoder would print a wire envelope, so it keeps a port of its own."""
 
 # ── 2 names, (Long) -> Long ───────────────────────────────────────────────────────────────────────
 [[groups]]
@@ -1000,3 +1000,8 @@ reason = """BodyReader (features/share ShareHttp.kt) decodes a 200 HTTP response
 signature = "()->Set<String>"
 names = ["RuntimeUnread", "ReservedProjectNames", "ModeServerNames", "McpNames", "LiveSessions"]
 reason = """RuntimeUnread (app ControlPorts.kt) names the local heads the runtime watch holds no reading for before its first probe lands or after it died, which the console reports as checking. ReservedProjectNames (app mods ModProjects.kt) names the global mods, mode servers and person MCP servers a new project package must not collide with; ModeServerNames (app ControlStores.kt) supplies the mode server names folded into that reserved set. McpNames (features/modes DaemonModes.kt) supplies only the person's configured MCP server names so a mode can yield to a server the person owns. Substituting the combined reserved set would cause a mode to collide with its own name. LiveSessions reports session IDs with turns in progress; these are activity evidence, not server names or unread runtime keys."""
+
+[[groups]]
+signature = "(List<String>)->Int"
+names = ["DesktopBeside", "Systemctl"]
+reason = """DesktopBeside opens a second Claude Desktop with the person's arguments and returns that launch's exit code. Systemctl asks the user's service manager and returns its answer, where 0 is yes. Swapped, a launch would hand its arguments to systemctl, and a question about a unit would open an application."""

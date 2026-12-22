@@ -11,6 +11,7 @@ kotlin.target.compilations.named("testFixtures") {
 
 dependencies {
     testFixturesImplementation(libs.kotlinx.coroutines.core)
+    testFixturesImplementation(libs.kotlinx.serialization.json)
     api(project(":core"))
     api(project(":integrations-storage"))
     implementation(project(":integrations-http"))

@@ -32,7 +32,8 @@ import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.HandledFailures
 import splice.head.awaitListening
-import splice.setup.auth.RotateKeyCommand
+import splice.setup.DaemonUp
+import splice.setup.MachineVerbs
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
@@ -372,12 +373,9 @@ private class Rig(private val tmp: Path, private val forwarding: Boolean = false
             "SPLICE_CONTROL_PORT" to controlPort.toString(),
             "HOME" to tmp.toString(),
         )
-        return RotateKeyCommand(
-            env = { name -> env[name] },
-            out = TerminalOutput { said.add(it) },
-            err = TerminalOutput { said.add(it) },
-            daemon = { port -> port == controlPort },
-        ).run()
+        val print = TerminalOutput { said.add(it) }
+        val host = SetupWiring(print, print).host().copy(daemon = DaemonUp { port -> port == controlPort })
+        return MachineVerbs(host) { name -> env[name] }.rotateKey()
     }
 }
 

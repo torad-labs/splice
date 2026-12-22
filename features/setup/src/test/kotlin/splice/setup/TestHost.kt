@@ -5,10 +5,10 @@ package splice.setup
 import splice.auth.OAuthLoginSpecs
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.daemonclient.ExecutableJar
 import splice.lifecycle.hub.HubUnits
 import splice.onboarding.AddPrompter
-import splice.onboarding.DaemonRestart
 import splice.storage.config.RunningJar
 import splice.topology.TopologyLoader
 

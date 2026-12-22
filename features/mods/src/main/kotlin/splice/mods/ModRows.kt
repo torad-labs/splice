@@ -12,7 +12,7 @@ import splice.mods.install.BUN_NOT_FOUND
 import splice.mods.install.InstalledMod
 import splice.mods.install.InstalledMods
 
-public const val MOD_RUNTIME_STATE_FIELD: String = "state"
+internal const val MOD_RUNTIME_STATE_FIELD: String = "state"
 
 /** The catalog carries the declaration unmodified, alongside current process state. */
 public class ModRows(private val mods: InstalledMods) {

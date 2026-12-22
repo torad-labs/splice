@@ -5,9 +5,9 @@ package splice.app
 import splice.app.provider.ProviderLoginSpecs
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.lifecycle.hub.HubUnits
 import splice.onboarding.AddDoctor
-import splice.onboarding.DaemonRestart
 import splice.setup.DaemonUp
 import splice.setup.HostSteps
 import splice.setup.SetupHost

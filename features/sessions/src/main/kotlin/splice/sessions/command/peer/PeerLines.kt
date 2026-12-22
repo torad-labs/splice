@@ -28,7 +28,7 @@ internal data class InboxWindow(val after: Long, val limit: Long)
 internal data class InboxRead(val key: String, val after: Long, val limit: Long, val switches: Set<String>)
 
 /** How `splice peer` prints the daemon's answers: one line per peer, one block per journal record. */
-public class PeerLines(private val out: TerminalOutput) {
+internal class PeerLines(private val out: TerminalOutput) {
     private val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss z").withZone(ZoneId.systemDefault())
 
     public fun peers(body: JsonObject) {

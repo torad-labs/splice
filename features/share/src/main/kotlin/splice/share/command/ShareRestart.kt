@@ -11,20 +11,16 @@ import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonHealth
 import splice.daemonclient.DaemonProbe
+import splice.daemonclient.DaemonRestart
 import splice.daemonclient.DaemonSettings
 import splice.daemonclient.HealthProbe
-
-/** Restarts the daemon onto the splice.toml on disk; false when it did not come back. */
-public fun interface ShareDaemonRestart {
-    public operator fun invoke(): Boolean
-}
 
 internal class ShareRestart(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
     private val env: EnvReader,
     private val verb: String,
-    private val restart: ShareDaemonRestart,
+    private val restart: DaemonRestart,
 ) {
     private val settings = DaemonSettings(err)
 

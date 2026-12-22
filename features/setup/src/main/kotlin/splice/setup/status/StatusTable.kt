@@ -12,7 +12,7 @@ import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import java.util.concurrent.TimeUnit
 
-public class StatusTable(
+internal class StatusTable(
     private val palette: CliPalette,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
     private val times: LocalTimeText = LocalTimeText(),

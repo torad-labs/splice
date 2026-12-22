@@ -26,13 +26,13 @@ import java.net.URISyntaxException
 import java.nio.file.Path
 
 /** Where the bridge's server is, or why there is none to bridge. */
-public sealed class McpStdioResolution {
-    public data class Found(val target: McpStdioTarget) : McpStdioResolution()
+internal sealed class McpStdioResolution {
+    data class Found(val target: McpStdioTarget) : McpStdioResolution()
 
-    public data class Missing(val why: String) : McpStdioResolution()
+    data class Missing(val why: String) : McpStdioResolution()
 }
 
-public class McpStdioTargets(
+internal class McpStdioTargets(
     private val home: Path,
     private val paths: StatePaths,
     private val env: EnvReader,

@@ -10,7 +10,7 @@ import splice.sessions.registry.ProcPidIdentity
 import java.nio.file.Path
 
 /** Finds the Codex process above this one. */
-public class CodexOwners(
+internal class CodexOwners(
     identity: PidIdentity = ProcPidIdentity(),
     proc: Path = Path.of("/proc"),
 ) {

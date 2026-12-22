@@ -17,11 +17,11 @@ import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.YELLOW
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.desktop.setup.DesktopMode
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
-import splice.onboarding.DaemonRestart
 import splice.setup.TestHost
 import splice.setup.capability.Capabilities
 import splice.setup.capability.DesktopFacts

@@ -28,7 +28,7 @@ private const val CURRENT_READ_MS = 3_000L
 private const val FLEET_LABEL_BYTES = 192
 
 /** One connection may see at most one live attempt, even when another task reuses the same seat. */
-public class FleetCurrentWork(env: EnvReader, private val runner: SeatdCommandRunner) {
+internal class FleetCurrentWork(env: EnvReader, private val runner: SeatdCommandRunner) {
     private val hidden = Regex("""[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]""")
     private val enabled = env("SPLICE_CURRENT_WORK") == "1" && !env("SEATD_SEAT_TOKEN").isNullOrBlank()
     private var claim: FleetClaim? = null

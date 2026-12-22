@@ -17,13 +17,13 @@ import splice.core.terminal.GREEN
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.desktop.setup.DesktopMode
 import splice.desktop.setup.DesktopPrograms
 import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
-import splice.onboarding.DaemonRestart
 import splice.sessions.command.hook.StreamTerminal
 import splice.setup.DaemonUp
 import splice.setup.TestHost

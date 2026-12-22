@@ -37,7 +37,7 @@ public const val CONSOLE_NO_BROWSER: String = "--no-browser"
 // A daemon busy with turns still hands out a code well inside this.
 private const val MINT_MS = 10_000
 
-public class ConsoleCommand(
+internal class ConsoleCommand(
     browser: BrowserOpener? = null,
     private val out: TerminalOutput,
     browserOut: TerminalOutput = out,

@@ -1,21 +1,51 @@
-// `release local [--jar PATH]` — local install for a build on one machine without a version bump
-// (signin-e2e). Runs the sign-in check against the candidate jar FIRST; if it fails, nothing is
-// installed and the refusal names the check. When it passes, stages a flat local bundle and runs
-// install.sh against it.
+// `release local [--jar PATH] [--signin-report FILE]` — local install for a build on one machine without a
+// version bump (signin-e2e). The candidate jar passes the sign-in check FIRST; if it fails, nothing is installed
+// and the refusal names the check. The check drives a browser and starts a daemon per provider, minutes of load, so
+// it can run on another machine: its `--json` report stands in for it here, for that very jar and every provider.
+// Then stages a flat local bundle and runs install.sh against it.
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { readRegistryKinds, type Report } from "../../../e2e/src/lib/signin-registry.ts";
 
 export const usage =
-  "local [--jar PATH]                   check every provider's sign-in on a local jar, then install it with install.sh";
+  "local [--jar PATH] [--signin-report FILE]   check every provider's sign-in on a local jar, or take the report of a " +
+  "check that ran elsewhere, then install it with install.sh";
 
 function sha256(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
+/** Why [file] does not show that this very jar passed the whole sign-in check; null when it does. */
+function reportGap(file: string, jar: string, repoRoot: string): string | null {
+  let report: Partial<Report>;
+  try {
+    report = (JSON.parse(readFileSync(file, "utf8")) ?? {}) as Partial<Report>;
+  } catch {
+    return "it cannot be read";
+  }
+  if (report.jarSha256 !== sha256(jar)) return "it is about another jar";
+  const passed = new Set((report.kinds ?? []).filter((kind) => kind.ok).map((kind) => kind.kind));
+  const open = readRegistryKinds(repoRoot).filter((kind) => !passed.has(kind));
+  if (open.length > 0) return `it shows no passing sign-in for ${open.join(", ")}`;
+  return report.ok === true ? null : "the check it reports did not pass";
+}
+
+function signinPasses(jar: string, repoRoot: string): boolean {
+  const e2eCli = join(repoRoot, "tools/e2e/index.ts");
+  const check = Bun.spawnSync(["bun", e2eCli, "signin", "--jar", jar], {
+    cwd: repoRoot,
+    env: Bun.env,
+    stdout: "inherit",
+    stderr: "inherit",
+  });
+  return check.exitCode === 0;
+}
+
 export async function localInstall(argv: readonly string[], repoRoot: string): Promise<number> {
   let jarArg: string | undefined;
+  let reportArg: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--jar") {
@@ -25,6 +55,12 @@ export async function localInstall(argv: readonly string[], repoRoot: string): P
         return 2;
       }
       jarArg = value;
+    } else if (arg === "--signin-report") {
+      reportArg = argv[++i];
+      if (!reportArg) {
+        console.error("release local: --signin-report requires a path");
+        return 2;
+      }
     } else {
       console.error(`release local: unknown argument ${arg}`);
       return 2;
@@ -36,14 +72,14 @@ export async function localInstall(argv: readonly string[], repoRoot: string): P
     return 1;
   }
 
-  const e2eCli = join(repoRoot, "tools/e2e/index.ts");
-  const check = Bun.spawnSync(["bun", e2eCli, "signin", "--jar", jar], {
-    cwd: repoRoot,
-    env: Bun.env,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  if (check.exitCode !== 0) {
+  if (reportArg) {
+    const gap = reportGap(resolve(reportArg), jar, repoRoot);
+    if (gap) {
+      console.error(`release local: the sign-in report does not cover this jar: ${gap}; nothing was installed`);
+      return 1;
+    }
+    console.log("release local: this jar already passed the sign-in check, so it is not run again");
+  } else if (!signinPasses(jar, repoRoot)) {
     console.error("release local: the sign-in check failed; nothing was installed");
     return 1;
   }

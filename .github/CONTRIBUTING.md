@@ -131,7 +131,10 @@ The `prod` branch is the release line, and **merging the `main -> prod` PR publi
    `release accept` also runs the end-to-end provider sign-in check (`bun tools/e2e signin`) over the
    accepted jar before installation rehearsal, so any broken sign-in fails both `release.yml` and
    `bun tools/release beta`. Run it alone with `bun tools/e2e signin [--kind <kind>] [--jar <path>]`,
-   or run a local install gated by the same check with `bun tools/release local [--jar <path>]`.
+   or run a local install gated by the same check with `bun tools/release local [--jar <path>]`. The check
+   starts a browser and a daemon per provider, several minutes of load, so on a machine someone is using run it
+   elsewhere with `--json <file>` and install with `--signin-report <file>`: the report has to be about that very
+   jar and show every provider passing.
 
 ### Betas
 

@@ -2,7 +2,7 @@
 // run in separate installations so failure of one cannot hide the other.
 import type { Browser, BrowserContext, Locator, Page, Route } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
@@ -750,6 +750,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
   }
 
   jarPath = journeyJar(jarPath);
+  const jarSha256 = createHash("sha256").update(readFileSync(jarPath)).digest("hex");
   const kinds: KindReport[] = [];
   for (const kind of selected) {
     const profile = PROFILES[kind];
@@ -776,7 +777,7 @@ export async function signin(argv: readonly string[]): Promise<number> {
   }
 
   const ok = missing.length === 0 && kinds.length > 0 && kinds.every((k) => k.ok);
-  const report: Report = { ok, jar: jarPath, missing, kinds };
+  const report: Report = { ok, jar: jarPath, jarSha256, missing, kinds };
   if (jsonFile) {
     writeFileSync(jsonFile, JSON.stringify(report, null, 2) + "\n");
   }

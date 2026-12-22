@@ -7,7 +7,6 @@ import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.LogSafe
 import splice.core.util.LogSink
-import splice.core.util.TopologyRefusal
 import splice.modes.api.FoundMode
 import splice.modes.api.ModeCatalog
 import java.nio.file.NoSuchFileException
@@ -102,15 +101,18 @@ internal class LoadedMods(
     private val paths = jars.map { it.path to it.mod.sha256 }
     private val downloads = jars.mapNotNull { mod -> mod.download?.let { mod.mod to it } }.toMutableList()
 
-    public fun persist() {
-        val failures = downloads.distinctBy { it.second.path }.mapNotNull { (mod, artifact) ->
+    /** Saves each download for the next start. The modes already run from the verified bytes in memory, so a save
+     *  that fails is a line for the log, never a reason to refuse the boot. */
+    public fun persist(): List<String> {
+        val unsaved = downloads.distinctBy { it.second.path }.mapNotNull { (mod, artifact) ->
             Cancellables.runCatchingCancellable { artifact.cache() }.exceptionOrNull()?.let { failure ->
                 HandledFailures.record("modes.external.persist_cache", failure)
-                mod.finding("could not write the verified JAR to the state cache", "url")
+                "mod JAR '${LogSafe.str(mod.name)}' is running, but could not be saved to " +
+                    "${LogSafe.str(artifact.path.toString())}; the next start downloads it again"
             }
         }
         downloads.clear()
-        if (failures.isNotEmpty()) throw TopologyRefusal(failures)
+        return unsaved
     }
 
     public fun log(log: LogSink) {

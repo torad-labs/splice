@@ -172,7 +172,9 @@ environment variable or 3096, rebuilt the state directory without TOML, and coul
 calls `splice ensure-launch` on the installed jar (see [warm discovery](#warm-discovery-and-fallback)), which
 resolves the route through the lifecycle owner: managed unit, standalone process or refusal. A stale managed
 daemon is replaced only if the same PID still answers; a standalone one is stopped cooperatively only. The
-refusal for a foreign owner now says to set `SPLICE_CONFIG` and an isolated `SPLICE_CONTROL_PORT`. The
+refusal for a foreign owner now says to set `SPLICE_CONFIG` and an isolated `SPLICE_CONTROL_PORT`. A port
+variable that repeats the unit's own port, home and state, as Claude Desktop's launcher exports, is not a
+separate install. The
 launcher-owner record also resolves its state from the topology. The live heads probe reads
 `splice target --json` and no longer spawns a JVM. Old-shim/new-jar and updated pairs are separate
 combinations; a shim already installed cannot be changed retroactively, and `shim-36` is the first that

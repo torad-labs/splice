@@ -7,8 +7,8 @@ import splice.lifecycle.process.SystemctlClient
 import splice.topology.TopologyStatePaths
 import java.nio.file.Path
 
-/** An explicit config, binary or endpoint always selects a separate install. A launcher can also export
- *  the service's own state directory, which does not select another daemon. */
+/** An explicit config or binary always selects a separate install. A launcher can also export the service's own
+ *  state directory and control port, which do not select another daemon. */
 internal val harnessSelectors: List<String> = listOf(
     "SPLICE_CONFIG",
     "XDG_CONFIG_HOME",
@@ -22,6 +22,8 @@ internal val harnessSelectors: List<String> = listOf(
 )
 
 private val STATE_SELECTORS = setOf("SPLICE_STATE_DIR", "CLAUDEX_STATE_DIR")
+
+private val PORT_SELECTORS = setOf("SPLICE_CONTROL_PORT", "CONTROL_PROXY_PORT")
 
 private const val AMBIENT_CONFIG_SELECTOR = "XDG_CONFIG_HOME"
 
@@ -113,14 +115,16 @@ public class SupervisedStart internal constructor(
         }
     }
 
-    /** The first selector that names a daemon of its own. A state selector that repeats the unit's state root, and
-     *  the ambient XDG_CONFIG_HOME when it resolves to the file the unit's daemon reads, name nothing new; every
-     *  other selector, SPLICE_CONFIG included, is a deliberate choice of a separate install. */
+    /** The first selector that names a daemon of its own. A state selector that repeats the unit's state root, a port
+     *  selector that repeats its control port, and the ambient XDG_CONFIG_HOME when it resolves to the file the
+     *  unit's daemon reads, name nothing new; every other selector, SPLICE_CONFIG included, is a deliberate choice
+     *  of a separate install. */
     private fun separateSelector(owner: UnitOwner?): String? =
         harnessSelectors.filterNot { envReader(it).isNullOrEmpty() }.firstOrNull { !repeatsUnit(it, owner) }
 
     private fun repeatsUnit(selector: String, owner: UnitOwner?): Boolean = when (selector) {
         in STATE_SELECTORS -> !envReader(selector).isNullOrBlank() && owner?.namesState() == true
+        in PORT_SELECTORS -> owner?.namesPort(envReader(selector)) == true
         AMBIENT_CONFIG_SELECTOR -> owner?.namesConfig(LaunchTargets(envReader).configFile) == true
         else -> false
     }

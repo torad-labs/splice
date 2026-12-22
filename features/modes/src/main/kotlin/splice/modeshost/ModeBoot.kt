@@ -58,10 +58,9 @@ public class ModeBoot(
     internal fun projectModes(paths: StatePaths, projects: ModProjects, log: LogSink): ProjectModes =
         ProjectModes(paths, loader, projects, log, claimsFactory(paths.envReader))
 
-    /** Called only for daemon boot after a clean read and after its state directory is secured. */
-    public fun persist() {
-        external?.persist()
-    }
+    /** Called only for daemon boot after a clean read and after its state directory is secured. Returns a log line for
+     *  each download that could not be saved. */
+    public fun persist(): List<String> = external?.persist().orEmpty()
 
     public fun log(log: LogSink) {
         external?.log(log)

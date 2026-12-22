@@ -189,8 +189,7 @@ internal class DaemonProcess(
 
     private fun activateFiles(start: StartState): List<String> {
         val permissions = secureStateDirs(start.statePaths) + secureConfig(start.topologyPath)
-        start.boot.modes.persist()
-        return permissions
+        return permissions + start.boot.modes.persist()
     }
 
     /** V4-74: THE DAEMON'S ORDERED STOP IS THE ONLY SHUTDOWN OWNER, and this is where that is armed.

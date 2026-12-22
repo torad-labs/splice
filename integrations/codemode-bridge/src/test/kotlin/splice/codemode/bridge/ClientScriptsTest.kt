@@ -135,6 +135,27 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
+    fun `a call to a tool the model was not given is answered under its own name`() = runTest {
+        val client = Client(Engine())
+        val patch = GatewayCustomCall(
+            "c1",
+            "apply_patch",
+            "*** Begin Patch",
+            JsonObject(exec("c1", "*** Begin Patch").raw + buildJsonObject { put("name", "apply_patch") }),
+        )
+        val sent = client.round(patch).sink.tools.single()
+        val answer = client.scripts.step(run(sent.args.toString()), ClientScriptRequest())?.done
+        assertEquals("unsupported custom tool call: apply_patch", answer)
+        assertEquals(0, client.engine.started)
+
+        val input = client.prepare(history = history(sent, "kept")).requestBody.getValue("input").jsonArray
+        val (asked, answered) = input.takeLast(2).map { it.jsonObject }
+        assertEquals("apply_patch", JsonScalars.str(asked, "name"))
+        assertEquals("*** Begin Patch", JsonScalars.str(asked, "input"))
+        assertEquals("unsupported custom tool call: apply_patch", JsonScalars.str(answered, "output"))
+    }
+
+    @Test
     fun `a yield while a call still runs is not an answer`() = runTest {
         val client = Client(
             Engine(

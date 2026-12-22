@@ -49,12 +49,14 @@ internal interface ModPorts {
     val mods: splice.mods.install.InstalledMods?
     val modRunner: splice.mods.run.ModRunner?
     val modLaunches: splice.mods.sessions.ModLaunches?
+    val projectCalls: splice.modeshost.ProjectToolCalls?
 }
 
 internal data class ModPortsWiring(
     override val mods: splice.mods.install.InstalledMods,
     override val modRunner: splice.mods.run.ModRunner,
     override val modLaunches: splice.mods.sessions.ModLaunches,
+    override val projectCalls: splice.modeshost.ProjectToolCalls?,
 ) : ModPorts
 
 internal interface SessionPorts {

@@ -246,6 +246,9 @@ internal class TurnDriver(
      *  client still connected is kept like any other turn; until Nov 12, 2026 every one of them ended here. */
     internal fun retireActive(): Int = (oneDrive.retireActive() - streamer.retireDetached()).coerceAtLeast(0)
 
+    /** Waits, at most [withinMs], for the calls the kept turns left at work ([TurnOneDrive.finishCalls]). */
+    internal suspend fun finishCalls(withinMs: Long): Unit = oneDrive.finishCalls(withinMs)
+
     /** A restarted head reuses this driver. */
     internal fun headStarted() = oneDrive.headStarted()
 

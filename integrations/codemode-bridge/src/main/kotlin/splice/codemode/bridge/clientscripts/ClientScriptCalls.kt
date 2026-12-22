@@ -52,6 +52,7 @@ internal class ClientScriptCalls {
     fun input(run: String, call: GatewayCustomCall): JsonObject = buildJsonObject {
         put(FIELD_RUN, run)
         put(if (call.name == CODE_MODE_WAIT_TOOL_NAME) FIELD_WAIT else FIELD_SOURCE, call.input)
+        if (call.name !in SCRIPT_TOOLS) put(FIELD_CALLED_TOOL, call.name)
         JsonScalars.str(call.raw, FIELD_NAMESPACE)?.let { put(FIELD_NAMESPACE, it) }
     }
 
@@ -62,7 +63,8 @@ internal class ClientScriptCalls {
         return buildJsonObject {
             put("type", if (wait != null) "function_call" else "custom_tool_call")
             put("call_id", callId)
-            put("name", if (wait != null) CODE_MODE_WAIT_TOOL_NAME else CODE_MODE_TOOL_NAME)
+            val script = if (wait != null) CODE_MODE_WAIT_TOOL_NAME else CODE_MODE_TOOL_NAME
+            put("name", JsonScalars.str(input, FIELD_CALLED_TOOL) ?: script)
             JsonScalars.str(input, FIELD_NAMESPACE)?.let { put(FIELD_NAMESPACE, it) }
             put(if (wait != null) "arguments" else "input", source)
         }
@@ -75,3 +77,7 @@ private const val FIELD_RUN = "run"
 private const val FIELD_SOURCE = "source"
 private const val FIELD_WAIT = "wait"
 private const val FIELD_NAMESPACE = "namespace"
+
+// Present only when the model called a tool it was not given: the name it used.
+private const val FIELD_CALLED_TOOL = "tool"
+private val SCRIPT_TOOLS = setOf(CODE_MODE_TOOL_NAME, CODE_MODE_WAIT_TOOL_NAME)

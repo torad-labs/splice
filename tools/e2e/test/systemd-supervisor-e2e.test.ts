@@ -96,16 +96,16 @@ scenario("H4a.stale", "foreign CLI and wrapper collisions refuse; the unit's own
 mkdir "$HOME/foreign"
 # Even a copied bearer must not let a different root stop the owner.
 cp "$STATE/mgmt-key" "$HOME/foreign/"
-for port in "" 3096; do
-  foreign=(env "SPLICE_STATE_DIR=$HOME/foreign")
-  if test -n "$port"; then foreign+=("SPLICE_CONTROL_PORT=$port"); fi
-  if "${foreign[@]}" splice restart </dev/null >"$OUT/refusal.log" 2>&1; then
-    fail "foreign restart succeeded: ${foreign[*]}"
+for port in "" "SPLICE_CONTROL_PORT=3096"; do
+  # Unquoted: the first pass names no port at all.
+  set -- env "SPLICE_STATE_DIR=$HOME/foreign" $port
+  if "$@" splice restart </dev/null >"$OUT/refusal.log" 2>&1; then
+    fail "foreign restart succeeded: $*"
   fi
   grep -Fq ":3096" "$OUT/refusal.log"
   unchanged
-  if "${foreign[@]}" claude-splice --model "$MODEL" -p collision >"$OUT/refusal.log" 2>&1; then
-    fail "foreign launcher succeeded: ${foreign[*]}"
+  if "$@" claude-splice --model "$MODEL" -p collision >"$OUT/refusal.log" 2>&1; then
+    fail "foreign launcher succeeded: $*"
   fi
   grep -Fq ":3096" "$OUT/refusal.log"
   unchanged

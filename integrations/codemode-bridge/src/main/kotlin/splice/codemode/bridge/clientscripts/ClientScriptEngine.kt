@@ -5,9 +5,9 @@ import splice.codemode.bridge.CodexCodeModeRegistry
 import splice.codemode.bridge.catalog.CodeModeCatalogMessages
 import splice.codemode.bridge.stream.CodeModeNativeInvocation
 import splice.codemode.bridge.stream.CodeModeNativeInvocations
+import splice.codemode.bridge.stream.CodeModeOuterCall
 import splice.codemode.bridge.stream.CodeModeRuntimeRun
 import splice.codemode.bridge.stream.native.CodeModeSearchCell
-import splice.core.util.JsonScalars
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeLifecycle
@@ -25,12 +25,9 @@ internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private 
 
     /** The model's exec or wait read as the engine's own options; one written wrong fails with its own diagnostic. */
     fun read(run: ClientScriptRun): CodeModeNativeInvocation {
-        val namespace = JsonScalars.str(run.call.raw, "namespace")
-        val waiting = run.call.name == CODE_MODE_WAIT_TOOL_NAME
-        require(namespace.isNullOrEmpty() || namespace == "functions") {
-            if (waiting) "wait expects JSON arguments" else "exec expects raw JavaScript source text"
-        }
-        return if (waiting) {
+        val unsupported = CodeModeOuterCall(run.call.raw).unsupported()
+        require(unsupported == null) { unsupported.orEmpty() }
+        return if (run.call.name == CODE_MODE_WAIT_TOOL_NAME) {
             CodeModeNativeInvocations.wait(run.call.input)
         } else {
             CodeModeNativeInvocations.exec(run.call.input, run.turn.toolPolicy.defaultExecYieldTimeMs)

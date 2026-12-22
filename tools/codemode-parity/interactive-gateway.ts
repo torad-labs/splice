@@ -29,10 +29,16 @@ type Obj = Record<string, any>;
 type Scenario = "success" | "late-failure" | "native-lifecycle" | "restart" | "native-batch" | "native-batch-restart" | "native-batch-out-of-order" | "native-sequential";
 type Mark = { event: string; epochMs: number; elapsedMs: number; [key: string]: unknown };
 
+/** System commands and Java only. The daemon runs the other agents' programs it finds on PATH (one of them leaves empty lock
+ *  files in the run's home), so a developer's own programs would take part in the recorded run. */
+export function probePath(java = Bun.which("java")): string {
+  if (!java) throw new Error("the interactive scenarios need java on PATH");
+  return [...new Set([dirname(java), "/usr/bin", "/bin"])].join(":");
+}
 function safeEnv(home: string): Record<string, string> {
   // An allowlist: no OAuth, cloud credentials, node injection, Java options or proxy inheritance.
   return {
-    PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: home,
+    PATH: probePath(), HOME: home,
     LANG: "C.UTF-8", TMPDIR: join(home, "tmp"),
     XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"),
     XDG_STATE_HOME: join(home, ".local/state"), XDG_CACHE_HOME: join(home, ".cache"),

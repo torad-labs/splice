@@ -13,6 +13,11 @@ function result(posted: any[], callId: string): any[] {
   assert.match(matches[0].output[0]?.text ?? "", /^Script completed\n/);
   return matches[0].output.slice(1);
 }
+/** Every tool one request offers: Codex 0.179 declares them in an additional_tools input item, inside namespaces. */
+export function declaredTools(declaration: any): any[] {
+  const items = (Array.isArray(declaration.input) ? declaration.input : []).filter((item: any) => item.type === "additional_tools");
+  return [declaration, ...items].flatMap(item => item.tools ?? []).flatMap((tool: any) => tool.type === "namespace" ? tool.tools : [tool]);
+}
 export function assertDeferredDiscovery(value: any, nonce: string): void {
   assert.equal(value.schema, 1); assert.equal(value.caseId, "runtime.deferred-search"); assert.equal(value.nonce, nonce);
   assert.equal(value.scope, "real-native-runtime-through-production-gateway");
@@ -32,8 +37,8 @@ export function assertDeferredDiscovery(value: any, nonce: string): void {
     assert.deepEqual(result(posted, `invoke-${version}-${nonce}`), [{ type: "input_text", text: name }, { type: "input_text", text: `client-result-${resultStage}-${nonce}` }]);
   }
   for (const declaration of value.declarations) {
-    const tools = (declaration.tools ?? []).flatMap((tool: any) => tool.type === "namespace" ? tool.tools : [tool]);
-    const exec = tools.find((tool: any) => tool.name === "exec"); assert.ok(exec, "production declaration lost exec");
+    const offered = declaredTools(declaration).filter((tool: any) => tool.name === "exec"); assert.equal(offered.length, 1, "production declaration must offer exec once");
+    const exec = offered[0];
     assert.match(exec.description, /await tools\.tool_search/); assert.match(exec.description, /Shared MCP Types:/);
   }
 }

@@ -47,7 +47,10 @@ export async function runNativeGatewayCases(java: string, jar: string, probeRunn
         assert.deepEqual(body(first), ["native-gateway-prefix"]);
         assert.deepEqual(body(output(posted, `sibling-${runId}`)), ["native-gateway-sibling"]);
         assert.deepEqual(body(output(posted, `suffix-${runId}`)), ["native-gateway-suffix"], "a sibling admission lost the live background cell or repeated its prefix");
-        assert.deepEqual(body(output(posted, `exhausted-${runId}`)), [], "exhausted gateway wait reran or lost the completed native receipt");
+        // Codex forgets a cell once its result was read: a second wait is told that the cell is not there.
+        const cell = /^Script running with cell ID (\S+)\n/.exec(first[0].text)![1];
+        assert.deepEqual(output(posted, `exhausted-${runId}`), [{ type: "input_text", text: "Script failed\nWall time 0.0 seconds\nOutput:\n" },
+          { type: "input_text", text: `Script error:\nexec cell ${cell} not found` }], "exhausted gateway wait reran the script or hid that its cell is gone");
       }
     } catch (error) { family.findings.push(`Real native gateway: ${error instanceof Error ? error.message : String(error)}`); }
     finally { clearTimeout(timer); }

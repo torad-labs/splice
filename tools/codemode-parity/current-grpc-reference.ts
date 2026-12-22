@@ -9,6 +9,8 @@ import { sha256 } from "./qualification";
 import type { HostFrame, TraceEvent } from "./native-reference";
 
 /** The protobuf schema of the reference release; the inventory holds the same hash for Codex's own file. */
+// Codex rust-v0.179.0, code-mode/src/grpc_session/mod.rs SHUTDOWN_ERROR: what its client answers for a session it closed.
+const sessionShutdownError = "code mode session is shutting down";
 export const referenceSchemaSha256 = "7914aae4e5e9cf291b91963da081b236319a90bebc5e52d42e1377b8968e0369";
 type Binding = { sessionId: string; metadata: grpc.Metadata; lease: any; subscription: any };
 type PendingDelegate = { binding: Binding; invocationId?: string; notificationId?: string };
@@ -24,6 +26,7 @@ export class CurrentGrpcReference {
   private client: any;
   private ready: Promise<void>;
   private bindings = new Map<string, Binding>();
+  private readonly shutDown = new Set<string>();
   private delegates = new Map<string, PendingDelegate>();
   private cancelledDelegates = new Set<string>();
   private queued: HostFrame[] = [];
@@ -147,10 +150,10 @@ export class CurrentGrpcReference {
   }
   private async perform(id: number, request: HostFrame): Promise<void> {
     if (request.method === "session/open") { await this.open(request.sessionId); this.emit({ type: "operation/response", id, result: { status: "ok", value: { type: "session/ready", sessionId: request.sessionId } } }); return; }
-    const binding = this.bindings.get(request.sessionId); if (!binding) throw new Error(`unknown code-mode session: ${request.sessionId}`);
+    const binding = this.bindings.get(request.sessionId); if (!binding) throw new Error(this.shutDown.has(request.sessionId) ? sessionShutdownError : `unknown code-mode session: ${request.sessionId}`);
     const ok = (value: any) => this.emit({ type: "operation/response", id, result: { status: "ok", value } });
     if (request.method === "session/shutdown") {
-      await this.unary("closeSession", { sessionId: binding.sessionId }, binding); binding.subscription.cancel(); binding.lease.cancel(); this.bindings.delete(request.sessionId); ok({ type: "session/closed", sessionId: request.sessionId }); return;
+      await this.unary("closeSession", { sessionId: binding.sessionId }, binding); binding.subscription.cancel(); binding.lease.cancel(); this.bindings.delete(request.sessionId); this.shutDown.add(request.sessionId); ok({ type: "session/closed", sessionId: request.sessionId }); return;
     }
     if (request.method === "session/execute") {
       const input = request.request, executionId = randomUUID();

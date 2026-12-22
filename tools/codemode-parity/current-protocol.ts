@@ -10,11 +10,17 @@ import type { CurrentInventory } from "./current-inventory";
 import type { CurrentReference } from "./current-readiness";
 
 const value = (frame: HostFrame) => { assert.equal(frame.result?.status, "ok", JSON.stringify(frame)); return frame.result.value; };
-function canonical(value: any, cells = new Map<string, string>()): any {
+/** The host names the cell it lacks, so the name in that sentence is as opaque as the id itself. */
+function missingCell(text: string, cells: Map<string, string>): string {
+  const id = /^exec cell (.+) not found$/.exec(text)?.[1];
+  return id && cells.has(id) ? `exec cell ${cells.get(id)} not found` : text;
+}
+export function canonical(value: any, cells = new Map<string, string>()): any {
   if (Array.isArray(value)) return value.map(item => canonical(item, cells));
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value).filter(([key]) => !["code_mode_host_duration_ns", "result_buffered_for_ns"].includes(key)).map(([key, item]) => {
     if (["cellId", "cell_id", "runtime_tool_call_id"].includes(key) && typeof item === "string") { if (!cells.has(item)) cells.set(item, `opaque-${cells.size}`); return [key, cells.get(item)]; }
+    if (key === "error_text" && typeof item === "string") return [key, missingCell(item, cells)];
     return [key, canonical(item, cells)];
   }));
 }
@@ -66,7 +72,8 @@ export const currentProtocolCases: Array<{ id: string; run(host: RuntimeDriver):
     const reset = await execute(host, "current-api", "text(load('persist'));");
     assert.deepEqual(reset.Result?.content_items, [{ type: "input_text", text: "undefined" }]);
     const sibling = await execute(host, "sibling-api", "text('sibling-still-live');");
-    return { initial, exhausted, terminated, closed, missingSession, reset, sibling };
+    // The two drivers number their requests differently; what the closed session answered is the result.
+    return { initial, exhausted, terminated, closed, missingSession: missingSession.result, reset, sibling };
   } },
   { id: "nested-input-kind-namespace", async run(host) {
     await host.hello(); await host.open("current-api");

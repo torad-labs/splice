@@ -229,7 +229,7 @@ export async function runCurrentCore(java: string, jar: string, probeRunner: str
     const uniqueFixtures = [...new Map(fixtures.map(fixture => [fixture.id, fixture])).values()];
     fixtures.splice(0, fixtures.length, ...uniqueFixtures);
     assertTokenizerCorpus(fixtures.filter(fixture => fixture.operation === "tokenize"));
-    assertJsonCorpus(fixtures.filter(fixture => fixture.corpus?.startsWith("json-")));
+    assertJsonCorpus(fixtures.filter(fixture => typeof fixture.corpus === "string" && fixture.corpus.startsWith("json-")));
     const input = fixtures.map(value => JSON.stringify(value)).join("\n") + "\n"; await save("input.jsonl", input);
     const reference = await capturedCommand([resolve(directory, "target/debug/splice-current-core-oracle")], directory, input, 180_000);
     const candidate = await capturedCommand(candidateCommand(java, jar, probeRunner, "--current-core-fixture", runId), directory, input, 180_000);

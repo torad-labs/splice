@@ -4,6 +4,7 @@ import { dirname, resolve, basename } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { zipEntry } from "../release/src/lib/zip";
 import { artifact, sha256, type CaseEvidence } from "./qualification";
+import { referenceSchemaSha256 } from "./current-grpc-reference";
 
 const supported = {
   "linux-amd64": "37703ae51e202c07681e205bc6a8f3c04e63aee4f8ddeb8d2fb09a4d69c00b48",
@@ -11,6 +12,13 @@ const supported = {
   "darwin-aarch64": "b4b3a741c08ae62495ba8d0326c821ddf7001068518c7cf98fd8bc791d1d18e8",
   "windows-amd64": "85a4c05b832f4fa9ff4fd0b04582fd9496c971baad86ab54b277358023f24590",
 };
+const native = "splice/codemode/native/";
+const schema = `${native}grpc/codex.code_mode.v1.proto`, descriptor = `${native}grpc/codex.code_mode.v1.desc`, index = `${native}platforms`;
+/** Every native file the jar may hold: two for each shipped target, Codex's wire schema in both forms, and the list of targets. */
+export function assertNativeEntries(entries: string[], shippedTargets: string[]): void {
+  const expected = shippedTargets.flatMap(target => [`${native}${target}/codex-code-mode-host.gz`, `${native}${target}/host.properties`]);
+  assert.deepEqual([...entries].sort(), [...expected, schema, descriptor, index].sort(), "unknown native target or payload entry");
+}
 export async function runPackagingCase(java: string, jar: string, nativeHostSha256: string, evidence: string, runId: string, cases: CaseEvidence[], expected?: { release: string; sourceRevision: string; platforms: Record<string, string> }): Promise<void> {
   const family = cases.find(item => item.id === "packaging.native-host")!;
   const observations: any[] = [];
@@ -45,7 +53,9 @@ export async function runPackagingCase(java: string, jar: string, nativeHostSha2
       observations.push({ target, shipped: true, executed: target === current, properties, rawBytes: bytes.length, rawSha256: sha256(bytes) });
     }
     assert.ok(shippedCurrent, "candidate has no pinned native host for the executing platform");
-    assert.equal(entries.length, observations.filter(value => value.shipped).length * 2, "unknown native target or payload entry");
+    assertNativeEntries(entries, observations.filter(value => value.shipped).map(value => value.target));
+    assert.equal(sha256(zipEntry(jar, schema)), referenceSchemaSha256, "packaged wire schema is not the pinned Codex schema");
+    assert.deepEqual(zipEntry(jar, index).toString("utf8").trimEnd().split("\n"), Object.keys(expected?.platforms ?? supported).sort(), "packaged target list differs from the pinned targets");
     const runtime = cases.find(item => item.id === "runtime.module-semantics")!;
     assert.equal(runtime.state, "executed", "packaging needs independently inspected production adapter native-child identity");
     const trace = await Bun.file(runtime.artifacts.find(value => value.path.endsWith(".candidate.json"))!.path).json();

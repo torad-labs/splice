@@ -225,7 +225,7 @@ function workerLossTrace(): TraceEvent[] {
     { at: 1, direction: "harness", frame: { type: "harness/native-host-kill", pid: 123, signal: "SIGKILL" } },
     { at: 2, direction: "sent", frame: { type: "operation/request", id: 7, request: { method: "session/wait" } } },
     { at: 3, direction: "received", frame: { type: "operation/response", id: 7, result: { status: "error",
-      errorType: "splice.upstream.failure.CodeModeWorkerLostException", message: "Code-mode worker was stopped; source was not rerun" } } },
+      errorType: "splice.upstream.failure.CodeModeToolException", message: "gRPC code-mode session closed" } } },
   ];
 }
 describe("qualification worker-loss guard (not product parity)", () => {
@@ -237,6 +237,8 @@ describe("qualification worker-loss guard (not product parity)", () => {
     expect(() => assertCandidateWorkerLoss(missing)).toThrow();
     const untyped = workerLossTrace(); delete untyped[2]!.frame.result.errorType;
     expect(() => assertCandidateWorkerLoss(untyped)).toThrow();
+    const other = workerLossTrace(); other[2]!.frame.result.message = "code mode session is shutting down";
+    expect(() => assertCandidateWorkerLoss(other)).toThrow();
   });
   test("rejects success and unmatched operation replies", () => {
     const success = workerLossTrace(); success[2]!.frame.result.status = "ok";

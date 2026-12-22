@@ -16,9 +16,11 @@ import splice.core.util.Cancellables
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeOptions
+import splice.upstream.codemode.NativeCodeModeTiming
 import splice.upstream.failure.CODE_MODE_RUNTIME_REPLACED_ERROR
 import splice.upstream.failure.CODE_MODE_SESSION_CLOSED_ERROR
 import splice.upstream.failure.CodeModeToolException
+import java.time.Duration
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -92,7 +94,8 @@ class NativeCodeModeRecoveryTest {
         val process = AtomicReference<Process>()
         NativeCodeModeRuntime(spawn = WorkerSpawn { builder -> builder.start().also(process::set) }).use { runtime ->
             val unknown = runtime.controlNativeSession("session", "no-such-cell")
-            val missing = CodeModeStep.Completed("", error = "exec cell no-such-cell not found")
+            val hostTime = NativeCodeModeTiming(Duration.ZERO, Duration.ZERO)
+            val missing = CodeModeStep.Completed("", error = "exec cell no-such-cell not found", timing = hostTime)
             assertEquals(missing, unknown.observe(1))
             assertEquals(missing, unknown.terminate())
 

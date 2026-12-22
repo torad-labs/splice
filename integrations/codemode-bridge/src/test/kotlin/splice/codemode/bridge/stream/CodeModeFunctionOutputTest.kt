@@ -103,15 +103,29 @@ class CodeModeFunctionOutputTest {
     }
 
     @Test
-    fun `text output beyond the Responses item limit keeps the actual text without empty entries`() {
+    fun `saved text output beyond the Responses item limit keeps the actual text without empty entries`() {
         val empty = text("")
         val atLimit = List(16_384) { if (it == 0) text("header") else empty }
-        assertEquals(JsonArray(atLimit), CodeModeFunctionOutput.body(atLimit))
-        val overflow = atLimit + listOf(text(" "), text("tail"))
-        assertEquals(JsonPrimitive("header\n \ntail"), CodeModeFunctionOutput.body(overflow) as? JsonPrimitive)
+        assertEquals(JsonArray(atLimit), CodeModeFunctionOutput.compact(JsonArray(atLimit)))
+        val overflow = JsonArray(atLimit + listOf(text(" "), text("tail")))
+        assertEquals(JsonPrimitive("header\n \ntail"), CodeModeFunctionOutput.compact(overflow) as? JsonPrimitive)
         val tiny = text("x")
-        val output = CodeModeFunctionOutput.body(List(16_385) { tiny })
+        val output = CodeModeFunctionOutput.compact(JsonArray(List(16_385) { tiny }))
         assertEquals(JsonPrimitive("x\n".repeat(16_384) + "x"), output as? JsonPrimitive)
+    }
+
+    @Test
+    fun `new output has no empty entries and stops at the limit Codex records a result under`() {
+        val header = text("head")
+        assertEquals(
+            JsonArray(listOf(header, text("tail"))),
+            CodeModeFunctionOutput.body(listOf(header, text(""), text("tail"))),
+        )
+        val half = "b".repeat(23_998)
+        assertEquals(
+            JsonArray(listOf(header, text("$half…1 tokens truncated…$half"))),
+            CodeModeFunctionOutput.body(listOf(header, text("b".repeat(48_000)))),
+        )
     }
 
     @Test

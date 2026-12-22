@@ -8,6 +8,7 @@ import splice.codemode.bridge.stream.native.CodeModeSearchCell
 import splice.core.turn.GatewayCustomCall
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
+import splice.upstream.codemode.NativeCodeModeHistory
 import splice.upstream.codemode.NativeYieldBuffer
 
 /** An engine cell with the exec that started it. A yielded cell is held between the exec and each wait on it, and
@@ -58,6 +59,7 @@ internal class ClientScriptRun(
     private val monitor = Any()
     private val waiting = LinkedHashMap<String, ClientScriptCall>()
     private val notified = mutableListOf<String>()
+    private val history = NativeCodeModeHistory()
     private val media = mutableListOf<JsonElement>()
     private var answers = 0
 
@@ -93,7 +95,7 @@ internal class ClientScriptRun(
     fun answerCount(): Int = synchronized(monitor) { answers }
 
     fun notified(text: String) {
-        if (text.isNotBlank()) synchronized(monitor) { notified += text }
+        if (text.isNotBlank()) synchronized(monitor) { notified += history.text(text) }
     }
 
     fun keep(step: CodeModeStep.Yielded): Unit = yielded.append(step)

@@ -57,6 +57,21 @@ class CodeModeConversationNotificationsTest {
     }
 
     @Test
+    fun `the client is shown a long notification as short as the model reads it`(@TempDir tmp: Path) = runTest {
+        CodeModeNotificationFixture(tmp).use { fixture ->
+            val routing = fixture.registry.notifications
+            val owner = routing.open(fixture.first)
+            val receiver = routing.receiver(fixture.record, fixture.first, fixture.conversation)
+            receiver.deliver(fixture.notification("n".repeat(48_004)))
+            routing.close(owner)
+            val half = "n".repeat(24_000)
+            val saved = fixture.record.progress.nativeNotifications.single().jsonObject
+            assertEquals("$half…1 tokens truncated…$half", JsonScalars.str(saved, "output"))
+            assertEquals(JsonScalars.str(saved, "output"), fixture.firstSink.text.toString())
+        }
+    }
+
+    @Test
     fun `inactive wrong-session wrong-cell and wrong-call notifications never reach a stale sink`(
         @TempDir tmp: Path,
     ) = runTest {

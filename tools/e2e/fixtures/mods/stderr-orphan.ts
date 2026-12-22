@@ -1,11 +1,14 @@
-import { symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Register } from "../../../../mods/contract/index.ts";
 
 export const register: Register = (on) => {
   on("turn.start", async ($, event) => {
     if (event.session !== "handover-orphan") return;
-    const sleep = join(process.env.SPLICE_MOD_DATA!, "fixture-sleep");
+    // The path marks the process as this run's. The link keeps the name `sleep`: Ubuntu's Rust coreutils refuse another.
+    const folder = join(process.env.SPLICE_MOD_DATA!, "fixture");
+    mkdirSync(folder);
+    const sleep = join(folder, "sleep");
     symlinkSync("/bin/sleep", sleep);
     // The shell exits, but the orphan keeps the mod's stderr pipe open. Without group cleanup a JVM reader
     // waiting for EOF can hold retirement for the whole sleep.

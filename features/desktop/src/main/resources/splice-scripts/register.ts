@@ -8,7 +8,9 @@ const AUTH_FILE = '@auth_file@'
 
 // The most a request may carry is 4 MiB; an answer whose images would pass it goes without them, and says so.
 const LARGEST_BODY = 3_500_000
-const ATTEMPTS = 6
+
+// A restarting Splice answers within a minute; a script that outlives it is told so instead of left hanging.
+const PATIENCE_MS = 60_000
 
 type Call = { id: string; name: string; input: Record<string, unknown> }
 type Step = { calls?: Call[]; done?: string | null }
@@ -55,12 +57,13 @@ export const register: Register = on => {
     }
     // A request that never arrived is sent again: Splice takes each result once and repeats a step it has given.
     const send = async (body: string): Promise<Step | null> => {
-      for (let attempt = 1; ; attempt++) {
+      const givesUp = Date.now() + PATIENCE_MS
+      for (let wait = 250; ; wait = Math.min(wait * 2, 2_000)) {
         try {
           return await post(body)
         } catch (failure) {
-          if (attempt === ATTEMPTS || next.signal.aborted) throw failure
-          await $.clock.sleep(250 * attempt)
+          if (Date.now() > givesUp || next.signal.aborted) throw failure
+          await $.clock.sleep(wait)
         }
       }
     }
@@ -103,9 +106,13 @@ export const register: Register = on => {
       let step: Step | null
       try {
         step = await send(JSON.stringify({ have: [...running.keys()] }))
-      } catch (failure) {
-        const why = failure instanceof Error ? failure.message : String(failure)
-        return { result: `Script failed\nSplice could not be reached (${why}). The script was not run again.` }
+      } catch {
+        return {
+          result: next.signal.aborted
+            ? 'Script stopped'
+            : 'Script failed\nSplice could not be reached for a minute. Steps the script had already taken stand, and ' +
+              'it was not run again.',
+        }
       }
       if (next.signal.aborted) return { result: 'Script stopped' }
       if (step === null) {

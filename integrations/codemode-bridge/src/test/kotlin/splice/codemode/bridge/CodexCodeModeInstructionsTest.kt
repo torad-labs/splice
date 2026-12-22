@@ -156,6 +156,13 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
         val (serialBody, serial) = request("Caller", disableParallel = true)
         val sequential = builder.prepare(serialBody, "session", serial)
         assertFalse(instructions(sequential.requestBody).contains("Promise.all"))
+        for (turn in listOf(concurrent, sequential)) {
+            val guidance = instructions(turn.requestBody)
+            assertTrue("run_in_background" in guidance)
+            assertTrue("completion notification" in guidance)
+            assertTrue("functions.wait" in guidance && "Script running with cell ID" in guidance)
+            assertFalse("yield_time_ms" in guidance, "the orchestration layer must not prescribe a fixed wait")
+        }
     }
 
     @Test

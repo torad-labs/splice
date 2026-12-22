@@ -33,6 +33,7 @@ import splice.core.turn.ReasoningDisplay
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.dialect.responses.ReasoningSettings
+import splice.dialect.responses.ResponsesQuirks
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.ClientStream
@@ -259,7 +260,12 @@ internal class ScriptedGpt {
 
     /** Reasoning, then the script [pieces] spell, written for exec one piece a delta, as GPT streams a long script.
      *  Before piece [holdAfter] the backend waits for [gate], as GPT pauses mid-file. */
-    fun execInPieces(pieces: List<String>, holdAfter: Int, gate: Deferred<Unit>): GptAnswer {
+    fun execInPieces(
+        pieces: List<String>,
+        holdAfter: Int,
+        gate: Deferred<Unit>,
+        afterSummary: Deferred<Unit>? = null,
+    ): GptAnswer {
         val n = ++serial
         val id = "resp_synthetic_$n"
         val exec = buildJsonObject {
@@ -274,7 +280,15 @@ internal class ScriptedGpt {
         return GptAnswer(
             reply {
                 event(created(id))
-                stream(this, 0, output.first(), done = true)
+                if (afterSummary == null) {
+                    stream(this, 0, output.first(), done = true)
+                } else {
+                    event(itemEvent("response.output_item.added", 0, JsonObject(output.first() - "encrypted_content")))
+                    summaryPart(this, n, 0, "**Checking files**")
+                    // The client must be able to finish the heading while the reasoning item is still in flight.
+                    awaitSignal(afterSummary)
+                    event(itemEvent("response.output_item.done", 0, output.first()))
+                }
                 event(itemEvent("response.output_item.added", 1, JsonObject(exec + ("input" to JsonPrimitive("")))))
                 pieces.forEachIndexed { at, piece ->
                     if (at == holdAfter) awaitSignal(gate)
@@ -794,7 +808,7 @@ internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLe
                         log = log,
                     ),
                 )
-                val quirks = CodexQuirks().defaultQuirks().let {
+                val quirks = head.quirks.let {
                     if (webSocket) it.withWebSocketToml(true).withWebSocketPrefillToml(head.prefill) else it
                 }
                 val catalog = ModelCatalog(
@@ -828,6 +842,7 @@ internal data class CodeModeRigHead(
     val display: ReasoningDisplay = ReasoningDisplay.OFF,
     /** Whether a websocket round is prefilled before its full send, as this machine's claudex does. */
     val prefill: Boolean = false,
+    val quirks: ResponsesQuirks = CodexQuirks().defaultQuirks(),
 )
 
 /** The code-mode runtime: a script's source names its cell, and says whether it yields before it asks the client to

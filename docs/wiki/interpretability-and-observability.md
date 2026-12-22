@@ -39,7 +39,7 @@ the provider sends them. Where a provider sends none, splice invents none.
 
 | Dialect | What is shown as thinking |
 | --- | --- |
-| `openai-responses` (ChatGPT, Grok, Muse, an OpenAI API key) | The reasoning summary. Summary parts of one reasoning item join with a blank line into one thinking block, which closes when the item does. |
+| `openai-responses` (ChatGPT, Grok, Muse, an OpenAI API key) | Summary paragraphs join with a blank line. A confirmed standalone status heading closes immediately so the client can show it while the item continues. Later text gets a new block. |
 | `openai-chat` (OpenRouter, local runtimes, other API-key providers) | Any of `reasoning_content`, `reasoning`, `thinking` or `reasoning_text` on the stream. |
 | `anthropic-passthrough` (Claude, Kimi, DeepSeek) | The backend's own thinking blocks, passed through verbatim with their signatures. |
 
@@ -211,6 +211,9 @@ found dead:
 - With `progressLine` on (the default), a quiet turn also shows a notice such as `[splice] No answer from <head> yet, <time>
   into the turn` in a signed thinking block. It describes the wait, never the model's thinking. Turn it off with
   `progressLine = "false"` in `[defaults]`.
+- With the same setting on, if Code Mode is still receiving a script after 8 s without a client frame, a fresh input
+  fragment can trigger a signed “Receiving tool input” notice. It can repeat at most once per 24 s. It exposes no
+  script text and does not mean the tool has started. A Write that is already streaming needs no notice.
 
 ## Wire capture
 

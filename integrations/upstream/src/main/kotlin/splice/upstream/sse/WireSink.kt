@@ -13,6 +13,9 @@ public interface SourceProgressSink {
     public suspend fun openThinking(): WireBlockIndex
 
     public suspend fun customToolSource(event: CustomToolSource) {}
+
+    /** Real input is arriving for an as-yet unexecuted tool. The source itself stays in the bridge. */
+    public suspend fun toolInputProgress() {}
 }
 
 /** One native frame's typed delivery. The scope ends even when validation drops the frame. */

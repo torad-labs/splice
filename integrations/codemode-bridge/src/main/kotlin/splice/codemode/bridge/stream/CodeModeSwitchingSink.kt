@@ -141,7 +141,15 @@ internal class CodeModeSinkCore(initial: WireSink) {
 
     /** The script stream reaches the early Write before the source capture: a block opens only while the round holds
      *  none of its own. */
-    suspend fun observe(event: CustomToolSource) = mutex.withLock { early.observe(event, target, blocks.idle()) }
+    suspend fun observe(event: CustomToolSource) = mutex.withLock {
+        val idle = blocks.idle()
+        early.observe(event, target, idle)
+        // A literal Write already has a visible block. A computed script cannot publish a call yet.
+        if (!idle || early.sawTool) return@withLock
+        if (event is CustomToolSource.Delta && event.text.isNotEmpty()) {
+            target?.toolInputProgress()
+        }
+    }
 
     suspend fun claimEarly(name: String, arguments: JsonObject): String? =
         mutex.withLock { early.claim(name, arguments) }

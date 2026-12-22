@@ -3,8 +3,8 @@
 // Oct 12, 2026 (reversing afb7a1f87's display of V4-456): the program the model writes for
 // code mode is an implementation detail, and shown as a thinking block it sat beside the reasoning summaries (73 of
 // 137 blocks in one claudex transcript). The runtime still gets the text unchanged, so a call dispatches as soon as
-// it can and shows as a tool chip; the client's stream stays alive on keepalives while a long script is written, and
-// nothing new shows in the reasoning until a call dispatches.
+// it can and shows as a tool chip. While a long script arrives, the bridge may signal activity for a signed
+// Splice notice, separate from model output. The notice never carries the source or claims that a tool has run.
 //
 // Nov 3, 2026 (to behave like native Claude Code): the file a script's opening tools.Write writes is the one exception.
 // The codex head streams its path and content into Claude Code's Write block while GPT writes them, as a native Write

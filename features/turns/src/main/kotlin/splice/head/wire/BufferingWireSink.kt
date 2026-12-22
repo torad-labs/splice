@@ -14,6 +14,8 @@ import splice.upstream.sse.WireSink
 internal class BufferingWireSink(private val real: WireSink) : WireSink {
     private val held = HeldOutput()
 
+    override suspend fun toolInputProgress() = real.toolInputProgress()
+
     // ── buffered final output ───────────────────────────────────────────────
     override suspend fun openText(): WireBlockIndex = held.openText()
 

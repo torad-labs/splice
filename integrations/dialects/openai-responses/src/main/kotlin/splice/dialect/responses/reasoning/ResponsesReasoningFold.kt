@@ -130,14 +130,20 @@ internal class ResponsesReasoningFold(
     private suspend fun render(oi: Int, release: SummaryRelease?, sink: WireSink) {
         if (release == null || release.text.isEmpty()) return
         val key = frames.reasoningKey(oi)
-        val text = if (state.blocks[key]?.sawDelta == true) {
-            release.text
-        } else {
+        val opening = state.blocks[key] == null
+        val text = if (opening && oi !in openedReasoningItems) {
             leadingText.hold(oi, release) ?: return
+        } else {
+            release.text
         }
         // Concurrent reasoning items must not move an earlier held literal behind readable text.
         leadingText.settle(sink, discardEmpty = false)
         append(oi, text, release.startsPart, sink, release.delivered)
+        // Desktop records a block on stop. Retire only this wire index: the item, its replay and the
+        // delivered ranges stay live so a later body or part can continue on a fresh index.
+        if (opening && release.isStatus(text)) {
+            state.removeBlock(key)?.let { sink.closeBlock(it.index) }
+        }
     }
 
     private suspend fun append(
@@ -148,10 +154,14 @@ internal class ResponsesReasoningFold(
         delivered: ResponsesTextRanges? = null,
     ) {
         // Completion snapshots may contain bytes absent from every delta, including at terminal cleanup.
-        val separator = separatorChars(oi, startsPart)
+        val continuing = oi in openedReasoningItems
+        val partBreak = continuing && startsPart
+        val itemBreak = !continuing && needsItemBreak()
+        val separator = if (partBreak || itemBreak) PART_SEPARATOR.length else 0
         if (budget.failure != null || !budget.within(state, pendingChars + text.length + separator)) return
+        if (itemBreak) state.thinkingBuf.append(PART_SEPARATOR)
         val b = ensureThinkingBlock(oi, sink)
-        if (startsPart && b.sawDelta) {
+        if (partBreak) {
             state.thinkingBuf.append(PART_SEPARATOR)
             sink.thinkingDelta(b.index, PART_SEPARATOR)
         }
@@ -159,14 +169,6 @@ internal class ResponsesReasoningFold(
         state.thinkingBuf.append(text)
         sink.thinkingDelta(b.index, text)
         delivered?.append(text.length, state.thinkingBuf)
-    }
-
-    private fun separatorChars(oi: Int, startsPart: Boolean): Int {
-        val block = state.blocks[frames.reasoningKey(oi)]
-        if (block != null) return if (startsPart && block.sawDelta) PART_SEPARATOR.length else 0
-        if (oi in openedReasoningItems) return 0
-        val noBreak = state.thinkingBuf.isEmpty() || state.thinkingBuf.endsWith("\n")
-        return if (noBreak) 0 else PART_SEPARATOR.length
     }
 
     /** Two filters, one decision. First codex's (session/turn.rs ReasoningSummaryDone arm): the
@@ -190,15 +192,12 @@ internal class ResponsesReasoningFold(
         return active && !summaryDedup.suppress(oi ?: 0, text)
     }
 
+    private fun needsItemBreak(): Boolean = state.thinkingBuf.isNotEmpty() && !state.thinkingBuf.endsWith("\n")
+
     private suspend fun ensureThinkingBlock(oi: Int, sink: WireSink): BlockState {
         val key = frames.reasoningKey(oi)
         state.blocks[key]?.let { return it }
-        // separate multiple reasoning ITEMS in the mirror buffer
-        val newItem = openedReasoningItems.add(oi)
-        val needsBreak = state.thinkingBuf.isNotEmpty() && !state.thinkingBuf.endsWith("\n")
-        if (newItem && needsBreak) {
-            state.thinkingBuf.append("\n\n")
-        }
+        openedReasoningItems.add(oi)
         val idx = sink.openThinking()
         state.emittedThinking = true // CX-09: reached the sink, so the client received it
         val blockState = BlockState(idx, sawDelta = false)
@@ -277,14 +276,14 @@ internal class ResponsesReasoningFold(
     /** Open (or reuse) the item's thinking block and append [text] with a paragraph separator. */
     private suspend fun appendLateReasoning(existing: BlockState?, outputIndex: Int, text: String, sink: WireSink) {
         val b = existing ?: run {
-            if (state.thinkingBuf.isNotEmpty() && !state.thinkingBuf.endsWith("\n")) state.thinkingBuf.append("\n\n")
+            if (needsItemBreak()) state.thinkingBuf.append(PART_SEPARATOR)
             val idx = sink.openThinking()
             state.emittedThinking = true // CX-09: reached the sink, so the client received it
             BlockState(idx, sawDelta = false).also { state.blocks[frames.reasoningKey(outputIndex)] = it }
         }
-        if (state.thinkingBuf.isNotEmpty() && !state.thinkingBuf.endsWith("\n")) {
-            state.thinkingBuf.append("\n\n")
-            sink.thinkingDelta(b.index, "\n\n")
+        if (needsItemBreak()) {
+            state.thinkingBuf.append(PART_SEPARATOR)
+            sink.thinkingDelta(b.index, PART_SEPARATOR)
         }
         state.thinkingBuf.append(text)
         sink.thinkingDelta(b.index, text)

@@ -1,5 +1,7 @@
 <code_mode_orchestration>
 - The tools the instructions above name (Read, Bash, Edit, Write, Agent and the rest) are nested tools of `exec`: call them inside one functions.exec as `await tools.Read({...})`, and return what you need with `text(...)`.
 - The client has disabled parallel tool use: inside functions.exec, use sequential await for every tool call, and chain dependent calls in the same functions.exec when code can derive the next arguments. Avoid unnecessary output.
-- For a long-running build or agent, do independent work while its cell runs. When waiting is the next useful action, use functions.wait with yield_time_ms: 60000; new output or completion returns early. Repeated short waits with no new output add a model round each time.
+- For long builds, use background execution when available (Bash: run_in_background: true). Do independent work, then let the completion notification resume you. A background task ID is not a cell ID. Never start a timer or an unresolved Promise to wait for a notification.
+- Use functions.wait only to resume work still running in a cell after functions.exec returned "Script running with cell ID". Never use it for a background task.
+- When using Write for a large literal file, start the cell with `text(await tools.Write({file_path: "...", content: "..."}))` using the actual path and content. A direct call can stream as you write; computed calls and batches cannot.
 </code_mode_orchestration>

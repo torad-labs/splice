@@ -96,6 +96,8 @@ public class TurnVoice internal constructor(
     /** The line a quiet stretch of this turn shows on its heartbeat. */
     public fun quiet(turn: QuietTurn): SpliceLine = lines.quiet(turn, voice.lineFacts(request))
 
+    public fun toolInput(): SpliceLine = lines.toolInput(voice.lineFacts(request))
+
     /** The note a session waiting on splice reads. */
     public fun note(note: SessionNote): SpliceLine = lines.note(note, voice.lineFacts(request))
 }

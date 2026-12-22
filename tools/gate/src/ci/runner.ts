@@ -12,7 +12,7 @@ import { CONSOLE_JVM, hasConsoleJvm } from "../lib/console-assets.ts";
 import { layout } from "../lib/repo.ts";
 import { runUnderSlot } from "../lib/slot.ts";
 import { files, hash, json, safePath, save } from "./files.ts";
-import { JVM_SHARDS, partitionGraph, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
+import { JVM_SHARDS, partitionGraph, joinReceipts, verifyReceipts, type Plan, type Receipt, type TaskNode } from "./plan.ts";
 
 interface CandidatePlan extends Plan { candidate: string; digest: string; main: boolean; graph: TaskNode[]; consoleJvm: boolean; }
 interface FileRecord { path: string; hash: string; }
@@ -217,8 +217,10 @@ export async function execute(id: string): Promise<number> {
 
 export async function collect(directory: string): Promise<number> {
   const plan = planRead();
-  const paths = [...files(resolve(directory)), ...files(join(root(), ".ci", "empty"))].filter((file) => file.endsWith("/receipt.json"));
-  const receipts = paths.map((file) => json(file) as WorkerReceipt);
+  const read = (from: string) => files(from).filter((file) => file.endsWith("/receipt.json")).map((path) => ({ path, receipt: json(path) as WorkerReceipt }));
+  const joined = joinReceipts(read(resolve(directory)), read(join(root(), ".ci", "empty")));
+  const paths = joined.map(({ path }) => path);
+  const receipts = joined.map(({ receipt }) => receipt);
   verifyReceipts(plan, receipts, sha(), plan.digest);
   for (const receipt of receipts) {
     if (receipt.results?.length) console.log(JSON.stringify({ worker: receipt.worker, buildFingerprint: receipt.buildFingerprint, results: receipt.results }));

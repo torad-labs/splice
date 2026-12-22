@@ -19,6 +19,12 @@ internal data class SummaryRelease(
     val complete: Boolean = false,
     val delivered: ResponsesTextRanges? = null,
 ) {
+    /** Only a confirmed standalone heading can finish its own client block, never a live prefix or a suffix. */
+    fun isStatus(rendered: String): Boolean {
+        if (!complete || !startsPart) return false
+        return rendered == text && HeaderShape.isHeaderOnly(text)
+    }
+
     /** A completed literal prefix cannot still become a comment placeholder. */
     fun canRender(held: ReasoningPrefixText): Boolean =
         if (complete) held.readable else !held.mayBeEmpty

@@ -145,6 +145,9 @@ internal class ClientChannel(
     internal val delivery = ClientDeliveryObservation()
     private val lastWriteMs = AtomicReference<Long?>(null)
 
+    /** Only actual frames reset this; SSE keepalive comments do not end a visible gap. */
+    fun lastFrameOr(startedAt: Long): Long = lastWriteMs.get() ?: startedAt
+
     private val pacerLoop = DeltaPacerLoop(this)
     private val pinger = ClientPinger(this)
 

@@ -44,6 +44,7 @@ import splice.head.wire.FrameRecording
 import splice.head.wire.SseEmitter
 import splice.head.wire.SseEmitterFactory
 import splice.head.wire.StreamWiring
+import splice.head.wire.ToolInputNotices
 import splice.head.wire.TurnWiring
 import splice.http.ClientConnectionClose
 import splice.http.SseResponse
@@ -99,6 +100,9 @@ internal class TurnStreamer(
                 retryWrite = pending::retryProgress,
                 ending = pending::ending,
                 observed = perf.observed,
+                toolInput = ToolInputNotices(deps.seams.clock, deps.policy.progressLine) {
+                    pending.channel.lastFrameOr(inputs.t0)
+                },
             ),
             model = meta.route.relay.askedModel?.let(ModelTierSuffix::strip)
                 ?: meta.route.originalModel,

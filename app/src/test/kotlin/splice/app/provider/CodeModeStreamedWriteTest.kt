@@ -32,16 +32,19 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.core.turn.ReasoningDisplay
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.withScriptedHeads
+import splice.provider.codex.CodexQuirks
 import splice.upstream.codemode.CodeModeCall
 import splice.upstream.codemode.CodeModeStep
 import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.NativeCodeModeOptions
 import java.nio.file.Path
+import kotlin.time.Duration.Companion.seconds
 
 private const val STYLESHEET_PATH = "/w/site/styles.css"
 private const val FIRST_PART = "@font-face{font-family:\"DM Sans\";src:url(dm.woff2)}\nbody{margin:0;"
@@ -90,6 +93,59 @@ private val WRITE_TOOLS = buildJsonArray {
 }
 
 class CodeModeStreamedWriteTest {
+    @ParameterizedTest(name = "over the websocket: {0}")
+    @ValueSource(booleans = [false, true])
+    fun `a hidden script shows signed progress before completion without an early or duplicate call`(
+        webSocket: Boolean,
+        @TempDir tmp: Path,
+    ) = runBlocking {
+        withScriptedHeads(tmp) {
+            val gpt = ScriptedGpt()
+            val ledger = BackendLedger(this, gpt)
+            val call = write(STYLESHEET_PATH, FIRST_PART + SECOND_PART)
+            val head = CodeModeRigHead(
+                webSocket,
+                runtime = { calls(call) },
+                display = ReasoningDisplay.THINKING,
+                quirks = CodexQuirks().defaultQuirks().withSummaryDelivery(null),
+            )
+            val rig = CodeModeRig.start(this, tmp, ledger, head)
+            val talk = CodeModeConversation("computed-write-$webSocket", "Write the stylesheet.", WRITE_TOOLS)
+            val gate = CompletableDeferred<Unit>()
+            val pieces = listOf(
+                "const privateSource = `$FIRST_PART",
+                SECOND_PART,
+                "`; await tools.Write({file_path: '$STYLESHEET_PATH', content: privateSource});",
+            )
+            val afterSummary = CompletableDeferred<Unit>()
+            val script = gpt.execInPieces(pieces, holdAfter = 2, gate, afterSummary)
+            val answer = rig.watch(talk, script) { stream ->
+                val early = try {
+                    withTimeoutOrNull(EARLY_WAIT_MS) {
+                        stream.awaitAnswer { reply ->
+                            reply.events.any { "Checking files" in it.data } &&
+                                reply.events.any { "content_block_stop" in it.data }
+                        }
+                    } ?: fail("the client could not finish the status heading before output_item.done")
+                    time.advanceBy(9.seconds)
+                    afterSummary.complete(Unit)
+                    withTimeoutOrNull(EARLY_WAIT_MS) { stream.awaitAnswer { it.notices.isNotEmpty() } }
+                } finally {
+                    afterSummary.complete(Unit)
+                    gate.complete(Unit)
+                } ?: fail("the client saw no signed progress while tool input was arriving")
+                assertTrue(early.notices.single().contains("tool input"), early.notices.toString())
+                assertTrue(writes(early).isEmpty(), "a computed call must not open before the script runs")
+                assertTrue(early.events.none { "privateSource" in it.data || "DM Sans" in it.data })
+            }
+            assertEquals(1, answer.notices.size)
+            assertEquals(call.arguments, Json.parseToJsonElement(writes(answer).single().input).jsonObject)
+            talk.result(ledger.toolCall(talk, answer, rig), WROTE)
+            assertEquals(DONE, rig.turn(talk, gpt.answer(DONE)).text)
+            ledger.assertPaired("computed Write", rig)
+        }
+    }
+
     @ParameterizedTest(name = "over the websocket: {0}")
     @ValueSource(booleans = [false, true])
     fun `a script that starts with a Write fills the client's Write block while GPT writes the file`(

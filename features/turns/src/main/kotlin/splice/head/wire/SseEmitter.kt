@@ -171,6 +171,15 @@ internal class SseEmitter(
         held = on
     }
 
+    override suspend fun toolInputProgress() {
+        if (!start.hasOpened || held) return
+        val notices = progress.toolInput ?: return
+        if (!notices.due()) return
+        progress.lock.withLock {
+            if (seal.get() == SealState.OPEN && !held) progress.toolInputLocked(voice.toolInput())
+        }
+    }
+
     override suspend fun progress(line: ProgressLine) {
         if (seal.get() != SealState.OPEN) return
         if (held) return

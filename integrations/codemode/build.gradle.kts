@@ -36,6 +36,7 @@ val referenceEngine = configurations.create("referenceEngine") {
     isCanBeConsumed = false
 }
 configurations.testFixturesImplementation { extendsFrom(referenceEngine) }
+configurations.testImplementation { extendsFrom(referenceEngine) }
 val referenceClasspath = configurations.create("referenceClasspath") {
     isCanBeConsumed = false
     extendsFrom(configurations.implementation.get(), configurations.runtimeOnly.get(), referenceEngine)

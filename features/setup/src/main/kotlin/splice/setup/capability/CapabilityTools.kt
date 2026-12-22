@@ -15,13 +15,17 @@ public class CapabilityTools(private val facts: Capabilities) {
     public fun readings(): List<ToolReading> =
         listOfNotNull(desktop(), managed(), seatd(), agy(), shim(), codex(), codexHooks(), hub())
 
-    /** The seatd this machine runs, whoever installed it. An older copy of splice's is not this release's, which is
-     *  the one the launchers run, so it reads as not there yet. */
+    /** The seatd this machine runs, whoever installed it. None at all is a failure, because splice requires it. An older
+     *  copy of splice's is not this release's, which is the one the launchers run, but it stays a warning: an upgrade
+     *  started by an earlier release runs this doctor before the aftercare that brings the copy up to date, and puts
+     *  the old release back when the doctor fails. */
     private fun seatd(): ToolReading {
         val found = facts.seatd
         if (found != null && facts.seatdReady) return seatdHere(found)
-        val older = found?.let { "an older copy of splice's (${it.version ?: it.seatd}) is here, not this release's. " }
-        return ToolReading("seatd", ToolLevel.WARN, (older ?: "not installed. ") + SeatdAdvice.about, SeatdAdvice.how)
+        val level = if (found == null) ToolLevel.FAIL else ToolLevel.WARN
+        val state = found?.let { "an older copy of splice's (${it.version ?: it.seatd}) is here, not this release's. " }
+            ?: "required, but not installed. "
+        return ToolReading("seatd", level, state + SeatdAdvice.about, SeatdAdvice.how)
     }
 
     /** What the seatd said of itself. One that lacks something splice uses is a warning that names it, and whose it

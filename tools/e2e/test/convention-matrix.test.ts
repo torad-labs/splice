@@ -44,6 +44,7 @@ import {
   installSpliceFilesIntoHome,
   seedCellTools,
   seedMatrixCellState,
+  seedSeatdOnPath,
   writeCellTopologyToml,
 } from "../src/matrix/seeders.ts";
 import { allocateFreePort, sanitizedHostEnv } from "./env-e2e-harness.ts";
@@ -759,6 +760,7 @@ test.skipIf(!useBwrap)("H2a. XDG state, saved port, aliases and commented daemon
       const ctx = linuxContext(cell);
       seedCellTools(ctx);
       installSpliceFilesIntoHome(ctx);
+      seedSeatdOnPath(ctx);
       const result = await runInBwrapCell({
         cell, repoRoot: bundle.repoRoot, script: `exec "${process.execPath}" "${transitions}" H2a`,
       });

@@ -224,7 +224,7 @@ See [Door and launchers](door-and-launchers.md) for `splice launch` and [Peers a
 
 A failed download can be retried or cancelled. Check the reported checksum, release, permissions or lock error before running `splice setup --update` again.
 
-**Check it.** Run `splice doctor` and look for `seatd` under **tools**. A missing runtime produces a warning even when Desktop is off. Run `splice session list` to check that Splice can invoke the runtime.
+**Check it.** Run `splice doctor` and look for `seatd` under **tools**. A missing runtime is an error, even when Desktop is off, and `splice doctor` exits 1. An older copy that Splice installed is a warning until `splice setup --update` or an upgrade refreshes it. Run `splice session list` to check that Splice can invoke the runtime.
 
 ## Choose how you pay
 

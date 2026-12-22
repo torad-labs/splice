@@ -60,8 +60,8 @@ internal object DoctorWiring {
                 ClaudeLaneLook(topology, paths, log, claudeWrapped = wrapped).reading()
                     .copy(desktop = DesktopLook(paths, env, log).reading())
             },
-            // The optional programs splice works beside (Claude Desktop, agy, Codex, systemd for the MCP hub), read
-            // where the executable keeps them.
+            // The required seatd, and the optional programs splice works beside (Claude Desktop, agy, Codex, systemd for
+            // the MCP hub), read where the executable keeps them.
             tools = ToolsRead { topology, env ->
                 CapabilityTools(CapabilityLook(env).read(topology, askSeatd = true)).readings()
             },

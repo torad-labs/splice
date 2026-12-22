@@ -279,6 +279,13 @@ export function installSpliceFilesIntoHome(
   symlinkSync(join(guestShare, "splice-launch"), join(hostBin, "claude-splice"));
 }
 
+/** Puts the fixture seatd, which Splice requires, on the cell's PATH as one the person installed themselves. */
+export function seedSeatdOnPath(ctx: CellSeedContext): void {
+  cpSync(ctx.bundle.seatdPayloadDir, join(ctx.hostTools, "ext-seatd"), { recursive: true, verbatimSymlinks: true });
+  symlinkSync(join(ctx.guestTools, "ext-seatd", "seatd"), join(ctx.hostTools, "seatd"));
+  symlinkSync(join(ctx.guestTools, "ext-seatd", "seat"), join(ctx.hostTools, "seat"));
+}
+
 export interface ResolvedCellExpectations {
   readonly expectedConfigFileHost: string;
   readonly expectedConfigFileGuest: string;
@@ -407,12 +414,7 @@ export function seedMatrixCellState(
   if (row.systemPolicy === "external_seatd_on_path") {
     // Regression #1010: seatd installed outside Splice (e.g. /usr/local/bin / tools PATH) with NO
     // bundled ~/.local/share/splice/seatd directory must be detected as installed!
-    cpSync(ctx.bundle.seatdPayloadDir, join(ctx.hostTools, "ext-seatd"), {
-      recursive: true,
-      verbatimSymlinks: true,
-    });
-    symlinkSync(join(ctx.guestTools, "ext-seatd", "seatd"), join(ctx.hostTools, "seatd"));
-    symlinkSync(join(ctx.guestTools, "ext-seatd", "seat"), join(ctx.hostTools, "seat"));
+    seedSeatdOnPath(ctx);
   } else {
     // Bundled seatd opted-in (except on fresh piped_install_and_door_turn where install.sh runs first).
     if (row.surface !== "piped_install_and_door_turn") {

@@ -65,7 +65,7 @@ internal object NativeGrpcToolNames {
     }
 }
 
-// PORT-OF: codex-rs/code-mode/src/grpc_session/conversion.rs at rust-v0.164.0.
+// PORT-OF: codex-rs/code-mode/src/grpc_session/conversion.rs at rust-v0.179.0.
 internal object NativeGrpcContent {
     fun decode(item: DynamicMessage): JsonObject = when {
         NativeGrpcFields.optional(item, "text") != null -> buildJsonObject {

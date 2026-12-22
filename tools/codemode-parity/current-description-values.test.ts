@@ -5,7 +5,7 @@ import { sha256 } from "./qualification";
 
 function fixture() {
   const file = "codex-rs/code-mode-protocol/src/description.rs";
-  const source = Buffer.from("pub struct ToolNamespaceDescription { pub name: String, pub description: String }\npub fn build_exec_tool_description() {}");
+  const source = Buffer.from("pub struct ToolNamespaceDescription { pub name: String, pub description: String }\npub fn build_exec_tool_description_and_definitions() {}");
   const units: SourceUnit[] = [];
   const add = (kind: string, label: string, text: string) => {
     const start = source.indexOf(text), unit = { id: `${file}#${kind}@${start}`, file, kind, label, start, end: start + text.length, sha256: sha256(text), ownership: "ported" as const, line: 1 };
@@ -13,7 +13,7 @@ function fixture() {
   };
   const declaration = add("struct_item", "ToolNamespaceDescription", "pub struct ToolNamespaceDescription { pub name: String, pub description: String }");
   add("field_declaration", "name", "pub name: String"); add("field_declaration", "description", "pub description: String");
-  const entered = add("function_item", "build_exec_tool_description", "pub fn build_exec_tool_description() {}");
+  const entered = add("function_item", "build_exec_tool_description_and_definitions", "pub fn build_exec_tool_description_and_definitions() {}");
   const inventory = { schema: 2, units, files: [{ path: file, sha256: sha256(source) }] } as CurrentInventory;
   const input = { operation: "describe", tools: [{ name: "read", namespace: "mcp__fixed__", namespace_description: " Namespace guidance. " }] };
   const observe = (description: string, request: any = input, called = true) => coreValueWitnesses(request, { description }, called ? [entered] : [], inventory, new Map([[file, source]]));

@@ -75,7 +75,13 @@ public object ClientCandidate {
         val initial = cell.observations.response(BigInteger.valueOf(INITIAL_OBSERVE_MS))
         val frame = initial.response.await()
         cell.observations.consumed()
-        return NativeFrames.value(frame)
+        return try {
+            NativeFrames.value(frame)
+        } catch (failure: IOException) {
+            // The registry closes a cell whose observation failed, and NativeCell.close abandons its execution.
+            cell.observations.abandon()
+            throw failure
+        }
     }
 
     private fun executeRequest(input: JsonObject): JsonObject {

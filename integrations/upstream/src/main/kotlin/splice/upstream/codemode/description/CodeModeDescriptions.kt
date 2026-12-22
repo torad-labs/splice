@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/code-mode-protocol/src/description.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/code-mode-protocol/src/description.rs @ rust-v0.179.0.
 package splice.upstream.codemode.description
 
 import splice.upstream.codemode.CodeModeManual
@@ -35,10 +35,14 @@ internal object CodeModeDescriptions {
 
     private fun build(tools: List<CodeModeManual.NestedTool>, options: CodeModeManual.DescriptionOptions): String {
         val sections = base(options)
-        if (!options.codeModeOnly) return sections.joinToString("\n\n")
         val preamble = options.messages.mcpPreamble ?: mcp
-        if (preamble.isNotEmpty()) sections += "Shared MCP Types:\n```ts\n$preamble\n```"
-        if (tools.isNotEmpty()) sections += nested(tools).joinToString("\n\n")
+        val types = if (preamble.isEmpty()) emptyList() else listOf("Shared MCP Types:\n```ts\n$preamble\n```")
+        val nested = CodeModeDeclarations(namespaceDescriptions(tools))
+        if (options.codeModeOnly) {
+            sections += types + nested.all(tools)
+        } else {
+            sections += nested.within(MAX_MIXED_MODE_DECLARATION_BYTES, types, tools)
+        }
         return sections.joinToString("\n\n")
     }
 
@@ -53,26 +57,6 @@ internal object CodeModeDescriptions {
         val defaultGuidance = if (ranked) "$DEFERRED_GUIDANCE\n\n${CodeModeToolSearch.GUIDANCE}" else DEFERRED_GUIDANCE
         val guidance = options.messages.deferredGuidance ?: defaultGuidance
         if (guidance.isNotEmpty()) sections += guidance
-        return sections
-    }
-
-    private fun nested(tools: List<CodeModeManual.NestedTool>): List<String> {
-        val sections = ArrayList<String>()
-        val descriptions = namespaceDescriptions(tools)
-        var namespace: String? = null
-        // Collection owns normalization; the source description renderer preserves its supplied definitions.
-        for (tool in tools) {
-            val metadata = tool.metadata
-            if (namespace != metadata.namespace) {
-                val description = descriptions[metadata.namespace].orEmpty()
-                if (description.isNotEmpty()) sections += "## ${metadata.namespace}\n$description"
-                namespace = metadata.namespace
-            }
-            val global = CodeModeManual.identifier(tool.codeModeName)
-            val heading = if (global == tool.codeModeName) "### `$global`" else "### `$global` (`${tool.codeModeName}`)"
-            val sample = CodeModeText.trim(CodeModeSamples.render(tool))
-            sections += if (sample.isEmpty()) heading else "$heading\n$sample"
-        }
         return sections
     }
 
@@ -92,6 +76,10 @@ internal object CodeModeDescriptions {
         "missing bundled Codex code-mode description $name"
     }.bufferedReader(Charsets.UTF_8).use { it.readText().trimEnd() }
 }
+
+// why: Codex rust-v0.179.0 code-mode-protocol/src/description.rs:20 sets MAX_MIXED_MODE_DECLARATION_BYTES = 64_000, so
+// a manual beside direct tools stays bounded however many exec-only tools a turn has.
+private const val MAX_MIXED_MODE_DECLARATION_BYTES = 64_000
 
 private const val DEFERRED_GUIDANCE =
     "Some deferred nested tools may be omitted from this description. They are still available on the " +

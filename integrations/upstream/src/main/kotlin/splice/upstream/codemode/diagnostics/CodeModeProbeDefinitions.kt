@@ -54,7 +54,7 @@ internal object CodeModeProbeDefinitions {
             JsonArray(
                 CodeModeManual.prepare(
                     definitions,
-                    CodeModeProbeTools.flag(input, "tool_description_first", false),
+                    CodeModeProbeTools.flag(input, "tool_description_first", true),
                 ).map(CodeModeProbeTools::wire),
             ),
         )

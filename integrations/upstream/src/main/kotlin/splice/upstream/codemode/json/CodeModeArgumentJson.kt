@@ -21,6 +21,7 @@ public class CodeModeArgumentJson internal constructor(source: String) {
         expected: String,
     ): BigInteger = CodeModeJsonTypes.unsigned(value, this, expected)
     public fun ignoreValue(): Unit = CodeModeIgnoredJson.read(cursor)
+    internal fun ignoreRawValue(): Unit = CodeModeIgnoredJson.readRaw(cursor)
 
     public fun objectFields(
         beforeField: CodeModeJsonFieldEncounter = CodeModeJsonFieldEncounter {
@@ -104,15 +105,20 @@ public class CodeModeArgumentJson internal constructor(source: String) {
         val expected = if (token == NUMBER_VALUE_TOKEN) "string containing a number" else "raw value"
         val supplied = value(expected)
         val text = (supplied as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid(supplied, expected)
-        return if (token == NUMBER_VALUE_TOKEN) CodeModeJson.number(text) else CodeModeJson.parse(text)
+        return if (token == NUMBER_VALUE_TOKEN) CodeModeJson.number(text) else rawValue(text)
+    }
+
+    private fun rawValue(text: String): JsonElement {
+        if (text.trim { it in JSON_WHITESPACE } != text) fail("RawValue has leading or trailing whitespace")
+        return CodeModeJson.raw(text)
     }
 }
 
-// why: this parser ports serde_json, which Codex 0.164 pins at 1.0.149, and serde_json's
+// why: this parser ports serde_json, which Codex 0.179 pins at 1.0.157, and serde_json's
 // Deserializer starts at `remaining_depth: 128`, so nesting deeper than 128 fails in both.
 private const val JSON_RECURSION_LIMIT = 128
 private const val NUMBER_VALUE_TOKEN = "\$serde_json::private::Number"
-private const val RAW_VALUE_TOKEN = "\$serde_json::private::RawValue"
+internal const val RAW_VALUE_TOKEN = "\$serde_json::private::RawValue"
 private val VALUE_TOKENS = setOf(NUMBER_VALUE_TOKEN, RAW_VALUE_TOKEN)
 private val NUMBER_STARTS = ('0'..'9').toSet() + '-'
 private val UNSIGNED_TYPES = setOf("u64", "usize")

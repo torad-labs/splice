@@ -35,7 +35,17 @@ class CodexMessagesOrderTest {
             messages.keys.toList(),
         )
         val tools = messages.getValue("tools") as JsonObject
-        assertEquals(listOf("functions_namespace_functions_description_prefixes", "code_mode"), tools.keys.toList())
+        assertEquals(
+            listOf(
+                "functions_namespace_functions_description_prefixes",
+                "description_prefix_budget_bytes",
+                "indirect_description_prefixes",
+                "code_mode",
+            ),
+            tools.keys.toList(),
+        )
+        val indirect = tools.getValue("indirect_description_prefixes") as JsonObject
+        assertEquals(listOf("namespaces", "builtin_tool_namespaces", "mcp_servers"), indirect.keys.toList())
         val codeMode = tools.getValue("code_mode") as JsonObject
         assertEquals(listOf("exec", "wait"), codeMode.keys.toList())
         assertEquals(listOf("description", "parameters"), (codeMode.getValue("wait") as JsonObject).keys.toList())
@@ -48,7 +58,11 @@ class CodexMessagesOrderTest {
                 "instructions_template":"Synthetic instructions.","approvals":null,"collaboration_modes":null,
                 "auto_review":null,"permissions":null,"multi_agent":null,
                 "tools":{"code_mode":{"wait":{"parameters":"{}","description":"Wait"},
-                  "exec":{"description":"Exec"}},"functions_namespace_functions_description_prefixes":{"read":"Keep"}},
+                  "exec":{"description":"Exec"}},
+                  "indirect_description_prefixes":{"mcp_servers":{"docs":"Docs"},
+                    "builtin_tool_namespaces":{"functions":"Own"},"namespaces":{"functions":"Own"}},
+                  "description_prefix_budget_bytes":600,
+                  "functions_namespace_functions_description_prefixes":{"read":"Keep"}},
                 "future_messages":{"keep":[null,"raw"]}
               }}]
             }""",

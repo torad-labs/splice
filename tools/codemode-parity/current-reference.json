@@ -1,18 +1,18 @@
 {
   "schema": 2,
   "repository": "https://github.com/openai/codex",
-  "release": "0.165.0",
-  "tag": "rust-v0.165.0",
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-  "cliSha256": "c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5",
-  "nativeHostSha256": "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
+  "release": "0.179.0",
+  "tag": "rust-v0.179.0",
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+  "cliSha256": "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316",
+  "nativeHostSha256": "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
   "target": "x86_64-unknown-linux-musl",
   "scope": "Current CodeMode API and observable gateway behavior; Linux deployment execution, all packaged native binary identities. Other platforms have no claimed interactive deployment execution.",
   "sourceRepositoryDefault": null,
   "installedPackageRootDefault": null,
   "nativeProvenanceDefault": "tools/codemode-parity/current-provenance/provenance.json",
-  "historicalContractSha256": "1447cea2a966f22f65ab0142b87825c37d06f83e36655680136005fc14422a29",
-  "nativeProvenanceSha256": "aaabd401ae39665e5be77d647034e6cf16201ef6ba9fe22024031f0de49d4d64",
+  "historicalContractSha256": "be21275e780f8622f457c72b3c363a1d860b060981334d8cce88d78cb0cd787d",
+  "nativeProvenanceSha256": "c66171b6f1d881d9b4c32b52c24aa930e71a046b5f073e072d103af63bd11276",
   "cliSourceBundle": "tools/codemode-parity/current-provenance/cli/linux-amd64.sigstore",
-  "cliSourceBundleSha256": "9e781c3bd2ffa23e1d0aebe83f552aa60f0030068a5c7d4c2ad3b363e73d2d74"
+  "cliSourceBundleSha256": "cb90533213c88088e1b076ee154f1f0c602f7afea62b9817cfca99d88cbd3c07"
 }

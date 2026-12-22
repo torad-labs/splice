@@ -102,12 +102,11 @@ verified native identities on other packaged targets are separate claims.
 Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
-The explicit ledger currently contains 70 source functions reached by 412 unique
-base oracle inputs (432 vectors included 20 identical inputs), 1,264 native-owned
-declarations, and 1,278 context/accounting units. It leaves 2,232 declarations unlinked. These are completeness blockers,
-including conservative shared helper/type census entries that still require a
-source applicability decision. They must be resolved with a concrete witness or
-an explicit source predicate; the earlier path-family assignments do not count.
+The 0.179 ledger lists 35,553 source units. 442 are compared with Splice through named
+mandatory cases, 927 belong to the packaged host, and 27,895 are context that a source
+predicate excludes. The other 6,289 are unreviewed, and 178 references are unresolved.
+These are completeness blockers for `inventory-check` and `qualify-current`. Each one
+needs a concrete witness or an explicit source predicate; a path or file name is not one.
 
 Candidate conformance runs before installation and exits successfully as
 `CANDIDATE_CONFORMANT` only after every candidate proof passes. Its sealed receipt
@@ -142,7 +141,8 @@ production formatter. Typed-content persistence through the provider is another
 required dimension. `audio-cases.ts` compiles the untouched upstream audio,
 cache and string modules against Symphonia 0.6 and generates real WAV, MP3, M4A,
 Ogg and WebM samples with ffmpeg. It compares exact native token estimates at
-keep/drop boundaries, including fragmented MP4, chained Ogg and zero cost.
+keep/drop boundaries, including chained Ogg and zero cost. For the current reference it
+adds fragmented and lossless MP4, piped and ADPCM WAV, Vorbis WebM and live Opus WebM.
 
 Execute the production candidate adapter and native oracle together with:
 

@@ -67,7 +67,10 @@ internal class CodeModeToolSurface(private val log: LogSink) {
         val enabled = CodeModeToolDefinitions.collect(tools).filter {
             it.codeModeName in documented || it.codeModeName == CodeModeToolSearch.FUNCTION_NAME
         }.map { CodeModeManual.withInputBudget(it, policy.inputSchemaMaxBytes) }
-        val nested = messages.namespacePrefixes.prompt(messages.functions(enabled))
+        val functions = messages.functions(enabled)
+        val undeclared = (documented - enabled.map { it.codeModeName }.toSet())
+            .map { CodeModeManual.NestedTool(it, "", null) }
+        val nested = messages.namespacePrefixes(functions + undeclared).prompt(functions)
         val deferred = (documented - nested.map { it.codeModeName }.toSet()).isNotEmpty()
         val beside = namespace.members(tools).filterNot {
             string(it as? JsonObject, CODE_MODE_FIELD_TYPE) in setOf("function", "custom", "namespace", "tool_search")

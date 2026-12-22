@@ -16,11 +16,13 @@ pub mod models {
     pub use super::ImageDetail;
     pub const DEFAULT_IMAGE_DETAIL:ImageDetail=ImageDetail::High;
     #[derive(Clone,Serialize,Deserialize)] #[serde(untagged)] pub enum ImageReference { Inline { image_url:String }, File { file_id:String } }
+    #[derive(Clone,Serialize,Deserialize)] #[serde(untagged)] pub enum AudioReference { Inline { audio_url:String }, File { file_id:String } }
     #[derive(Clone,Serialize,Deserialize)] #[serde(tag="type",rename_all="snake_case")]
     pub enum FunctionCallOutputContentItem {
         InputText{text:String}, InputImage{#[serde(flatten)] image:ImageReference,#[serde(skip_serializing_if="Option::is_none")] detail:Option<ImageDetail>},
-        InputAudio{audio_url:String},EncryptedContent{encrypted_content:String},
+        InputAudio{#[serde(flatten)] audio:AudioReference},EncryptedContent{encrypted_content:String},
     }
+    impl FunctionCallOutputContentItem { pub fn inline_audio(audio_url:String)->Self{Self::InputAudio{audio:AudioReference::Inline{audio_url}}} }
     pub enum FunctionCallOutputBody { Text(String), ContentItems(Vec<FunctionCallOutputContentItem>) }
     pub struct FunctionCallOutputPayload { pub body:FunctionCallOutputBody }
     pub struct ResponseInputItem { pub body:Vec<FunctionCallOutputContentItem> }
@@ -32,6 +34,8 @@ pub mod mcp {
         pub content:Vec<serde_json::Value>,pub structured_content:Option<serde_json::Value>,
         pub is_error:Option<bool>,pub meta:Option<serde_json::Value>,
     }
+    // Only the MCP result preview calls this, and no fixture reaches that function.
+    pub fn plain_output_text(_block:&serde_json::Value)->Option<&str>{unreachable!("MCP result previews have no fixture")}
 }
 pub mod tools { pub mod context {
     use super::super::models::{FunctionCallOutputContentItem,ResponseInputItem};
@@ -39,6 +43,7 @@ pub mod tools { pub mod context {
     pub trait ToolOutput {
         fn log_output(&self)->String;fn success_for_logging(&self)->bool;
         fn set_handler_duration_ms(&mut self,_ms:u64){}
+        fn output_budget_applied(&self)->bool{false}
         fn to_response_item(&self,call_id:&str,payload:&ToolPayload)->ResponseInputItem;
     }
     pub struct FunctionToolOutput {pub body:Vec<FunctionCallOutputContentItem>,pub success:Option<bool>}
@@ -60,22 +65,27 @@ impl RuntimeResponse{pub fn code_mode_host_duration(&self)->Option<Duration>{mat
 #[path="native-header.rs"] mod output;
 #[path="native-response-adapter.rs"] mod response_adapter;
 #[path="native-image-detail.rs"] mod image_detail;
+mod tool_result { use serde_json::Value as JsonValue; include!("native-tool-result.rs"); }
 use crate::openai_models::ModelInfo;
 use models::FunctionCallOutputContentItem as OutputItem;
 use tools::context::{FunctionToolOutput,ToolOutput,ToolPayload};
 use output::CodeModeToolOutput;
+use tool_result::CodeModeToolResult;
 use response_adapter::into_function_call_output_content_items;
 use image_detail::{can_request_original_image_detail,sanitize_original_image_detail as sanitize_image_detail_items};
-use native_output::{formatted_truncate_text_content_items_with_policy,truncate_function_output_items_with_policy};
+use native_output::formatted_truncate_function_output_items_with_policy;
 use protocol::TruncationPolicy;
 use OutputItem as FunctionCallOutputContentItemAlias;
 
-// These vectors use invalid audio URLs, whose source estimator uses its string-count fallback.
-fn estimate_audio_token_count(value:&str)->usize{native_string::approx_token_count(value)}
+// These vectors use invalid inline audio, whose source estimator counts the URL; current-audio-oracle.rs runs the real one.
+fn estimate_tool_audio_tokens_without_cache(audio:&models::AudioReference)->usize{match audio{
+    models::AudioReference::Inline{audio_url}=>native_string::approx_token_count(audio_url),models::AudioReference::File{..}=>unreachable!("script output carries inline audio"),
+}}
+#[derive(PartialEq,Eq)] pub enum CodeModeOutputTruncation{Client}
 mod source_functions {
     use super::*;
     use serde_json::Value as JsonValue;
-    use models::ImageReference;
+    use models::{AudioReference,ImageReference};
     use FunctionCallOutputContentItemAlias as FunctionCallOutputContentItem;
     include!("native-response-functions.rs");
     include!("native-content-result.rs");
@@ -84,7 +94,7 @@ mod source_functions {
     include!("native-output-value-impls.rs");
     pub(super) fn tool_output(v:&Value)->Value{
         let value=if let Some(payload)=v.get("payload"){
-            if v["origin"]=="mcp"{McpOutputValue(payload.clone()).code_mode_result(&ToolPayload)}else{JsonOutputValue{value:payload.clone()}.code_mode_result(&ToolPayload)}
+            if v["origin"]=="mcp"{McpOutputValue(payload.clone()).code_mode_result(&ToolPayload).into_json()}else{JsonOutputValue{value:payload.clone()}.code_mode_result(&ToolPayload).into_json()}
         }else if let Some(content)=v.get("content"){
             let items:Vec<models::FunctionCallOutputContentItem>=serde_json::from_value(content.clone()).unwrap();content_items_to_code_mode_result(&items)
         }else{JsonValue::String(v["output"].as_str().unwrap_or_default().to_string())};
@@ -99,7 +109,7 @@ mod source_functions {
             _=>RuntimeResponse::Result{cell_id,content_items,host,error_text:v["error"].as_str().map(str::to_string)},
         };
         let wall=host.unwrap_or_else(||Duration::from_millis(v["wall_millis"].as_u64().unwrap_or(0)));
-        let mut output=handle_runtime_response(&ModelInfo{supports_image_detail_original:v["supports_original"].as_bool().unwrap_or(true)},response,v["max_output_tokens"].as_u64().map(|n|n as usize),wall,v["show_cell_overhead"].as_bool().unwrap_or(false));
+        let mut output=handle_runtime_response(&ModelInfo{supports_image_detail_original:v["supports_original"].as_bool().unwrap_or(true)},response,v["max_output_tokens"].as_u64().map(|n|n as usize),CodeModeOutputTruncation::Client,wall,v["show_cell_overhead"].as_bool().unwrap_or(false));
         if let Some(duration)=v["handler_duration_millis"].as_u64(){output.set_handler_duration_ms(duration);}
         json!({"content":output.to_response_item("fixture",&ToolPayload).body,"success":output.success_for_logging()})
     }

@@ -8,14 +8,16 @@ import splice.core.util.text.UnicodeOrder
 /** Known messages follow the typed catalog's null and declaration rules; unknown fields retain their values. */
 internal object ModelMessagesOrder {
     private val model = listOf(
+        "async_compaction", "persistent_turn_budget", "apps", "plugins",
         "content_filter_guidance", "persistent_instructions", "tools", "instructions_template",
         "approvals", "collaboration_modes", "auto_review", "permissions", "multi_agent",
         "token_budget", "guardian_v2", "confirmation_policies",
     )
     private val tools = listOf(
         "history", "notes", "context_management", "incremental_tools",
-        "functions_namespace_functions_description_prefixes", "indirect_description_prefixes",
-        "send_user_message_async", "multi_agent", "code_mode", "mcp_resources",
+        "functions_namespace_functions_description_prefixes", "description_prefix_budget_bytes",
+        "indirect_description_prefixes", "send_user_message_async", "send_message_to_user_async",
+        "multi_agent", "code_mode", "mcp_resources",
     )
     private val codeMode = listOf("exec", "wait", "deferred_nested_tools_guidance", "mcp_typescript_preamble")
     private val message = listOf("description", "parameters")
@@ -27,7 +29,7 @@ internal object ModelMessagesOrder {
         "permissions",
         "multi_agent",
     )
-    private val indirect = listOf("namespaces", "mcp_servers")
+    private val indirect = listOf("namespaces", "builtin_tool_namespaces", "mcp_servers")
 
     fun ordered(value: JsonObject?): JsonObject? = value?.let {
         ordered(it, model, CatalogMessageChild(::modelChild), required)

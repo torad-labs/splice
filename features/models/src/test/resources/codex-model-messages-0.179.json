@@ -1,27 +1,27 @@
 {
   "schema": 1,
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
   "sourceFile": {
     "path": "codex-rs/protocol/src/openai_models.rs",
-    "gitBlob": "0b3a3d0e8659790786edd8c9e103cae0355affd1",
-    "sha256": "26c1127450a3b29efbdc094af8fa2218163a735a59ad1c10843cb89e4807cbf7",
+    "gitBlob": "9ddc4da94e63105a2c3fa0d6ec85f45811ef7844",
+    "sha256": "000334b24afc3623233d4d55d524a0cc041fdaf07d5c17a1945d62f55b0c02f1",
     "discovery": "dependency",
-    "units": 285
+    "units": 347
   },
   "sourceBinary": {
-    "path": "/home/me/.cache/splice/codemode-client-build/360319d8dee62d87e2d59fc0c21805d79519cfed/debug/splice-current-core-api-reference",
-    "sha256": "bfdf94d615dca1fed3ac4e992d62e751d5c1d6777f9f0f7f654b788be753b845",
-    "bytes": 596874280
+    "path": "/home/me/.cache/splice/codemode-client-build/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/debug/splice-current-core-api-reference",
+    "sha256": "d15c574f3cd391613efe9292517d1fa8f796337dcbfc82ca58070ff5b432c44f",
+    "bytes": 168223680
   },
   "sourceCommand": {
     "argv": [
-      "/home/me/.cache/splice/codemode-client-build/360319d8dee62d87e2d59fc0c21805d79519cfed/debug/splice-current-core-api-reference"
+      "/home/me/.cache/splice/codemode-client-build/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/debug/splice-current-core-api-reference"
     ],
-    "pid": 3007958,
+    "pid": 253056,
     "exitCode": 0,
     "stdin": {
-      "sha256": "7d67dec480be5024668cf7b11a5e73c6ff13c37953669b1c23e5e9f356509572",
-      "bytes": 10360
+      "sha256": "a45ae158196dd8e58af2952864891b151aecc0b7dedac6cb991c9ab9925b1e06",
+      "bytes": 6690
     }
   },
   "cases": [
@@ -414,6 +414,129 @@
       },
       "expected": {
         "instructions_template": "Legacy model instructions.",
+        "approvals": null,
+        "collaboration_modes": null,
+        "auto_review": null,
+        "permissions": null,
+        "multi_agent": null
+      }
+    },
+    {
+      "id": "model-message-budget",
+      "input": {
+        "id": "model-message-budget",
+        "operation": "model_metadata",
+        "provider": {
+          "dialect": "openai-responses",
+          "base_url": "https://fixture.invalid",
+          "auth": {
+            "kind": "api-key"
+          }
+        },
+        "models": [
+          {
+            "slug": "messages",
+            "display_name": "messages",
+            "description": null,
+            "supported_reasoning_levels": [],
+            "shell_type": "unified_exec",
+            "visibility": "list",
+            "supported_in_api": true,
+            "priority": 1,
+            "model_messages": {
+              "instructions_template": "Synthetic model instructions.",
+              "approvals": null,
+              "collaboration_modes": null,
+              "auto_review": null,
+              "permissions": null,
+              "multi_agent": null,
+              "tools": {
+                "functions_namespace_functions_description_prefixes": {
+                  "a": " first "
+                },
+                "description_prefix_budget_bytes": 1024
+              }
+            },
+            "support_verbosity": false,
+            "default_verbosity": null,
+            "apply_patch_tool_type": null,
+            "truncation_policy": {
+              "mode": "bytes",
+              "limit": 10000
+            },
+            "experimental_supported_tools": []
+          }
+        ]
+      },
+      "expected": {
+        "tools": {
+          "functions_namespace_functions_description_prefixes": {
+            "a": " first "
+          },
+          "description_prefix_budget_bytes": 1024
+        },
+        "instructions_template": "Synthetic model instructions.",
+        "approvals": null,
+        "collaboration_modes": null,
+        "auto_review": null,
+        "permissions": null,
+        "multi_agent": null
+      }
+    },
+    {
+      "id": "model-message-budget-null",
+      "input": {
+        "id": "model-message-budget-null",
+        "operation": "model_metadata",
+        "provider": {
+          "dialect": "openai-responses",
+          "base_url": "https://fixture.invalid",
+          "auth": {
+            "kind": "api-key"
+          }
+        },
+        "models": [
+          {
+            "slug": "messages",
+            "display_name": "messages",
+            "description": null,
+            "supported_reasoning_levels": [],
+            "shell_type": "unified_exec",
+            "visibility": "list",
+            "supported_in_api": true,
+            "priority": 1,
+            "model_messages": {
+              "instructions_template": "Synthetic model instructions.",
+              "approvals": null,
+              "collaboration_modes": null,
+              "auto_review": null,
+              "permissions": null,
+              "multi_agent": null,
+              "tools": {
+                "functions_namespace_functions_description_prefixes": {
+                  "a": " first "
+                },
+                "description_prefix_budget_bytes": null
+              }
+            },
+            "support_verbosity": false,
+            "default_verbosity": null,
+            "apply_patch_tool_type": null,
+            "truncation_policy": {
+              "mode": "bytes",
+              "limit": 10000
+            },
+            "experimental_supported_tools": []
+          }
+        ]
+      },
+      "expected": {
+        "tools": {
+          "functions_namespace_functions_description_prefixes": {
+            "a": " first "
+          }
+        },
+        "instructions_template": "Synthetic model instructions.",
         "approvals": null,
         "collaboration_modes": null,
         "auto_review": null,

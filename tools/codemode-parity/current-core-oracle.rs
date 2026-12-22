@@ -2,7 +2,6 @@
 extern crate self as codex_protocol;
 extern crate self as codex_code_mode;
 extern crate self as codex_utils_string;
-use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
@@ -11,17 +10,20 @@ use bm25::{DefaultTokenizer, Tokenizer, Language, Embedder, EmbedderBuilder, Sco
 
 pub const PUBLIC_TOOL_NAME: &str = "exec";
 pub const WAIT_TOOL_NAME: &str = "wait";
-pub const DEFAULT_TOOL_NAMESPACE: &str = "functions";
 #[path = "tool_name.rs"] mod tool_name;
-pub use tool_name::ToolName;
+pub use tool_name::{ToolName,DEFAULT_FUNCTION_NAMESPACE};
 #[path = "description.rs"] mod description;
 #[path = "json_schema_types.rs"] mod json_schema_types;
 pub use description::*;
-pub use json_schema_types::DEFAULT_INPUT_SCHEMA_MAX_BYTES;
+pub use json_schema_types::{DEFAULT_INPUT_SCHEMA_MAX_BYTES,SchemaComposition};
+#[path = "catalog.rs"] mod catalog;
+pub use catalog::ToolCatalogFormat;
 #[path="current-format-oracle.rs"] mod format_oracle;
 #[path="current-arguments-oracle.rs"] mod arguments_oracle;
 pub use format_oracle::{models,tools,mcp,protocol,ImageDetail,FunctionCallOutputContentItem};
 pub use format_oracle::native_string::*;
+#[path="native-string-prefix.rs"] mod native_string_prefix;
+pub use native_string_prefix::take_bytes_at_char_boundary;
 pub mod openai_models {
     use serde::Deserialize;
     #[derive(Deserialize)] pub struct CodeModeExecToolMessages { pub description: Option<String> }
@@ -31,7 +33,7 @@ pub mod openai_models {
     pub struct ModelInfo { pub supports_image_detail_original:bool }
 }
 #[path="typed-schema.rs"] mod typed_schema;
-pub use typed_schema::JsonSchema as Parameters;
+pub use typed_schema::{JsonSchema,JsonSchema as Parameters};
 #[derive(Clone)] pub struct ToolOutputSchema(Value);
 impl ToolOutputSchema { pub fn to_value(&self) -> Value { self.0.clone() } }
 #[derive(Clone)] pub struct FunctionTool { pub name: String, pub description: String, pub parameters: Parameters, pub output_schema: Option<ToolOutputSchema> }
@@ -59,13 +61,15 @@ fn definitions(v: &Value) -> Vec<ToolDefinition> {
         if let Some(namespace)=tool["namespace"].as_str() { specs.push(ToolSpec::Namespace(NamespaceTool{name:namespace.to_string(),description:text(tool,"namespace_description"),tools:vec![if tool["kind"]=="freeform"{ResponsesApiNamespaceTool::Custom(freeform(tool))}else{ResponsesApiNamespaceTool::Function(function(tool))}]})); }
         else { specs.push(spec(&t)); }
     }
-    tool_definitions::collect_code_mode_tool_definitions(&specs,usize_value(v,"code_mode_input_schema_max_bytes"),v["tool_description_first"].as_bool().unwrap_or(false))
+    tool_definitions::collect_code_mode_tool_definitions(&specs,schema_options(v),ToolCatalogFormat::Legacy)
 }
+// Splice keeps the release defaults: legacy ALL_TOOLS entries and legacy schema composition.
+fn schema_options(v:&Value)->tool_definitions::CodeModeSchemaOptions {tool_definitions::CodeModeSchemaOptions{input_schema_max_bytes:usize_value(v,"code_mode_input_schema_max_bytes"),composition:SchemaComposition::Legacy}}
 fn strip(mut tools:Vec<ToolDefinition>)->Value {for t in &mut tools{t.input_schema=None;t.output_schema=None;} json!({"prepared":tools})}
 fn raw_definitions(v:&Value)->Vec<ToolDefinition> {v["tools"].as_array().unwrap_or(&Vec::new()).iter().map(|tool|ToolDefinition{
     name:tool_definitions::code_mode_name_for_tool_name(&ToolName::new(tool["namespace"].as_str().map(str::to_string),text(tool,"name"))),
     tool_name:ToolName::new(tool["namespace"].as_str().map(str::to_string),text(tool,"name")),description:text(tool,"description"),kind:if tool["kind"]=="freeform"{CodeModeToolKind::Freeform}else{CodeModeToolKind::Function},
-    input_schema:optional(tool,"input_schema"),input_schema_max_bytes:usize_value(tool,"input_schema_max_bytes"),output_schema:optional(tool,"output_schema"),
+    signature:None,input_schema:optional(tool,"input_schema"),input_schema_max_bytes:usize_value(tool,"input_schema_max_bytes"),output_schema:optional(tool,"output_schema"),
 }).collect()}
 fn evaluate(v: &Value) -> Value {
     match v["operation"].as_str().unwrap() {
@@ -88,20 +92,20 @@ fn evaluate(v: &Value) -> Value {
             json!({"matches":matches.iter().map(|matched|json!({"index":matched.id,"score":matched.score})).collect::<Vec<_>>()})
         },
         "prepare" => strip(definitions(v)),
-        "augment" => strip(raw_definitions(v).into_iter().map(augment_tool_definition).collect()),
+        "augment" => strip(raw_definitions(v).into_iter().map(|tool|augment_tool_definition(tool,SchemaComposition::Legacy)).collect()),
         "schema_projection" => json!({"schema":serde_json::from_value::<Parameters>(v["schema"].clone()).ok()}),
-        "collect" => { let specs=v["specs"].as_array().unwrap().iter().map(spec).collect::<Vec<_>>();strip(tool_definitions::collect_code_mode_tool_definitions(&specs,usize_value(v,"code_mode_input_schema_max_bytes"),v["tool_description_first"].as_bool().unwrap_or(false))) },
+        "collect" => { let specs=v["specs"].as_array().unwrap().iter().map(spec).collect::<Vec<_>>();strip(tool_definitions::collect_code_mode_tool_definitions(&specs,schema_options(v),ToolCatalogFormat::Legacy)) },
         "describe" => {
             let raw=v["tools"].as_array().unwrap_or(&Vec::new()).iter().map(|tool|ToolDefinition{
                 name:tool_definitions::code_mode_name_for_tool_name(&ToolName::new(tool["namespace"].as_str().map(str::to_string),text(tool,"name"))),
                 tool_name:ToolName::new(tool["namespace"].as_str().map(str::to_string),text(tool,"name")),description:text(tool,"description"),kind:if tool["kind"]=="freeform"{CodeModeToolKind::Freeform}else{CodeModeToolKind::Function},
-                input_schema:optional(tool,"input_schema"),input_schema_max_bytes:usize_value(tool,"input_schema_max_bytes"),output_schema:optional(tool,"output_schema"),
+                signature:None,input_schema:optional(tool,"input_schema"),input_schema_max_bytes:usize_value(tool,"input_schema_max_bytes"),output_schema:optional(tool,"output_schema"),
             }).collect::<Vec<_>>();
             let mut namespaces=BTreeMap::new();
             for tool in v["tools"].as_array().unwrap_or(&Vec::new()) {if let Some(name)=tool["namespace"].as_str(){namespaces.insert(name.to_string(),ToolNamespaceDescription{name:name.to_string(),description:text(tool,"namespace_description")});}}
             let opts=&v["options"];let mut messages=None;
             if let Some(m)=opts.get("messages"){messages=Some(openai_models::CodeModeToolMessages{exec:m.get("exec_description").map(|s|openai_models::CodeModeExecToolMessages{description:s.as_str().map(str::to_string)}),deferred_nested_tools_guidance:m["deferred_guidance"].as_str().map(str::to_string),mcp_typescript_preamble:m["mcp_preamble"].as_str().map(str::to_string)});}
-            json!({"description":build_exec_tool_description(&raw,&[],&namespaces,opts["default_yield_time_ms"].as_u64().unwrap_or(30000),opts["code_mode_only"].as_bool().unwrap_or(true),if opts["image_detail_visible"].as_bool().unwrap_or(true){ImageDetailVisibility::Visible}else{ImageDetailVisibility::Hidden},if opts["discovery"]=="ranked_search"{DeferredToolDiscovery::RankedSearch}else{DeferredToolDiscovery::Catalog},messages.as_ref())})
+            json!({"description":build_exec_tool_description_and_definitions(&raw,&[],&namespaces,opts["default_yield_time_ms"].as_u64().unwrap_or(30000),opts["code_mode_only"].as_bool().unwrap_or(true),if opts["image_detail_visible"].as_bool().unwrap_or(true){ImageDetailVisibility::Visible}else{ImageDetailVisibility::Hidden},if opts["discovery"]=="ranked_search"{DeferredToolDiscovery::RankedSearch}else{DeferredToolDiscovery::Catalog},false,ToolCatalogFormat::Legacy,SchemaComposition::Legacy,messages.as_ref()).0})
         },
         "search" => {
             let entries = if let Some(entries)=v["entries"].as_array(){entries.clone()}else{v["tools"].as_array().unwrap_or(&Vec::new()).iter().map(|tool|json!({"tools":[tool],"search_text":format!("{} {}",text(tool,"name"),text(tool,"description"))})).collect()};
@@ -113,7 +117,7 @@ fn evaluate(v: &Value) -> Value {
             let mut matches=scorer.matches(&embedder.embed(&text(&v["arguments"],"query"))); matches.sort_by(|a,b|b.score.total_cmp(&a.score).then(a.id.cmp(&b.id)));
             let allowed=v["allowed_names"].as_array().map(|values|values.iter().filter_map(Value::as_str).collect::<Vec<_>>());
             let limit=v["arguments"]["limit"].as_u64().unwrap_or(8) as usize;let mut selected=Vec::new();let mut seen=std::collections::BTreeSet::new();
-            for matched in matches {for tool in entries[matched.id]["tools"].as_array().unwrap(){let mut input=json!({"tools":[tool]});input["tool_description_first"]=v["tool_description_first"].clone();for definition in definitions(&input){if allowed.as_ref().is_some_and(|names|!names.contains(&definition.name.as_str()))||!seen.insert(definition.name.clone()){continue;}selected.push(json!({"name":normalize_code_mode_identifier(&definition.name),"description":definition.description}));if selected.len()>=limit{return json!({"tools":selected});}}}}
+            for matched in matches {for tool in entries[matched.id]["tools"].as_array().unwrap(){let input=json!({"tools":[tool]});for definition in definitions(&input){if allowed.as_ref().is_some_and(|names|!names.contains(&definition.name.as_str()))||!seen.insert(definition.name.clone()){continue;}selected.push(json!({"name":normalize_code_mode_identifier(&definition.name),"description":definition.description}));if selected.len()>=limit{return json!({"tools":selected});}}}}
             json!({"tools":selected})
         },
         _ => panic!("unknown current core fixture"),

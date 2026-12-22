@@ -12,6 +12,10 @@ private const val OGG_SERIAL_OFFSET: Int = 14
 // why: The Ogg granule position begins at byte six of a page header.
 private const val OGG_GRANULE_OFFSET: Int = 6
 
+// why: Byte five of a page header holds its flags, where bit 2 marks a logical stream's last page.
+private const val OGG_FLAGS_OFFSET: Int = 5
+private const val OGG_LAST_PAGE: Int = 4
+
 // why: An Ogg stream serial number and Vorbis sample rate occupy four bytes.
 private const val OGG_WORD_BYTES: Int = 4
 
@@ -28,19 +32,21 @@ private const val OGG_OPUS_HEADER_BYTES: Int = 19
 private const val OGG_OPUS_RATE: Int = 48_000
 
 internal object NativeOggDuration {
-    fun read(data: NativeAudioBytes): Double? {
+    fun read(data: NativeAudioBytes): NativeAudioTime? {
         var offset = 0
         var track: Track? = null
-        var granule: Long? = null
         while (data.has(offset, OGG_HEADER_BYTES)) {
             val page = page(data, offset) ?: break
             if (track == null) track = track(data, page.payload, page.serial)
-            if (page.serial == track?.serial) granule = page.granule
+            val ended = track?.takeIf { page.last && it.serial == page.serial }
+            if (ended != null) {
+                // Symphonia's declared track duration retains codec delay; token estimates do not trim Opus preskip.
+                return page.granule.takeIf { it >= 0 }?.let { NativeAudioTime(it, ended.rate) }
+            }
             offset = page.end
         }
-        val selected = track ?: return null
-        // Symphonia's declared track duration retains codec delay; token estimates do not trim Opus preskip.
-        return granule?.takeIf { it >= 0 }?.toDouble()?.div(selected.rate)
+        // Only a stream's marked last page states its length, so a recording that was cut short has none.
+        return null
     }
 
     private fun page(data: NativeAudioBytes, offset: Int): Page? {
@@ -55,6 +61,7 @@ internal object NativeOggDuration {
                 payload + size,
                 data.little(offset + OGG_SERIAL_OFFSET, OGG_WORD_BYTES),
                 data.little(offset + OGG_GRANULE_OFFSET, OGG_LONG_BYTES),
+                data.byte(offset + OGG_FLAGS_OFFSET) and OGG_LAST_PAGE != 0,
             )
         } else {
             null
@@ -71,5 +78,5 @@ internal object NativeOggDuration {
     }
 
     private data class Track(val serial: Long, val rate: Long)
-    private data class Page(val payload: Int, val end: Int, val serial: Long, val granule: Long)
+    private data class Page(val payload: Int, val end: Int, val serial: Long, val granule: Long, val last: Boolean)
 }

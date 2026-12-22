@@ -89,7 +89,7 @@ public enum class Knob(
     CODE_MODE_DEFAULT_EXEC_YIELD_TIME_MS(
         "codeModeDefaultExecYieldTimeMs",
         listOf(), // head-only: no env alias
-        // Codex's configured foreground exec budget (codex-rs/core/src/config/mod.rs:1206 at rust-v0.164.0); the
+        // Codex's configured foreground exec budget (codex-rs/core/src/config/mod.rs:1314 at rust-v0.179.0); the
         // protocol's own fallback in code-mode-protocol/src/runtime.rs stays ten seconds.
         KnobDefault.Count(30_000L),
         rule = CountRule.STRICT_COUNT,
@@ -99,7 +99,8 @@ public enum class Knob(
     CODE_MODE_TOOL_DESCRIPTION_FIRST(
         "codeModeToolDescriptionFirst",
         listOf(), // head-only: no env alias
-        KnobDefault.Flag(false),
+        // Codex rust-v0.179.0 dropped its setting and always writes a tool's own instructions first.
+        KnobDefault.Flag(true),
         restartRequired = true,
         scope = KnobScope.ROUTE_ONLY,
     ),

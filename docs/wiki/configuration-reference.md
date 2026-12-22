@@ -743,7 +743,7 @@ Scope codes:
 | `showReasoning` | text | `text` | live | B | `CLAUDEX_SHOW_REASONING`, `CODEX_SHOW_REASONING` | Where reasoning shows: `text`, `thinking`, `off`. |
 | `replayReasoning` | bool | true | live | B | `CLAUDEX_REPLAY_REASONING`, `CODEX_REPLAY_REASONING` | Include earlier reasoning in the input where supported. |
 | `codeModeDefaultExecYieldTimeMs` | int | 30000 | restart | H | — | Default foreground Code Mode exec observation window; a pragma can override. |
-| `codeModeToolDescriptionFirst` | bool | false | restart | H | — | Put tool instructions before namespace guidance. |
+| `codeModeToolDescriptionFirst` | bool | true | restart | H | — | Put tool instructions before namespace guidance. |
 | `codeModeShowCellOverhead` | bool | false | restart | H | — | Include handler, host and overhead timings in native tool output. |
 | `codeModeToolInputSchemaMaxBytes` | int | unset | restart | H | — | Larger tool declaration byte budget; the bundled minimum still holds. |
 | `codeModeUnifiedImageBudget` | bool | false | restart | H | — | Hide legacy image-detail guidance for a model that takes original-size images. |

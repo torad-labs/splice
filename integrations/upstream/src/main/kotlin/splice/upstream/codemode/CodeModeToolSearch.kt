@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/tools/src/code_mode.rs and core/src/tools/handlers/tool_search_spec.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/tools/src/code_mode.rs and core/src/tools/handlers/tool_search_spec.rs @ rust-v0.179.0.
 package splice.upstream.codemode
 
 import kotlinx.serialization.json.JsonObject
@@ -11,7 +11,7 @@ import kotlinx.serialization.json.putJsonObject
 public object CodeModeToolSearch {
     public const val FUNCTION_NAME: String = splice.upstream.ToolSearchWire.TOOL_SEARCH_NAME
 
-    // why: Codex rust-v0.164.0 tools/src/tool_discovery.rs:7 sets TOOL_SEARCH_DEFAULT_LIMIT = 8.
+    // why: Codex rust-v0.179.0 tools/src/tool_discovery.rs:6 sets TOOL_SEARCH_DEFAULT_LIMIT = 8.
     public const val DEFAULT_LIMIT: Int = 8
     public const val GUIDANCE: String =
         "Use `await tools.tool_search({query: \"...\", limit: 8})` for BM25-ranked discovery of deferred tools " +

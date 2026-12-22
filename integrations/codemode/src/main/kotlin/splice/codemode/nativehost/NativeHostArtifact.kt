@@ -9,8 +9,8 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 
-internal const val NATIVE_HOST_RELEASE: String = "0.165.0"
-internal const val NATIVE_HOST_SOURCE_REVISION: String = "360319d8dee62d87e2d59fc0c21805d79519cfed"
+internal const val NATIVE_HOST_RELEASE: String = "0.179.0"
+internal const val NATIVE_HOST_SOURCE_REVISION: String = "def35dcf1e9d26e96d542cbe87d9db15d088cb6b"
 
 /** A verified bundled host. It never searches PATH, a Codex installation, or a user-controlled cache. */
 public class NativeHostArtifact : AutoCloseable {

@@ -11,7 +11,7 @@ import splice.core.util.JsonWire
 import splice.upstream.codemode.json.CodeModeJson
 import splice.upstream.codemode.json.CodeModeJsonException
 
-/** The resolved MCP error value used by Codex 0.165, after an owned JSON-RPC error response. */
+/** The resolved MCP error value used by Codex 0.179, after an owned JSON-RPC error response. */
 public object CodeModeMcpRpcErrors {
     private val integer = Regex("-?(0|[1-9][0-9]*)")
 

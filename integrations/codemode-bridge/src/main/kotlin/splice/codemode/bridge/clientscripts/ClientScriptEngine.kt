@@ -92,8 +92,9 @@ internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private 
     ): NativeCodeModeCell {
         val native = opened()
         val policy = run.turn.toolPolicy
-        val definitions = CodeModeCatalogMessages(policy.modelMessages).namespacePrefixes.codeMode(
-            CodeModeManual.prepare(run.turn.toolDefinitions, policy.toolDescriptionFirst),
+        val tools = run.turn.toolDefinitions
+        val definitions = CodeModeCatalogMessages(policy.modelMessages).namespacePrefixes(tools).codeMode(
+            CodeModeManual.prepare(tools, policy.toolDescriptionFirst),
         )
         val options = invocation.options.copy(
             toolCallId = run.call.callId,

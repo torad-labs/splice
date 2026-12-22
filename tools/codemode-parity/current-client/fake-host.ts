@@ -101,7 +101,8 @@ server.addService(definition.codex.code_mode.v1.CodeModeHost.service,{
       if(mode === "callback-cancel-before-invoke") write(lease,"OpenSession",{tool_call_cancelled:{invocation_id:invocation}});
       setTimeout(()=>{
         write(subscription,"SubscribeToToolCalls",tool);
-        if(mode === "callback-repeated-id") write(subscription,"SubscribeToToolCalls",tool);
+        // The first call must be running: sent together, whether it starts before the session fails is up to the scheduler.
+        if(mode === "callback-repeated-id") setTimeout(()=>write(subscription,"SubscribeToToolCalls",tool),10);
       },5);
     }
     if(mode.startsWith("notification-") || mode === "wait-missing-completed-notification") {

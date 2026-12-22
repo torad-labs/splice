@@ -32,7 +32,7 @@ internal class CodeModeGatewayFreeformRequests(
     suspend fun prepare(manager: CodexCodeModeBridge, callbacks: List<JsonObject>): BuiltTurn {
         val results = callbacks.map { callback ->
             effect.apply(callback)
-            // PORT-OF: core/src/tools/handlers/apply_patch.rs @ rust-v0.165.0.
+            // PORT-OF: core/src/tools/handlers/apply_patch.rs @ rust-v0.179.0.
             // ApplyPatchToolOutput::code_mode_result defines the value independently of process stdout.
             // The builtin guest value is empty only after the actual patch tool has completed successfully.
             CodeModeResult(

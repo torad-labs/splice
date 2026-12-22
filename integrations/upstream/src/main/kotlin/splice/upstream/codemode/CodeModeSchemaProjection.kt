@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/tools/src/json_schema/types.rs @ rust-v0.164.0 (serde-supported schema representation).
+// PORT-OF: codex-rs/tools/src/json_schema/types.rs @ rust-v0.179.0 (serde-supported schema representation).
 package splice.upstream.codemode
 
 import kotlinx.serialization.json.JsonArray

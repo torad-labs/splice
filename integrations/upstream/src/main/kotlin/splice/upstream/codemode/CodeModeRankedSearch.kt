@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/core/src/tools/handlers/tool_search.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/core/src/tools/handlers/tool_search.rs @ rust-v0.179.0.
 package splice.upstream.codemode
 
 import kotlinx.serialization.json.JsonNull
@@ -15,7 +15,7 @@ import java.math.BigInteger
 public class CodeModeRankedSearch(
     private val entries: List<CodeModeSearchEntry>,
     allowedNames: Set<String>,
-    toolDescriptionFirst: Boolean = false,
+    toolDescriptionFirst: Boolean = true,
 ) {
     private val index = CodeModeBm25(entries.map { it.searchText })
     private val reachable = entries.flatMap { it.tools }.filter { it.codeModeName in allowedNames }

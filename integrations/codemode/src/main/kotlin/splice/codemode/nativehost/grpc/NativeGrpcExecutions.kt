@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/code-mode/src/grpc_session/state.rs at rust-v0.164.0.
+// PORT-OF: codex-rs/code-mode/src/grpc_session/state.rs at rust-v0.179.0.
 package splice.codemode.nativehost.grpc
 
 import com.google.protobuf.DynamicMessage
@@ -11,9 +11,10 @@ import splice.codemode.nativehost.grpc.state.NativeGrpcPendingCallback
 import java.io.IOException
 import java.util.UUID
 
-// why: Codex rust-v0.164.0 code-mode-protocol/src/host/mod.rs:13 sets MAX_PENDING_DELEGATE_CALLS = 1_024, which
-// code-mode/src/grpc_session/state.rs:229 and :267 compare with pending invocations plus notifications.
-private const val NATIVE_GRPC_PENDING_CALLBACKS: Int = 1_024
+// why: Codex rust-v0.179.0 code-mode-protocol/src/host.rs:7 sets MAX_PENDING_DELEGATE_CALLS = 4_096, which
+// code-mode/src/grpc_session/state.rs:256 and :295 compare with pending invocations plus notifications. The host
+// keeps to 1,024 unless the session's opening request asks for more.
+internal const val NATIVE_GRPC_PENDING_CALLBACKS: Int = 4_096
 private const val NATIVE_GRPC_EXECUTION_KEY: String = "execution_id"
 private const val NATIVE_GRPC_CELL_KEY: String = "cell_id"
 

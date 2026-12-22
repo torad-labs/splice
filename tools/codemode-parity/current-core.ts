@@ -23,6 +23,7 @@ import { assertMcpSearchRank, mcpSearchRankFixtures } from "./current-cli/mcp-se
 export async function prepareCurrentCoreOracleSources(directory: string, lock: CurrentReference, inventory: CurrentInventory, save: (name: string, value: string | Uint8Array) => Promise<unknown>): Promise<void> {
     const sourceRepository = await resolveCurrentSource(lock, lock.sourceRepositoryDefault ?? undefined);
     const sources = [["description.rs", "codex-rs/code-mode-protocol/src/description.rs"], ["json_schema_types.rs", "codex-rs/code-mode-protocol/src/json_schema_types.rs"],
+      ["type_expression.rs", "codex-rs/code-mode-protocol/src/json_schema_types/type_expression.rs"], ["catalog.rs", "codex-rs/code-mode-protocol/src/catalog.rs"],
       ["tool_definitions.rs", "codex-rs/tools/src/code_mode.rs"], ["tool_name.rs", "codex-rs/protocol/src/tool_name.rs"],
       ["native-header.rs", "codex-rs/core/src/tools/code_mode/output.rs"], ["native-response-adapter.rs", "codex-rs/core/src/tools/code_mode/response_adapter.rs"],
       ["native-image-detail.rs", "codex-rs/tools/src/image_detail.rs"], ["native-string.rs", "codex-rs/utils/string/src/truncate.rs"], ["native-output.rs", "codex-rs/utils/output-truncation/src/lib.rs"],
@@ -64,6 +65,20 @@ export async function prepareCurrentCoreOracleSources(directory: string, lock: C
     const jsonMethodSource = await saveRust("native-json-output-method.rs", toolOutputFile, Buffer.from(jsonMethod.source), jsonMethod.unit.start);
     const mcpMethodSource = await saveRust("native-mcp-output-method.rs", toolOutputFile, Buffer.from(mcpMethod.source), mcpMethod.unit.start);
     await save("native-output-value-impls.rs", `impl JsonOutputValue {\n${jsonMethodSource}\n}\nimpl McpOutputValue {\n${mcpMethodSource}\n}\n`);
+    const resultFile = "codex-rs/code-mode-protocol/src/session.rs", resultSnippets: string[] = [];
+    const resultSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${resultFile}`], directory);
+    assert.equal(resultSource.exitCode, 0, resultSource.stderr);
+    const resultBytes = Buffer.from(resultSource.stdout), resultImpls = /^impl(?: From<JsonValue> for)? CodeModeToolResult \{/;
+    const resultUnits = inventory.units.filter(unit => unit.file === resultFile && (unit.kind === "enum_item" && unit.label === "CodeModeToolResult"
+      || unit.kind === "impl_item" && resultImpls.test(resultBytes.subarray(unit.start, unit.end).toString())));
+    assert.equal(resultUnits.length, 3, "source inventory omitted the nested tool result conversions");
+    for (const [index, unit] of resultUnits.entries()) resultSnippets.push(await saveRust(`native-tool-result-${index}.rs`, resultFile, resultBytes.subarray(unit.start, unit.end), unit.start));
+    await save("native-tool-result.rs", resultSnippets.join("\n\n") + "\n");
+    const stringFile = "codex-rs/utils/string/src/lib.rs", prefixUnit = inventory.units.find(unit => unit.file === stringFile && unit.kind === "function_item" && unit.label === "take_bytes_at_char_boundary");
+    assert.ok(prefixUnit, "source inventory omitted the UTF-8 prefix helper");
+    const stringSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${stringFile}`], directory);
+    assert.equal(stringSource.exitCode, 0, stringSource.stderr);
+    await saveRust("native-string-prefix.rs", stringFile, Buffer.from(stringSource.stdout).subarray(prefixUnit.start, prefixUnit.end), prefixUnit.start);
     const waitFile = "codex-rs/core/src/tools/code_mode/wait_handler.rs";
     const waitSource = await capturedCommand(["git", "-C", sourceRepository, "show", `${lock.sourceRevision}:${waitFile}`], directory);
     assert.equal(waitSource.exitCode, 0, waitSource.stderr);
@@ -103,16 +118,16 @@ export function currentCoreFixtures(): Fixture[] {
     { $ref: "#/%24defs/a", $defs: { a: { type: "string" } }, type: "null" },
     { type: "object", properties: Object.fromEntries(Array.from({ length: 80 }, (_, index) => [`field_${index}`, { type: "string", description: "budget ".repeat(20) }])) },
   ];
-  for (let index = 0; index < schemaCases.length; index++) for (const first of [false, true]) {
+  for (let index = 0; index < schemaCases.length; index++) {
     const tool = { name: `fixture_${index}`, description: "Tool documentation.", input_schema: schemaCases[index], output_schema: schemaCases[schemaCases.length - index - 1], kind: "function" };
-    vectors.push({ operation: "augment", tools: [tool], tool_description_first: first });
+    vectors.push({ operation: "augment", tools: [tool] });
     vectors.push({ operation: "describe", tools: [tool], options: { code_mode_only: true } });
   }
   for (const namespace of [undefined, "mcp__fixture__"]) vectors.push({ operation: "describe",
     tools: ["z", "a", "z"].map(name => ({ name, namespace, namespace_description: " Namespace instructions. ", description: `Tool ${name}`, input_schema: { type: "object", properties: {} } })),
     options: { code_mode_only: true, messages: { exec_description: "", deferred_guidance: "", mcp_preamble: "" } } });
   const names = ["z", "a-b", "a_b", "λ雪", "9lead", "", "exec", "wait", "$valid", "leading__", "_private"];
-  for (const first of [false, true]) vectors.push({ operation: "prepare", tool_description_first: first,
+  vectors.push({ operation: "prepare",
     tools: names.flatMap(name => [undefined, "functions", "mcp__fixture__", "edge_", "edge"].map(namespace => ({ name, namespace, description: `Tool ${name}`, namespace_description: " Namespace instructions. ", input_schema: { type: "object" }, kind: name === "_private" ? "freeform" : "function" }))) });
   for (const code_mode_only of [false, true]) for (const image_detail_visible of [false, true]) for (const discovery of ["catalog", "ranked_search"]) for (const messages of [undefined, { exec_description: "", deferred_guidance: "", mcp_preamble: "" }, { exec_description: "Yield {{ default_exec_yield_time_ms }} / {{ image_helper }}", deferred_guidance: "Custom discovery.", mcp_preamble: "type Sample = string;" }]) {
     vectors.push({ operation: "describe", tools: [], deferred: true, options: { code_mode_only, image_detail_visible, discovery, default_yield_time_ms: 1234, messages } });
@@ -120,7 +135,7 @@ export function currentCoreFixtures(): Fixture[] {
   const specs = [{ type: "function", name: "alpha", description: "Top-level", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
     { type: "namespace", name: "mcp__fixture__", description: "Namespace guidance", tools: [{ type: "function", name: "search", description: "Search documents", parameters: { type: "object" }, output_schema: { type: "object", properties: { content: { type: "array" }, structuredContent: { type: "string" } }, required: ["content"] } }, { type: "custom", name: "raw", description: "Raw input" }] },
     { type: "tool_search", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" } }, required: ["query"] } }, { type: "web_search" }, { type: "function", name: "exec" }, { type: "function", name: "wait" }];
-  for (const first of [false, true]) vectors.push({ operation: "collect", specs, tool_description_first: first });
+  vectors.push({ operation: "collect", specs });
   for (const budget of [0, 1, 16000, 24000]) vectors.push({ operation: "prepare", code_mode_input_schema_max_bytes: budget, tools: [{ name: "budget", description: "Budget", input_schema: schemaCases.at(-1), input_schema_max_bytes: budget }] });
   const tools = [{ name: "read_file", description: "Read repository file contents" }, { name: "search_files", description: "Search repository documents by query" }, { name: "weather", description: "Weather city forecast" }, { name: "write_file", description: "Write repository file contents" }].map(tool => ({ ...tool, input_schema: { type: "object" } }));
   for (const query of ["read file", "repository contents", "WEATHERS", "irrelevant", "the and of", "école 汉字 read", "read read read"]) {

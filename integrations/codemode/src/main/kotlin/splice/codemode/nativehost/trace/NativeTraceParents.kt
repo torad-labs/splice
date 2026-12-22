@@ -7,7 +7,7 @@ import io.opentelemetry.api.trace.TraceState
 import io.opentelemetry.context.Context
 
 // why: a W3C trace-id is 32 hex digits, held as a u128 by opentelemetry 0.31.0 src/trace_context.rs:94, the
-// version Codex rust-v0.164.0 pins.
+// version Codex rust-v0.179.0 pins.
 private const val NATIVE_TRACE_ID_HEX_DIGITS = 32
 
 // why: a W3C parent-id is 16 hex digits, held as a u64 by opentelemetry 0.31.0 src/trace_context.rs:155.

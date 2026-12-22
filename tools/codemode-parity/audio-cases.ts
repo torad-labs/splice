@@ -71,7 +71,8 @@ async function prepareCurrentAudioOracle(directory: string, pin: { sourceRevisio
   const sourceRepository = await resolveCurrentSource(pin);
   const sources: Array<[string, string]> = [
     ["native-string.rs", "codex-rs/utils/string/src/truncate.rs"], ["native-cache.rs", "codex-rs/utils/cache/src/lib.rs"],
-    ["native-audio.rs", "codex-rs/utils/audio/src/lib.rs"], ["official-Cargo.lock", "codex-rs/Cargo.lock"],
+    ["native-audio.rs", "codex-rs/utils/audio/src/lib.rs"], ["wav.rs", "codex-rs/utils/audio/src/wav.rs"], ["mp4.rs", "codex-rs/utils/audio/src/mp4.rs"],
+    ["official-Cargo.lock", "codex-rs/Cargo.lock"],
     ["official-workspace-Cargo.toml", "codex-rs/Cargo.toml"], ["official-audio-Cargo.toml", "codex-rs/utils/audio/Cargo.toml"],
     ["official-cache-Cargo.toml", "codex-rs/utils/cache/Cargo.toml"], ["official-config-Cargo.toml", "codex-rs/config/Cargo.toml"],
   ];
@@ -81,7 +82,7 @@ async function prepareCurrentAudioOracle(directory: string, pin: { sourceRevisio
     assert.equal(source.exitCode, 0, source.stderr); await save(target, source.stdout);
     sourceArtifacts.push({ source: path, artifact: await artifact(resolve(directory, target)) });
   }
-  await save("oracle.rs", await readFile(resolve(import.meta.dir, "audio-oracle.rs")));
+  await save("oracle.rs", await readFile(resolve(import.meta.dir, "current-audio-oracle.rs")));
   await save("Cargo.toml", await readFile(resolve(import.meta.dir, "current-audio.toml")));
   const projectLock = await readFile(resolve(import.meta.dir, "current-audio.lock"), "utf8");
   assertRustDependencyClosure(await readFile(resolve(directory, "official-Cargo.lock"), "utf8"), projectLock);
@@ -106,6 +107,16 @@ async function prepareCurrentAudioOracle(directory: string, pin: { sourceRevisio
   return build;
 }
 type Sample = { name: string; mime: string; path: string };
+const currentSamples: ReadonlyArray<[name: string, mime: string, args: string[]]> = [
+  ["fragmented.m4a", "audio/mp4", ["-c:a", "aac", "-movflags", "frag_keyframe+empty_moov"]],
+  ["fragments-after-first.m4a", "audio/mp4", ["-c:a", "aac", "-movflags", "frag_keyframe", "-frag_duration", "300000"]],
+  ["lossless.m4a", "audio/x-m4a", ["-c:a", "alac"]],
+  ["piped-pcm.wav", "audio/x-wav", ["-c:a", "pcm_s16le", "-f", "wav", "pipe:1"]],
+  ["piped-a-law.wav", "audio/wav", ["-ar", "8000", "-c:a", "pcm_alaw", "-f", "wav", "pipe:1"]],
+  ["adpcm.wav", "audio/wav", ["-ar", "22050", "-c:a", "adpcm_ms"]],
+  ["vorbis.webm", "audio/webm", ["-ac", "2", "-c:a", "libvorbis"]],
+  ["live-opus.webm", "audio/webm", ["-c:a", "libopus", "-f", "webm", "-live", "1", "pipe:1"]],
+];
 export async function runAudioCases(java: string, jar: string, probeRunner: string, evidence: string, runId: string, cases: CaseEvidence[], sourceRevision = revision): Promise<void> {
   const family = cases.find(item => item.id === "runtime.output-content")!;
   const directory = resolve(evidence, `${runId}.native-audio`);
@@ -123,10 +134,13 @@ export async function runAudioCases(java: string, jar: string, probeRunner: stri
       assert.equal(produced.exitCode, 0, produced.stderr);
       samples.push({ name: `${name}-${duration}`, mime: mime!, path });
     }
-    const fragmented = resolve(directory, "fragmented.m4a");
-    const fragment = await command(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-      "-t", "1.0", "-ac", "1", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov", fragmented]);
-    assert.equal(fragment.exitCode, 0, fragment.stderr); samples.push({ name: "fragmented-m4a", mime: "audio/mp4", path: fragmented });
+    // Codex 0.179 measures these kinds; earlier releases charged some of them by their encoded size, and Splice follows 0.179.
+    if (sourceRevision !== revision) for (const [name, mime, args] of currentSamples) {
+      const path = resolve(directory, name), piped = args.at(-1) === "pipe:1";
+      const target = piped ? ["bash", "-c", 'exec "$@" > "$0"', path] : [];
+      const produced = await command([...target, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1.01", ...args, ...(piped ? [] : [path])]);
+      assert.equal(produced.exitCode, 0, produced.stderr); samples.push({ name, mime, path });
+    }
     const chained = resolve(directory, "chained.ogg");
     await writeFile(chained, Buffer.concat([await readFile(samples.find(item => item.name === "ogg-1.0")!.path), await readFile(samples.find(item => item.name === "ogg-0.11")!.path)]));
     samples.push({ name: "chained-ogg", mime: "audio/ogg", path: chained });

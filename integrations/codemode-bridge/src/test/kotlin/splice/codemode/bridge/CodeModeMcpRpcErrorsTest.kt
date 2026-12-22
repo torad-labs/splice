@@ -14,10 +14,10 @@ import splice.core.util.JsonScalars
 class CodeModeMcpRpcErrorsTest {
     @Test
     fun `owned RPC failures resolve to the twelve actual signed Codex CLI values`() {
-        val bytes = checkNotNull(javaClass.getResourceAsStream("/codemode/mcp-rpc-errors-0.165.json"))
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/codemode/mcp-rpc-errors-0.179.json"))
             .use { it.readBytes().decodeToString() }
         val proof = Json.parseToJsonElement(bytes) as JsonObject
-        assertEquals("360319d8dee62d87e2d59fc0c21805d79519cfed", JsonScalars.str(proof, "sourceRevision"))
+        assertEquals("def35dcf1e9d26e96d542cbe87d9db15d088cb6b", JsonScalars.str(proof, "sourceRevision"))
         val vectors = proof.getValue("vectors") as JsonArray
         assertEquals(12, vectors.size)
         for (element in vectors) {

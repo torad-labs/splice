@@ -22,7 +22,7 @@ ModelDiscoveryConfig.kt, ChatEffortVocabularyConfig.kt; core/src/main/kotlin/spl
 - **Strings, numbers, booleans.** Strings are quoted, integers bare, booleans `true`/`false` unquoted. Values
   under `[defaults]` and `[heads.<key>.overrides]` are always quoted strings, even numbers.
 - **Code Mode controls** belong only in `[heads.<key>.overrides]` and require a restart:
-  `codeModeDefaultExecYieldTimeMs = "30000"`, `codeModeToolDescriptionFirst = "false"`,
+  `codeModeDefaultExecYieldTimeMs = "30000"`, `codeModeToolDescriptionFirst = "true"`,
   `codeModeShowCellOverhead = "false"`, and `codeModeUnifiedImageBudget = "false"` are the defaults.
   Optional `codeModeToolInputSchemaMaxBytes = "16000"` raises the declaration budget above the bundled minimum.
   Exec pragmas override the ordinary observation budget; yielding never cancels the script.

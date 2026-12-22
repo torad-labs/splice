@@ -95,7 +95,7 @@ public object CodeModeCoreProbe {
         val names = (input["allowed_names"] as? JsonArray)?.mapNotNull { JsonScalars.str(it) }?.toSet()
             ?: entries.flatMap { it.tools }.map { it.codeModeName }.toSet()
         val search =
-            CodeModeRankedSearch(entries, names, CodeModeProbeTools.flag(input, "tool_description_first", false))
+            CodeModeRankedSearch(entries, names, CodeModeProbeTools.flag(input, "tool_description_first", true))
         return try {
             search.search((input["arguments"] as? JsonObject) ?: JsonObject(emptyMap()))
         } catch (error: IllegalArgumentException) {

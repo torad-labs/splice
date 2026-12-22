@@ -1,4 +1,4 @@
-// PORT-OF: core/src/tools/code_mode/mod.rs serialize_function_tool_arguments/build_freeform_tool_payload @ rust-v0.164.0.
+// PORT-OF: core/src/tools/code_mode/mod.rs serialize_function_tool_arguments/build_freeform_tool_payload @ rust-v0.179.0.
 package splice.codemode.nativehost
 
 import kotlinx.serialization.json.JsonElement

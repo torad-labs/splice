@@ -25,7 +25,7 @@ internal object CodeModeJsonTypes {
         is JsonPrimitive -> when {
             value.isString -> "string ${CodeModeRustDebug.string(value.content)}"
             value.content in listOf("true", "false") -> "boolean `${value.content}`"
-            value.content.toBigIntegerOrNull() != null -> "integer `${value.content}`"
+            value.content.toBigIntegerOrNull() != null -> "integer `${value.content.toBigInteger()}`"
             else -> "floating point `${CodeModeJsonFloat.format(value.content.toDouble())}`"
         }
     }

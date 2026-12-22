@@ -103,10 +103,16 @@ Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
 The 0.179 ledger lists 35,553 source units. 442 are compared with Splice through named
-mandatory cases, 927 belong to the packaged host, and 27,895 are context that a source
-predicate excludes. The other 6,289 are unreviewed, and 178 references are unresolved.
+mandatory cases, 927 belong to the packaged host, and 28,537 are context that a source
+predicate excludes. The other 5,647 are unreviewed, and 178 references are unresolved.
 These are completeness blockers for `inventory-check` and `qualify-current`. Each one
 needs a concrete witness or an explicit source predicate; a path or file name is not one.
+
+A reviewed exclusion can name the one function its unit is reached through (`through` in
+`current-context.json.gz`), for example the approval review that Codex runs before its own
+sub-agent tools. `current-reached-through.ts` then checks every recorded reference: if other
+CodeMode code reaches the unit as well, the exclusion no longer applies and the unit counts
+as unreviewed. The rule only limits what a reviewed reason may claim. It excludes nothing itself.
 
 Candidate conformance runs before installation and exits successfully as
 `CANDIDATE_CONFORMANT` only after every candidate proof passes. Its sealed receipt

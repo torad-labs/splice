@@ -64,9 +64,9 @@ class SetupCommandTest {
             runBlocking {
                 SetupCommand(
                     TestHost.host,
-                    EnvReader(System::getenv),
+                    TestHost.env,
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(TestHost.host, EnvReader(System::getenv), add = NOTHING_TICKED),
+                    effects = SetupEffects(TestHost.host, TestHost.env, add = NOTHING_TICKED),
                 ).setup()
             }
             Files.readString(home.resolve(".config").resolve("splice").resolve("splice.toml"))
@@ -112,11 +112,11 @@ class SetupCommandTest {
                 val facts = SetupFacts(emptySet(), emptySet(), openRouterKey = false, daemonUp = false, caps)
                 installed = SetupCommand(
                     TestHost.host,
-                    EnvReader(System::getenv),
+                    TestHost.env,
                     loginHead = NO_REAL_LOGIN,
                     prompts = prompts,
                     detect = { facts },
-                    effects = SetupEffects(TestHost.host, EnvReader(System::getenv), add = NOTHING_TICKED),
+                    effects = SetupEffects(TestHost.host, TestHost.env, add = NOTHING_TICKED),
                 ).setup()
             }
         }
@@ -135,7 +135,7 @@ class SetupCommandTest {
             runBlocking {
                 SetupCommand(
                     TestHost.host,
-                    EnvReader(System::getenv),
+                    TestHost.env,
                     prompts = SetupPrompts(
                         TestHost.err,
                         frame = WizardFrame(
@@ -148,7 +148,7 @@ class SetupCommandTest {
                         spinner = Spinner(StringBuilder(), tty = false),
                     ),
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(TestHost.host, EnvReader(System::getenv)),
+                    effects = SetupEffects(TestHost.host, TestHost.env),
                     detect = { emptyFacts() },
                 ).setup()
             }
@@ -166,11 +166,11 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         loginHead = NO_REAL_LOGIN,
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = object : ProfileAdd {
                                 override suspend fun invoke(name: String): Boolean = error("nothing is ticked")
 
@@ -299,9 +299,9 @@ class SetupCommandTest {
         val log = captureStdout {
             withHome(home) {
                 seedOauthTopology(home)
-                val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath())
+                val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(TestHost.env))
                 runBlocking {
-                    SetupSignIn(HeadSignIn { true }, EnvReader(System::getenv), TestHost.out).signInPending(topology)
+                    SetupSignIn(HeadSignIn { true }, TestHost.env, TestHost.out).signInPending(topology)
                 }
             }
         }
@@ -320,13 +320,13 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = promptsDecliningSeatd,
                         loginHead = { key ->
                             signedIn += key
                             true
                         },
-                        effects = SetupEffects(TestHost.host, EnvReader(System::getenv), add = NOTHING_TICKED),
+                        effects = SetupEffects(TestHost.host, TestHost.env, add = NOTHING_TICKED),
                     ).setup()
                 }
             }
@@ -343,10 +343,10 @@ class SetupCommandTest {
                 val installed = runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(TestHost.err, hasConsole = { false }, spinner = Spinner(tty = false)),
                         loginHead = { error("an unattended installation cannot authorize an OAuth login") },
-                        effects = SetupEffects(TestHost.host, EnvReader(System::getenv), add = NOTHING_TICKED),
+                        effects = SetupEffects(TestHost.host, TestHost.env, add = NOTHING_TICKED),
                     ).setup()
                 }
                 assertTrue(installed)
@@ -365,7 +365,7 @@ class SetupCommandTest {
             runBlocking {
                 SetupCommand(
                     TestHost.host,
-                    EnvReader(System::getenv),
+                    TestHost.env,
                     prompts = SetupPrompts(
                         TestHost.err,
                         frame = WizardFrame(
@@ -375,7 +375,7 @@ class SetupCommandTest {
                         spinner = Spinner(StringBuilder(), tty = false),
                     ),
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(TestHost.host, EnvReader(System::getenv)),
+                    effects = SetupEffects(TestHost.host, TestHost.env),
                     detect = { emptyFacts() },
                 ).setup()
             }
@@ -391,7 +391,7 @@ class SetupCommandTest {
             runBlocking {
                 SetupCommand(
                     TestHost.host,
-                    EnvReader(System::getenv),
+                    TestHost.env,
                     prompts = SetupPrompts(
                         TestHost.err,
                         frame = WizardFrame(out = StringBuilder(), ask = ConfirmPrompt { _, d -> d }),
@@ -399,7 +399,7 @@ class SetupCommandTest {
                         spinner = Spinner(StringBuilder(), tty = false),
                     ),
                     loginHead = NO_REAL_LOGIN,
-                    effects = SetupEffects(TestHost.host, EnvReader(System::getenv)),
+                    effects = SetupEffects(TestHost.host, TestHost.env),
                     detect = { emptyFacts() },
                 ).setup()
             }
@@ -422,7 +422,7 @@ class SetupCommandTest {
                     runBlocking {
                         SetupCommand(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             prompts = SetupPrompts(
                                 TestHost.err,
                                 frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
@@ -432,7 +432,7 @@ class SetupCommandTest {
                             detect = { emptyFacts() },
                             effects = SetupEffects(
                                 TestHost.host,
-                                EnvReader(System::getenv),
+                                TestHost.env,
                                 add = ProfileAdd { error("nothing is ticked") },
                             ),
                         ).setup()
@@ -479,7 +479,7 @@ class SetupCommandTest {
                         env = EnvReader { null },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { error("nothing is ticked") },
                             launchers = SetupLaunchers(EnvReader { null }, osName = "Linux"),
                             desktop = DesktopEffects(
@@ -514,7 +514,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
@@ -527,7 +527,7 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -557,11 +557,11 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         loginHead = NO_REAL_LOGIN,
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { name ->
                                 added += name
                                 true
@@ -586,7 +586,7 @@ class SetupCommandTest {
                 val ok = runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             pickHeads = HeadPicker { _, _ ->
@@ -597,7 +597,7 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { name ->
                                 added += name
                                 name != "grok"
@@ -619,7 +619,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(listOf("codex", "kimi")) },
@@ -628,7 +628,7 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { true },
                             restart = DaemonRestart {
                                 restarts += 1
@@ -649,14 +649,14 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, _ -> false }),
                             pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(listOf("muse", "deepseek")) },
                         ),
                         loginHead = NO_REAL_LOGIN,
-                        effects = SetupEffects(TestHost.host, EnvReader(System::getenv)),
+                        effects = SetupEffects(TestHost.host, TestHost.env),
                         detect = { emptyFacts() },
                     ).setup()
                 }
@@ -675,7 +675,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
@@ -688,7 +688,7 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -710,7 +710,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             frame = WizardFrame(out = chrome, ask = ConfirmPrompt { _, d -> d }),
@@ -723,7 +723,7 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -755,7 +755,7 @@ class SetupCommandTest {
                         env = EnvReader { null },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -774,7 +774,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             hasConsole = { false },
@@ -787,7 +787,7 @@ class SetupCommandTest {
                         detect = { emptyFacts().copy(spliceOwned = setOf("chatgpt-oauth")) },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { error("empty tick must not add") },
                         ),
                     ).setup()
@@ -805,7 +805,7 @@ class SetupCommandTest {
                 runBlocking {
                     SetupCommand(
                         TestHost.host,
-                        EnvReader(System::getenv),
+                        TestHost.env,
                         prompts = SetupPrompts(
                             TestHost.err,
                             pickHeads = HeadPicker { _, _ -> MultiSelectOutcome.Chosen(wanted) },
@@ -814,7 +814,7 @@ class SetupCommandTest {
                         detect = { emptyFacts() },
                         effects = SetupEffects(
                             TestHost.host,
-                            EnvReader(System::getenv),
+                            TestHost.env,
                             add = ProfileAdd { name ->
                                 added += name
                                 true

@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
-import splice.core.util.EnvReader
 import splice.core.wire.HttpStatus
 import splice.setup.TestHost
 import splice.topology.TopologyLoader
@@ -19,7 +18,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class LoginCommandTest {
-    private val env = EnvReader(System::getenv)
+    private val env = TestHost.env
 
     @Test
     fun `bare splice login opens Splice Console Accounts and honours no-browser`(@TempDir tmp: Path) {
@@ -55,7 +54,7 @@ class LoginCommandTest {
             val config = home.resolve(".config/splice/splice.toml")
             Files.createDirectories(config.parent)
             Files.writeString(config, OAUTH_HEAD_TOML)
-            assertEquals(config, TopologyLoader.configPath())
+            assertEquals(config, TopologyLoader.configPath(TestHost.env))
             kotlinx.coroutines.runBlocking {
                 LoginCommand(TestHost.host, env, output = { out += it }).login("codex", label = "Private Email")
             }
@@ -132,7 +131,7 @@ class LoginCommandTest {
         val output = TerminalOutput { lines += it }
 
         val ok = UserHome.within(tmp) {
-            assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
+            assertEquals(config, TopologyLoader.configPath(TestHost.env), "the redirected config path is login()'s")
             runBlocking {
                 val cli = ClaudeCliSignIn(output, client = daemon)
                 LoginCommand(TestHost.host, env, output, claudeCli = cli, input = config).login("claude")
@@ -175,7 +174,7 @@ class LoginCommandTest {
         System.setOut(java.io.PrintStream(out))
         try {
             UserHome.within(tmp) {
-                assertEquals(config, TopologyLoader.configPath(), "the redirected config path is login()'s")
+                assertEquals(config, TopologyLoader.configPath(TestHost.env), "the redirected config path is login()'s")
                 val signedIn = runBlocking { LoginCommand(TestHost.host, env).login(word, label, discard) }
                 assertFalse(signedIn, "a login that signed no one in must say so")
             }

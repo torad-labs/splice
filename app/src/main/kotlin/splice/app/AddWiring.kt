@@ -55,6 +55,7 @@ internal object AddWiring {
                     output,
                     errors,
                     ProviderLoginSpecs(),
+                    EnvReader(System::getenv),
                 ).run(LoginAttempt(key, provider)) is SignInResult.SignedIn
             },
             restart = restart,

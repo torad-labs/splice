@@ -187,7 +187,7 @@ internal class SetupCommand(
         val signIn = SetupSignIn(
             loginHead ?: HeadSignIn { key ->
                 val provider = topology.providers.getValue(key)
-                TerminalSignIn(host.out, host.err, host.signIns).login(LoginAttempt(key, provider))
+                TerminalSignIn(host.out, host.err, host.signIns, env).login(LoginAttempt(key, provider))
             },
             env,
             host.out,

@@ -1,4 +1,4 @@
-package splice.setup.beside
+package splice.app.desktop.setup
 
 import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.JsonObject

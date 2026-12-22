@@ -7,6 +7,7 @@ import splice.auth.SignInChannel
 import splice.auth.SignInResult
 import splice.auth.SignInService
 import splice.core.terminal.TerminalOutput
+import splice.core.util.EnvReader
 import splice.oauth.LoginObserver
 import splice.upstream.codemode.ProcessDispatchers
 
@@ -15,8 +16,9 @@ public class TerminalSignIn(
     override val output: TerminalOutput,
     errors: TerminalOutput,
     override val specs: OAuthLoginSpecs,
+    env: EnvReader,
 ) : SignInChannel {
-    private val cli = CliSignIn(output, errors)
+    private val cli = CliSignIn(output, errors, env)
     override val observer: LoginObserver? = null
 
     public suspend fun login(attempt: LoginAttempt): Boolean {

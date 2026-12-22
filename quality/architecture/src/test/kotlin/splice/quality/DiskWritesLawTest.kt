@@ -313,6 +313,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/daemon/DaemonLock.kt" to mapOf("FileChannel.open(" to 1),
     // The MCP hub front's environment file, in the mcp-front.env disk page row.
     "app/src/main/kotlin/splice/app/McpFrontEnv.kt" to mapOf("writeAtomic0600(" to 1),
+    // The start archive a boot check records and lays beside its jar, in the splice.jsa disk page row.
+    "app/src/main/kotlin/splice/app/cli/BootArchive.kt" to mapOf("Files.copy(" to 1, "Files.move(" to 1),
     // The install boot canary's sanitized scratch config, in the splice-canary disk page row.
     "app/src/main/kotlin/splice/app/cli/BootCanary.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/CanaryRunner.kt" to mapOf("Redirect.to(" to 1),

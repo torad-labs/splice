@@ -8,6 +8,7 @@ import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.setup.SetupHost
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -16,13 +17,14 @@ import java.nio.file.Path
 internal class LoginCommand(
     // The flows' lines, which this verb prints to the terminal (LAYOUT-01: the flows no longer do).
     host: SetupHost,
-    env: EnvReader,
+    private val env: EnvReader,
     private val output: TerminalOutput = host.out,
     private val openConsole: ConsoleAccountsOpen = DefaultConsoleAccountsOpen(host, env),
-    private val claudeCli: ClaudeCliSignIn = ClaudeCliSignIn(output),
+    private val claudeCli: ClaudeCliSignIn =
+        ClaudeCliSignIn(output, installation = TopologyStatePaths(env)),
     private val input: Path = Path.of("/dev/fd/0"),
 ) {
-    private val terminal = TerminalSignIn(output, host.err, host.signIns)
+    private val terminal = TerminalSignIn(output, host.err, host.signIns, env)
 
     internal suspend fun login(
         arg: String?,
@@ -36,7 +38,7 @@ internal class LoginCommand(
     }
 
     private suspend fun loginTarget(arg: String?, label: String?, discard: Boolean): Boolean {
-        val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath())
+        val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(env))
         val (key, provider) = LoginTargets(topology, output).resolve(arg) ?: return false
         // V4-276 + signin-e2e: a Claude provider adds an account through Claude Code's own sign-in, named [label] when
         // one is given. --discard dropped the unsaved login of a head's own Claude Code config dir, which a provider

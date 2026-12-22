@@ -347,8 +347,12 @@ private val MODULE_DEPENDENCY_LAW: Map<String, Set<String>> = mapOf(
         ":features-turns",
         ":features-usage",
     ),
-    // the commands that set splice up on a machine and say how it stands. Tests sign a provider in with its own shapes.
+    // the commands that set splice up on a machine and say how it stands. Tests sign a provider in with its own shapes
+    // and list the modes a build carries.
     ":features-setup" to setOf(
+        ":modes-ccdsession",
+        ":modes-tableapp",
+        ":modes-visual",
         ":core",
         ":modes-api",
         ":integrations-claude-code",

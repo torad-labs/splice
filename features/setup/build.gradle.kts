@@ -46,12 +46,14 @@ dependencies {
     testImplementation(testFixtures(project(":integrations-mcp")))
     testImplementation(testFixtures(project(":integrations-oauth")))
     testImplementation(project(":integrations-providers-codex"))
+    // Setup lists the modes the build carries.
+    testRuntimeOnly(project(":modes-ccdsession"))
+    testRuntimeOnly(project(":modes-tableapp"))
+    testRuntimeOnly(project(":modes-visual"))
     testImplementation(libs.kotlinx.coroutines.test)
 }
 
 tasks.test {
-    // The commands read splice.toml and keys.toml where a person keeps them, under a home each test makes (UserHome.within).
-    environment = environment.filterKeys { it != "XDG_CONFIG_HOME" && it != "SPLICE_CONFIG" }
     // Leave space for the control socket under Codex home on macOS, whose /tmp is a link the peer journal refuses.
     if (providers.systemProperty("os.name").get().startsWith("Mac")) systemProperty("java.io.tmpdir", "/private/tmp")
 }

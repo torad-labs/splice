@@ -27,17 +27,28 @@ class LoginReceiptTest {
 
     @Test
     fun `the labeled login receipt says saved-for-restart, never using`() {
-        val labeled = CliSignIn(TestHost.out, TestHost.err).outcomeText("claudex", SignInResult.SignedIn("work"))
+        val labeled = CliSignIn(
+            TestHost.out,
+            TestHost.err,
+            TestHost.env,
+        ).outcomeText("claudex", SignInResult.SignedIn("work"))
         assertTrue(labeled.contains("signed in as 'work'") && labeled.contains("splice restart"), labeled)
         assertFalse(labeled.contains("using"), "the labeled account is not what this session uses: $labeled")
         assertTrue(
             CliSignIn(
                 TestHost.out,
                 TestHost.err,
+                TestHost.env,
             ).outcomeText("claudex", SignInResult.SignedIn()).contains("using the new credentials"),
         )
         val failed = SignInResult.Failed(LoginFailure.NOT_COMPLETED)
-        assertTrue(CliSignIn(TestHost.out, TestHost.err).outcomeText("claudex", failed).contains("claudex login"))
+        assertTrue(
+            CliSignIn(
+                TestHost.out,
+                TestHost.err,
+                TestHost.env,
+            ).outcomeText("claudex", failed).contains("claudex login"),
+        )
     }
 
     // Which label a login records (the token-shaped one, collision suffix and all) is oauth's
@@ -60,7 +71,11 @@ class LoginReceiptTest {
         assertNotEquals("auto", persisted)
 
         UserHome.within(dir) {
-            CliSignIn(TestHost.out, TestHost.err).writeLoginOutcome("codex", SignInResult.SignedIn(persisted))
+            CliSignIn(
+                TestHost.out,
+                TestHost.err,
+                TestHost.env,
+            ).writeLoginOutcome("codex", SignInResult.SignedIn(persisted))
             val receipt = requireNotNull(LoginOutcomeFile.consume(StatePaths().stateDir, "codex"))
             assertTrue(receipt.contains("signed in as '$persisted'"), receipt)
             assertFalse(receipt.contains("'auto'"), receipt)

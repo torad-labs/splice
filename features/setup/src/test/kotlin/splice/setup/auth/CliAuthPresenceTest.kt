@@ -82,7 +82,11 @@ class CliAuthPresenceTest {
         val configured = capturingStdout {
             assertTrue(
                 withDenied(dir) {
-                    CliSignIn(TestHost.out, TestHost.err).credentialConfigured("codex", oauthProvider(credential), none)
+                    CliSignIn(
+                        TestHost.out,
+                        TestHost.err,
+                        TestHost.env,
+                    ).credentialConfigured("codex", oauthProvider(credential), none)
                 },
                 "unreadable-but-present must count as configured",
             )
@@ -92,6 +96,7 @@ class CliAuthPresenceTest {
             CliSignIn(
                 TestHost.out,
                 TestHost.err,
+                TestHost.env,
             ).credentialConfigured("codex", oauthProvider(tmp.resolve("absent.json")), none),
         )
     }

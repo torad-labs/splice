@@ -8,6 +8,7 @@ import splice.setup.auth.RotateKeyCommand
 import splice.setup.status.ConsoleCommand
 import splice.setup.status.ConsolePilotCommand
 import splice.setup.status.StatusCommand
+import splice.storage.config.KeyStorePath
 import splice.storage.config.RunningJar
 
 /** Which login `splice login` adds: [provider]'s, under [label] when one is given. */
@@ -22,7 +23,9 @@ public class MachineVerbs(private val host: SetupHost, private val env: EnvReade
 
     public fun consolePilot(args: List<String>): Int = ConsolePilotCommand(env, host.out, host.err).run(args)
 
-    public fun key(args: List<String>): Boolean = KeyCommand(host.out, host.err).key(args)
+    public fun key(args: List<String>): Boolean = KeyCommand(host.out, host.err, {
+        KeyStorePath.defaultPath(env)
+    }).key(args)
 
     public fun rotateKey(): Int = RotateKeyCommand(env, host.out, host.err, host.daemon).run()
 

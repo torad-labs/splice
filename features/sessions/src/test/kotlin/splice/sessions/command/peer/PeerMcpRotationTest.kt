@@ -7,12 +7,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.sessions.peer.store.OwnedHarness
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peer.store.PeerRequest
 import splice.sessions.peer.store.PeerStore
 import splice.sessions.peercontrol.PEER_MCP_ENDPOINT
+import splice.sessions.peerhost.LivePeerStdioProcesses
+import splice.sessions.peerhost.PeerStdioProcesses
 import java.net.InetSocketAddress
 import java.nio.file.Path
+
+/** This process's own ancestry, without the seat or harness a build machine may run the suite in. */
+private object NoEnclosingHarness : PeerStdioProcesses by LivePeerStdioProcesses() {
+    override fun agyHarness(): OwnedHarness? = null
+}
 
 class PeerMcpRotationTest {
     @Test
@@ -47,6 +55,7 @@ class PeerMcpRotationTest {
                     }
                 },
                 errors = TerminalOutput {},
+                processes = NoEnclosingHarness,
             )
             val call = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_peers"}}"""
             assertEquals(reply, stdio.answer(call))

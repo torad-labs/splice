@@ -14,7 +14,14 @@ import splice.topology.TopologyLoader
 
 internal object TestHost {
     val out = TerminalOutput(::println)
-    val err = TerminalOutput(System.err::println)
+
+    // Read at each line, so a test that catches System.err catches this.
+    val err = TerminalOutput { System.err.println(it) }
+
+    /** This process's environment without the test home's config folder, so splice.toml and keys.toml are read where a
+     *  person keeps them, under the home a test makes ([splice.core.config.UserHome.within]). */
+    val env =
+        EnvReader { name -> System.getenv(name).takeUnless { name == "XDG_CONFIG_HOME" || name == "SPLICE_CONFIG" } }
     val daemon = DaemonUp { false }
     val jar = RunningJar(ExecutableJar("splice/setup/TestHost.class", out, err)::path)
 

@@ -22,14 +22,18 @@ import java.nio.file.Files
 
 /** The CLI's sign-in facts and prompts, held as a collaborator like LoginIo was (Kotlin style law,
  *  2026-08-15). */
-internal class CliSignIn(private val out: TerminalOutput, private val err: TerminalOutput) {
+internal class CliSignIn(
+    private val out: TerminalOutput,
+    private val err: TerminalOutput,
+    private val env: EnvReader,
+) {
 
     private val presence = CredentialPresence(out)
 
     /** THE RECEIPT (2026-08-01). /login runs detached, so stdout is lost; one line on disk is
      *  the only channel the head's /login hook can read back. Written for both outcomes. */
     internal fun writeLoginOutcome(headKey: String, result: SignInResult) {
-        LoginOutcomeFile.write(TopologyStatePaths().current().stateDir, headKey, outcomeText(headKey, result))
+        LoginOutcomeFile.write(TopologyStatePaths(env).current().stateDir, headKey, outcomeText(headKey, result))
     }
 
     /** A labeled account is discovered when the head is assembled (ManagedHeadFactory), so it is on
@@ -61,7 +65,7 @@ internal class CliSignIn(private val out: TerminalOutput, private val err: Termi
         }
         if (value != null && value.isEmpty()) out.line("splice: empty key, nothing stored.")
         return !value.isNullOrEmpty() && Cancellables.runCatchingCancellable {
-            val store = KeyStore(KeyStorePath.defaultPath())
+            val store = KeyStore(KeyStorePath.defaultPath(env))
             store.write(envVar, value)
             out.line("$envVar stored to ${store.path} (0600). Live daemons pick it up on the next request.")
         }.onFailure { err.line("splice: failed to store key: ${SafeFailureText.render(it)}") }.isSuccess

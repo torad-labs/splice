@@ -38,9 +38,13 @@ class StatusCommandTest {
             baseUrl = "https://example.invalid",
             auth = AuthConfig("api-key", env = "VENDOR_KEY"),
         )
-        assertFalse(CliSignIn(TestHost.out, TestHost.err).credentialConfigured("vendor", provider) { "" })
-        assertFalse(CliSignIn(TestHost.out, TestHost.err).credentialConfigured("vendor", provider) { null })
-        assertTrue(CliSignIn(TestHost.out, TestHost.err).credentialConfigured("vendor", provider) { "secret" })
+        assertFalse(CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { "" })
+        assertFalse(
+            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { null },
+        )
+        assertTrue(
+            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("vendor", provider) { "secret" },
+        )
     }
 
     @Test
@@ -51,12 +55,12 @@ class StatusCommandTest {
             auth = AuthConfig("api-key"),
         )
         assertTrue(
-            CliSignIn(TestHost.out, TestHost.err).credentialConfigured("openrouter", provider) { name ->
+            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("openrouter", provider) { name ->
                 "k".takeIf { name == "OPENROUTER_API_KEY" }
             },
         )
         assertFalse(
-            CliSignIn(TestHost.out, TestHost.err).credentialConfigured("openrouter", provider) { name ->
+            CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("openrouter", provider) { name ->
                 "k".takeIf {
                     name == "UNRELATED"
                 }
@@ -76,7 +80,9 @@ class StatusCommandTest {
         val creds = Files.createDirectories(tmp.resolve(".config").resolve("splice").resolve("auth"))
         Files.writeString(creds.resolve("kimi.json"), """{"access_token":"k"}""")
         UserHome.within(tmp) {
-            assertTrue(CliSignIn(TestHost.out, TestHost.err).credentialConfigured("kimi", provider) { null })
+            assertTrue(
+                CliSignIn(TestHost.out, TestHost.err, TestHost.env).credentialConfigured("kimi", provider) { null },
+            )
         }
     }
 
@@ -98,7 +104,7 @@ class StatusCommandTest {
                         TestHost.err,
                         TestHost.jar,
                         healthProbe = { DaemonProbe.parseHealth(warned) },
-                    ).status(EnvReader(System::getenv))
+                    ).status(TestHost.env)
                 }
             val without =
                 printed {
@@ -107,7 +113,7 @@ class StatusCommandTest {
                         TestHost.err,
                         TestHost.jar,
                         healthProbe = { DaemonProbe.parseHealth(quiet) },
-                    ).status(EnvReader(System::getenv))
+                    ).status(TestHost.env)
                 }
 
             assertTrue(withWarning.lines().any { it.contains("! $warning") }, withWarning)
@@ -238,7 +244,7 @@ class StatusCommandTest {
         Files.createDirectories(bin)
         Files.createSymbolicLink(bin.resolve("claudex"), root.resolve("splice-launch"))
         val env = EnvReader { name -> if (name == "SPLICE_BIN_DIR") bin.toString() else null }
-        assertTrue(CliSignIn(TestHost.out, TestHost.err).wrapperInstalled("claudex", env))
+        assertTrue(CliSignIn(TestHost.out, TestHost.err, TestHost.env).wrapperInstalled("claudex", env))
     }
 }
 

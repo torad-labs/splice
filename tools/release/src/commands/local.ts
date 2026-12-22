@@ -22,8 +22,8 @@ function reportGap(file: string, jar: string, repoRoot: string): string | null {
   let report: Partial<Report>;
   try {
     report = (JSON.parse(readFileSync(file, "utf8")) ?? {}) as Partial<Report>;
-  } catch {
-    return "it cannot be read";
+  } catch (error) {
+    return `it cannot be read: ${error instanceof Error ? error.message : String(error)}`;
   }
   if (report.jarSha256 !== sha256(jar)) return "it is about another jar";
   const passed = new Set((report.kinds ?? []).filter((kind) => kind.ok).map((kind) => kind.kind));

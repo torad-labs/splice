@@ -21,7 +21,10 @@ import { cloneDirectoryCoW } from "../src/matrix/cell-runner.ts";
 import { startInCellMocks } from "../src/matrix/in-cell-mocks.ts";
 import { installOwnedNohup, stopChild } from "../fixtures/owned-nohup.ts";
 import { journey, unavailable } from "../src/matrix/journey-results.ts";
-import { buildMatrixSharedBundle, installSpliceFilesIntoHome, type MatrixSharedBundle } from "../src/matrix/seeders.ts";
+import {
+  buildMatrixSharedBundle, installSpliceFilesIntoHome, seedSeatdOnPath,
+  type CellSeedContext, type MatrixSharedBundle,
+} from "../src/matrix/seeders.ts";
 import { doctorReport, assertClosed, combinedProfile } from "./host-transitions.ts";
 import { allocateFreePort, runQuiet, sanitizedHostEnv } from "./env-e2e-harness.ts";
 
@@ -232,13 +235,15 @@ describe("macOS host conventions", () => {
     const home = mkdtempSync(join(scratchRoot, "profile-"));
     const tools = join(home, "tools");
     mkdirSync(tools);
-    installSpliceFilesIntoHome({
+    const ctx: CellSeedContext = {
       bundle, hostHome: home, guestHome: home, hostTools: tools, guestTools: tools,
       hostOut: scratchRoot, guestOut: scratchRoot, hostDesktopBinDir: "/Applications",
       hostEtcClaudeCode: "/Library/Application Support/ClaudeCode",
       guestEtcClaudeCode: "/Library/Application Support/ClaudeCode",
       hostEtcClaudeDesktop: "/Library/Managed Preferences",
-    });
+    };
+    installSpliceFilesIntoHome(ctx);
+    seedSeatdOnPath(ctx);
     writeFileSync(join(tools, "claude"),
       `#!/bin/sh\nexec "${process.execPath}" "${bundle.wireClaudeScript}" "$@"\n`, { mode: 0o755 });
     await combinedProfile({

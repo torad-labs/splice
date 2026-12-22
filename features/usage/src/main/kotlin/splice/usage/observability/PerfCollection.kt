@@ -144,17 +144,21 @@ internal class PerfCollection(
         }
     }
 
-    /** Drains the bounded dirty-minute backlog during shutdown under one shared deadline. */
-    internal fun checkpointFinal(
-        phase: PerfWorkPhase.Lease,
-        settle: PerfSettle = PerfSettle(Long.MAX_VALUE),
-    ): Unit = PerfCheckpointDrain(
-        accumulator = accumulator,
-        aggregate = aggregate,
-        checkpointPath = paths.perfAggregatesDir.resolve(AGGREGATE_CHECKPOINT_FILE),
-        phase = phase,
-        checkpointPass = PerfCheckpointPass(::checkpoint),
-    ).drain(settle.leftMs())
+    /** Drains the bounded dirty-minute backlog during shutdown under one shared deadline. Without a [phase] nothing
+     *  more can be written, and the backlog is reported as unflushed. */
+    internal fun checkpointFinal(phase: PerfWorkPhase.Lease?, settle: PerfSettle = PerfSettle(Long.MAX_VALUE)) {
+        if (phase == null) {
+            aggregate.reportUnflushedPages(accumulator.pendingCheckpointPages)
+            return
+        }
+        PerfCheckpointDrain(
+            accumulator = accumulator,
+            aggregate = aggregate,
+            checkpointPath = paths.perfAggregatesDir.resolve(AGGREGATE_CHECKPOINT_FILE),
+            phase = phase,
+            checkpointPass = PerfCheckpointPass(::checkpoint),
+        ).drain(settle.leftMs())
+    }
 
     public fun checkpointCoverage() { evidenceFiles.checkpointCoverage() }
 

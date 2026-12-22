@@ -4,10 +4,9 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.core.perf.observation.PerfEventKind
-import splice.core.perf.observation.PerfScope
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
+import splice.observability.runtime.PerfWorkPhase
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
@@ -18,33 +17,38 @@ import splice.usage.sources.PerfSourceFiles
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
+
+// why: how long a loaded machine may take to reach the recorder's first checkpoint; the poll ends as soon as it has.
+private const val QUEUED_WAIT_MS = 20_000L
+
+// why: the pause between two looks at whether the checkpoint is queued.
+private const val QUEUED_POLL_MS = 20L
 
 class PerfHandoverCloseTest {
     @Test
-    fun `a stuck disk does not hold up a hand-over, and what was recorded is saved after it`(
+    fun `a stuck disk neither delays nor fails a hand-over, and what was already queued is saved after it`(
         @TempDir directory: Path,
     ) {
-        val retiring = telemetry(directory)
-        retiring.start()
-        val from = System.currentTimeMillis()
-        val used = mapOf("runtime_threads" to 7.0)
-        assertTrue(retiring.recorder.emit(PerfScope(head = "one"), PerfEventKind.RUNTIME, used))
         val stuck = CountDownLatch(1)
         val writing = CountDownLatch(1)
-        assertTrue(
-            AsyncFileIo.submit {
-                writing.countDown()
-                stuck.await()
-            },
-        )
-        writing.await()
-        val began = System.nanoTime()
-        try {
+        val retiring = telemetry(directory)
+        val tookMs = try {
+            assertTrue(
+                AsyncFileIo.submit {
+                    writing.countDown()
+                    stuck.await()
+                },
+            )
+            writing.await()
+            retiring.start()
+            awaitQueuedCheckpoint()
+            val began = System.nanoTime()
             runBlocking { retiring.close(settleMs = 200) }
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
         } finally {
             stuck.countDown()
         }
-        val tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
         assertTrue(tookMs < 4_000, "the hand-over waited $tookMs ms for the disk")
 
         val saved = StatePaths(baseOverride = directory).perfAggregatesDir.resolve("checkpoint.json")
@@ -52,15 +56,27 @@ class PerfHandoverCloseTest {
         val next = telemetry(directory)
         next.start()
         try {
-            val kept = checkNotNull(next.sources.history()).read(from - 60_000L, System.currentTimeMillis() + 60_000L)
+            val now = System.currentTimeMillis()
+            val kept = checkNotNull(next.sources.history()).read(now - 120_000L, now + 60_000L)
             try {
-                val threads = kept.snapshots.flatMap { it.points }.filter { it.metric == "runtime_threads" }
-                assertTrue(threads.isNotEmpty(), "the retiring daemon's last minute is missing: ${kept.coverage}")
+                val before = kept.snapshots.filter { it.identity.bootId == retiring.identity.bootId }
+                assertTrue(before.any { it.points.isNotEmpty() }, "the retiring daemon's records: ${kept.coverage}")
             } finally {
                 PerfWorkBudget.release(kept)
             }
         } finally {
             runBlocking { next.close() }
+        }
+    }
+
+    /** The recorder's first periodic checkpoint is queued behind the stuck write once nobody else can start one. */
+    private fun awaitQueuedCheckpoint() {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(QUEUED_WAIT_MS)
+        while (true) {
+            val free = PerfWorkPhase.tryCheckpoint() ?: return
+            free.close()
+            assertTrue(System.nanoTime() < deadline, "the recorder never queued a checkpoint")
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(QUEUED_POLL_MS))
         }
     }
 

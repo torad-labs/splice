@@ -102,8 +102,9 @@ public class PerfTelemetry(
         schedule.measured(metric, durationMs, owner)
     }
 
-    /** Called after heads/MCP stop. Flush while source data is still alive, then release dependent owners. The queued
-     *  writes are awaited for [settleMs] in all: a hand-over gives little, because no daemon serves until it is over. */
+    /** Called after heads/MCP stop. Flush while source data is still alive, then release dependent owners. The
+     *  queued writes are awaited for [settleMs] in all: a hand-over gives little, because no daemon serves until it
+     *  is over. */
     public suspend fun close(settleMs: Long = Long.MAX_VALUE) {
         val began = System.nanoTime()
         val settle = PerfSettle(settleMs)
@@ -118,6 +119,7 @@ public class PerfTelemetry(
                     }
                     completed
                 },
+                settle,
                 { phase -> closeOwners(phase, settle) },
             )
         } finally {
@@ -125,7 +127,7 @@ public class PerfTelemetry(
         }
     }
 
-    private fun closeOwners(phase: PerfWorkPhase.Lease, settle: PerfSettle) = cleanup.finish(
+    private fun closeOwners(phase: PerfWorkPhase.Lease?, settle: PerfSettle) = cleanup.finish(
         { finalCheckpoints(phase, settle) },
         { collection.closePersistence(cleanup, settle) },
         ::closeReaders,
@@ -133,9 +135,10 @@ public class PerfTelemetry(
         { cleanup.run("accumulator") { collection.close() } },
     )
 
-    private fun finalCheckpoints(phase: PerfWorkPhase.Lease, settle: PerfSettle) = cleanup.finish(
+    private fun finalCheckpoints(phase: PerfWorkPhase.Lease?, settle: PerfSettle) = cleanup.finish(
         { cleanup.run("configuration_drain") { tracking.drain() } },
         { cleanup.run("configuration_checkpoint") { configuration.persist(clock()) } },
+        { if (phase == null) cleanup.failed("checkpoint_unsettled") },
         { cleanup.run("aggregate_checkpoint") { if (enabled) collection.checkpointFinal(phase, settle) } },
     )
 

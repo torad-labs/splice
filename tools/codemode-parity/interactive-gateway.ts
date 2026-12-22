@@ -312,7 +312,7 @@ export async function interactiveScenario(jar: string, name: Scenario, root: str
   const upstream = Bun.serve<{ transport: string }>({ hostname: "127.0.0.1", port: 0, idleTimeout: 30,
     fetch: async (req, server) => {
       const u = new URL(req.url);
-      if (u.pathname.endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, slug: MODEL, object: "model", display_name: MODEL, context_window: 200000, max_context_window: 200000, tool_mode: "code_mode_only", supported_reasoning_levels: [{ effort: "max", description: "max" }] }], models: [{ slug: MODEL, display_name: MODEL, context_window: 200000, tool_mode: "code_mode_only" }] });
+      if (u.pathname.endsWith("/models")) return Response.json({ object: "list", data: [{ id: MODEL, slug: MODEL, object: "model", display_name: MODEL, context_window: 200000, max_context_window: 200000, tool_mode: "code_mode_only", use_responses_lite: true, supported_reasoning_levels: [{ effort: "max", description: "max" }] }], models: [{ slug: MODEL, display_name: MODEL, context_window: 200000, tool_mode: "code_mode_only", use_responses_lite: true }] });
       if (!u.pathname.endsWith("/responses")) return new Response("probe endpoint only", { status: 404 });
       if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
         if (server.upgrade(req, { data: { transport: "ws" } })) return;

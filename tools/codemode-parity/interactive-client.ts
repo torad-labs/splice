@@ -76,7 +76,8 @@ export async function interactiveClient(options: {
           fixtureKeyAccepted = true;
           terminal.write("\x1b[A\r");
         }
-        if (requestedExit && !confirmedExit && plain.includes("PressCtrl-Dagaintoexit")) {
+        // 2.1.310 asked "Press Ctrl-D again to exit"; 2.1.355 asks "ctrl+d again to exit" and redraws only the letters that change.
+        if (requestedExit && !confirmedExit && /ctrl[-+]dagain/i.test(plain)) {
           confirmedExit = true;
           terminal.write("\x04");
         }

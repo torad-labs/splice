@@ -66,7 +66,6 @@ names = [
     "AccountMembershipRefresh",
     "AuthRefreshObserver",
     "ClaudePoolChange",
-    "CodeModeCleanup",
     "ConfigRevisionChanged",
     "FileIoTask",
     "FirstMintGate",
@@ -92,7 +91,6 @@ names = [
     "StreamStart",
     "TurnEnd",
     "UpstreamBytes",
-    "WorkerExited",
     "WsRoundAbort",
     "NativeGrpcProtocolEvent",
     "NativeGrpcWaitReleased",
@@ -121,14 +119,14 @@ FragmentReleased returns one fragment's retained-byte and entry capacity only af
 temporary-reader or escaped-output owner releases; unlike TurnEnd, it is not tied to one built turn's \
 provider lifecycle, and eviction alone does not return capacity still held by escaped outputs. \
 Notifications the caller only observes: AuthRefreshObserver (a credential \
-refresh happened mid-attempt), WorkerExited (the code-mode worker process died), ProtocolAnomaly \
+refresh happened mid-attempt), ProtocolAnomaly \
 (a WS frame arrived that the protocol does not allow), StreamStart (the upstream began emitting), \
 PulseTick (the spinner's next frame is due), UpstreamBytes (a provider body chunk or WebSocket JSON \
 event arrived; stamp the live turn's silence clock before parsing or client output, never on \
 headers, watchdog touch, socket pings or client keep-alives), TurnEnd (a built turn is over, on whatever path — the \
 provider gives back what it held for it, a llama-server slot lease since V4-165). Actions the caller commands: StopControl (shut the control plane down), ShutdownDaemon \
-(the daemon's own stop path), WsRoundAbort (abandon the in-flight WS round), CodeModeCleanup \
-(release the worker's cell), RawSseFlush (push buffered bytes to the client socket), RecordingCompleted (FrameRecording.complete returned \
+(the daemon's own stop path), WsRoundAbort (abandon the in-flight WS round), \
+RawSseFlush (push buffered bytes to the client socket), RecordingCompleted (FrameRecording.complete returned \
 successfully, so the detached drive may keep its recording only if its terminal also ended cleanly; \
 this acknowledgement never runs after failed completion, unlike the earlier HandoffMark or the \
 provider resource release at TurnEnd, proved by TurnStreamerCleanupTest), RestoreStep \
@@ -187,7 +185,7 @@ names = [
     "RequestEvidenceAdmission",
     "NextDaemon",
     "ClaudeHeadHere",
-    "SeatdPresence",
+    "DesktopSeatdPresence",
     "ProvidersConfiguredProbe",
 ]
 reason = """THE CANONICAL GROUP, documented in kt-no-lambda-seam.yml's own header. ClientGone (the \

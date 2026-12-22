@@ -1,5 +1,6 @@
 package splice.app.control.api.desktop
 
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.GatewayModel
 import splice.desktop.setup.DesktopPolicyLayers
@@ -8,11 +9,11 @@ import splice.desktop.setup.PolicyOverridesRead
 
 /** HTTP refuses an empty or entirely invalid patch; partial success names each refused key. */
 internal sealed class PolicyPatch {
-    class Changes(edits: DesktopPolicySettings.Edits) : PolicyPatch() {
-        val set = edits.set
-        val reset = edits.reset
-        val refused = edits.refused
-    }
+    data class Changes(
+        val set: Map<String, JsonElement>,
+        val reset: Set<String>,
+        val refused: Map<String, String>,
+    ) : PolicyPatch()
 
     data class Refused(val why: String, val keys: Map<String, String>) : PolicyPatch()
 }
@@ -21,7 +22,7 @@ internal class DesktopPolicyRouteOps(private val settings: DesktopPolicySettings
     fun parse(body: JsonObject): PolicyPatch {
         if (body.isEmpty()) return PolicyPatch.Refused("name at least one policy key", emptyMap())
         val edits = settings.parse(body)
-        if (edits.refused.size != body.size) return PolicyPatch.Changes(edits)
+        if (edits.refused.size != body.size) return PolicyPatch.Changes(edits.set, edits.reset, edits.refused)
         val (key, why) = edits.refused.entries.first()
         return PolicyPatch.Refused("$key: $why", edits.refused)
     }

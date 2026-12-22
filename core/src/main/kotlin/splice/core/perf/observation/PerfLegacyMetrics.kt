@@ -5,8 +5,8 @@ import splice.core.perf.PerfKeys
 /** Legacy row descriptions are part of the local and support schemas, in pipeline order. */
 internal object PerfLegacyMetrics {
     private const val MS = "ms"
-    private const val COUNT = "count"
-    private const val BYTES = "bytes"
+    private const val COUNT_UNIT = "count"
+    private const val BYTES_UNIT = "bytes"
     private const val SECONDS = "seconds"
     private const val TOKENS = "tokens"
     private const val SPEED_CODE = "code"
@@ -209,13 +209,13 @@ internal object PerfLegacyMetrics {
     )
 
     private fun traffic(): List<PerfMetricDefinition> = listOf(
-        entry(PerfKeys.REQ_BYTES, BYTES, "Legacy req_bytes observed bytes; no new event value is inferred"),
+        entry(PerfKeys.REQ_BYTES, BYTES_UNIT, "Legacy req_bytes observed bytes; no new event value is inferred"),
         entry(
             PerfKeys.UPSTREAM_REQ_BYTES,
-            BYTES,
+            BYTES_UNIT,
             "Legacy upstream_req_bytes observed bytes; no new event value is inferred",
         ),
-        entry(PerfKeys.SSE_BYTES_IN, BYTES, "Legacy sse_bytes_in observed bytes; no new event value is inferred"),
+        entry(PerfKeys.SSE_BYTES_IN, BYTES_UNIT, "Legacy sse_bytes_in observed bytes; no new event value is inferred"),
         count(PerfKeys.EVENTS_IN),
         duration(
             PerfKeys.UP_GAP_MAX_MS,
@@ -282,7 +282,7 @@ internal object PerfLegacyMetrics {
                 "ensureStarted() is idempotent, so nothing duplicates.",
         ),
         count(PerfKeys.FRAMES_SKIPPED),
-        entry(PerfKeys.BYTES_OUT, BYTES, "Legacy bytes_out observed bytes; no new event value is inferred"),
+        entry(PerfKeys.BYTES_OUT, BYTES_UNIT, "Legacy bytes_out observed bytes; no new event value is inferred"),
     )
 
     private fun usage(): List<PerfMetricDefinition> = listOf(
@@ -396,7 +396,7 @@ internal object PerfLegacyMetrics {
         count(
             PerfKeys.REANCHORS,
             "V4-116: mid-stream re-anchors this turn SPENT ; the proxy resumed the turn from its own salvage " +
-                "after a stall or a tear. A COUNT, not a flag, because the question the next incident asks is " +
+                "after a stall or a tear. A COUNT_UNIT, not a flag, because the question the next incident asks is " +
                 "\"how many times did splice try before giving up\", and the ending message reports the same " +
                 "number. Zero/absent on a turn that never re-anchored, which is the expected-delta instrument: " +
                 "a deploy where this stays 0 on a head that stalls is a false landing.",
@@ -426,8 +426,8 @@ internal object PerfLegacyMetrics {
     private fun duration(id: String, description: String = observed(id, MS)): PerfMetricDefinition =
         entry(id, MS, description)
 
-    private fun count(id: String, description: String = observed(id, COUNT)): PerfMetricDefinition =
-        entry(id, COUNT, description)
+    private fun count(id: String, description: String = observed(id, COUNT_UNIT)): PerfMetricDefinition =
+        entry(id, COUNT_UNIT, description)
 
     private fun tokens(id: String, description: String = observed(id, TOKENS)): PerfMetricDefinition =
         entry(id, TOKENS, description)

@@ -12,7 +12,7 @@ import kotlinx.serialization.json.putJsonObject
 import splice.core.auth.CommandCredentials
 import splice.core.failure.ProviderErrors
 
-public class LineupJson {
+internal class LineupJson {
     /** Every provider of [lineup], in the door or left out of it, as `{provider, listed}` and, for one left out,
      *  `reason`: what `splice claude` and `splice doctor` say of each provider (custom-provider). */
     public fun providers(lineup: DesktopLineup): JsonArray = buildJsonArray {

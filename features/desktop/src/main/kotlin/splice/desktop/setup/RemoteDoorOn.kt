@@ -41,7 +41,7 @@ public class SharedRemoteDoors : RemoteDoorAsk {
     private fun server(door: String): String = door.trimEnd('/').removeSuffix("/$DOOR_SEGMENT")
 }
 
-public class RemoteDoorOn(
+internal class RemoteDoorOn(
     private val records: DesktopRecords,
     private val app: DesktopAppMode,
     private val doors: RemoteDoorAsk,

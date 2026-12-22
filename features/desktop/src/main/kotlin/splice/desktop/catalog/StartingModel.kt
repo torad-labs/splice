@@ -15,11 +15,11 @@ package splice.desktop.catalog
 import splice.desktop.DoorProvider
 
 /** The model chosen the last time, read at each ask; null when none was. */
-public fun interface LastChosenModel {
+internal fun interface LastChosenModel {
     public operator fun invoke(): String?
 }
 
-public class StartingModel(
+internal class StartingModel(
     private val kept: LastChosenModel,
     /** Whether the first provider in the picker comes before the first provider in the door. */
     private val picker: Boolean,

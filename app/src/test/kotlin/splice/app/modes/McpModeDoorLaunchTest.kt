@@ -10,11 +10,13 @@ package splice.app.modes
 import com.sun.net.httpserver.HttpServer
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.Parameters
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -88,6 +90,21 @@ class McpModeDoorLaunchTest {
             val body = response.bodyAsText()
             assertEquals(200, response.status.value, body)
             return json.parseToJsonElement(body).jsonObject.getValue("argv").jsonArray.map { it.jsonPrimitive.content }
+        }
+
+        /** The words the daemon gives Claude Desktop's launcher for the session of process [pid]. */
+        suspend fun desktop(pid: Long): List<String> {
+            val form = Parameters.build {
+                append("launch", pid.toString())
+                append("cwd", home.toString())
+                append("config", "")
+                append("claude", "/no/claude")
+            }
+            val response = client.submitForm("http://127.0.0.1:$controlPort/hooks/desktop-mcp", form) {
+                header("Authorization", "Bearer $mgmt")
+            }
+            assertEquals(200, response.status.value)
+            return response.bodyAsText().lines().filter(String::isNotEmpty)
         }
 
         /** The visual mode switched [on] for every head, as the console's switch does. */
@@ -187,6 +204,37 @@ class McpModeDoorLaunchTest {
         }
     }
 
+    // Dec 21, 2026: `claude` on the door was never told of the servers splice runs, so each session started its own copy
+    // of every one of them. A machine without the hub front, as a test's is, has the daemon run them.
+    @Test
+    fun `claude on the door reaches the person's own servers at splice's address, not as a copy of its own`(
+        @TempDir tmp: Path,
+    ) {
+        daemon(tmp, "") {
+            hostable(tmp)
+            val words = listOf("-n", "probe", "go")
+            val argv = launch(words)
+            assertEquals(listOf("notes"), ownServers(argv))
+            assertEquals(words, personsWords(argv))
+            assertEquals(argv, relaunch(argv), "a relaunch names them once, and keeps the person's words")
+            for (alone in listOf("--strict-mcp-config", "--bare", "--safe-mode", "--setting-sources=project")) {
+                assertEquals(emptyList<String>(), ownServers(launch(listOf(alone))), alone)
+            }
+            assertEquals(listOf("notes"), ownServers(launch(listOf("--setting-sources", "user,project"))))
+        }
+    }
+
+    @Test
+    fun `a session Claude Desktop starts reaches the same servers at splice's address`(@TempDir tmp: Path) {
+        daemon(tmp, "") {
+            assertEquals(emptyList<String>(), desktop(ProcessHandle.current().pid()), "nothing to run for it")
+            hostable(tmp)
+            assertEquals(listOf("notes"), ownServers(desktop(ProcessHandle.current().pid())))
+            val gone = ProcessBuilder("true").start().also { it.waitFor() }.pid()
+            assertEquals(emptyList<String>(), desktop(gone), "a session that is not running is offered nothing")
+        }
+    }
+
     // The build of Nov 25 put the mode's file, and the peer server, after the person's words as a flag and its value;
     // the sessions it started are relaunched by this one.
     @Test
@@ -250,6 +298,14 @@ class McpModeDoorLaunchTest {
             assertEquals("text/html;profile=mcp-app", page.getValue("mimeType").jsonPrimitive.content)
             assertTrue(page.getValue("text").jsonPrimitive.content.contains("<"), "the page's html")
         }
+    }
+
+    /** A server of the person's own, in the user scope of the home the daemon of [tmp] serves. */
+    private fun hostable(tmp: Path) {
+        Files.writeString(
+            tmp.resolve("home/.claude.json"),
+            """{"mcpServers":{"notes":{"command":"notes-mcp","args":["serve"]}}}""",
+        )
     }
 
     /** What follows splice's words in [argv]: its binary, the overlay and the file of the daemon's own servers. */

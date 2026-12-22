@@ -11,7 +11,7 @@ import splice.daemonclient.PostReading
 import splice.topology.TopologyStatePaths
 
 public const val MCP_SERVICE_USAGE: String =
-    "status [--json] | import [--from SOURCE|all] [--server NAME]... | " +
+    "status [--json] | move | import [--from SOURCE|all] [--server NAME]... | " +
         "sync [--to HARNESS|all] [--import] | $MCP_STDIO_USAGE | " +
         "install NAME (--script FILE [--command COMMAND] | --launch-file FILE | --endpoint URL) " +
         "[--codex-home DIR]"
@@ -32,7 +32,7 @@ internal class McpServiceCommand(
 
     suspend fun run(args: List<String>): Int = when (args.firstOrNull()) {
         "stdio" -> McpStdioCommand(err = err, env = env).run(args.drop(1))
-        "status", "import", "sync" -> harnessCli.run(args)
+        "status", "move", "import", "sync" -> harnessCli.run(args)
         else -> register(args)
     }
 

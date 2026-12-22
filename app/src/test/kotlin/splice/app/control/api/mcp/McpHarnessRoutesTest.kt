@@ -166,6 +166,19 @@ class McpHarnessRoutesTest {
     }
 
     @Test
+    fun `a sync names the server an app keeps for itself because Splice has another by its name`() = runBlocking {
+        val agy = homeDir.resolve(".gemini").resolve("config").resolve("mcp_config.json")
+        Files.writeString(agy, """{"mcpServers":{"ast-grep":{"command":"node","args":["own.js"]}}}""")
+        val synced = postAuthed("/api/mcp/harnesses/sync", """{"harnesses":["agy","codex"],"import":true}""")
+        assertEquals(HttpStatusCode.OK, synced.status)
+        val kept = json.parseToJsonElement(synced.bodyAsText()).jsonObject.getValue("outcomes").jsonArray.associate {
+            it.jsonObject.getValue("harness").jsonPrimitive.content to it.jsonObject.getValue("kept").toString()
+        }
+        assertEquals(mapOf("agy" to """["ast-grep"]""", "codex" to "[]"), kept)
+        assertTrue("own.js" in Files.readString(agy), "the app's own server stays in its file")
+    }
+
+    @Test
     fun `malformed registry fails closed on import and sync, and partial failure reports 500 with state`() =
         runBlocking {
             val registryFile = McpUserRegistry(statePaths).file

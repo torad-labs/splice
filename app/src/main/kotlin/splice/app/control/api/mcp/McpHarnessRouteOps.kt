@@ -3,6 +3,7 @@
 package splice.app.control.api.mcp
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -127,6 +128,8 @@ internal class McpHarnessRouteOps(
                     put("server_count", outcome.serverCount)
                     put("hosted_count", outcome.hostedCount)
                     put("detail", outcome.detail)
+                    // servers of the app's own, by a name another server in Splice has: left in its file as they are
+                    putJsonArray("kept") { outcome.unmanagedCollisions.forEach { add(JsonPrimitive(it)) } }
                 }
             }
         }
@@ -163,6 +166,7 @@ internal class McpHarnessRouteOps(
                         put("name", srv.name)
                         put("transport", transport.transportOf(srv.entry))
                         put("source", srv.source.wire)
+                        put("source_label", srv.source.displayName)
                     }
                 }
             }

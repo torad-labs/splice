@@ -7,7 +7,8 @@
 // permissions when the launch asked for it (kept, since the session was started with it); the --settings overlay of a
 // launch through the wrapped `claude`, or splice's own mark on macOS (LaunchMarker); then the MCP hub's file for the
 // launch, or a wrapped launch's own file, as one --mcp-config in splice's state, with a --plugin-dir-no-mcp for each
-// plugin the hub runs. Everything after that is the person's, and so is the --effort a launch adds there (Oct 28): a
+// plugin the hub runs; on the door each is one word, flag=value (Dec 21). Everything after that is
+// the person's, and so is the --effort a launch adds there (Oct 28): a
 // relaunch starts at the effort its session started at, and adds none of its own beside it. The servers splice gives
 // every launch are splice's too, wherever a build put them: the file of the daemon's own servers (an mcp mode that is
 // on) and the peer server, each now the one word `--mcp-config=<value>` in front, the peer's after the binary (Nov 26).
@@ -52,11 +53,31 @@ public object LaunchRecipeArgs {
             emptyList()
         }
         // each of the launch's own: the hub's file with its plugin folders, then the file of splice's own servers
-        while (launched.getOrNull(at) == MCP_CONFIG_FLAG && inState(launched.getOrNull(at + 1), state)) {
-            at += 2
-            while (launched.getOrNull(at) == HUB_PLUGIN_FLAG && at + 1 < launched.size) at += 2
+        var own = ownMcpWords(launched, at, state)
+        while (own > 0) {
+            at = afterPlugins(launched, at + own)
+            own = ownMcpWords(launched, at, state)
         }
         return skip + preservedSettings + withoutServers(launched.drop(at), state)
+    }
+
+    /** Where the hub's plugin folders at [at] end, each a flag and its value or one word. */
+    private fun afterPlugins(launched: List<String>, at: Int): Int {
+        var next = at
+        while (launched.getOrNull(next) == HUB_PLUGIN_FLAG && next + 1 < launched.size) next += 2
+        while (launched.getOrNull(next)?.startsWith("$HUB_PLUGIN_FLAG=") == true) next++
+        return next
+    }
+
+    /** How many words at [at] name one of the launch's own MCP files in [state]: a flag and its value, the one word a
+     *  launch on the door writes, or none. */
+    private fun ownMcpWords(launched: List<String>, at: Int, state: Path): Int {
+        val word = launched.getOrNull(at) ?: return 0
+        return when {
+            word == MCP_CONFIG_FLAG && inState(launched.getOrNull(at + 1), state) -> 2
+            word.startsWith("$MCP_CONFIG_FLAG=") && inState(word.substringAfter('='), state) -> 1
+            else -> 0
+        }
     }
 
     /** When [settings] is a merged door `--settings` file under [state], preserves its caller settings in a fresh

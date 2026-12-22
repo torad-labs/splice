@@ -118,8 +118,8 @@ internal class TraceBodies(
                     encodeReferences(replace(record) { resolution.unavailable(capacity.reason) })
                 }
             }
-            // The index obeys the bodies' free-space floor and its own shared cap, which drops the oldest completed day
-            // first: a record refused by either is dropped, said once per day.
+            // The index has a free-space floor of its own, below the bodies', and its own shared cap, which drops the
+            // oldest completed day first: a record refused by either is dropped, said once per day.
             budget.admitIndex(day, line.size.toLong())?.let { reason ->
                 saves?.refused(reason)
                 indexFullLog.full(day, reason)

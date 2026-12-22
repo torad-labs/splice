@@ -10,6 +10,7 @@ package splice.desktop.setup
 
 import kotlinx.serialization.json.JsonObject
 import splice.client.mcp.McpServiceRegistry
+import splice.core.config.Knob
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
@@ -21,11 +22,12 @@ import java.nio.file.Path
 
 /** What Desktop should have: any [stdio] servers it starts itself, each as Desktop's `mcpServers` spells one, and the
  *  servers it reaches through the bridge, by name ([bridged]), through the bridge [program] in splice's state folder
- *  (none when nothing is bridged and splice laid no bridge entries to take out). */
+ *  (none when nothing is bridged and splice laid no bridge entries to take out), which asks the daemon on [port]. */
 public data class DesktopMcpWanted(
     public val stdio: JsonObject = JsonObject(emptyMap()),
     public val bridged: List<String> = emptyList(),
     public val program: DesktopPrograms? = null,
+    public val port: Int = Knob.CONTROL_PORT.count().toInt(),
 )
 
 /** Where [DesktopProfileSync] learns which MCP servers Desktop should have. */
@@ -45,14 +47,16 @@ public class SpliceDesktopMcp(
 ) : DesktopMcpSource {
     override fun wanted(): DesktopMcpWanted {
         val home = homeAt ?: UserHome.dir(env)
-        val paths = pathsAt ?: TopologyStatePaths(env, home).current()
+        val state = TopologyStatePaths(env, home)
+        val paths = pathsAt ?: state.current()
         // Only the names of the person's own MCP servers matter here (never keys or planning): a mode never claims
         // a name the person already uses, and general Splice MCP servers stay out of `claude_desktop_config.json`.
         val services = McpServiceRegistry(home, env, paths)
         val globals = McpGlobalRead(home, LogSink {}, services, McpUserRegistry(paths))
         val theirs = globals.inputs().map { it.name }.toSet()
         val bridged = (own ?: DesktopOwnMcp(paths.stateDir)).names().filter { it !in theirs }
-        return DesktopMcpWanted(JsonObject(emptyMap()), bridged, DesktopPrograms(paths.stateDir))
+        val port = state.controlPort(state.onDisk(), paths)
+        return DesktopMcpWanted(JsonObject(emptyMap()), bridged, DesktopPrograms(paths.stateDir), port)
     }
 }
 

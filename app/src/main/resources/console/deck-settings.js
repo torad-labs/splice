@@ -39,7 +39,7 @@
     gates: ['maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes'],
     watch: ['stallLine'],
     limits: ['planPoll', 'usageWarnPct', 'budgetDefaultAction', 'alerts', 'usageWarnTokens5h'],
-    mcp: ['mcpShare', 'mcpHarnesses', 'mcpImport', 'mcpIdleTimeoutMs', 'mcpUnshared', 'mcpMaxServers', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs'],
+    mcp: ['mcpShare', 'mcpMove', 'mcpHarnesses', 'mcpImport', 'mcpIdleTimeoutMs', 'mcpUnshared', 'mcpMaxServers', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs'],
     modes: [],   // no setting of /api/config: its cards are the Splice Mods GET /api/modes lists (openModsModal)
     desktop: [], // no setting of /api/config: its rows are Claude Code Desktop Policy, GET /api/desktop/policy (deck-desktop-policy.js)
     harnesses: [], // no setting of /api/config: its rows are the Desktop harness map, GET /api/desktop/harnesses (deck-desktop-harnesses.js)
@@ -828,6 +828,7 @@
         let c; c = choice(item.options, S.mcp.shared, v => commit(r, sv, () => S.setShare(v), () => c.set(S.mcp.shared)));
         ctl.append(c); out.push(r); break;
       }
+      case 'mcpMove': out.push(...mcpMoveRows(item)); break;
       case 'mcpHarnesses': out.push(...mcpHarnessesRows(item)); break;
       case 'mcpImport': out.push(...mcpImportRows(item)); break;
       case 'folders': if (S.knob(item.key)) out.push(folders(item)); break;
@@ -1004,12 +1005,28 @@
     });
   }
 
+  function mcpMoveRows(item) {
+    if (!S.mcp.harnesses) return [];
+    const { servers, open, held } = S.mcpToMove();
+    if (!held && !servers.length) return [];
+    const names = [...new Set(servers.map(x => x.source_label || x.source))];
+    const what = servers.length ? `${Deck.count(servers.length, 'server')} from ${names.join(' and ')}`
+      : open.length ? `${open.map(x => x.label || x.id).join(' and ')} still ${open.length > 1 ? 'start copies' : 'starts copies'} of their own` : '';
+    const { r, sv, ctl } = row(item.id, item.label, what ? `${what} · changed files are backed up` : 'Every app here uses the servers in Splice');
+    if (what) {
+      const b = h('button', 'btn primary press', 'Move all to Splice'); b.type = 'button';
+      b.addEventListener('click', () => runMcpAction(b, r, sv, () => S.moveMcp()));
+      ctl.append(b);
+    }
+    return [r];
+  }
+
   function mcpHarnessesRows(item) {
     const data = S.mcp.harnesses;
     if (!data || !Array.isArray(data.harnesses)) return [];
     const detectedIds = data.harnesses.filter(x => x.detected).map(x => x.id);
     const { r, sv, ctl } = row(item.id, item.label, 'Sync Splice MCP servers to each harness');
-    const syncAll = h('button', 'btn primary press', 'Sync all detected'); syncAll.type = 'button';
+    const syncAll = h('button', 'btn quiet press', 'Sync all detected'); syncAll.type = 'button';
     syncAll.disabled = !detectedIds.length;
     syncAll.addEventListener('click', () => runMcpAction(syncAll, r, sv, () => S.syncMcp(detectedIds, false)));
     ctl.append(syncAll);
@@ -1044,7 +1061,7 @@
     const { r, sv, ctl } = row(item.id, item.label, subText);
     if (avail.length) {
       const availNames = avail.map(s => s.name);
-      const allBtn = h('button', 'btn primary press', `Import all (${avail.length})`); allBtn.type = 'button';
+      const allBtn = h('button', 'btn quiet press', `Import all (${avail.length})`); allBtn.type = 'button';
       allBtn.addEventListener('click', () => runMcpAction(allBtn, r, sv, () => S.importMcp([], availNames)));
       ctl.append(allBtn);
       const list = h('div', 'kvs fill lr-sub');

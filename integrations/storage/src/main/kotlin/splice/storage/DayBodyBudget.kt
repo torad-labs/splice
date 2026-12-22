@@ -43,6 +43,11 @@ internal const val TRACE_BODY_MIN_FREE_BYTES: Long = 64L shl 30
 /** The share of its volume a trace directory leaves free where that is less than the floor's 64 GiB. */
 private const val TRACE_FLOOR_VOLUME_SHARE: Long = 20L
 
+/** How much further down a request's own record may go than its prompts and answers: to an eighth of what those leave.
+ *  Until Dec 21, 2026 both stopped at one floor, and 10,800 requests of one afternoon left no record at all on a disk
+ *  with 60 GiB free, where a record is a line of a few KiB and the bodies are what fills a disk. */
+private const val RECORD_FLOOR_DEPTH: Long = 8L
+
 /** An eviction tombstone preserves the omission's reason without deleting the day's trace records. */
 internal const val DAY_BODY_EVICTED_SUFFIX: String = ".bodies-evicted"
 
@@ -71,11 +76,11 @@ public fun interface DayVolumeSpace {
     public fun total(dir: Path): Long = Long.MAX_VALUE
 }
 
-/** The usable space a trace directory's volume keeps: [minFreeBytes], or a twentieth of the volume where that is less.
- *  A volume that reports no size keeps [minFreeBytes]. */
-private class VolumeFloor(private val minFreeBytes: Long, private val space: DayVolumeSpace) {
+/** The usable space a trace directory's volume keeps: [minFreeBytes], or one part in [parts] of the volume where that is
+ *  less. A volume that reports no size keeps [minFreeBytes]. */
+private class VolumeFloor(private val minFreeBytes: Long, private val space: DayVolumeSpace, private val parts: Long) {
     fun of(dir: Path): Long {
-        val share = space.total(dir).takeIf { it > 0 }?.div(TRACE_FLOOR_VOLUME_SHARE) ?: minFreeBytes
+        val share = space.total(dir).takeIf { it > 0 }?.div(parts) ?: minFreeBytes
         return minOf(minFreeBytes, share)
     }
 
@@ -104,7 +109,9 @@ public class DayBodyBudget(
 ) {
     // The listing this thread's outermost withLock keeps, absent outside one.
     private val held = ThreadLocal<DayHold>()
-    private val floor = VolumeFloor(minFreeBytes, space)
+    private val floor = VolumeFloor(minFreeBytes, space, TRACE_FLOOR_VOLUME_SHARE)
+    private val recordFloor =
+        VolumeFloor(minFreeBytes / RECORD_FLOOR_DEPTH, space, TRACE_FLOOR_VOLUME_SHARE * RECORD_FLOOR_DEPTH)
 
     init {
         require(maxBytes > 0)
@@ -165,12 +172,12 @@ public class DayBodyBudget(
     public fun evicted(day: Path): Boolean =
         Files.isRegularFile(marker(day), NOFOLLOW_LINKS)
 
-    /** The index line [bytes] long that [day] takes. Below the bodies' free-space floor it is refused. Past the shared
-     *  index cap the oldest completed UTC day goes whole, across every head (its index, every rolled generation and
-     *  its bodies), never today nor the day being written. Null when the line may be written, else why not. Call
-     *  under [withLock]. */
+    /** The index line [bytes] long that [day] takes. Below a free-space floor of its own, an eighth of the bodies',
+     *  it is refused. Past the shared index cap the oldest completed UTC day goes whole, across every head (its index,
+     *  every rolled generation and its bodies), never today nor the day being written. Null when the line may be
+     *  written, else why not. Call under [withLock]. */
     public fun admitIndex(day: Path, bytes: Long): String? {
-        if (floor.below(day.parent, bytes)) return floor.reached(day.parent)
+        if (recordFloor.below(day.parent, bytes)) return recordFloor.reached(day.parent)
         val today = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate()
         val active = dateOf(day.fileName.toString())
         val hold = hold(day.parent)

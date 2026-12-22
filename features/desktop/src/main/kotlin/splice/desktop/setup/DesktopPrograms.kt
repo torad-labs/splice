@@ -5,22 +5,30 @@
 //                                    credential`, which prints the desktop key
 //   <state dir>/desktop-launch       what a managed processWrapper can name; runs the optional Desktop companion
 //                                    or the original Claude Code, restoring the key only for this splice's door,
-//                                    where it also names the Claude Code folder splice.toml states for it
+//                                    where it also names the Claude Code folder splice.toml states for it, and the
+//                                    MCP hub's addresses for the session's servers (DesktopMcpRoute)
 //   <state dir>/desktop-mcp          what `claude_desktop_config.json` names for an MCP server reached at a URL
-//                                    (desktop-3p-parity); runs `splice mcp stdio <name>`, the stdio bridge to it
+//                                    (desktop-3p-parity); runs `splice mcp stdio <name>`, the stdio bridge to it, or
+//                                    for a server the daemon answers itself the small relay beside it, since Desktop
+//                                    keeps two of these running for each server
+//   <state dir>/desktop-mcp-relay    that relay (Dec 21, 2026)
 //
 // Desktop runs them with its own environment. Absolute paths follow this installation, and key bytes never enter
 // the files. Each `on` and daemon restart refreshes them while Desktop is on the gateway.
 package splice.desktop.setup
 
+import splice.client.mcp.McpAccessKey
 import splice.core.config.Knob
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.desktop.catalog.DesktopCodeWindows
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.InstallPaths
+import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.install.SeatdOnMachine
 import splice.storage.io.SecureFile
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -36,6 +44,7 @@ public class DesktopPrograms(
     private val paths = StatePaths(baseOverride = stateDir.toAbsolutePath(), envReader = env)
     private val installPaths = InstallPaths(envReader = env)
     private val hooks = DesktopHooks(paths)
+    private val relay = paths.stateDir.resolve(MCP_FILE + "-relay")
     private val codeLaunch = paths.stateDir.resolve("desktop-code-launch")
 
     /** Where the credential helper is laid. */
@@ -51,7 +60,7 @@ public class DesktopPrograms(
      *  configuration names. */
     public fun lay(door: String? = null): Path {
         val port = door?.let { URI(it).port } ?: Knob.CONTROL_PORT.count().toInt()
-        hooks.lay(port)
+        val sessionHeader = hooks.lay(port)
         val merger = checkNotNull(javaClass.getResource("/desktop-code-launch.pl")).readText()
         SecureFile.writeAtomic(codeLaunch, merger, ownerOnlyExecutable)
         val resolvedPipe = pipe ?: SeatdOnMachine(env).launcherPipe()
@@ -81,6 +90,8 @@ public class DesktopPrograms(
                     "windows" to DesktopCodeWindows(paths.stateDir).file.toString(),
                     "peer_mcp" to PeerMcpLaunch(env).inlineConfig(),
                     "code_config_dir" to launchToml.codeConfigDir(),
+                    "mcp_url" to "http://127.0.0.1:$port/hooks/desktop-mcp",
+                    "auth_file" to sessionHeader.toString(),
                     "SPLICE_STATE_DIR" to paths.stateDir.toString(),
                 ),
                 launchToml.seatGroup(),
@@ -98,22 +109,51 @@ public class DesktopPrograms(
         return held == listOfNotNull(launchToml.seatGroup()?.let { "$SEAT_GROUP_VARIABLE=${DesktopShell.word(it)}" })
     }
 
-    /** The MCP bridge laid for this process's Java and jar where it does not already read so; its absolute path. */
-    public fun layMcp(): Path {
+    /** The MCP bridge laid for this process's Java and jar where it does not already read so; its absolute path. It
+     *  asks the daemon on [port] for a server first, through the relay, and is Java only for one it does not answer. */
+    public fun layMcp(port: Int): Path {
+        layExecutable(relay, checkNotNull(javaClass.getResource("/desktop-mcp-relay.pl")).readText())
+        val asked = DesktopShell.assignments(
+            mapOf(
+                "relay" to relay.toString(),
+                "port" to port.toString(),
+                "key_file" to accessKeyFile().toString(),
+            ),
+        )
         val text = spliceExecScript(
             "# Laid by splice for Claude Desktop. It holds no key: it runs `splice mcp stdio <name>`,\n" +
                 "# which reads the MCP access key from splice's state folder.\n",
             "mcp stdio \"\$@\"",
+            before = asked + checkNotNull(javaClass.getResource("/desktop-mcp.sh")).readText(),
+            java = SMALL_JAVA,
         )
-        val held = if (Files.isRegularFile(mcp, LinkOption.NOFOLLOW_LINKS)) Files.readString(mcp) else null
-        val mode = if (held == null) null else Files.getPosixFilePermissions(mcp, LinkOption.NOFOLLOW_LINKS)
-        if (held != text || mode != ownerOnlyExecutable) SecureFile.writeAtomic(mcp, text, ownerOnlyExecutable)
+        layExecutable(mcp, text)
         return mcp
+    }
+
+    /** The MCP access key's file, with the key in it. The daemon writes a new install's at the first call that needs it,
+     *  and the relay only reads it, so without one yet it would leave every server to the Java bridge. */
+    private fun accessKeyFile(): Path {
+        val key = McpAccessKey(paths.stateDir, paths.mgmtKeyFile, source = MgmtKey(paths)::get)
+        try {
+            val _ = key()
+        } catch (failure: IOException) {
+            // the bridge says why, at the first call Desktop makes
+            HandledFailures.record("desktop_programs.publish_mcp_key", failure)
+        }
+        return key.publicationFile()
+    }
+
+    private fun layExecutable(file: Path, text: String) {
+        val held = if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.readString(file) else null
+        val mode = if (held == null) null else Files.getPosixFilePermissions(file, LinkOption.NOFOLLOW_LINKS)
+        if (held != text || mode != ownerOnlyExecutable) SecureFile.writeAtomic(file, text, ownerOnlyExecutable)
     }
 
     /** Every program taken away; whether there was one. */
     public fun remove(): Boolean =
-        listOf(credential, launch, mcp, codeLaunch, hooks.file, hooks.foreground).map(Files::deleteIfExists).any { it }
+        listOf(credential, launch, mcp, relay, codeLaunch, hooks.file, hooks.foreground)
+            .map(Files::deleteIfExists).any { it }
 
     /** The launcher for [variables]; with a [group], each seatd-pipe exec also names it. Without one the launcher is
      *  the template as it is, byte for byte, so an install that sets no group runs exactly what it ran before. */
@@ -125,8 +165,14 @@ public class DesktopPrograms(
         return script.replace(PIPE_PROGRAM, "$PIPE_PROGRAM--group \"\${$SEAT_GROUP_VARIABLE}\" ")
     }
 
-    private fun spliceExecScript(header: String, args: String): String {
-        val selfCmd = SpliceSelf().command()
+    private fun spliceExecScript(
+        header: String,
+        args: String,
+        before: String = "",
+        java: List<String> = emptyList(),
+    ): String {
+        val self = SpliceSelf().command()
+        val selfCmd = self.take(1) + java + self.drop(1)
         val splice = selfCmd.joinToString(" ", transform = DesktopShell::word)
         val selfJava = DesktopShell.word(selfCmd.first())
         val spliceBin = DesktopShell.word(installPaths.binDir.resolve("splice").toAbsolutePath().toString())
@@ -136,6 +182,7 @@ public class DesktopPrograms(
             header +
             "SPLICE_STATE_DIR=$state\n" +
             "export SPLICE_STATE_DIR\n" +
+            before +
             "if [ -x $selfJava ]; then exec $splice $args; fi\n" +
             "if [ -x $spliceBin ]; then\n" +
             "  SPLICE_HEAD=splice SPLICE_SHARE_DIR=$shareDir exec $spliceBin $args\n" +
@@ -155,6 +202,10 @@ internal val ownerOnlyExecutable = setOf(
 private const val CREDENTIAL_FILE = "desktop-credential"
 private const val LAUNCH_FILE = "desktop-launch"
 private const val MCP_FILE = "desktop-mcp"
+
+// why: the bridge moves lines between two pipes and one socket. Java's defaults size it for this machine's memory,
+// about 180 MB a process, and Desktop runs two for each server.
+private val SMALL_JAVA = listOf("-Xms16m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1")
 
 // The launcher's template, and how its seatd-pipe execs start: each names the program, then splice's own options.
 private const val LAUNCH_TEMPLATE = "desktop-launch.sh"

@@ -235,6 +235,24 @@ window.SETTINGS_LIVE = (() => {
     const n = res.body.imported || 0;
     return { state: 'applied', word: n ? `Imported ${n}` : 'Up to date' };
   };
+  /** What moving everything to Splice would do now: the servers an app has and Splice does not, and the apps still on
+   *  servers of their own. Claude Code needs no file written: every launch carries Splice's. */
+  S.mcpToMove = () => {
+    const d = S.mcp.harnesses || {}, list = x => (Array.isArray(x) ? x : []);
+    // two apps with one server by the same name are one server to move, the first app's
+    const servers = list(d.available).filter((x, i, all) => all.findIndex(y => y.name === x.name) === i), held = list(d.servers).length;
+    const apps = list(d.harnesses).filter(x => x.detected);
+    const open = apps.filter(x => !x.connected && x.id !== 'claude');
+    return { servers, apps, open: held || servers.length ? open : [], held };
+  };
+  /** Every server of every app into Splice, and every app on this machine connected to it, in one request. */
+  S.moveMcp = async () => {
+    const { servers, apps } = S.mcpToMove();
+    const res = await S.syncMcp(apps.map(x => x.id), true);
+    if (res.state === 'refused') return res;
+    const kept = res.kept.map(k => `${(apps.find(x => x.id === k.harness) || {}).label || k.harness} keeps its own ${k.names.join(', ')}`);
+    return { state: 'applied', word: [servers.length ? `Moved ${servers.length}` : 'Connected', ...kept].join(' · ') };
+  };
   /** Sync Splice MCP servers to one or more harnesses (`POST /api/mcp/harnesses/sync`). */
   S.syncMcp = async (harnesses, importFirst = false) => {
     const body = { import: !!importFirst };
@@ -245,8 +263,9 @@ window.SETTINGS_LIVE = (() => {
       const bad = res.body && Array.isArray(res.body.outcomes) ? res.body.outcomes.find(o => !o.ok) : null;
       return { state: 'refused', why: (bad && bad.detail) || why(res) };
     }
-    const anyChanged = Array.isArray(res.body.outcomes) && res.body.outcomes.some(o => o.changed);
-    return { state: 'applied', word: anyChanged ? 'Synced' : 'Up to date' };
+    const outcomes = Array.isArray(res.body.outcomes) ? res.body.outcomes : [];
+    const kept = outcomes.filter(o => Array.isArray(o.kept) && o.kept.length).map(o => ({ harness: o.harness, names: o.kept }));
+    return { state: 'applied', word: outcomes.some(o => o.changed) ? 'Synced' : 'Up to date', kept };
   };
   /** alert outlets: desktop and a webhook address (PUT /api/alerts, the whole settings at once) */
   S.setAlert = async (outlet, value) => {
@@ -348,6 +367,7 @@ window.SETTINGS_LIVE = (() => {
       ] },
       { id: 'mcp', title: 'MCP servers', items: [
         { id: 'mcpShare', kind: 'share', label: 'Server instances', options: [{ v: true, label: 'Shared' }, { v: false, label: 'Per session' }] },
+        { id: 'mcpMove', kind: 'mcpMove', label: 'One place for every MCP server' },
         { id: 'mcpHarnesses', kind: 'mcpHarnesses', label: 'Connected harnesses' },
         { id: 'mcpImport', kind: 'mcpImport', label: 'User MCP servers' },
         { id: 'mcpMaxServers', kind: 'steps', key: 'mcpMaxServers', label: 'Max running servers', adv: true, stops: steps([8, 16, 32, 64], String) },

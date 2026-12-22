@@ -1,19 +1,20 @@
 // NEW: door-default (docs/specs/door-default.md, decision 2). The recipe of a launch of `claude` on the door, from what
 // the door says it carries. Claude Code runs over the person's own Claude folder, so nothing is materialized and no
-// head's resume or hub applies: the person's own arguments follow splice's as they are. Split from LaunchService, whose
+// head's resume applies: the person's own arguments follow splice's as they are. Split from LaunchService, whose
 // wrap and binary it reads. #791 (Nov 23, 2026): it plants what a head's launch plants from the same helpers (the
 // client's timers and wall header from the heads' walls, the windows from the door's, NO_PROXY with the door's host),
 // and says every value that is no secret again in the overlay's `env`, which a person's settings files cannot outrank.
 // modes-mcp (Nov 25, 2026): the servers the daemon answers itself are no head's, so they are named here as on a head's
 // launch: before, only a head's launch named them, and `claude` on the door never had an mcp mode's tools. Their file
 // goes in front of the person's words as one word (OwnMcpLaunch), so each of those keeps the meaning it had.
+// Dec 21, 2026: so do the servers the MCP hub runs. Only a head's launch asked the hub, so once `claude` moved to the
+// door every session started a copy of each of its MCP servers, and the hub ran none (DoorMcp).
 package splice.launch.recipe
 
 import splice.client.ClaudeArgv
 import splice.client.ClaudeOptions
 import splice.client.desktop.DoorOverlayMerge
 import splice.client.desktop.GATEWAY_BASE_URL
-import splice.client.mcp.OwnMcpLaunch
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.client.wrap.WrappedHead
@@ -35,16 +36,16 @@ internal class DoorRecipe(
     private val wrapState: WrapStateRead,
     private val claudeBinary: String,
     envReader: EnvReader,
-    /** The MCP servers the daemon answers itself (the mcp modes that are on), read at each launch, so a mode switched
-     *  on reaches the next one; null adds none. */
-    private val notices: LaunchNoticesNow = LaunchNoticesNow { null },
     settingsDir: Path = StatePaths(
         envReader = envReader,
         homeDir = wrap.ownHome().configDir.parent ?: UserHome.dir(envReader),
     ).stateDir.resolve(DOOR_SETTINGS_DIR),
-    private val ownMcp: OwnMcpNow,
+    /** The launch notices, the servers the MCP hub runs and the ones the daemon answers itself (the mcp modes that are
+     *  on), each asked at every launch, so a mode switched on reaches the next one. */
+    private val plugins: LaunchPlugins = LaunchPlugins(),
 ) {
     private val ambient = LaunchAmbient(envReader)
+    private val mcp = DoorMcp(wrap, plugins)
     private val settingsFiles = DoorSettingsFiles(settingsDir)
     private val cliPlugin = wrap.ownHome().configDir.resolve("splice-terminal-plugin")
     private val isolatedOptions = setOf("--bare", "--setting-sources", "--print", "-p", "--safe-mode", "--desktop")
@@ -71,7 +72,10 @@ internal class DoorRecipe(
             is DoorOverlayMerge.Merged.Refused -> LaunchOutcome.Refused(merged.reason)
             is DoorOverlayMerge.Merged.Ready -> try {
                 val settingsArg = settingsArg(merged, caller.launch)
-                val argv = arguments(chosen, dangerouslySkipPermissions, settingsArg, plugin, merged.args)
+                val claude = (chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary
+                val servers = mcp.servers(door, caller, config, claude, merged.args)
+                val own = LaunchMarker.settingsArgs(settingsArg) + servers.args
+                val argv = arguments(claude, dangerouslySkipPermissions, own, plugin, merged.args)
                 val wallMs = door.wallMs?.let { LaunchClientTimers.wallMs(it, noHold) }
                 val ownHeaders = if (noHold) listOf("$NO_HOLD_HEADER: 1") else emptyList()
                 val headers = ambient.customHeaders(
@@ -84,9 +88,9 @@ internal class DoorRecipe(
                 val cleared = held.filterValues(String::isEmpty).keys
                 val env = door.env - cleared + held.filterValues(String::isNotEmpty) + headers
                 val unset = door.unset + config + cleared
-                val warning = launchWarning(door.notice, dangerouslySkipPermissions)
+                val warning = launchWarning(listOf(servers.warning, door.notice), dangerouslySkipPermissions)
                 val launch = LaunchEnvironment(env, (unset - env.keys).distinct())
-                LaunchOutcome.Ready(launch.recipe(argv, warning, caller, notices()))
+                LaunchOutcome.Ready(launch.recipe(argv, warning, caller, plugins.launchNotices))
             } catch (e: IOException) {
                 LaunchOutcome.Refused(
                     "could not write merged ${LaunchMarker.SETTINGS_FLAG} file: ${SafeFailureText.render(e)}",
@@ -95,9 +99,9 @@ internal class DoorRecipe(
         }
     }
 
-    private fun launchWarning(notice: String?, skip: Boolean): String? {
+    private fun launchWarning(notices: List<String?>, skip: Boolean): String? {
         val danger = "dangerouslySkipPermissions engaged: $DANGER".takeIf { skip }
-        return listOfNotNull(danger, notice).takeIf { it.isNotEmpty() }?.joinToString("\n")
+        return (listOf(danger) + notices).filterNotNull().takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
 
     private fun terminalPlugin(
@@ -118,17 +122,15 @@ internal class DoorRecipe(
     }
 
     private fun arguments(
-        chosen: ClaudeToRun,
+        claude: String,
         skip: Boolean,
-        settings: String,
+        own: List<String>,
         plugin: String?,
         args: List<String>,
     ): List<String> = buildList {
-        add((chosen as? ClaudeToRun.Wrapped)?.path ?: claudeBinary)
+        add(claude)
         if (skip) add("--dangerously-skip-permissions")
-        addAll(LaunchMarker.settingsArgs(settings))
-        // The door runs no head, so a mode's every-head value decides.
-        addAll(ownMcp()?.added(emptyList(), "", OWN_MCP_CALLER_DOOR, args).orEmpty())
+        addAll(own)
         // A terminal's dialog integrations must not register permission hooks in Desktop.
         if (plugin != null) add("--plugin-dir=$plugin")
         addAll(args)
@@ -158,12 +160,3 @@ private const val STARTING_MODEL = "ANTHROPIC_MODEL"
 
 /** What a launch with `--dangerously-skip-permissions` is told, after where it runs. */
 internal const val DANGER = "Claude Code runs with --dangerously-skip-permissions (no permission prompts)."
-
-/** The servers the daemon answers itself as the launch service holds them now: assigned after the recipe is built. */
-internal fun interface OwnMcpNow {
-    operator fun invoke(): OwnMcpLaunch?
-}
-
-internal fun interface LaunchNoticesNow {
-    operator fun invoke(): splice.launch.LaunchNotices?
-}

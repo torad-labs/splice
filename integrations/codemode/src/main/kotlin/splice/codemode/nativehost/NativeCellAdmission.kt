@@ -119,8 +119,15 @@ internal data class NativeSessionBinding(val host: NativeConnection, val id: Str
 
     fun publicCellId(cellId: String): String = prefix + cellId
 
+    /** An id in no handle's form was never given out. On a session's first host Codex passes such an id through and the
+     *  host has no such cell; on a later host Codex calls it stale, as [remoteCellId] does. */
+    fun namesNoCell(cellId: String): Boolean = generation == 1uL && !HANDLE.containsMatchIn(cellId)
+
     fun remoteCellId(cellId: String): String {
         if (!cellId.startsWith(prefix)) throw CodeModeToolException(STALE_NATIVE_CELL_ERROR)
         return cellId.removePrefix(prefix)
     }
 }
+
+// The form of [NativeSessionBinding.publicCellId], from any session or run of splice.
+private val HANDLE = Regex("^g\\d+:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:")

@@ -88,6 +88,23 @@ class NativeCodeModeRecoveryTest {
     }
 
     @Test
+    fun `an id that nobody gave out names no cell, until the host was replaced`() = nativeProcessTest {
+        val process = AtomicReference<Process>()
+        NativeCodeModeRuntime(spawn = WorkerSpawn { builder -> builder.start().also(process::set) }).use { runtime ->
+            val unknown = runtime.controlNativeSession("session", "no-such-cell")
+            val missing = CodeModeStep.Completed("", error = "exec cell no-such-cell not found")
+            assertEquals(missing, unknown.observe(1))
+            assertEquals(missing, unknown.terminate())
+
+            process.get().destroyForcibly().waitFor()
+            val replaced = Cancellables.runCatchingBestEffort { unknown.observe(1) }
+            assertEquals(CODE_MODE_RUNTIME_REPLACED_ERROR, replaced.exceptionOrNull()?.message)
+            val stale = Cancellables.runCatchingBestEffort { unknown.observe(1) }
+            assertEquals("cell belongs to a stale code-mode host generation", stale.exceptionOrNull()?.message)
+        }
+    }
+
+    @Test
     fun `handles from a retired runtime cannot wait on or terminate a new execution`() = nativeProcessTest {
         val oldId = NativeCodeModeRuntime().use { runtime ->
             val cell = runtime.startSession("reopened", "text('prior');", emptySet())

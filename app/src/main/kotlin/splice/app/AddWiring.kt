@@ -3,9 +3,6 @@
 // stdin it reads. Nov 30, 2026 (0.7.0): an add links no command, so the wrapper linker left.
 package splice.app
 
-import splice.app.cli.auth.TerminalSignIn
-import splice.app.cli.desktop.DaemonUp
-import splice.app.cli.desktop.DoorLiveTurn
 import splice.app.provider.ProviderLoginSpecs
 import splice.auth.AddSignInSessions
 import splice.auth.ConsoleLoginFlow
@@ -29,6 +26,9 @@ import splice.onboarding.DaemonRestart
 import splice.onboarding.DaemonUpProbe
 import splice.onboarding.LocalRowsAnswer
 import splice.onboarding.LocalRuntimeRows
+import splice.setup.DaemonUp
+import splice.setup.auth.TerminalSignIn
+import splice.setup.desktop.DoorLiveTurn
 import splice.terminal.KeyReader
 import splice.terminal.MultiSelectPrompt
 import splice.terminal.SelectPrompt
@@ -37,6 +37,8 @@ import splice.upstream.local.LocalRuntimeProbe
 import splice.upstream.transport.JdkLocalHttp
 
 internal object AddWiring {
+    private val output = TerminalOutput(::println)
+    private val errors = TerminalOutput(System.err::println)
 
     /** [restart] is the plain `splice restart` unless a caller owns the restart itself: setup adds its
      *  ticked providers and restarts once at the end. [doctor] is the checkup the add ends on, which setup runs once
@@ -45,11 +47,15 @@ internal object AddWiring {
         restart: DaemonRestart = DaemonRestart { LifecycleWiring.restart() },
         doctor: AddDoctor = checkup(),
     ): AddVerb = AddVerb(
-        output = TerminalOutput(::println),
-        errors = TerminalOutput(System.err::println),
+        output = output,
+        errors = errors,
         ports = AddPorts(
             login = AddLogin { key, provider, _ ->
-                TerminalSignIn().run(LoginAttempt(key, provider)) is SignInResult.SignedIn
+                TerminalSignIn(
+                    output,
+                    errors,
+                    ProviderLoginSpecs(),
+                ).run(LoginAttempt(key, provider)) is SignInResult.SignedIn
             },
             restart = restart,
             daemonUp = DaemonUpProbe(DaemonHealth()::daemonUp),
@@ -61,7 +67,7 @@ internal object AddWiring {
     )
 
     /** One turn on the Splice gateway, as `claude` sends it, starting the daemon when none runs. */
-    fun liveTurn(): DoorLiveTurn = DoorLiveTurn(DaemonUp(LifecycleWiring::ensureDaemon))
+    fun liveTurn(): DoorLiveTurn = DoorLiveTurn(DaemonUp(LifecycleWiring::ensureDaemon), errors)
 
     /** `splice doctor`, as an add ends on it. */
     fun checkup(): AddDoctor = AddDoctor { env -> DoctorWiring.command().doctor(emptyList(), env) }

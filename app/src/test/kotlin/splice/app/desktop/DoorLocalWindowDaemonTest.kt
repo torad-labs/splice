@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.desktop.setup.SideBySideDesktop
 import splice.core.config.UserHome
 import splice.core.model.ListedRows
 import splice.core.model.ListedWindows
@@ -36,6 +35,7 @@ import splice.desktop.record.DesktopKey
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.setup.beside.SideBySideDesktop
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
 import java.net.InetSocketAddress

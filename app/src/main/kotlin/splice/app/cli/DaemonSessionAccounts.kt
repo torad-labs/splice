@@ -7,22 +7,22 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
-import splice.daemonclient.MgmtKeyFile
-import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.LocalDaemon
 import splice.sessions.list.SessionAccountKey
 import splice.sessions.list.SessionAccountKeys
 import splice.sessions.list.SessionAccountLine
 import splice.sessions.list.SessionAccounts
 
-internal class DaemonSessionAccounts : SessionAccounts {
+internal class DaemonSessionAccounts(private val errors: TerminalOutput) : SessionAccounts {
     override fun read(envReader: EnvReader): Map<SessionAccountKey, SessionAccountLine> {
-        val key = (MgmtKeyFile().read(envReader) as? MgmtKeyRead.Present)?.key ?: return emptyMap()
-        val port = AdminSupport.controlPort(envReader)
-        val reply = ControlPlaneClient.send("http://127.0.0.1:$port/api/sessions", "GET", key)
+        val daemon = LocalDaemon(envReader, errors)
+        val key = daemon.key() ?: return emptyMap()
+        val reply = ControlPlaneClient.send(daemon.url("/api/sessions"), "GET", key)
             ?.takeIf { it.status in ControlPlaneClient.OK_RANGE } ?: return emptyMap()
         return lines(reply.body)
     }

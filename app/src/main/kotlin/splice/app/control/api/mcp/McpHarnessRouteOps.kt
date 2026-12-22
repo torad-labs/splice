@@ -7,7 +7,6 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import splice.app.mcp.McpHarnessSync
 import splice.client.mcp.McpServiceRegistry
 import splice.core.config.UserHome
 import splice.core.mcp.McpHarness
@@ -21,6 +20,7 @@ import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.mcp.harness.McpSyncReport
 import splice.mcp.harness.McpTransport
+import splice.setup.mcp.sync.McpHarnessSync
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import java.nio.file.Path

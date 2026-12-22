@@ -101,6 +101,7 @@ dependencies {
     implementation(project(":features-desktop"))
     implementation(project(":features-modes"))
     implementation(project(":features-auth"))
+    implementation(project(":features-setup"))
     implementation(project(":integrations-http"))
     // The modes: the catalog that finds them, and every mode settings.gradle.kts found under modes/, by the same
     // listing, so a mode ships in the jar the moment its folder is there (modes/README.md).
@@ -132,6 +133,7 @@ dependencies {
     testImplementation(testFixtures(project(":features-desktop")))
     testImplementation(testFixtures(project(":features-mods")))
     testImplementation(testFixtures(project(":features-sessions")))
+    testImplementation(testFixtures(project(":features-setup")))
     testImplementation(testFixtures(project(":features-usage")))
     testImplementation(testFixtures(project(":features-diagnostics")))
     testImplementation(testFixtures(project(":features-turns")))

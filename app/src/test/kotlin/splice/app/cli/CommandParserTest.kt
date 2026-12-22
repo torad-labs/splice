@@ -199,4 +199,12 @@ class CommandParserTest {
         assertTrue(help != null && help.startsWith("usage: splice session "))
         assertTrue(help!!.contains("list") && help.contains("read|screen") && help.contains("resume"))
     }
+
+    @Test
+    fun `a bare login may keep the browser shut, and a named one may not`() {
+        val parser = CommandParser()
+        assertEquals(Command.Login(null, noBrowser = false), parser.parse(arrayOf("login")))
+        assertEquals(Command.Login(null, noBrowser = true), parser.parse(arrayOf("login", "--no-browser")))
+        assertEquals(null, parser.parse(arrayOf("login", "codex", "--no-browser")))
+    }
 }

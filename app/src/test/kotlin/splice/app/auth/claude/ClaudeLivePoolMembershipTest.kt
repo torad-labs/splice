@@ -51,6 +51,7 @@ import splice.auth.claude.ClaudeCredentialProfiles
 import splice.auth.claude.ClaudePoolChanges
 import splice.auth.claude.NativeAuthStart
 import splice.auth.claude.NativeClaudeAuth
+import splice.auth.claude.NativeLoginTestProcess
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead
 import splice.core.auth.CredentialKey

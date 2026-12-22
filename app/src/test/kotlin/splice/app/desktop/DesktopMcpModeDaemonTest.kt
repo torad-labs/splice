@@ -29,8 +29,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
 import splice.app.DaemonStartup
-import splice.app.cli.mcp.McpStdioCommand
-import splice.app.cli.mcp.McpStdioPipes
 import splice.app.control.engine.ControlRouteClaims
 import splice.client.desktop.DesktopAppConfig
 import splice.client.mcp.McpAccessKey
@@ -44,6 +42,8 @@ import splice.head.awaitListening
 import splice.mcp.harness.McpFrontCheck
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.modeshost.ModeBoot
+import splice.setup.mcp.McpStdioCommand
+import splice.setup.mcp.McpStdioPipes
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader

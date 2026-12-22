@@ -36,7 +36,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.control.api.ControlAudit
 import splice.app.control.mount.ControlGuard
-import splice.app.desktop.setup.DesktopFileRig
 import splice.app.peer.PeersWiring
 import splice.core.config.Knob
 import splice.core.config.UserHome
@@ -53,6 +52,7 @@ import splice.sessions.peer.store.PeerStore
 import splice.sessions.registry.ProcessEnvironment
 import splice.sessions.registry.RouteOfPid
 import splice.sessions.registry.SessionRegistry
+import splice.setup.beside.DesktopFileRig
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

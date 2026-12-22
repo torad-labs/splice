@@ -15,7 +15,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.daemonclient.ControlPlaneClient
 import splice.daemonclient.ControlReply
-import splice.daemonclient.MgmtKeyRead
+import splice.daemonclient.LocalDaemon
 import splice.daemonclient.PostReading
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -70,13 +70,14 @@ internal class FeedCommand(
      *  line that is not kept is said on [errors] with its number and does not end the stream, the daemon not answering
      *  is said once until it answers again, and this is true when every line was kept. */
     fun run(name: String, follow: Boolean, envReader: EnvReader): Boolean {
-        val port = AdminSupport.controlPort(envReader)
-        val target = Target("http://127.0.0.1:$port/api/visual/feeds/${encoded(name)}", port, envReader)
+        val daemon = LocalDaemon(envReader, errors)
+        val port = daemon.controlPort()
+        val target = Target("http://127.0.0.1:$port/api/visual/feeds/${encoded(name)}", port, daemon)
         return if (follow) Follow(target).run() else once(target)
     }
 
     /** Where a value goes: the feed's address on the daemon's control port, and how the key is found. */
-    private data class Target(val url: String, val port: Int, val envReader: EnvReader)
+    private data class Target(val url: String, val port: Int, val daemon: LocalDaemon)
 
     private fun once(target: Target): Boolean {
         val bytes = input.readNBytes(FEED_READ_MOST + 1)
@@ -179,7 +180,7 @@ internal class FeedCommand(
     /** Asks the daemon to keep [value], and says only what is known: kept, refused and why, never sent (so not
      *  written), or sent with its answer lost (so not known). */
     private fun send(target: Target, value: String): Sent {
-        val key = (AdminSupport.readMgmtKey(target.envReader) as? MgmtKeyRead.Present)?.key
+        val key = target.daemon.key()
             ?: return Sent(null, FEED_NO_KEY, answered = true)
         return when (val reading = ControlPlaneClient.withBody(target.url, "PUT", key, value, FEED_TIMEOUT_MS)) {
             is PostReading.Answered -> answered(reading.reply)

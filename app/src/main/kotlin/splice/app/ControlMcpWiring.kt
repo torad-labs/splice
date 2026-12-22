@@ -7,7 +7,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.sync.Mutex
 import splice.app.control.McpServiceRefresh
 import splice.app.control.api.McpHubVerdict
-import splice.app.mcp.McpHarnessAutoSync
 import splice.client.mcp.McpHubLive
 import splice.client.mcp.McpServiceRegistry
 import splice.control.mcp.APP_MCP_SLICE
@@ -28,6 +27,7 @@ import splice.mcp.harness.McpGlobalRead
 import splice.mcp.harness.McpHarnessSyncSeams
 import splice.mcp.harness.McpServiceStartup
 import splice.mcp.sources.McpAttached
+import splice.setup.mcp.sync.McpHarnessAutoSync
 import splice.storage.mcp.FileMcpRootsVerdicts
 import splice.storage.mcp.McpToolResultStore
 import splice.topology.TopologySnapshot

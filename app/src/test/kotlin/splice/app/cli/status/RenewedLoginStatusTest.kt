@@ -34,6 +34,8 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.playground.PlaygroundHead
 import splice.diagnostics.probe.PlaygroundProviders
 import splice.diagnostics.probe.UpstreamPlaygroundProbe
+import splice.setup.status.StatusReadings
+import splice.setup.status.StatusTable
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path

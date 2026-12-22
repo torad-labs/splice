@@ -39,6 +39,7 @@ import splice.desktop.ProviderLogin
 import splice.desktop.setup.DesktopAppLibrary
 import splice.head.GatewayTurn
 import splice.head.ProviderHealth
+import splice.setup.status.StatusTable
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
 import splice.usage.quota.HeadUsageSource

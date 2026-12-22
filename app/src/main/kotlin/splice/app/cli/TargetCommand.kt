@@ -2,6 +2,7 @@ package splice.app.cli
 
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.app.LifecycleWiring
 import splice.app.daemon.BootRead
 import splice.app.daemon.CONFIG_REFUSED_EXIT
 import splice.core.terminal.TerminalOutput
@@ -71,7 +72,7 @@ internal class EnsureLaunchCommand : Command() {
     private fun launchJar(env: EnvReader): Path? {
         val requested = env("SPLICE_JAR")?.takeIf { it.isNotEmpty() }?.let { Path.of(it) }
         val installed = requested ?: InstallPaths(envReader = env).shareDir.resolve("splice.jar")
-        val running = AdminSupport.selfJar() ?: return null
+        val running = LifecycleWiring.jar.path() ?: return null
         return if (Files.exists(installed) && Files.isSameFile(installed, running)) installed else running
     }
 }

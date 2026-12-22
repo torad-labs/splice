@@ -14,8 +14,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import splice.app.cli.status.StatusReadings
-import splice.app.cli.status.StatusTable
 import splice.app.control.api.HeadResolver
 import splice.core.head.Head
 import splice.core.head.HeadHealth
@@ -27,6 +25,8 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.setup.status.StatusReadings
+import splice.setup.status.StatusTable
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView

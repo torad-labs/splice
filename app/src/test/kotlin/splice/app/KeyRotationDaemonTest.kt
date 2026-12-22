@@ -25,7 +25,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.auth.RotateKeyCommand
 import splice.client.mcp.McpAccessKey
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
@@ -33,6 +32,7 @@ import splice.core.terminal.TerminalOutput
 import splice.core.testing.TestPorts
 import splice.core.util.HandledFailures
 import splice.head.awaitListening
+import splice.setup.auth.RotateKeyCommand
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
@@ -375,7 +375,8 @@ private class Rig(private val tmp: Path, private val forwarding: Boolean = false
         return RotateKeyCommand(
             env = { name -> env[name] },
             out = TerminalOutput { said.add(it) },
-            daemon = RotateKeyCommand.DaemonUp { port -> port == controlPort },
+            err = TerminalOutput { said.add(it) },
+            daemon = { port -> port == controlPort },
         ).run()
     }
 }

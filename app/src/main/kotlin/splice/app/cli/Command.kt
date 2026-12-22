@@ -10,17 +10,9 @@ import splice.app.InstallWiring
 import splice.app.LifecycleWiring
 import splice.app.ModelsWiring
 import splice.app.PerfWiring
+import splice.app.SetupWiring
 import splice.app.TraceWiring
-import splice.app.cli.auth.KeyCommand
-import splice.app.cli.auth.LoginCommand
-import splice.app.cli.auth.RotateKeyCommand
-import splice.app.cli.setup.SetupCommand
-import splice.app.cli.status.CONSOLE_NO_BROWSER
-import splice.app.cli.status.ConsoleCommand
-import splice.app.cli.status.ConsolePilotCommand
-import splice.app.cli.status.StatusCommand
 import splice.app.daemon.ConfigPreflight
-import splice.app.desktop.setup.SideBySideDesktop
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
@@ -36,6 +28,10 @@ import splice.sessions.command.SessionVerbs
 import splice.sessions.list.LocalSessions
 import splice.sessions.list.SessionsCommand
 import splice.sessions.list.SessionsJson
+import splice.setup.LoginAsk
+import splice.setup.MachineVerbs
+import splice.setup.SetupVerbs
+import splice.setup.status.CONSOLE_NO_BROWSER
 import splice.share.command.RemoteCommand
 import splice.share.command.ServerLogin
 import splice.share.command.ShareCommand
@@ -56,6 +52,8 @@ public sealed class Command {
     protected val warned: TerminalOutput get() = TerminalOutput(System.err::println)
     protected val environment: EnvReader get() = EnvReader(System::getenv)
     protected val sessionVerbs: SessionVerbs get() = SessionVerbs(environment, printed, warned)
+    protected val setupVerbs: SetupVerbs get() = SetupVerbs(SetupWiring.host(printed, warned), environment)
+    protected val machineVerbs: MachineVerbs get() = MachineVerbs(SetupWiring.host(printed, warned), environment)
 
     public data class Doctor(val args: List<String> = emptyList()) : Command() {
         override suspend fun run(): Int = outcomeExitCode(
@@ -77,7 +75,7 @@ public sealed class Command {
     }
 
     public data class Mcp(val args: List<String>) : Command() {
-        override suspend fun run(): Int = splice.app.cli.mcp.McpServiceCommand().run(args)
+        override suspend fun run(): Int = setupVerbs.mcp(args)
     }
 
     /** `splice peer <verb>`: named peers every Claude Code session can message (docs/peers.md). */
@@ -100,13 +98,13 @@ public sealed class Command {
 
     /** `splice desktop [<verb>]`: point Claude Desktop's Code tab at splice, or back (docs/specs/desktop-door.md). */
     public data class Desktop(val args: List<String>) : Command() {
-        override suspend fun run(): Int = splice.app.cli.desktop.DesktopCommand().run(args)
+        override suspend fun run(): Int = setupVerbs.desktop(args)
     }
 
     /** Launches Claude Code or Claude Desktop side-by-side on Splice without wrapping default `claude`. */
     public data class Launch(val args: List<String>) : Command() {
         override suspend fun run(): Int =
-            sessionVerbs.launch(args, SideBySideDesktop(environment, printed, warned)::launch)
+            sessionVerbs.launch(args, setupVerbs::launchDesktop)
     }
 
     /** `splice session <list|read|screen|stop|resume>`: inspect and control seatd-backed Splice sessions. */
@@ -117,7 +115,7 @@ public sealed class Command {
     /** `splice claude [<verb>]`: put the terminal's `claude` on the door, or back on its head
      *  (docs/specs/door-default.md). */
     public data class Claude(val args: List<String>) : Command() {
-        override suspend fun run(): Int = splice.app.cli.claude.ClaudeCommand().run(args)
+        override suspend fun run(): Int = setupVerbs.claude(args)
     }
 
     /** `splice remote [<verb>]`: run commands another of the person's machines shares (docs/specs/lan-share.md). */
@@ -158,13 +156,13 @@ public sealed class Command {
         override suspend fun run(): Int = success { InstallWiring.init(environment) }
     }
     public data object RequireSeatd : Command() {
-        override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().requireRuntime()
+        override suspend fun run(): Int = setupVerbs.requireSeatd()
     }
     public data class OfferSeatdPipe(val showOnly: Boolean) : Command() {
-        override suspend fun run(): Int = splice.app.cli.setup.SeatdInstallCommand().run(showOnly)
+        override suspend fun run(): Int = setupVerbs.offerSeatd(showOnly)
     }
     public data class OfferDesktop(val showOnly: Boolean) : Command() {
-        override suspend fun run(): Int = splice.app.cli.setup.DesktopOfferCommand().run(showOnly)
+        override suspend fun run(): Int = setupVerbs.offerDesktop(showOnly)
     }
     public data object Install : Command() {
         override suspend fun run(): Int {
@@ -212,7 +210,7 @@ public sealed class Command {
             val named = head != null && server.names(head)
             return when {
                 keyStdin && !named -> refusal("--key-stdin keeps a key a server issued; name the server it is for")
-                !named -> outcomeExitCode(LoginCommand().login(head, label, discard, openBrowser = !noBrowser))
+                !named -> outcomeExitCode(machineVerbs.login(LoginAsk(head, label, discard, openBrowser = !noBrowser)))
                 label != null -> refusal("--label names another login of a head; a server signs in one person")
                 keyStdin -> server.keep(head, readlnOrNull().orEmpty())
                 else -> server.login(head)
@@ -229,7 +227,7 @@ public sealed class Command {
     /** `splice setup [--update]`: the wizard, or with [update] the checkup of an existing install that offers only
      *  what a new release adds. */
     public data class Setup(val update: Boolean = false) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(SetupCommand().setup(update))
+        override suspend fun run(): Int = outcomeExitCode(setupVerbs.setup(update))
     }
 
     /** Read-only installer handoff. A starter file by itself is not an existing connection. */
@@ -271,7 +269,7 @@ public sealed class Command {
     public data class Upgrade(val args: List<String>) : Command() {
         override suspend fun run(): Int {
             if (args == listOf("--aftercare")) {
-                splice.app.cli.setup.DesktopOfferCommand().run(showOnly = false, quietWhenUnattended = true)
+                setupVerbs.offerDesktop(showOnly = false, quiet = true)
             }
             val skipSeatd = args == listOf("--aftercare", "--auto", "--skip-seatd")
             val forwardArgs = if (skipSeatd) listOf("--aftercare", "--auto") else args
@@ -288,16 +286,18 @@ public sealed class Command {
             outcomeExitCode(AccountsCommand(environment, printed, warned).run(availableOnly, json))
     }
 
-    public data object Status : Command() { override suspend fun run(): Int = success { StatusCommand().status() } }
+    public data object Status : Command() { override suspend fun run(): Int = success {
+        machineVerbs.status(LifecycleWiring.jar)
+    } }
 
     /** `splice console`: opens the console in the browser, signed in; `--no-browser` prints the sign-in page's address
      *  instead (Oct 26, 2026). `splice console <action>` (Oct 16, 2026) drives the console a person has open: look at
      *  it, tap, type, move between pages and point at things. */
     public data class Console(val args: List<String> = emptyList()) : Command() {
         override suspend fun run(): Int = when (args) {
-            emptyList<String>() -> outcomeExitCode(ConsoleCommand().open())
-            listOf(CONSOLE_NO_BROWSER) -> outcomeExitCode(ConsoleCommand().open(openBrowser = false))
-            else -> ConsolePilotCommand().run(args)
+            emptyList<String>() -> outcomeExitCode(machineVerbs.console(openBrowser = true))
+            listOf(CONSOLE_NO_BROWSER) -> outcomeExitCode(machineVerbs.console(openBrowser = false))
+            else -> machineVerbs.consolePilot(args)
         }
     }
 
@@ -309,7 +309,7 @@ public sealed class Command {
         )
     }
     public data class Key(val args: List<String>) : Command() {
-        override suspend fun run(): Int = outcomeExitCode(KeyCommand().key(args))
+        override suspend fun run(): Int = outcomeExitCode(machineVerbs.key(args))
     }
     public data class Logs(val args: List<String>) : Command() {
         override suspend fun run(): Int {
@@ -322,7 +322,7 @@ public sealed class Command {
             val verb = SessionsCommand(
                 printed,
                 warned,
-                DaemonSessionAccounts(),
+                DaemonSessionAccounts(warned),
                 DaemonSessionAvailability(warned),
             )
             return outcomeExitCode(verb.sessions(environment))
@@ -331,7 +331,7 @@ public sealed class Command {
 
     /** Key rotation (Oct 26, 2026): `splice rotate-key` replaces the management key in the running daemon. */
     internal data object RotateKey : Command() {
-        override suspend fun run(): Int = RotateKeyCommand().run()
+        override suspend fun run(): Int = machineVerbs.rotateKey()
     }
 
     /** Key rotation (Oct 26, 2026): `splice sessions relaunch` relaunches each running session that holds a planted

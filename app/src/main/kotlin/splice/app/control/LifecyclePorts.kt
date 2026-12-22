@@ -16,6 +16,9 @@ import splice.lifecycle.restart.ShutdownDaemon
 import splice.lifecycle.upgrade.UpgradeChecks
 import splice.lifecycle.upgrade.UpgradeRuns
 import splice.lifecycle.upgrade.UpgradeStatus
+import splice.setup.auth.HEADER_WRITTEN
+import splice.setup.auth.MCP_REPLACED
+import splice.setup.auth.RETIRED_KEPT
 import splice.storage.config.CONSOLE_LAUNCH_PAGE
 import splice.storage.config.DASHBOARD_PAGE
 import splice.storage.config.MgmtKey
@@ -23,11 +26,6 @@ import splice.storage.config.StatePaths
 import splice.storage.config.TurnKey
 import java.io.IOException
 import java.nio.file.Files
-
-// The words of the rotation's answer that `splice rotate-key` reads (RotateKeyCommand).
-internal const val HEADER_WRITTEN = "written"
-internal const val MCP_REPLACED = "replaced"
-internal const val RETIRED_KEPT = "kept"
 
 internal interface LifecyclePorts {
     val upgrade: UpgradeStatus?

@@ -17,8 +17,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.mcp.stdio.McpStdioResolution
-import splice.app.mcp.stdio.McpStdioTargets
 import splice.app.modes.PersonMcpNames
 import splice.core.mode.ModeSetting
 import splice.core.util.EnvReader
@@ -41,6 +39,8 @@ import splice.modes.api.ModeTool
 import splice.modeshost.DaemonModes
 import splice.modeshost.ModeMcp
 import splice.modeshost.ModeRows
+import splice.setup.mcp.stdio.McpStdioResolution
+import splice.setup.mcp.stdio.McpStdioTargets
 import splice.storage.config.StatePaths
 import java.nio.file.Files
 import java.nio.file.Path

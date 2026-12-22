@@ -21,8 +21,6 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import splice.app.cli.status.StatusReadings
-import splice.app.cli.status.StatusTable
 import splice.app.provider.HeadReplies
 import splice.core.terminal.CliPalette
 import splice.core.terminal.ColorDepth
@@ -52,6 +50,8 @@ import splice.head.turn.LiveTurnsByHead
 import splice.head.turn.LiveTurnsRoutes
 import splice.head.turn.LiveTurnsSource
 import splice.head.turn.TurnState
+import splice.setup.status.StatusReadings
+import splice.setup.status.StatusTable
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneId

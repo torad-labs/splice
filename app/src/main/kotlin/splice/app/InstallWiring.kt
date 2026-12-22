@@ -3,7 +3,6 @@
 // topology, which is app's wiring, so it stays here.
 package splice.app
 
-import splice.app.desktop.setup.DesktopRetire
 import splice.client.login.DoorLogin
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
@@ -21,6 +20,7 @@ import splice.lifecycle.units.DaemonUnit
 import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.units.SpliceUnits
 import splice.lifecycle.units.UninstallUnits
+import splice.setup.beside.DesktopRetire
 import splice.storage.config.InstallPaths
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths

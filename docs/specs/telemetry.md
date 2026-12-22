@@ -62,7 +62,7 @@ What already exists that this work builds on, rather than reinvents:
   (`:44`–`:46`), `attempts`, `retries`, `refreshes`, `backoff_ms`, `inflight`, `async_io_drops`,
   and frames and bytes in each direction. The question came up whether token counts could be included: they
   are already measured, per turn, by code that shipped.
-- **An allowlist-of-structure redactor.** `DoctorRedaction` (`gateway/app/src/main/kotlin/splice/app/cli/DoctorRedaction.kt:27`)
+- **An allowlist-of-structure redactor.** `DoctorRedaction` (`gateway/features/diagnostics/src/main/kotlin/splice/diagnostics/doctor/report/DoctorRedaction.kt:27`)
   emits a daemon log line as STRUCTURE only: it drops any line without one of the daemon's own
   event heads, admits `key=value` pairs only where the KEY is splice's own vocabulary and the value
   is a number, a boolean or a safe token, and lets paths survive only under splice's own or the
@@ -396,7 +396,7 @@ twice.
 
 **Did we implement the wizard? Yes — and it is a genuine interactive one, not a scaffold.**
 
-`SetupCommand.setup()` (`gateway/app/src/main/kotlin/splice/app/cli/SetupCommand.kt:20`) runs a
+`SetupCommand.setup()` (`gateway/features/setup/src/main/kotlin/splice/setup/wizard/SetupCommand.kt:20`) runs a
 guided flow: it materialises the topology, installs the wrapper commands and the `splice` command
 itself, then walks every OAuth head that is not yet authenticated and, for each one, asks
 `AdminSupport.confirm("Sign in to <command> now?", default = true)` (`:70`) before running the

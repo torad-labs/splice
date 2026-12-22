@@ -103,6 +103,10 @@
 :features-modes -> :core :modes-api :integrations-claude-code :integrations-http :integrations-mcp :integrations-storage :integrations-topology :integrations-upstream :features-harness :features-launch :features-mods :features-server
 # provider authentication flows, Claude account folders, login owners, and console sign-in coordination.
 :features-auth -> :core :integrations-claude-code :integrations-http :integrations-oauth :integrations-storage :integrations-topology :integrations-upstream :features-accounts :features-launch :features-models :features-onboarding :features-turns :features-usage
+# the commands that set splice up on a machine and say how it stands: `splice setup`, `splice desktop`, `splice claude`,
+# sign-in, `splice status` and `splice console`, and what each harness needs. :app hands them the daemon's start and
+# restart, `splice add` and the install (SetupHost).
+:features-setup -> :core :modes-api :integrations-claude-code :integrations-daemon-client :integrations-http :integrations-mcp :integrations-oauth :integrations-providers-antigravity :integrations-storage :integrations-terminal :integrations-topology :integrations-upstream :features-accounts :features-auth :features-desktop :features-diagnostics :features-launch :features-lifecycle :features-onboarding :features-sessions :features-share :features-usage
 # the modes (modes/README.md): the contract and catalog every mode builds on, which speaks core only, and every mode.
 # A mode is one folder, governed by one rule: it reaches core and the contract, never another mode or a feature, and
 # a new mode is governed the moment its folder exists, with no line added for it.

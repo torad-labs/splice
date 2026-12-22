@@ -28,6 +28,8 @@ import splice.daemonclient.gateway.GatewayProvider
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.setup.status.StatusReadings
+import splice.setup.status.StatusTable
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.UsageView
 import java.time.Instant

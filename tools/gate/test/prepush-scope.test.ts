@@ -40,7 +40,8 @@ const scope = (changed: readonly string[], legs: readonly Leg[] = LEGS) => prePu
 
 const TURN_CHECKS = [
   ":app:check", ":features-auth:check", ":features-desktop:check", ":features-diagnostics:check",
-  ":features-harness:check", ":features-modes:check", ":features-mods:check", ":features-turns:check", ":features-usage:check",
+  ":features-harness:check", ":features-modes:check", ":features-mods:check", ":features-setup:check", ":features-turns:check",
+  ":features-usage:check",
 ];
 const checks = (gradle: readonly string[]) => gradle.filter((task) => task.endsWith(":check"));
 const decided = (changed: readonly string[], name: string, legs: readonly Leg[] = LEGS) =>

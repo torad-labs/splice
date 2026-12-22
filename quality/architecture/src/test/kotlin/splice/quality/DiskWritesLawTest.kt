@@ -317,7 +317,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "app/src/main/kotlin/splice/app/cli/BootCanary.kt" to mapOf("writeAtomic0600(" to 1),
     "app/src/main/kotlin/splice/app/cli/CanaryRunner.kt" to mapOf("Redirect.to(" to 1),
     // Registration replacement and its content-addressed backup are owned by the extracted registration writer.
-    "app/src/main/kotlin/splice/app/cli/mcp/McpServiceRegistration.kt" to mapOf("writeAtomic0600(" to 2),
+    "features/setup/src/main/kotlin/splice/setup/mcp/McpServiceRegistration.kt" to mapOf("writeAtomic0600(" to 2),
     "app/src/main/kotlin/splice/app/head/HeadTraceStores.kt" to mapOf("ActivityDays(" to 1),
     // The per-session fallback models, in the session-fallbacks.json disk page row.
     "app/src/main/kotlin/splice/app/retire/HeadBackup.kt" to mapOf(
@@ -358,11 +358,15 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "features/desktop/src/main/kotlin/splice/desktop/catalog/DesktopCodeWindows.kt" to mapOf("writeAtomic0600(" to 1),
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopPrograms.kt" to mapOf("writeAtomic(" to 4),
     // Explicit `splice desktop wrapper --install` / guided setup merge of managed settings (backup + atomic write / stage).
-    "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
-    "app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsPriorStore.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsInstaller.kt" to mapOf("writeAtomic(" to 1),
+    "features/setup/src/main/kotlin/splice/setup/desktop/ManagedSettingsPriorStore.kt" to mapOf(
+        "writeAtomic0600(" to 1,
+    ),
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopHooks.kt" to
         mapOf("writeAtomic(" to 1, "writeAtomic0600(" to 1),
-    "app/src/main/kotlin/splice/app/cli/peer/PeerHookExports.kt" to mapOf("Files.newBufferedWriter(" to 1),
+    "features/sessions/src/main/kotlin/splice/sessions/command/peer/PeerHookExports.kt" to mapOf(
+        "Files.newBufferedWriter(" to 1,
+    ),
     // The names of the mcp modes the daemon gives Claude Desktop, in the desktop-own-mcp.json disk page row.
     "features/desktop/src/main/kotlin/splice/desktop/setup/DesktopOwnMcp.kt" to mapOf("writeAtomic0600(" to 1),
     // An extension or skill copied whole into Desktop's gateway profile: staged beside it, then moved into place.
@@ -378,7 +382,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
         "Files.writeString(" to 2,
     ),
     // The console launch page, 0600, documented in the console-open.html disk page row.
-    "app/src/main/kotlin/splice/app/cli/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
+    "features/setup/src/main/kotlin/splice/setup/status/ConsoleCommand.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/ConfigService.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/retired/CommandRetirements.kt" to mapOf(
         "writeAtomic0600(" to 1,

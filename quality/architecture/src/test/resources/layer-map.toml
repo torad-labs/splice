@@ -69,6 +69,7 @@ modules = [
     ":features-mods",
     ":features-sessions",
     ":features-server",
+    ":features-setup",
     ":features-share",
     ":features-turns",
     ":features-harness",

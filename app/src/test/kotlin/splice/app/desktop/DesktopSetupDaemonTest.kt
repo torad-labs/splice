@@ -26,9 +26,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.Daemon
-import splice.app.cli.desktop.DaemonUp
-import splice.app.desktop.setup.DesktopProcessStarter
-import splice.app.desktop.setup.SideBySideDesktop
 import splice.client.desktop.DesktopAppConfig
 import splice.core.auth.RefreshAttempt
 import splice.core.config.UserHome
@@ -39,6 +36,9 @@ import splice.desktop.record.DesktopKey
 import splice.desktop.setup.SIDE_BY_SIDE_CONFIG_ID
 import splice.desktop.testing.DesktopFixtures
 import splice.head.awaitListening
+import splice.setup.beside.DesktopProcessStarter
+import splice.setup.beside.SideBySideDesktop
+import splice.setup.desktop.DaemonUp
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader

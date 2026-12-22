@@ -36,6 +36,7 @@ import splice.app.control.ControlAuth
 import splice.app.control.ControlServer
 import splice.app.control.controlServerFor
 import splice.daemonclient.MgmtKeyRead
+import splice.setup.status.ConsoleCommand
 import splice.storage.config.CONSOLE_LAUNCH_PAGE
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey

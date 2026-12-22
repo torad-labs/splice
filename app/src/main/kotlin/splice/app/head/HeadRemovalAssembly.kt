@@ -6,6 +6,7 @@ import splice.app.control.ControlRuntime
 import splice.app.control.ManagedHead
 import splice.app.control.SetupPorts
 import splice.core.util.LogSink
+import splice.launch.install.WrapperBinSource
 import splice.storage.config.ConfigService
 import splice.topology.TopologyWriterSource
 

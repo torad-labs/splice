@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.auth.claude.NativeAuthLink
 import splice.auth.claude.NativeAuthStart
 import splice.auth.claude.NativeClaudeAuth
+import splice.auth.claude.NativeLoginTestProcess
 import splice.auth.claude.NativeSignIn
 import splice.client.wrap.ClaudeToRun
 import splice.client.wrap.WrapStateRead

@@ -65,6 +65,8 @@ import splice.daemonclient.DaemonProbe
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
 import splice.head.usage.QuotaTracker
+import splice.setup.status.StatusReadings
+import splice.setup.status.StatusTable
 import splice.storage.config.ConfigService
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths

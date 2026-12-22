@@ -3,10 +3,10 @@
 // sat beside Install because that verb owned the argv-shaped cases.
 package splice.app.cli
 
-import splice.app.cli.status.CONSOLE_NO_BROWSER
-import splice.app.cli.status.CONSOLE_PILOT_USAGE
 import splice.daemonclient.command.END_OF_FLAGS
 import splice.sessions.command.peer.PEER_USAGE
+import splice.setup.status.CONSOLE_NO_BROWSER
+import splice.setup.status.CONSOLE_PILOT_USAGE
 
 /**
  * Builds one [Command] from the full argv — the value half of the verb table.
@@ -209,7 +209,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "console" to CommandRegistration(CONSOLE_PILOT_USAGE, CommandFactory { a -> Command.Console(a.drop(1)) }),
     // Kept for the machines that use it. Not in the usage text and not in the docs (Nov 13, 2026).
     "mcp" to CommandRegistration(
-        splice.app.cli.mcp.MCP_SERVICE_USAGE,
+        splice.setup.mcp.MCP_SERVICE_USAGE,
         CommandFactory { a -> Command.Mcp(a.drop(1)) },
     ),
     "restart" to CommandRegistration(
@@ -296,7 +296,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     "share" to CommandRegistration(splice.share.command.SHARE_USAGE, CommandFactory { a -> Command.Share(a.drop(1)) }),
     // Nov 16, 2026: Claude Desktop's Code tab (docs/specs/desktop-door.md); its verbs are its command's to parse.
     "desktop" to CommandRegistration(
-        splice.app.cli.desktop.DESKTOP_USAGE,
+        splice.setup.desktop.DESKTOP_USAGE,
         CommandFactory { a -> Command.Desktop(a.drop(1)) },
     ),
     "launch" to CommandRegistration(
@@ -309,7 +309,7 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
     ),
     // Nov 17, 2026: the lane the terminal's `claude` runs on (docs/specs/door-default.md).
     "claude" to CommandRegistration(
-        splice.app.cli.claude.CLAUDE_USAGE,
+        splice.setup.claude.CLAUDE_USAGE,
         CommandFactory { a -> Command.Claude(a.drop(1)) },
     ),
     "remote" to CommandRegistration(

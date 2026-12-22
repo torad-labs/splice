@@ -38,7 +38,7 @@ internal sealed class SeatdReply {
 
 /** Typed client for the pinned `seatd` CLI commands used by `splice launch` and `splice session`. */
 internal class SeatdCli(
-    private val locator: SeatdLocator = DefaultSeatdLocator(),
+    private val locator: SeatdLocator,
     private val runner: SeatdRunner = ProcessSeatdRunner(),
 ) {
     private val json = SpliceJson.ignoreUnknown

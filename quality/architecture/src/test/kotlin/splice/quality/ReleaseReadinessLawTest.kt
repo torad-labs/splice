@@ -383,8 +383,8 @@ private const val INSTALL_HOME = "run_jar() {\n  $INSTALL_RUN_JAR\n}\n" +
 private const val PORT_HIGH = "39"
 private const val PORT_LOW = "100"
 private const val A_SLEEP_MS = 1100
-private const val SETUP_TEST = "app/src/test/kotlin/splice/app/cli/setup/SetupCommandTest.kt"
-private const val SETUP_MAIN = "app/src/main/kotlin/splice/app/cli/setup/SetupSignIn.kt"
+private const val SETUP_TEST = "features/setup/src/test/kotlin/splice/setup/wizard/SetupCommandTest.kt"
+private const val SETUP_MAIN = "features/setup/src/main/kotlin/splice/setup/wizard/SetupSignIn.kt"
 
 /** A synthetic checkout: every file it writes is "tracked", every .kt it writes is a Kotlin source. */
 private class Tree(val root: File) {

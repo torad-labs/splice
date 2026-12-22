@@ -10,7 +10,7 @@ internal class NativeAacDescription(private val data: NativeAudioBytes) {
 
     /** Null for a track in any other codec. */
     fun read(description: NativeIsoBox): Aac? {
-        val entries = NativeIsoBox(description.payload + ENTRIES, description.end)
+        val entries = NativeIsoBox(description.payload + SAMPLE_ENTRIES_OFFSET, description.end)
         val entry = NativeIsoBoxes.child(data, entries, "mp4a") ?: return null
         if (!data.has(entry.payload, SOUND_ENTRY)) return null
         val extension = when (data.big(entry.payload + SOUND_VERSION, 2).toInt()) {
@@ -32,7 +32,7 @@ internal class NativeAacDescription(private val data: NativeAudioBytes) {
 
     /** The decoder an elementary stream names, when that is AAC. */
     private fun decoder(stream: Descriptor): Descriptor? {
-        if (stream.tag != STREAM || !data.has(stream.payload, STREAM_FIELDS)) return null
+        if (stream.tag != STREAM_DESCRIPTOR || !data.has(stream.payload, STREAM_FIELDS)) return null
         val decoder = optionalFieldsEnd(stream)?.let { descriptor(it, stream.end) } ?: return null
         if (decoder.tag != DECODER || decoder.payload >= decoder.end) return null
         val codec = data.byte(decoder.payload)
@@ -73,8 +73,8 @@ internal class NativeAacDescription(private val data: NativeAudioBytes) {
         var more = true
         while (more && at < limit) {
             val byte = data.byte(at++)
-            size = (size shl LENGTH_BITS) or (byte and LENGTH_MASK)
-            more = byte > LENGTH_MASK
+            size = (size shl LENGTH_BITS) or (byte and DESCRIPTOR_LENGTH_MASK)
+            more = byte > DESCRIPTOR_LENGTH_MASK
         }
         return if (more || at + size > end) null else Descriptor(data.byte(offset), at, at + size)
     }
@@ -109,7 +109,7 @@ internal class NativeAacDescription(private val data: NativeAudioBytes) {
 }
 
 // why: An stsd payload holds version/flags and an entry count before its entries (ISO 14496-12 8.5.2).
-private const val ENTRIES = 8
+private const val SAMPLE_ENTRIES_OFFSET = 8
 
 // why: An audio sample entry has 28 fixed bytes; QuickTime version 1 adds 16 to them and version 2 adds 36.
 private const val SOUND_ENTRY = 28
@@ -121,7 +121,7 @@ private const val QUICKTIME_2_BYTES = 36
 private const val ENTRY_FLAGS = 4
 
 // why: ISO 14496-1 7.2.6.5: an ES descriptor (tag 3) is an id and a flags byte whose top bits add optional fields.
-private const val STREAM = 3
+private const val STREAM_DESCRIPTOR = 3
 private const val STREAM_FIELDS = 3
 private const val STREAM_DEPENDS = 0x80
 private const val STREAM_URL = 0x40
@@ -140,7 +140,7 @@ private const val MPEG2_AAC_SSR = 0x68
 // why: ISO 14496-1 8.3.3 writes a descriptor length in at most four bytes, seven bits each.
 private const val LENGTH_BYTES = 4
 private const val LENGTH_BITS = 7
-private const val LENGTH_MASK = 0x7f
+private const val DESCRIPTOR_LENGTH_MASK = 0x7f
 
 // why: ISO 14496-3 1.6.2.1 gives the widths of AudioSpecificConfig and the escape value of each index.
 private const val OBJECT_BITS = 5

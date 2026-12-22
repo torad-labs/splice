@@ -21,7 +21,7 @@ internal class NativeOpusPackets(private val data: NativeAudioBytes, private val
         walk(cluster.payload, cluster.end) { member ->
             when (member.id) {
                 SIMPLE_BLOCK -> block(member, track)
-                BLOCK_GROUP -> reader.children(member).firstOrNull { it.id == BLOCK }?.let { block(it, track) }
+                BLOCK_GROUP -> reader.children(member).firstOrNull { it.id == BLOCK_ELEMENT }?.let { block(it, track) }
                 else -> 0
             }
         }
@@ -80,7 +80,7 @@ internal class NativeOpusPackets(private val data: NativeAudioBytes, private val
 private const val CLUSTER: Long = 0x1f43b675
 private const val SIMPLE_BLOCK: Long = 0xa3
 private const val BLOCK_GROUP: Long = 0xa0
-private const val BLOCK: Long = 0xa1
+private const val BLOCK_ELEMENT: Long = 0xa1
 
 // why: An element is at least a one-byte identifier and a one-byte size, and an identifier has at most four bytes.
 private const val SMALLEST_ELEMENT = 2

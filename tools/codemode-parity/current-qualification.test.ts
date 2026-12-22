@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, writeFile, readFile, rm, chmod } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -15,6 +15,9 @@ import { gzipSync } from "node:zlib";
 import { assertFailedToolOutputRestart } from "./current-api-flows";
 import { unitScopeSha256, instrumentRust, removeWitnessInsertions, coreCaseIdentity, executedCaseWitnessFindings } from "./current-witness";
 import { verifyLinuxSigstore, assertOfficialActionsMetadata } from "./current-native-proof";
+
+// The records hold every Codex source unit, and a hosted runner has taken over six seconds to walk them.
+setDefaultTimeout(60_000);
 
 const digest = "a".repeat(64), revision = "1".repeat(40), key = Buffer.alloc(32, 4);
 function inventory(): CurrentInventory {

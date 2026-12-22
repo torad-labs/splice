@@ -1,15 +1,25 @@
 // A trusted project's tools as the model calls them: the session is verified when its request is offered the tools, and
 // a call that offer led to runs for that project, however the request looks by the time the call is made. Only Claude
-// Code's own folder trust, withdrawn, stops it.
+// Code's own folder trust, withdrawn, stops it. A restart of splice, or of the mod, only makes the call wait.
 package splice.app.mods
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.control.ControlAuth
+import splice.app.control.ControlServer
+import splice.app.control.controlServerFor
 import splice.app.control.engine.ControlRouteClaims
+import splice.app.control.fixture
+import splice.core.testing.TestPorts
 import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.desktop.ProjectRegistration
@@ -24,6 +34,8 @@ import splice.modeshost.ModeTools
 import splice.modeshost.ProjectTools
 import splice.mods.ModProjects
 import splice.mods.run.ModRunner
+import splice.storage.config.ConfigService
+import splice.storage.config.MgmtKey
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -36,66 +48,168 @@ class ProjectToolCallTest {
 
     private val log = CopyOnWriteArrayList<String>()
     private val now = AtomicLong(1_000L)
+    private var verified: VerifiedProject? = null
+    private val home get() = temp.resolve("home").toRealPath()
+    private val project get() = temp.resolve("harbor").toRealPath()
+    private val session
+        get() = AgentSession("s1", "$project", "claude", "opus", "door", ProjectIdentity { verified })
+
+    @BeforeEach
+    fun trustedProject() {
+        Files.createDirectory(temp.resolve("home"))
+        Files.setPosixFilePermissions(home, PosixFilePermissions.fromString("rwx------"))
+        Files.createDirectory(temp.resolve("harbor"))
+        toolkit("pong")
+        trust(true)
+        verified = VerifiedProject(project, "folder")
+    }
 
     @Test
-    fun `an offered tool answers after its request can no longer be verified, until the folder's trust is withdrawn`() {
-        val home = Files.createDirectory(temp.resolve("home")).toRealPath()
-        Files.setPosixFilePermissions(home, PosixFilePermissions.fromString("rwx------"))
-        val project = Files.createDirectory(temp.resolve("harbor")).toRealPath()
-        toolkit(project.resolve(".splice/mods/toolkit"))
-        trust(home, project, true)
+    fun `an offered tool answers after its request can no longer be verified, until the folder's trust is withdrawn`() =
+        served { daemon ->
+            val ping = daemon.ping()
+
+            verified = null
+            assertEquals(PONG, ping.call())
+            now.addAndGet(IDLE_MS)
+            assertEquals(PONG, ping.call(), "a turn longer than the idle window")
+
+            trust(false)
+            val refused = ping.call()
+            assertTrue(refused.error && "no longer trusts harbor" in refused.text, refused.text)
+            assertTrue(log.any { "refused $PING" in it }, log.toString())
+        }
+
+    @Test
+    fun `a call made in an answer splice finishes after a restart runs once, on the next daemon`() = served { old ->
+        val ping = old.ping()
+        val runs = temp.resolve("runs")
+        val port = TestPorts.reserve()
+        old.handOver(port)
+
+        val answer = async(Dispatchers.IO) { ping.call(runs) }
+        served(port) { assertEquals(PONG, answer.await()) }
+
+        assertEquals(1, Files.readAllLines(runs).size)
+    }
+
+    @Test
+    fun `a call its mod has begun is answered when splice hands over meanwhile`() = served { old ->
+        val ping = old.ping()
+        val runs = temp.resolve("runs")
+        val release = temp.resolve("release")
+        val port = TestPorts.reserve()
+        val answer = async(Dispatchers.IO) { ping.call(runs, release) }
+        old.rig.eventually { true.takeIf { Files.exists(runs) } }
+
+        old.handOver(port)
+        served(port) {
+            Files.writeString(release, "")
+            assertEquals(PONG, answer.await())
+        }
+
+        assertEquals(1, Files.readAllLines(runs).size)
+    }
+
+    @Test
+    fun `a tool offered before its mod changed is answered by the changed mod`() = served { daemon ->
+        val before = daemon.ping()
+        assertEquals(PONG, before.call())
+
+        toolkit("pong again")
+        daemon.rig.eventually { true.takeIf { daemon.ping().call().text == "pong again" } }
+
+        assertEquals(AgentToolAnswer("pong again", false), before.call())
+    }
+
+    /** One daemon's mods and project tools over [home], taking the calls of the one before it on [port]. */
+    private inner class Served(private val port: Int?) {
         val rig = RunnerTestRig(home)
-        val projects = ModProjects(rig.paths, {}, ProjectRegistration(home), home, WallClock(now::get))
-        val runner = ModRunner(rig.paths, rig.mods, {}, projects = projects)
-        val boot = ModeBoot(claimsFactory = ::ControlRouteClaims)
-        val tools = ProjectTools(rig.paths, boot, runner, LogSink { log += it })
-        val modes = DaemonModes(boot.fixed, emptyMap(), emptyList(), rig.paths.stateDir, projects = tools)
-        runner.start()
-        runBlocking {
-            try {
-                var verified: VerifiedProject? = VerifiedProject(project, "folder")
-                val session = AgentSession("s1", "$project", "claude", "opus", "door", ProjectIdentity { verified })
-                val ping = rig.eventually {
-                    ModeTools(modes, "claude").offer(session).tools.firstOrNull { it.name == PING }
-                }
+        private val projects = ModProjects(rig.paths, {}, ProjectRegistration(home), home, WallClock(now::get))
+        private val runner = ModRunner(rig.paths, rig.mods, {}, projects = projects)
+        private val boot = ModeBoot(claimsFactory = ::ControlRouteClaims)
+        private val tools = ProjectTools(rig.paths, boot, runner, LogSink { log += it })
+        private val modes = DaemonModes(boot.fixed, emptyMap(), emptyList(), rig.paths.stateDir, projects = tools)
+        private val key = MgmtKey(rig.paths, LogSink {})
+        private var control: ControlServer? = null
+        private var stopping = "daemon stop"
 
-                verified = null
-                assertEquals(AgentToolAnswer("pong", false), ping.call(session))
-                now.addAndGet(IDLE_MS)
-                assertEquals(AgentToolAnswer("pong", false), ping.call(session), "a turn longer than the idle window")
-
-                trust(home, project, false)
-                val refused = ping.call(session)
-                assertTrue(refused.error && "no longer trusts harbor" in refused.text, refused.text)
-                assertTrue(log.any { "refused $PING" in it }, log.toString())
-            } finally {
-                runner.stop()
+        suspend fun start() {
+            runner.start()
+            val listen = port ?: return
+            val auth = ControlAuth(mgmtKey = key, log = LogSink {})
+            control = controlServerFor(listen, emptyMap(), ConfigService(rig.paths), auth).apply {
+                fixture.mods = rig.mods
+                fixture.modRunner = runner
+                fixture.projectCalls = modes.projectCalls
+                start()
             }
+        }
+
+        suspend fun ping(): AgentOfferedTool = rig.eventually {
+            ModeTools(modes, "claude").offer(session).tools.firstOrNull { it.name == PING }
+        }
+
+        fun handOver(next: Int) {
+            runner.beginHandover(next, key)
+            runner.leave()
+            stopping = "handover"
+        }
+
+        suspend fun stop() {
+            control?.stop()
+            runner.stop(stopping)
         }
     }
 
-    private suspend fun AgentOfferedTool.call(session: AgentSession): AgentToolAnswer =
-        checkNotNull(source).answer(name, JsonObject(emptyMap()), session)
+    private fun served(port: Int? = null, use: suspend CoroutineScope.(Served) -> Unit) =
+        runBlocking {
+            val daemon = Served(port)
+            try {
+                daemon.start()
+                use(daemon)
+            } finally {
+                daemon.stop()
+            }
+        }
 
-    private fun toolkit(folder: Path) {
+    /** Calls the tool, which writes a line to [runs] as it begins and waits for [release] where one is given. */
+    private suspend fun AgentOfferedTool.call(runs: Path? = null, release: Path? = null): AgentToolAnswer {
+        val input = buildJsonObject {
+            runs?.let { put("runs", "$it") }
+            release?.let { put("release", "$it") }
+        }
+        return checkNotNull(source).answer(name, input, session)
+    }
+
+    private fun toolkit(says: String) {
         val files = mapOf(
             ".splice-mod/mod.json" to
                 """{"name":"toolkit","version":"1.0.0","description":"Pings","surfaces":["mcp"],"tools":["ping"]}""",
             "hooks/hooks.json" to """{"modules":["./register.ts"]}""",
-            "hooks/register.ts" to "export function register(on) { " +
-                """on("tool.call", { server: "toolkit", tool: "ping" }, """ +
-                """async () => ({ content: [{ type: "text", text: "pong" }] })); }""",
             "tools/ping.json" to """{"type":"object"}""",
             "tools/ping.md" to "Ping",
+            "hooks/register.ts" to
+                """
+                import { appendFileSync, existsSync } from "node:fs";
+                export function register(on) {
+                  on("tool.call", { server: "toolkit", tool: "ping" }, async ($, e) => {
+                    const { runs, release } = e.arguments;
+                    if (runs) appendFileSync(runs, process.pid + "\n");
+                    while (release && !existsSync(release)) await Bun.sleep(25);
+                    return { content: [{ type: "text", text: "$says" }] };
+                  });
+                }
+                """.trimIndent(),
         )
         files.forEach { (name, text) ->
-            val file = folder.resolve(name)
+            val file = project.resolve(".splice/mods/toolkit").resolve(name)
             Files.createDirectories(file.parent)
             Files.writeString(file, text)
         }
     }
 
-    private fun trust(home: Path, project: Path, trusted: Boolean) {
+    private fun trust(trusted: Boolean) {
         val file = home.resolve(".claude.json")
         Files.writeString(file, """{"projects":{"$project":{"hasTrustDialogAccepted":$trusted}}}""")
         Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"))
@@ -104,3 +218,4 @@ class ProjectToolCallTest {
 
 private const val PING = "mcp__project_toolkit__ping"
 private const val IDLE_MS = 31 * 60 * 1_000L
+private val PONG = AgentToolAnswer("pong", false)

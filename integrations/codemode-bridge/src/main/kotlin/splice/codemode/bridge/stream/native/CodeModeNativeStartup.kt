@@ -128,11 +128,8 @@ internal class CodeModeNativeStartup(private val registry: CodexCodeModeRegistry
         val name = splice.core.util.JsonScalars.str(outer, "name")
         if (name == splice.codemode.bridge.LEGACY_CODE_MODE_TOOL_NAME) return
         val type = splice.core.util.JsonScalars.str(outer, "type")
-        val namespace = splice.core.util.JsonScalars.str(outer, "namespace")
         val expected = if (waiting) "function_call" else "custom_tool_call"
-        val validNamespace = namespace == null || namespace in setOf("", "functions")
-        val validType = type == null || type == expected
-        if (!validType || !validNamespace) {
+        if (type != null && type != expected) {
             val message = if (waiting) "wait expects JSON arguments" else "exec expects raw JavaScript source text"
             throw CodeModeArgumentException(message, IllegalArgumentException(message))
         }

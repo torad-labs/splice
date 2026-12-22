@@ -20,8 +20,8 @@ internal class PerfCheckpointDrain(
     private val phase: PerfWorkPhase.Lease,
     private val checkpointPass: PerfCheckpointPass,
 ) {
-    fun drain() {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FINAL_CHECKPOINT_TIMEOUT_MS)
+    fun drain(withinMs: Long) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(withinMs)
         var attempt = 0
         while (attempt < MAX_FINAL_CHECKPOINT_PAGES && System.nanoTime() < deadline) {
             if (!drainAttempt(attempt, deadline)) break
@@ -59,9 +59,6 @@ internal class PerfCheckpointDrain(
         return settled || aggregate.status().pending == 0L
     }
 }
-
-// Bound the final persistence drain to five seconds so slow storage cannot indefinitely delay shutdown.
-private const val FINAL_CHECKPOINT_TIMEOUT_MS = 5_000L
 
 // Bound synchronous refusal retries as well as elapsed time; any remaining pages are reported unflushed.
 private const val MAX_FINAL_CHECKPOINT_PAGES = 120

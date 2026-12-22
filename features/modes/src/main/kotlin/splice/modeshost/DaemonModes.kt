@@ -33,6 +33,9 @@ public class DaemonModes(
 ) {
     private val fixed = catalog
     public val projectModes: ProjectModes? get() = projects?.jars
+
+    /** The calls of projects' tools this daemon answers for the one before it; none where it serves no projects. */
+    public val projectCalls: ProjectToolCalls? = projects?.let { ProjectToolCalls(it, this) }
     public val catalog: ModeCatalog get() = folder?.catalog ?: fixed
     private val switches = AtomicReference(settings)
     private val stores = ConcurrentHashMap<String, ModeStore>()

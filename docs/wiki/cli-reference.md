@@ -2020,6 +2020,7 @@ All rows use **operator** auth and are always registered. Rows that need the dae
 | `PUT /api/mods/{name}` | management key | Body `{"enabled":true,"accept"?:false}`; `accept` needs `enabled: true`. 200 with the row. |
 | `DELETE /api/mods/{name}` | management key | `{"name","linked"}`. |
 | `POST /api/mods/handover` | management key | Internal: a retiring daemon hands its undelivered mod events (at most 64 per batch) to the next one. 204; 400 for an invalid batch; 503 when the runner is not taking batches. |
+| `POST /api/mods/handover/call` | management key | Internal: a retiring daemon sends the next one a project tool's call made in an answer it is still finishing. The next daemon waits up to 30 s for the project's mods, runs the call once however often it is sent, and answers `{text, error}`; `503` while its mods do not run |
 
 A mod row is the `mod.json` manifest's fields plus `runtime`, `enabled`, `linked`, `source`, `hashChecked`, `state` (`starting`, `running`, `restarting`, `stuck`, `failed` or `disabled`), `failed`, `dropped`, `bunPath`, `droppedByEvent`, `droppedTransport`, `droppedLogLines` and `restartsInWindow`. Some fields appear only sometimes:
 

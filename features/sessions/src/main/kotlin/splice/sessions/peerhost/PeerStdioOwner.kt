@@ -12,7 +12,8 @@ import java.nio.file.Path
 // test waits on the receiver's 10 s timeout. 20 s covers each with room for a loaded machine.
 internal const val CALL_TIMEOUT_MS: Int = 20_000
 
-/** Resolves the harness owner and auto-attaches live agy or Desktop seatd-pipe before opening its peer credential. */
+/** Resolves the harness owner and auto-attaches a live Claude Code, agy or Desktop seatd-pipe before opening its peer
+ *  credential. */
 internal class PeerStdioOwner(
     private val place: PeerStdioPlace,
     private val processes: PeerStdioProcesses,
@@ -26,12 +27,32 @@ internal class PeerStdioOwner(
     public fun resolve(): ResolvedPeer {
         // Reopen the store so discovery can see registrations made after stdio was launched.
         val store = PeerStore(settings)
-        val agy = processes.agyHarness() ?: return ResolvedPeer(resolveExisting(store, processes.ancestors()))
+        val agy = processes.agyHarness() ?: return claude(store)
         val owner = agy.process
         return inbox.find(store, agy) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
             desktopBridge(store, agy)
         } else {
             standalone(store, owner)
+        }
+    }
+
+    /** `/launch` registers the Claude Code it starts. Claude Desktop's Code tab starts its own, so none of its sessions
+     *  had a peer, and each of these tools refused them (Dec 22, 2026): one is registered here as `/launch` would, at
+     *  its first call. A session looks for its own peer first, so one inside another never sends as the outer one. */
+    private fun claude(store: PeerStore): ResolvedPeer {
+        val owner = processes.claudeHarness() ?: return ResolvedPeer(resolveExisting(store, processes.ancestors()))
+        val existing = resolveExisting(store, listOf(owner))
+        return when {
+            existing != null -> ResolvedPeer(existing)
+            !processes.live(owner) -> ResolvedPeer(null)
+            else -> autoAttach(
+                store = store,
+                owner = owner,
+                name = "cc-${owner.pid}",
+                nativeInbox = true,
+                desktop = null,
+                harness = McpHarness.CLAUDE,
+            )
         }
     }
 
@@ -89,6 +110,7 @@ internal class PeerStdioOwner(
         name: String,
         nativeInbox: Boolean,
         desktop: OwnedHarness?,
+        harness: McpHarness = McpHarness.AGY,
     ): ResolvedPeer {
         val snap = store.snapshot
         if (owner in snap.nativeOwners.values || name in snap.peers) return ResolvedPeer(null)
@@ -99,7 +121,7 @@ internal class PeerStdioOwner(
             values = mapOf("--cwd" to cwd),
             owner = owner,
             nativeInbox = nativeInbox,
-            harness = McpHarness.AGY.definition.wire,
+            harness = harness.definition.wire,
         )
         val result = post(registerEndpoint, mgmtKey, body.toString(), CALL_TIMEOUT_MS)
         val registered = if (result is PostReading.Answered && result.reply.status in ControlPlaneClient.OK_RANGE) {

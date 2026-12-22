@@ -12,6 +12,9 @@
   MCP server for each session. Both now use the shared ones. A running session changes over when you restart it.
 - Claude Desktop reaches Splice's own MCP servers through a small relay (about 18 MB) where it ran a Java program for
   each. Quit and reopen Desktop to change over.
+- Claude Desktop's Code sessions can use Splice's peer tools (`send_peer_message` and the rest), which refused every one
+  of them. Splice's peer skill now has sessions message each other directly: Claude Desktop's own messaging holds a
+  message until the other session's turn ends, which can be hours.
 - The MCP memory figures count Claude Desktop's Code sessions.
 - On the Gateway page, a models refresh no longer takes the cursor out of the filter you are typing in.
 - Request traces are still recorded when the disk is low. Splice stops saving prompts and answers first, and stops the

@@ -70,6 +70,10 @@ internal class UnitOwner(
             sameDirectory(UserHome.dir(envReader), theirs.home)
     }
 
+    /** A port variable that repeats the port the unit's daemon serves, from the same home and the same state root,
+     *  selects nothing either: Claude Desktop's launcher exports it to every session it starts. */
+    fun namesPort(raw: String?): Boolean = raw?.toIntOrNull()?.let(::of) == UnitOwnership.Ours
+
     /** Unknown ownership cannot prove that an explicitly selected port is independent. */
     fun mayServe(port: Int): Boolean = daemon?.let { it.controlPort == port } ?: true
 

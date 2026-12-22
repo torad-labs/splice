@@ -50,7 +50,9 @@ What a project gets, and how it differs from global:
   mod, mode, person's MCP server or another repository holds that name) in a launch's MCP list
   and in Desktop's `claude_desktop_config.json` (its connectors), as a global one is; Desktop
   reads that file when it starts. Linked git worktrees share their main checkout's project, so
-  one repository is one connector.
+  one repository is one connector. Splice checks a session's folder when it offers it the tools.
+  A call of an offered tool is refused only when the folder's trust is gone, and the daemon's log
+  then has `[mods] refused <tool>`.
 - **Hooks:** a project TypeScript mod hears its own project's sessions and turns only. An
   archive's door hooks run for its project's sessions after the global ones.
 - **Rows:** `$.sessions.list()` and `next(e)` list only the project's sessions.

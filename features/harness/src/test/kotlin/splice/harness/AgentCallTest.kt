@@ -6,6 +6,7 @@ package splice.harness
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -211,12 +212,89 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
             assertEquals(listOf(CALL_ID, READ_ID), results.map { it.getValue("tool_use_id").jsonPrimitive.content })
             assertEquals("advisor found src/main.ts:10-42.", results.first().getValue("content").jsonPrimitive.content)
         }
+
+    @Test
+    fun `a client that leaves the thinking out of its copy still gets the result beside its own`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(thinking(), text(ASKING), call(), read())
+        }
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        // Claude Code's Haiku sessions: no thinking block, and the input written with a default it added
+        rig.send(head, Turn("s1", besideHeld()))
+
+        val (calls, results) = rig.lastMessages().takeLast(2).map { it.getValue("content").jsonArray.map(::block) }
+        assertEquals(listOf("text", "tool_use", "tool_use"), calls.map { it.string("type") })
+        assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+        assertEquals("advisor found src/main.ts:10-42.", results.first().string("content"))
+    }
+
+    @Test
+    fun `a call answered alone goes back to a client that left the thinking out, unless two messages could be it`() =
+        runBlocking {
+            val head = rig.head(listOf(advisor()))
+            rig.messages = { body ->
+                if (TOOL_RESULT in body) stream(thinking(), text(ANSWER)) else stream(thinking(), call())
+            }
+            rig.send(head, Turn("s1", opening("Fix the bug")))
+            rig.messages = { null }
+            val answered = """{"role":"assistant","content":[{"type":"text","text":"$ANSWER"}]}"""
+            val once = opening("Fix the bug").dropLast(1) + ",$answered,$GO_ON"
+
+            rig.send(head, Turn("s1", "$once]"))
+            val sent = rig.lastMessages()
+            assertEquals(listOf("user", "assistant", "user", "assistant", "user"), sent.map { it.string("role") })
+            assertTrue(CALL_ID in sent[2].toString(), sent.toString())
+            assertFalse("signature" in sent.toString(), sent.toString())
+
+            rig.send(head, Turn("s1", "$once,$answered,$GO_ON]"))
+            assertFalse(CALL_ID in rig.provider.last(), rig.provider.last())
+        }
+
+    @Test
+    fun `a result already under way arrives on a request that is offered no tool`() = runBlocking {
+        var offers = 1
+        val port = object : AgentToolPort {
+            override suspend fun offer(session: AgentSession): AgentOffer = if (offers-- > 0) {
+                AgentOffer(listOf(AgentOfferedTool(TOOL, "Local", INPUT, TOOL, requestScoped = true)))
+            } else {
+                AgentOffer()
+            }
+
+            override suspend fun answer(tool: String, input: JsonObject, session: AgentSession) =
+                AgentToolAnswer("the project's answer", error = false)
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(tools = port))
+        rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        rig.send(head, Turn("s1", besideHeld()))
+
+        val results = rig.lastMessages().last().getValue("content").jsonArray.map(::block)
+        assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+        assertEquals("the project's answer", results.first().string("content"))
+    }
+
+    /** The conversation as a client holds it after a call beside its own Read, the Read answered. */
+    private fun besideHeld(): String = opening("Fix the bug").dropLast(1) +
+        """,{"role":"assistant","content":[{"type":"text","text":"$ASKING"},""" +
+        """{"type":"tool_use","id":"$READ_ID","name":"Read","input":{"path":"src/main.ts","limit":100}}]},""" +
+        """{"role":"user","content":[{"type":"tool_result","tool_use_id":"$READ_ID","content":"fn main"}]}]"""
+
+    private fun CapabilityRig.lastMessages(): List<JsonObject> =
+        Json.parseToJsonElement(provider.last()).jsonObject.getValue("messages").jsonArray.map { it.jsonObject }
+
+    private fun block(element: JsonElement): JsonObject = element.jsonObject
+
+    private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
 }
 
 private const val TOOL = "ask_advisor"
 private const val CALL_ID = "toolu_01advisor"
 private const val ASKING = "Asking the advisor first."
 private const val ANSWER = "The advisor agrees; fixing it now."
+private const val GO_ON = """{"role":"user","content":[{"type":"text","text":"go on"}]}"""
 private const val TOOL_RESULT = "\"tool_result\""
 
 private val INPUT = buildJsonObject {
@@ -237,6 +315,15 @@ private fun text(t: String) = Streamed(
     block = """{"type":"text","text":"$t"}""",
     start = """{"type":"text","text":""}""",
     deltas = listOf("""{"type":"text_delta","text":"$t"}"""),
+)
+
+private fun thinking() = Streamed(
+    block = "",
+    start = """{"type":"thinking","thinking":"","signature":""}""",
+    deltas = listOf(
+        """{"type":"thinking_delta","thinking":"The advisor knows."}""",
+        """{"type":"signature_delta","signature":"signed"}""",
+    ),
 )
 
 private fun call() = Streamed(

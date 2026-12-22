@@ -413,6 +413,29 @@ class ExternalModesTest {
         Files.write(cache, modJar(message = "tampered cache"))
         fixture.assertRefuses("mods.jar[1].sha256", "SHA-256 does not match")
     }
+
+    @Test
+    fun `a verified download that cannot be saved still serves and the log says so`(@TempDir root: Path) {
+        val fixture = ModFixture(root)
+        val bytes = modJar()
+        val cache = fixture.state.resolve("mod-${pin(bytes)}.jar")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/demo.jar") { exchange ->
+            // Boot found no saved copy, so it is downloading. A folder now in that place makes the save fail.
+            Files.createDirectories(cache.resolve("in-the-way"))
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            fixture.config(modRow("demo", "url", "http://127.0.0.1:${server.address.port}/demo.jar", pin(bytes)))
+            val start = DaemonProcess().prepare(fixture.env)
+            assertNotNull(start.boot.modes.catalog.mode("demo")?.handler?.resource("ui://demo"))
+            assertTrue(start.ownerOnlyLines.any { "mod JAR 'demo' is running, but could not be saved" in it })
+        } finally {
+            server.stop(0)
+        }
+    }
 }
 
 internal class ModFixture(private val root: Path) {

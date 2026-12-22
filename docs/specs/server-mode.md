@@ -520,7 +520,8 @@ A JAR can be at most 32 MiB on disk and 64 MiB expanded.
 
 URL entries use a direct HTTP(S) URL without embedded credentials or redirects. The entire download, including
 the response body, has a ten-second deadline. The daemon downloads into memory,
-checks the pin and the catalog, then writes `<state>/mod-<sha256>.jar` atomically with mode 0600. A matching
+checks the pin and the catalog, then writes `<state>/mod-<sha256>.jar` atomically with mode 0600. If that
+write fails, the mod still runs, the boot log says so, and the next start downloads it again. A matching
 cache works without network access. A bad cache is a finding, not permission to replace it; remove the bad cache
 to fetch the same pin again. To upgrade, set the new trusted pin (and URL, if it changed), then restart.
 Remove the entry and restart to stop loading it; unneeded cached versions can be removed separately.

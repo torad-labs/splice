@@ -41,7 +41,7 @@ for tag in handover1 dec12 symlink; do
   case "$tag" in
     handover1) splice restart ;;
     dec12) SPLICE_STATE_DIR="$STATE" splice restart ;;
-    symlink) SPLICE_STATE_DIR="$HOME/state-alias" splice restart ;;
+    symlink) SPLICE_STATE_DIR="$HOME/state-alias" SPLICE_CONTROL_PORT=3096 splice restart ;;
   esac </dev/null >"$OUT/$tag-restart.log" 2>&1
   serving "$A" "$FP_A"
   test "$PID" != "$original"
@@ -92,23 +92,26 @@ test "$LISTENERS" = "$listeners"
 gone "$original"
 `;
 
-scenario("H4a.stale", "foreign CLI and wrapper collisions refuse; redundant legacy state replaces the unit", stale + String.raw`
+scenario("H4a.stale", "foreign CLI and wrapper collisions refuse; the unit's own state and port replace the unit", stale + String.raw`
 mkdir "$HOME/foreign"
 # Even a copied bearer must not let a different root stop the owner.
 cp "$STATE/mgmt-key" "$HOME/foreign/"
-for selector in "SPLICE_STATE_DIR=$HOME/foreign" "SPLICE_CONTROL_PORT=3096"; do
-  if env SPLICE_STATE_DIR="$STATE" "$selector" splice restart </dev/null >"$OUT/refusal.log" 2>&1; then
-    fail "foreign restart succeeded: $selector"
+for port in "" "SPLICE_CONTROL_PORT=3096"; do
+  # Unquoted: the first pass names no port at all.
+  set -- env "SPLICE_STATE_DIR=$HOME/foreign" $port
+  if "$@" splice restart </dev/null >"$OUT/refusal.log" 2>&1; then
+    fail "foreign restart succeeded: $*"
   fi
   grep -Fq ":3096" "$OUT/refusal.log"
   unchanged
-  if env SPLICE_STATE_DIR="$STATE" "$selector" claude-splice --model "$MODEL" -p collision >"$OUT/refusal.log" 2>&1; then
-    fail "foreign launcher succeeded: $selector"
+  if "$@" claude-splice --model "$MODEL" -p collision >"$OUT/refusal.log" 2>&1; then
+    fail "foreign launcher succeeded: $*"
   fi
   grep -Fq ":3096" "$OUT/refusal.log"
   unchanged
 done
-SPLICE_STATE_DIR="$STATE" turn "$HELLO" -p stale-replacement
+# Claude Desktop exports the running daemon's own state and port to every session: they name nothing new.
+SPLICE_STATE_DIR="$STATE" SPLICE_CONTROL_PORT=3096 turn "$HELLO" -p stale-replacement
 ` + replaced, { legacy: true, distinct: true });
 
 scenario("H4a.queued", "a symlinked-state wrapper replacement serves a request queued in the kernel", stale + String.raw`

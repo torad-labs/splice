@@ -1,8 +1,8 @@
 // NEW: the agent's call (docs/specs/harness.md, decision 12, Kept and Beside the client's calls). A later request of a
 // session gets back what the provider produced where the client holds one assistant message: the model's messages in
-// its place, byte for byte, and a result the model's call beside the client's own is owed in the user message that
-// carries the client's results, in the order the calls were made. A message no record matches goes as the client
-// holds it, which is a shape the provider accepts.
+// its place, byte for byte (without their thinking where the client left it out), and a result the model's call beside
+// the client's own is owed in the user message that carries the client's results, in the order the calls were made. A
+// message no record matches goes as the client holds it, which is a shape the provider accepts.
 package splice.harness.threads
 
 import kotlinx.serialization.json.JsonObject
@@ -15,6 +15,7 @@ internal data class Match(val at: Int, val call: KeptCall)
 internal class AgentHistory {
     private val wire = AgentWire()
     private val marks = CacheMarks()
+    private val copies = ClientCopies()
 
     /** The assistant messages of [body] that [kept] matches, in order. One whose calls were made beside the client's
      *  is matched only where the next message answers a call of the client's: when it answers none (the person pressed
@@ -22,10 +23,8 @@ internal class AgentHistory {
     fun matches(body: JsonObject, kept: Map<String, KeptCall>): List<Match> {
         if (kept.isEmpty()) return emptyList()
         val messages = wire.messages(body)
-        return messages.indices.mapNotNull { at ->
-            val message = messages[at]
-            if (wire.role(message) != wire.assistant) return@mapNotNull null
-            val call = kept[marks.key(wire.content(message))]?.takeUnless { it.leftOut } ?: return@mapNotNull null
+        return copies.of(messages, kept).entries.sortedBy { it.key }.mapNotNull { (at, call) ->
+            if (call.leftOut) return@mapNotNull null
             Match(at, call).takeIf { call.beside.isEmpty() || answersClient(call, messages.getOrNull(at + 1)) }
         }
     }
@@ -42,7 +41,7 @@ internal class AgentHistory {
             val match = at[index]
             when {
                 match != null -> {
-                    out += marked(match.call.messages, message)
+                    out += marked(copies.putBack(match.call, message), message)
                     owed = match.call.takeIf { it.beside.isNotEmpty() }
                 }
                 owed != null && wire.role(message) == USER -> {

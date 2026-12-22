@@ -205,6 +205,13 @@ public class ModProjects(
             .onFailure { HandledFailures.record("mods.project.launch", it) }
     }
 
+    /** Whether a tool [root] offered a session in [folder] may run: the operator still trusts both folders. The call
+     *  counts as use, so a project does not go idle under a long turn. */
+    public fun allows(root: Path, folder: Path): Boolean {
+        val real = PathProbe.real(folder)
+        return trusted(real, root).also { if (it) serve(real) }
+    }
+
     /** Whether [root] still serves: trusted, holding its folder, and used within the idle window. */
     public fun served(root: Path): Boolean {
         val real = PathProbe.real(root)

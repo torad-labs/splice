@@ -320,12 +320,16 @@ agent's call.
   prefix holds; the client's history is never what changes. A compaction request carries them like any other. The
   record is on disk before the answer reaches the client, so a restarted daemon puts it back the same way. A later
   request whose record is gone (removed, or the session copied to another head) still goes upstream in a shape the
-  provider accepts.
+  provider accepts. A client may send its copy back changed: Claude Code leaves the thinking blocks out in some
+  sessions. A copy that no longer matches by content is matched by the ids of the client's tool calls it holds, or by
+  its text when it holds none and only one message and one record have that text. Where the copy holds no thinking,
+  what goes back holds none either.
 - **Beside the client's calls.** When one message calls the capability's tool and tools of the client's, the client
   gets its own calls and never the capability's. The worker runs while the client runs its tools, and when the
   client sends its results splice adds the capability's result beside them, in the order the calls were made. A
   failure with `on_failure = "closed"` refuses the request that carries the client's results. When the client's
-  next request answers none of its calls (the person pressed Esc), the capability's call is left out with them.
+  next request answers none of its calls (the person pressed Esc), the capability's call is left out with them. Work
+  under way is owed to that next request whether or not the request is offered the tool again.
 - **Failure.** With `on_failure = "open"` the tool result says the capability failed and why, and the model goes on.
   With `"closed"` the turn is refused as decision 6 says. A refusal from a worker that `may` refuse refuses the turn.
   Esc, the client leaving, a drain: decision 6.

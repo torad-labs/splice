@@ -56,21 +56,22 @@ internal class AgentBeside(
             answers.settle(asked, on, voices) { if (left.decrementAndGet() == 0) sent.complete(Unit) }
         }
         work.invokeOnCompletion { sent.complete(Unit) }
-        working[call.key] = Working(work, voices)
+        working[call.key] = Working(asked, work, voices)
         records.put(session, call)
         sent.await()
     }
 
     /** [matches] with every result made beside the client's that has not come yet, waited for while [on]'s turn is
-     *  held. A call whose work is gone (the daemon restarted while it ran) failed; one whose capability is no longer
-     *  declared is left out, its message going as the client holds it. */
+     *  held. A call whose work is gone (the daemon restarted while it ran) failed, or is left out, its message going as
+     *  the client holds it, when its capability is no longer declared either. */
     suspend fun paid(session: String, matches: List<Match>, on: CallFor): Owed {
         val paid = matches.mapNotNull { match ->
             val call = match.call
             if (!call.waiting) return@mapNotNull match
-            val asked = asked(call, on)
-                ?: return@mapNotNull null.also { records.put(session, call.copy(leftOut = true)) }
             val work = working[call.key]
+            // work already under way is owed whatever this request is offered: only a lost one looks its tool up again
+            val asked = work?.asked ?: asked(call, on)
+                ?: return@mapNotNull null.also { records.put(session, call.copy(leftOut = true)) }
             val settled = if (work == null) {
                 asked.map { Settled.Failed(LOST) }
             } else {
@@ -111,8 +112,12 @@ internal class AgentBeside(
     }
 }
 
-/** The work of the calls one message made beside the client's, and what each says through. */
-private data class Working(val settled: Deferred<List<Settled>>, val voices: List<HeldVoice>)
+/** The calls one message made beside the client's, their work, and what each says through. */
+private data class Working(
+    val asked: List<ModelCall>,
+    val settled: Deferred<List<Settled>>,
+    val voices: List<HeldVoice>,
+)
 
 /** why: what the model is told of a call whose worker's run did not outlive a restart of the daemon. */
 private const val LOST = "its work was lost when splice restarted"

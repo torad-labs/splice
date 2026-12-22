@@ -31,12 +31,13 @@ private const val FIRST_LOAD_MS = 10_000L
 
 /** A trusted project's own extensions at its sessions' door: its TypeScript mods' and archives' model tools, named
  *  `mcp__project_<server>__<tool>`, and its door modes' prompts. Only a session whose verified project root is the
- *  folder is offered them, and the root is verified again on every call. */
+ *  folder is offered them. The offer is that verification: a call it led to runs for the project it was made to, and
+ *  is refused only when Claude Code no longer trusts the folder. */
 public class ProjectTools(
     paths: StatePaths,
     boot: ModeBoot,
     private val runner: ModRunner,
-    log: LogSink,
+    private val log: LogSink,
 ) {
     private val folders = checkNotNull(runner.projectFolders) { "the daemon's mod runner serves trusted projects" }
     private val projects = folders.projects
@@ -52,7 +53,7 @@ public class ProjectTools(
         val caller = ModeSessions.caller(session.caller)
         val archives = caller?.let { asking -> jars.catalog(root).filter { modes.state(it, head, asking).on } }
             .orEmpty()
-        val port = Port(root, modes)
+        val port = Port(root, raw, modes)
         val tools = runner.surfaces().filter { it.project?.root == root }.flatMap(port::mod) +
             archives.flatMap(port::archive)
         val prompts = archives.filter { it.manifest.kind == ModeKind.DOOR }.mapNotNull { it.prompt }
@@ -65,8 +66,12 @@ public class ProjectTools(
 
     private class ArchiveTarget(val mode: FoundMode, val tool: ModeTool) : Target()
 
-    /** One offer's tools, answered by the same generation that declared them. */
-    private inner class Port(private val root: Path, private val modes: DaemonModes) : AgentToolPort {
+    /** One offer's tools to a session verified in [folder], answered by the same generation that declared them. */
+    private inner class Port(
+        private val root: Path,
+        private val folder: Path,
+        private val modes: DaemonModes,
+    ) : AgentToolPort {
         private val targets = mutableMapOf<String, Target>()
 
         fun mod(surface: ModSurface): List<AgentOfferedTool> = ModApp(surface).tools("model").mapNotNull { tool ->
@@ -97,11 +102,14 @@ public class ProjectTools(
         override suspend fun offer(session: AgentSession): AgentOffer = AgentOffer()
 
         override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer {
-            val target = targets[tool]
-            val raw = session.project?.root()?.path
-            val authorized = raw != null && projects.projectRoot(raw) == root && projects.served(raw)
-            if (target == null || !authorized) {
-                return AgentToolAnswer("project tool is no longer authorized", true)
+            val target = targets[tool] ?: return AgentToolAnswer("this project has no tool $tool", true)
+            if (!projects.allows(root, folder)) {
+                log("[mods] refused $tool: Claude Code no longer trusts ${root.fileName}, or its mods folder is gone\n")
+                return AgentToolAnswer(
+                    "Claude Code no longer trusts ${root.fileName}, or its .splice/mods folder is gone. " +
+                        "Trust the folder in Claude Code to use this tool.",
+                    true,
+                )
             }
             return try {
                 when (target) {

@@ -195,19 +195,20 @@ internal class EnsureLaunchTest : UnitRestartRig() {
     }
 
     @Test
-    fun `a matching version cannot authorize a launch against another state or a selected unit port`(
+    fun `a matching version cannot authorize a launch against another state or another home's unit port`(
         @TempDir tmp: Path,
     ) {
         val daemon = FakeDaemon(GATEWAY_VERSION)
         val other = Files.createDirectory(tmp.resolve("other"))
         Files.writeString(other.resolve("mgmt-key"), "other-key")
-        val ctl = FakeSystemctl(active = true)
+        val samePort = "SPLICE_CONTROL_PORT" to daemon.port.toString()
+        val otherHome = "HOME=$other\nSPLICE_CONTROL_PORT=${daemon.port}\n"
         try {
-            val selectors = listOf(
-                "SPLICE_STATE_DIR" to other.toString(),
-                "SPLICE_CONTROL_PORT" to daemon.port.toString(),
+            val arms = listOf(
+                ("SPLICE_STATE_DIR" to other.toString()) to FakeSystemctl(active = true),
+                samePort to FakeSystemctl(active = true, environment = otherHome),
             )
-            for (selector in selectors) {
+            for ((selector, ctl) in arms) {
                 val verb = command(tmp, daemon.port, ctl, mapOf(selector))
                 assertEquals(null, verb.ensureLaunch(), "$selector: $lines")
                 daemon.version = OLD
@@ -330,6 +331,23 @@ internal class EnsureLaunchTest : UnitRestartRig() {
             assertEquals(0, daemon.shutdowns.get())
         } finally {
             daemon.close()
+        }
+    }
+
+    @Test
+    fun `a session told the unit's own port and state restarts the unit`(@TempDir tmp: Path) {
+        val state = Files.createDirectories(tmp.resolve(LEGACY_STATE))
+        for (port in listOf("SPLICE_CONTROL_PORT", "CONTROL_PROXY_PORT")) {
+            val daemon = FakeDaemon(OLD)
+            val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
+            val told = mapOf(port to daemon.port.toString(), "SPLICE_STATE_DIR" to state.toString())
+            try {
+                val verb = command(tmp, daemon.port, ctl, told)
+                assertTrue(verb.restart(NEW, waitForCompactions = false), "$port: $lines")
+                assertEquals(0, daemon.shutdowns.get(), "$port: $lines")
+            } finally {
+                daemon.close()
+            }
         }
     }
 

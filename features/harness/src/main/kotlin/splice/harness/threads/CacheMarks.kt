@@ -21,7 +21,7 @@ internal class CacheMarks {
     /** [message] with [mark] on its last block, where the API takes one: never on a thinking block. */
     fun marked(message: JsonObject, mark: JsonElement): JsonObject {
         val blocks = wire.content(message)
-        val last = blocks.lastOrNull()?.takeUnless { wire.type(it) in UNMARKABLE } ?: return message
+        val last = blocks.lastOrNull()?.takeUnless(wire::isThinking) ?: return message
         return wire.message(wire.role(message).orEmpty(), blocks.dropLast(1) + JsonObject(last + (MARK to mark)))
     }
 
@@ -44,4 +44,3 @@ internal class CacheMarks {
 
 /** The key a cache mark rides under on a content block. Declared once here: the thread records read past it too. */
 internal const val MARK = "cache_control"
-private val UNMARKABLE = setOf("thinking", "redacted_thinking")

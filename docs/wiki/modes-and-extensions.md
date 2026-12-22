@@ -18,7 +18,8 @@ at their door as `mcp__project_<server>__<tool>`; while the folder is served, it
 are also listed as MCP servers under their clean `<name>` (or a readable `<name>-<repo-slug>` when another global mod,
 mode, person's MCP server or repository holds that name) in a launch's MCP list and in Desktop's
 `claude_desktop_config.json` (its connectors), as a global one is. Linked git worktrees share their main checkout's
-project, so one repository is one connector. An untrusted folder gets nothing. Linux
+project, so one repository is one connector. An untrusted folder gets nothing. Splice checks which folder a session is
+in when it offers the tools; a call then runs, and is refused only if you withdraw the folder's trust. Linux
 and macOS. See the [skill](../../plugin/skills/splice-mods/SKILL.md) for naming and verification, and
 [a project's own servers](mcp-hub-and-sync.md#a-projects-own-servers) for the records.
 

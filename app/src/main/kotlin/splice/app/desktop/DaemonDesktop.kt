@@ -15,8 +15,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import splice.app.desktop.setup.DesktopRuntime
-import splice.app.desktop.setup.DesktopSwitch
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.CredentialBeat
 import splice.app.provider.CredentialChanged
@@ -36,6 +34,7 @@ import splice.desktop.DESKTOP_ERROR_PREFIX
 import splice.desktop.DOOR_PATH
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
+import splice.desktop.DesktopService
 import splice.desktop.FailureSaidOnce
 import splice.desktop.NetworkCaller
 import splice.desktop.NetworkDoor
@@ -65,8 +64,10 @@ import splice.desktop.setup.DesktopAppMode
 import splice.desktop.setup.DesktopPolicyLayers
 import splice.desktop.setup.DesktopPolicyTarget
 import splice.desktop.setup.DesktopPrograms
+import splice.desktop.setup.DesktopRuntime
 import splice.desktop.setup.DesktopSettingsFile
 import splice.desktop.setup.DesktopSettingsTidy
+import splice.desktop.setup.DesktopSwitch
 import splice.head.HeadModels
 import splice.http.RefusalVoice
 import splice.http.relay.RelaySpeaker

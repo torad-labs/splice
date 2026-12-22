@@ -14,6 +14,7 @@ import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.RemoteConfig
 import splice.core.topology.Topology
+import splice.share.client.ShareAddress
 
 internal class RemoteNames(
     private val err: TerminalOutput,

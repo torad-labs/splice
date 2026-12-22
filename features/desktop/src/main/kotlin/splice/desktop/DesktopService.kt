@@ -1,9 +1,8 @@
 // NEW: desktop-door (docs/specs/desktop-door.md, decision 4). What the control plane's routes reach of Claude
 // Desktop's door once the daemon has opened it: the door, its switch, and what `splice desktop` says; and
 // (docs/specs/door-default.md) the terminal's lane on the same door and what `splice claude` says.
-package splice.app.desktop
+package splice.desktop
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -13,9 +12,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import splice.app.desktop.setup.DesktopSwitch
-import splice.desktop.DesktopDoor
-import splice.desktop.RemoteDoorRelay
+import splice.core.json.SpliceJson
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
@@ -26,24 +23,24 @@ import splice.desktop.record.DesktopPickerRow
 import splice.desktop.record.DesktopRecords
 import splice.desktop.setup.DesktopFeatures
 import splice.desktop.setup.DesktopMode
+import splice.desktop.setup.DesktopSwitch
 import splice.models.catalog.ProviderCatalog
 
 /** The door, its switch, the terminal's lane, and what `splice desktop` and `splice claude` say, for the routes. */
-internal class DesktopService(
-    val door: DesktopDoor,
-    val switch: DesktopSwitch,
-    val claude: ClaudeLane,
+public class DesktopService(
+    public val door: DesktopDoor,
+    public val switch: DesktopSwitch,
+    public val claude: ClaudeLane,
     /** The relay Claude (Splice) reaches another machine's door through (desktop-remote-door). */
-    val remote: RemoteDoorRelay,
+    public val remote: RemoteDoorRelay,
     private val providers: DesktopProviders,
     private val records: DesktopRecords,
 ) {
     private val lineupJson = LineupJson()
-    private val catalogJson = Json { explicitNulls = false }
 
     /** What `splice desktop --json` says: whether Desktop is on, the door, the default model, the lineup, each provider
      *  left out with the reason, each of Desktop's features in each mode, and the last turn through the door. */
-    suspend fun state(): JsonObject {
+    public suspend fun state(): JsonObject {
         val lineup = providers.lineup()
         val record = records.get()
         return buildJsonObject {
@@ -99,7 +96,7 @@ internal class DesktopService(
      *  holds (head-catalog: every old command of an earlier release starts on it, on either lane), and on the door the
      *  model a session starts on and why, the gateway's models and the providers left out with the reason. Off the
      *  door: the gateway's models and the providers left out, less `claude`'s, whose models are Claude's. */
-    suspend fun claudeState(): JsonObject {
+    public suspend fun claudeState(): JsonObject {
         val lane = claude.lane()
         val lineup = providers.lineup()
         if (lane != DOOR_LANE) {
@@ -128,14 +125,14 @@ internal class DesktopService(
 
     /** The model catalog published last, as `model-catalog.json` holds it, for `/api/models`, once the providers signed
      *  in now are checked against it as every list the door gives is (DesktopProviders.catalog). */
-    suspend fun catalog(): JsonObject =
-        catalogJson.encodeToJsonElement(ProviderCatalog.serializer(), providers.catalog()).jsonObject
+    public suspend fun catalog(): JsonObject =
+        SpliceJson.sparseTree.encodeToJsonElement(ProviderCatalog.serializer(), providers.catalog()).jsonObject
 
     /** Live door lineup for gateway administration routes. */
-    suspend fun lineup(): DesktopLineup = providers.lineup()
+    public suspend fun lineup(): DesktopLineup = providers.lineup()
 
     /** Current persisted Desktop state record. */
-    fun desktopRecord(): splice.desktop.record.DesktopRecord = records.get()
+    public fun desktopRecord(): splice.desktop.record.DesktopRecord = records.get()
 
     /** Desktop's picker rows, each `{id, label}`, in order. */
     private fun pickerJson(rows: List<DesktopPickerRow>): JsonArray = buildJsonArray {

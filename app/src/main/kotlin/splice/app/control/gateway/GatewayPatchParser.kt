@@ -6,8 +6,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import splice.app.desktop.DesktopService
 import splice.core.util.JsonScalars
+import splice.desktop.DesktopService
 import splice.models.catalog.ModelServeMode
 import splice.models.catalog.ProviderModelPolicy
 

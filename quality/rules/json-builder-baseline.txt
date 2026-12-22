@@ -3,7 +3,6 @@
 app/src/main/kotlin/splice/app/cli/desktop/DesktopWrapper.kt	1
 app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsInstaller.kt	1
 app/src/main/kotlin/splice/app/cli/desktop/ManagedSettingsPriorStore.kt	1
-app/src/main/kotlin/splice/app/desktop/DesktopService.kt	1
 app/src/main/kotlin/splice/app/head/SessionFallbackStore.kt	1
 app/src/main/kotlin/splice/app/retire/HeadBackup.kt	1
 core/src/main/kotlin/splice/core/parse/AnthropicParse.kt	1

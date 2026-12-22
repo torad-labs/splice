@@ -16,11 +16,10 @@
 //
 // desktop-remote-door (docs/specs/door-network.md, decision 6): `on --door <address>` puts Claude (Splice) on another
 // machine's door instead (RemoteDoorOn), and any other `on` puts it back on this machine's own.
-package splice.app.desktop.setup
+package splice.desktop.setup
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import splice.app.cli.share.ShareAddress
 import splice.client.desktop.DESKTOP_ENV_PLACE
 import splice.client.desktop.DesktopEnvironment
 import splice.core.util.Cancellables
@@ -33,39 +32,34 @@ import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.StartingModel
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
-import splice.desktop.setup.DesktopAct
-import splice.desktop.setup.DesktopAppMode
-import splice.desktop.setup.DesktopSettingsTidy
-import splice.desktop.setup.RemoteDoorAsk
-import splice.desktop.setup.RemoteDoorOn
-import splice.desktop.setup.SharedRemoteDoors
+import splice.share.client.ShareAddress
 
 /** Whether the local `seatd` companion is installed for Claude Desktop Code-tab support. */
-internal fun interface SeatdPresence {
-    operator fun invoke(): Boolean
+public fun interface DesktopSeatdPresence {
+    public operator fun invoke(): Boolean
 }
 
-internal data class DesktopRuntime(val app: DesktopAppMode, val seatdInstalled: SeatdPresence)
+public data class DesktopRuntime(public val app: DesktopAppMode, public val seatdInstalled: DesktopSeatdPresence)
 
-internal class DesktopSwitch(
+public class DesktopSwitch(
     private val providers: DesktopProviders,
     private val records: DesktopRecords,
     private val key: DesktopKey,
     /** The door's address, which splice's configuration gives Desktop. */
-    val door: String,
+    public val door: String,
     /** splice's configuration in Desktop's library, and the mode Desktop is in. */
     private val runtime: DesktopRuntime,
     /** What an older splice's `on` wrote into `~/.claude/settings.json`, taken out. */
     private val settingsTidy: DesktopSettingsTidy,
     private val log: LogSink,
 ) {
-    val app: DesktopAppMode get() = runtime.app
+    public val app: DesktopAppMode get() = runtime.app
 
     private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors()
     private val lock = Mutex()
     private val starting = StartingModel({ records.get().defaultModel }, picker = false)
 
-    suspend fun on(
+    public suspend fun on(
         model: String?,
         replaceDefault: Boolean = false,
     ): DesktopAct = lock.withLock {
@@ -94,7 +88,7 @@ internal class DesktopSwitch(
 
     /** desktop-remote-door: `on --door`, Claude (Splice) put on [remote], another machine's door (RemoteDoorOn). The
      *  regular Claude Desktop is never put on another machine: with [replaceDefault] it is refused, nothing changed. */
-    suspend fun onRemote(
+    public suspend fun onRemote(
         remote: String,
         model: String?,
         replaceDefault: Boolean = false,
@@ -163,7 +157,7 @@ internal class DesktopSwitch(
     /** The door closed, and what `on` put in Desktop's library taken out. A door an older splice opened through
      *  Desktop's environment store is closed too, and the variables to remove there are named: splice can't write that
      *  store. */
-    suspend fun off(): DesktopAct = lock.withLock {
+    public suspend fun off(): DesktopAct = lock.withLock {
         val was = records.get().on
         val beside = app.hasBeside()
         val tidied = settingsTidy.tidied()
@@ -179,7 +173,7 @@ internal class DesktopSwitch(
     }
 
     /** A new desktop key; the old one is refused from now on. Desktop's credential helper reads the new one. */
-    suspend fun rotate(): DesktopAct = lock.withLock {
+    public suspend fun rotate(): DesktopAct = lock.withLock {
         key.replace()
         val record = records.get()
         val said = when {
@@ -194,7 +188,7 @@ internal class DesktopSwitch(
      *  and splice's configuration in Desktop's library kept current (its helper laid again for this splice, and the
      *  door's address in it corrected), each said in the log. A file splice can't read or write is said in the log
      *  too, and the door still opens. */
-    fun tidy() {
+    public fun tidy() {
         settingsTidy.atStart()
         Cancellables.runCatchingCancellable { app.refreshed(door) }
             .onSuccess { if (it) log("[desktop] $REWRITTEN\n") }
@@ -203,10 +197,10 @@ internal class DesktopSwitch(
 
     /** The model a Code tab session starts on in [lineup]: the one chosen the last time, or the pinned model of the
      *  first provider in the door; null when no provider is in the door. */
-    fun defaultOf(lineup: DesktopLineup): String? = starting.of(lineup).first
+    public fun defaultOf(lineup: DesktopLineup): String? = starting.of(lineup).first
 
     /** Updates or clears Claude Desktop's starting model, re-publishing Desktop's config when active. */
-    suspend fun setDefaultModel(model: String?): DesktopAct = lock.withLock {
+    public suspend fun setDefaultModel(model: String?): DesktopAct = lock.withLock {
         val lineup = providers.lineup()
         if (model == null) {
             records.update { it.copy(defaultModel = null) }
@@ -255,11 +249,11 @@ private const val ISOLATED_ON_SAID =
         "your regular Claude Desktop stays untouched"
 
 // Why `on --door` is refused beside --replace-default: another machine's door is for Claude (Splice) alone.
-internal const val REMOTE_BESIDE_ONLY = "--door puts Claude (Splice) on another machine's door and leaves your " +
+public const val REMOTE_BESIDE_ONLY: String = "--door puts Claude (Splice) on another machine's door and leaves your " +
     "regular Claude Desktop as it is, so it does not go with --replace-default"
 
 // Why an address `on --door` can't use is refused, after the address.
-internal const val NOT_A_DOOR = "is not the address of a machine's door: name the machine, as in devbox.lan, " +
+public const val NOT_A_DOOR: String = "is not the address of a machine's door: name the machine, as in devbox.lan, " +
     "http://devbox.lan:3097 or http://devbox.lan:3097/door"
 
 // What `off` says when the door was opened for isolated Claude (Splice) gateway mode.
@@ -267,7 +261,7 @@ private const val OFF_SIDE_BY_SIDE =
     "Desktop is off: the door is closed. Run `splice desktop on` (or `splice launch claude-desktop`) to reopen " +
         "Claude (Splice)"
 
-internal const val SEATD_MISSING_CODE = "seatd_missing"
+private const val SEATD_MISSING_CODE = "seatd_missing"
 private const val SEATD_MISSING_REASON =
     "Splice requires seatd to enable Claude Desktop"
 private const val SEATD_MISSING_REMEDIATION =

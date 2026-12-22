@@ -48,12 +48,12 @@ import splice.app.control.api.ControlBodies
 import splice.app.control.api.desktop.DesktopPolicyRoutes
 import splice.app.control.api.desktop.PolicyTargetSource
 import splice.app.control.mount.ControlGuard
-import splice.app.desktop.DesktopService
 import splice.core.util.JsonScalars
 import splice.core.wire.HttpStatus
 import splice.desktop.DESKTOP_ERROR_PREFIX
 import splice.desktop.DESKTOP_PATH
 import splice.desktop.DOOR_PATH
+import splice.desktop.DesktopService
 import splice.desktop.REMOTE_DOOR_PATH
 import splice.desktop.harness.DesktopHarnessRoutes
 import splice.desktop.harness.HarnessTargetSource

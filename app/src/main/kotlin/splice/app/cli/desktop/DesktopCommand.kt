@@ -12,10 +12,7 @@ import splice.app.LifecycleWiring
 import splice.app.cli.hook.StreamDevice
 import splice.app.cli.hook.StreamTerminal
 import splice.app.cli.setup.ManagedPolicyOutcome
-import splice.app.cli.share.ShareAddress
 import splice.app.desktop.acp.DesktopAcpCommand
-import splice.app.desktop.setup.NOT_A_DOOR
-import splice.app.desktop.setup.REMOTE_BESIDE_ONLY
 import splice.core.server.RemoteAnswer
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
@@ -23,10 +20,13 @@ import splice.core.util.JsonScalars
 import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.seatd.SeatdChoice
 import splice.desktop.seatd.SeatdConsent
+import splice.desktop.setup.NOT_A_DOOR
+import splice.desktop.setup.REMOTE_BESIDE_ONLY
 import splice.desktop.setup.RemoteDoorAsk
 import splice.desktop.setup.SharedRemoteDoors
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
+import splice.share.client.ShareAddress
 import splice.topology.TopologyStatePaths
 
 internal const val DESKTOP_USAGE =

@@ -82,8 +82,6 @@ RuntimeReading	features/accounts/src/main/kotlin/splice/accounts/availability/Ru
 RuntimeReading	integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeReading.kt
 Said	core/src/main/kotlin/splice/core/failure/SpliceLines.kt
 Said	integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt
-SeatdPresence	app/src/main/kotlin/splice/app/control/gateway/GatewaySnapshot.kt
-SeatdPresence	app/src/main/kotlin/splice/app/desktop/setup/DesktopSwitch.kt
 Sent	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeTransfer.kt
 Sent	features/share/src/main/kotlin/splice/share/server/HeadAnswers.kt
 SessionEnding	features/sessions/src/main/kotlin/splice/sessions/http/SessionEndingOf.kt

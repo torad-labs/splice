@@ -12,12 +12,12 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.app.capability.WrapperSettings
 import splice.app.desktop.DaemonDesktop
-import splice.app.desktop.DesktopService
 import splice.client.ManagedFile
 import splice.client.ManagedSettings
 import splice.core.config.Knob
 import splice.core.config.KnobWords
 import splice.core.util.EnvReader
+import splice.desktop.DesktopService
 import splice.desktop.GatewayModels
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DoorCatalog

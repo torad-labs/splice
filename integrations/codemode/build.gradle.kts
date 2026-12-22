@@ -79,7 +79,8 @@ dependencies {
 fun stamp(compilation: String, name: String) {
     val sources = layout.buildDirectory.dir("generated/sources/$name")
     val compiled = tasks.named<KotlinCompile>("compile${compilation}Kotlin")
-    val identity = tasks.register<splice.release.WorkerArtifactIdentity>("generate${compilation}WorkerArtifactIdentity") {
+    val taskName = "generate${compilation}WorkerArtifactIdentity"
+    val identity = tasks.register<splice.release.WorkerArtifactIdentity>(taskName) {
         classes.set(compiled.flatMap { it.destinationDirectory })
         className.set(name)
         source.set(sources.map { it.file("splice/codemode/$name.java") })

@@ -67,15 +67,11 @@ public class McpHost(
     /** MCP hub steps 3 and 4: the daemon half the hub front calls (resolve, start, listing); null when the daemon
      *  serves no front. Its per-session holders are stopped by this host's sweep once their session ends. */
     public val hub: McpHubCalls? = null,
+    /** Owned modes answer here without starting a child process. */
+    private val inProcess: InProcessMcp? = null,
 ) {
     internal val policyResolver: McpPolicyLookup? get() = config.runtime.policyResolver
     private val codec = JsonRpcCodec()
-
-    /** The servers the daemon answers itself (a mode whose kind is mcp), assigned by the daemon before routes serve
-     *  requests; null answers none. A name one of them holds for the asking client is answered here, and is never
-     *  started, listed or reaped as a process is. */
-    @Volatile
-    public var inProcess: InProcessMcp? = null
 
     // V4-147: the default launcher is built HERE because containment reports in words, and the log
     // sink is a constructor argument — a default argument could not have named it.

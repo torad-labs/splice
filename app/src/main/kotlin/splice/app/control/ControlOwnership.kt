@@ -27,6 +27,10 @@ internal class ControlOwnership(
     /** Capture the adopted listener under the ownership lock; callbacks and I/O run outside it. */
     private fun current(): ControlServer? = synchronized(gate) { owned }
 
+    fun gatherer(key: String) = current()?.gatherer(key)
+
+    fun catalogs() = current()?.catalogs
+
     fun joined(head: String) { current()?.sessionWake?.joined(head) }
 
     fun projects(): ProjectTags = current()?.requestProjects?.invoke() ?: NoProjectTags

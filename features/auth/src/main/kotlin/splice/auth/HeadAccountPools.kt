@@ -32,9 +32,9 @@ import splice.head.usage.QuotaTracker
 import splice.head.usage.TrackedAccountQuota
 import splice.upstream.codemode.ProcessElapsedNow
 import splice.upstream.credentials.AccountEvidenceLoads
+import splice.upstream.credentials.AccountMembershipFactory
 import splice.upstream.credentials.AccountPool
 import splice.upstream.credentials.AccountPoolView
-import splice.upstream.credentials.PinsLetGo
 import splice.upstream.credentials.PoolAccount
 import splice.upstream.retry.ProviderHoldStore
 import splice.upstream.retry.RateLimitCooldown
@@ -56,6 +56,7 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
         trackers: Map<String, QuotaTracker>,
         holds: Map<String, ProviderHoldStore> = emptyMap(),
         primaryQuota: QuotaTracker? = null,
+        refresh: AccountMembershipFactory? = null,
     ): AccountPool? {
         if (!pooled(wired)) {
             if (wired.auth !is ClientAuthProvider || primaryQuota == null) return null
@@ -71,6 +72,7 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
                 ),
                 accountNow,
                 evidenceLoads = evidenceLoads?.invoke(),
+                refresh = refresh,
             )
         }
         val accounts = wired.accounts.map { account ->
@@ -85,7 +87,7 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
                 extraHeaders = account.extraHeaders,
             )
         }
-        return AccountPool(accounts, accountNow, evidenceLoads = evidenceLoads?.invoke())
+        return AccountPool(accounts, accountNow, evidenceLoads = evidenceLoads?.invoke(), refresh = refresh)
     }
 
     // V4-132: a NAMED class, not the bare HeadAccountPoolSource { } lambda this returned before —
@@ -108,9 +110,7 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
         val labels = it.effectiveOrder().toSet()
         it.order = orders.order(head).filter(labels::contains)
         if (pins != null) {
-            it.savedPins = pins.pins(head)
-            // A pin lets go at its login's first limit reading, and the saved one with it, so no restart restores it.
-            it.onPinsLetGo = PinsLetGo { gone, over -> pins.release(head, gone, over) }
+            it.restorePins(pins.pins(head)) { gone, over -> pins.release(head, gone, over) }
         }
         PoolSource(it, head, orders, pins, resets)
     }
@@ -263,7 +263,7 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
             try {
                 pins?.set(head, pool.savedPins)
             } catch (e: IOException) {
-                pool.savedPins = before
+                pool.restorePins(before)
                 throw e
             }
         }

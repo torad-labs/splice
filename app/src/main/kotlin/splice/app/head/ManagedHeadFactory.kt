@@ -153,32 +153,25 @@ internal class ManagedHeadFactory(
         val primaryQuota = wired.accounts.singleOrNull { it.primary && it.nativePlace == null }
             ?.let { accountQuotas.getValue(it.label) }
             ?: providerStores.ownQuota(key, primaryCredential)
-        val pool = accountPools.build(wired, accountQuotas, providerHolds.forPool(key, wired), primaryQuota)
-        sharedPools.prepare(key, wired, pool, accountQuotas)
         val polling = quotaSeams.pollingFor(ctx, quotaProbes)
         val quota = BooksQuota(primaryQuota, accountQuotas, polling)
-        val membership = if (pool != null && wired.auth is ClientAuthProvider) {
-            accountQuotas.putIfAbsent(OWN_SIGN_IN_LABEL, primaryQuota)
-            HeadAccountMembership(key, wired, pool, quota, providerAssembly, providerHolds, sharedPools)
-        } else {
-            null
+        val holds = providerHolds.forPool(key, wired)
+        val pool = accountPools.build(wired, accountQuotas, holds, primaryQuota) { owner ->
+            if (wired.auth is ClientAuthProvider) {
+                accountQuotas.putIfAbsent(OWN_SIGN_IN_LABEL, primaryQuota)
+                HeadAccountMembership(key, wired, owner, quota, providerAssembly, providerHolds, sharedPools)
+            } else {
+                wired.accountSource?.let { source ->
+                    ProviderAccountMembership(ctx, source, owner, quota, providerStores, providerHolds, log)
+                }
+            }
         }
+        sharedPools.prepare(key, wired, pool, accountQuotas)
+        val membership = pool?.membershipRefresh as? HeadAccountMembership
         val shared = SharedPool(key, pool, quota, membership, sharedPools.cooldownsFor(key))
         val stores = providerStores.headStoresOf(ctx, shared)
         polling.start(wired, stores)
         membership?.bind()
-        val source = wired.accountSource
-        if (pool != null && source != null) {
-            pool.membershipRefresh = ProviderAccountMembership(
-                ctx,
-                source,
-                pool,
-                quota,
-                providerStores,
-                providerHolds,
-                log,
-            )
-        }
         return stores to shared
     }
 

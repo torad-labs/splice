@@ -64,12 +64,13 @@ class AccountPoolMembershipTest {
         val own = account("claude-code", primary = true)
         val added = account("acct-a")
         val native = account("native:claude", primary = true)
-        val pool = AccountPool(listOf(own, added), WallClock { 1_000_000L })
-        var refreshed = false
-        pool.membershipRefresh = AccountMembershipRefresh {
-            if (!refreshed) {
-                refreshed = true
-                pool.members = listOf(native, added)
+        val pool = AccountPool(listOf(own, added), WallClock { 1_000_000L }) { owner ->
+            var refreshed = false
+            AccountMembershipRefresh {
+                if (!refreshed) {
+                    refreshed = true
+                    owner.members = listOf(native, added)
+                }
             }
         }
 
@@ -79,9 +80,8 @@ class AccountPoolMembershipTest {
         assertEquals("acct-a", chosen.account.account.label, "newly added native:claude must never serve a door turn")
 
         // When no added login exists after refresh adds native:claude, the door turn is exhausted rather than using it.
-        val emptyPool = AccountPool(listOf(own), WallClock { 1_000_000L })
-        emptyPool.membershipRefresh = AccountMembershipRefresh {
-            emptyPool.members = listOf(native)
+        val emptyPool = AccountPool(listOf(own), WallClock { 1_000_000L }) { owner ->
+            AccountMembershipRefresh { owner.members = listOf(native) }
         }
         val refused = emptyPool.awaitingEvidence.only(doorAllowed).select("sess-door-none")
         assertTrue(refused is Selection.Exhausted, "native:claude alone cannot satisfy a door turn: $refused")

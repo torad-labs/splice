@@ -140,15 +140,15 @@ internal class SharedPools(private val migration: SharedHoldMigration, private v
     }
 
     /** Keep the saved policy intact when a login is temporarily absent. */
-    fun restoreOrder(key: String, pool: AccountPool, labels: List<String>) {
-        val available = labels.toSet()
+    fun restoreOrder(key: String, pool: AccountPool) {
+        val available = pool.members.mapTo(HashSet(), PoolAccount::label)
         pool.order = orders.order(key).filter(available::contains)
     }
 
     fun prepare(owner: String, wired: Wired, pool: AccountPool?, trackers: MutableMap<String, QuotaTracker>) {
         if (pool == null) return
         if (wired.auth is ClientAuthProvider) syncInitialMembers(owner, pool, trackers)
-        restoreOrder(owner, pool, pool.effectiveOrder())
+        restoreOrder(owner, pool)
     }
 
     /** Reuses already-registered live added-account members on [pool] or registers newly constructed ones. */

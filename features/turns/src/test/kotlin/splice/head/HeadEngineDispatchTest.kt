@@ -376,7 +376,7 @@ internal fun dispatchEngine(provider: Provider, deps: HeadDeps): HeadEngine {
     return HeadEngine(
         HeadListen(0),
         { line -> deps.log("[${provider.key}] $line") },
-        HeadHandlers(diagnostics, HeadModelListing(provider) { null }, admission, count),
+        HeadHandlers(diagnostics, HeadModelListing(provider, null), admission, count),
         auth,
         HeapIngress(
             deps.seams.requestMaterializationGate.heap,

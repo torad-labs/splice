@@ -9,7 +9,6 @@ import splice.app.head.SESSION_FALLBACKS_FILE
 import splice.app.head.SessionFallbackStore
 import splice.app.modes.PersonMcpNames
 import splice.core.perf.KeptHistory
-import splice.core.topology.ProviderConfig
 import splice.diagnostics.doctor.accounts.LOGIN_ALERTS_FILE
 import splice.diagnostics.doctor.accounts.LoginAlerting
 import splice.diagnostics.probe.PlaygroundProviders
@@ -39,6 +38,7 @@ internal class ControlStores(
     /** The daemon's shared environment: its state, its settings, its management key and its log sink. */
     private val daemon: DaemonEnvironment,
     private val probeScope: LifecycleScope,
+    modSecrets: ModSecretSources,
     private val modeServers: ModeServerNames = ModeServerNames { emptySet() },
 ) {
     /** V4-131: the daemon's ONE team store: the routes edit it and every head's slot resolver reads it. */
@@ -64,7 +64,6 @@ internal class ControlStores(
         reserved = ReservedProjectNames { mods.globalNames() + modeServers() + personMcpNames.names() },
     )
     val modRunner = ModRunner(daemon.statePaths, mods, daemon.log, projects = modProjects)
-    private val modSecrets = ModSecretSources(daemon.statePaths.envReader)
     val modText = ModEventText(modSecrets)
     private val modLedger = ModSessionLedger(
         daemon.statePaths.modsDir,
@@ -81,10 +80,6 @@ internal class ControlStores(
         projects = modProjects,
     )
     val modTurns = ModTurns(modRunner.events, modLaunches, modSessions, modText, daemon.log)
-
-    fun rememberModCredentials(providers: Map<String, ProviderConfig>) {
-        modSecrets.providers = providers
-    }
 
     /** Nov 13, 2026: the model each session named to fall back to while the one it asks for is held on every login: the
      *  Sessions routes set it, and every head's turns read it. */

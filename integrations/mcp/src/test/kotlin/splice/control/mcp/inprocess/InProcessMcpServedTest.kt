@@ -90,7 +90,8 @@ class InProcessMcpServedTest {
         McpSharing(true, emptySet(), "http://127.0.0.1:1/mcp/", { "k" }, DirectoryProbe { false }),
         { JsonObject(emptyMap()) },
         log = LogSink { },
-    ).also { it.inProcess = InProcessMcp { name, head, _ -> harbor.takeIf { name == "harbor" && head == "acme" } } }
+        inProcess = InProcessMcp { name, head, _ -> harbor.takeIf { name == "harbor" && head == "acme" } },
+    )
 
     private fun ask(body: String, session: String? = null, name: String = "harbor", head: String? = "acme"): McpReply =
         runBlocking { host.post(name, session, body, entry = McpEntryNames(head = head)) }

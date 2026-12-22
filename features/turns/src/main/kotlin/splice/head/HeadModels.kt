@@ -18,19 +18,14 @@ public fun interface HeadModels {
     public suspend fun page(): JsonObject?
 }
 
-/** Reads the [HeadModels] source assigned to a head before it starts. */
-internal fun interface HeadModelsReader {
-    fun current(): HeadModels?
-}
-
 /** Builds `GET /v1/models` for a legacy head from the published catalog when wired, else from the head's own catalog. */
 internal class HeadModelListing(
     private val provider: Provider,
-    private val source: HeadModelsReader,
+    private val source: HeadModels?,
 ) {
     private val listed = ModelListWire()
 
-    suspend fun json(): String = JsonWire.string(source.current()?.page() ?: fromCatalog())
+    suspend fun json(): String = JsonWire.string(source?.page() ?: fromCatalog())
 
     private fun fromCatalog(): JsonObject {
         val live = provider.catalog.live()

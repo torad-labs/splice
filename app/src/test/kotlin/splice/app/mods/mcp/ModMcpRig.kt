@@ -41,7 +41,7 @@ internal class ModMcpRig(home: Path) {
     var modes: DaemonModes? = null
     var caller: String? = "desktop"
     val servers = ModMcp(rig.runner, PersonMcpNames(home, rig.paths)) { modes }
-    private val host = McpHost(sharing, { JsonObject(emptyMap()) }, log = {}).also { it.inProcess = servers }
+    private val host = McpHost(sharing, { JsonObject(emptyMap()) }, log = {}, inProcess = servers)
 
     fun register(route: Route) {
         rig.mount.register(route)

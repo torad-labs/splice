@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import splice.control.mcp.inprocess.InProcessMcp
 import splice.control.mcp.observation.McpPerfRecorders
 import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.McpSharing
@@ -103,6 +104,7 @@ abstract class McpHostFixture {
         idleTimeout: Duration = 30.minutes,
         initializeTimeout: Duration = 1.minutes,
         shutdownDirectory: Path? = null,
+        inProcess: InProcessMcp? = null,
     ): McpHost {
         requestBudget = requestTimeout
         idleBudget = idleTimeout
@@ -127,6 +129,7 @@ abstract class McpHostFixture {
                 initializeTimeout = { handshakeBudget },
                 runtime = McpHostConfig.Runtime(clock = clock, observations = observations),
             ),
+            inProcess = inProcess,
             log = LogSink { line ->
                 synchronized(log) { log.append(line) }
                 logWaiters.forEach { it.offer(line) }

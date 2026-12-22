@@ -92,7 +92,6 @@ internal class UsageMount(
         ),
         projects = projects,
         accounts = accounts,
-        performance = performance,
     )
 
     // Settings > Your data's one window, with its own wiring: see HistoryWiring.
@@ -101,11 +100,9 @@ internal class UsageMount(
     private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup, usageHeads)
     private val alertRoutes = AlertRoutes(AlertSource { ports.alerts }, webhooks)
 
-    fun prepare(app: Application) = usageReads.prepare(app)
-
-    fun register(route: Route) {
+    fun register(route: Route, app: Application?) {
         performance.register(route)
-        usageReads.register(route)
+        usageReads.register(route, app, performance)
         route.get("/api/usage") { guard.guarded(call) { ControlReplies.respond(call, usagePayloads.usageJson()) } }
         route.post("/api/usage/probe") {
             guard.guarded(call) { ControlReplies.respond(call, usagePayloads.probeNowJson()) }

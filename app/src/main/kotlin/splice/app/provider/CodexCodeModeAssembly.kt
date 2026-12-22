@@ -57,9 +57,9 @@ internal class CodexCodeModeAssembly(
     private val sessionIdle: CodeModeSessionIdle =
         (sessionAlive as? CodeModeSessionLiveness)?.idle ?: CodeModeSessionIdle { false },
     private val performance: splice.usage.observability.PerfTelemetry? = null,
+    private val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs { null },
 ) {
     internal val controls: HeadCodeModeControls = HeadCodeModeControls()
-    internal val catalogs: CodeModeMcpCatalogs = CodeModeMcpCatalogs()
 
     private val owners = ConcurrentHashMap<String, CodeModeBridgeRoutes>()
 

@@ -41,6 +41,8 @@ import splice.app.models.PoolModelSnapshots
 import splice.app.mods.mcp.ModMcp
 import splice.app.mods.mcp.ModMcpLaunch
 import splice.app.provider.ClaudeAccountWiring
+import splice.app.provider.CodexCodeModeAssembly
+import splice.app.provider.CredentialChanged
 import splice.app.provider.HeadBuildInputs
 import splice.app.provider.ModelRosters
 import splice.app.provider.ProviderAssembly
@@ -57,12 +59,14 @@ import splice.client.wrap.WrappedHead
 import splice.core.topology.LaunchDoors
 import splice.core.usage.QuotaReadFailures
 import splice.core.version.ClientVersionTracker
+import splice.harness.workers.GathererHeads
 import splice.head.HeadDeps
 import splice.launch.RemoteCommands
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.modeshost.DaemonModes
+import splice.mods.events.ModSecretSources
 import splice.mods.run.ModCallRows
 import splice.oauth.codex.CodexRefresh
 import splice.sessions.registry.SessionSource
@@ -105,6 +109,8 @@ internal class ControlPlane(
     private val compactionInstructions: CompactionInstructions = CompactionInstructions(),
     performanceHeads: Set<String> = emptySet(),
     modeFactory: ControlModes = ControlModes { null },
+    modSecrets: ModSecretSources = ModSecretSources(daemon.statePaths.envReader),
+    rosterChanged: CredentialChanged? = null,
 ) {
     // Views over [daemon], never copies: a stored copy would fix the value at construction.
     private val statePaths get() = daemon.statePaths
@@ -113,10 +119,6 @@ internal class ControlPlane(
     private val boundary = DaemonBoundary()
     private val sessionWiring = ControlSessions(daemon)
     private val parts = ControlServerParts(daemon, topology)
-
-    /** The heads the Context Getter starts its gatherer on (docs/specs/harness.md, decision 9): handed to every head's
-     *  harness before [start], and given the launch service [start] makes. */
-    internal val gatherers = splice.app.head.LaunchedGatherers()
 
     /** 2026-09-22: every head's DISCOVERED models — Daemon.start() resolves them before any head is
      *  assembled, and each head's catalog reads its own through [buildInputs]. */
@@ -138,6 +140,7 @@ internal class ControlPlane(
             ),
             poolCatalogRosters,
         ),
+        credentialChanged = rosterChanged,
     )
 
     // Held here so Daemon can drop the app.provider + spi imports (concentration, 2026-08-19).
@@ -156,6 +159,7 @@ internal class ControlPlane(
 
     /** The control server's owner from construction to the stop: see [ControlOwnership]. */
     internal val ownership = ControlOwnership(boundary, log, shutdownDaemon)
+    internal val gatherers = GathererHeads(ownership::gatherer)
     private val userAgent = splice.usage.quota.ClientUserAgent(clientVersions::newestClaudeCodeUserAgent)
     private val claudeIdentities = splice.auth.claude.ClaudeIdentityRefresh(
         probeScope,
@@ -188,6 +192,7 @@ internal class ControlPlane(
     private val stores = ControlStores(
         daemon,
         probeScope,
+        modSecrets,
         modeServers = ModeServerNames(::modeServers),
     )
     private fun modeServers() = modes?.catalog?.modes?.map { it.manifest.server }?.toSet().orEmpty()
@@ -218,8 +223,14 @@ internal class ControlPlane(
         probeScope,
         log,
         refreshCall,
-        performance = performance,
-        served = splice.mods.sessions.HeadlessSessionRows { modLaunches },
+        codeMode = CodexCodeModeAssembly(
+            statePaths,
+            probeScope,
+            log,
+            performance = performance,
+            served = splice.mods.sessions.HeadlessSessionRows { modLaunches },
+            catalogs = ownership::catalogs,
+        ),
         claudeChanges = loginChanges,
         claudeAccounts = ClaudeAccountWiring(
             statePaths,
@@ -262,11 +273,7 @@ internal class ControlPlane(
     internal fun sessions(heads: Map<String, ManagedHead>, controlPort: Int): SessionSource =
         sessionWiring.source(heads, LaunchDoors(topology.launches.remote, controlPort), console, foregroundTools)
 
-    internal fun prepareModObservations(
-        providers: Map<String, splice.core.topology.ProviderConfig>,
-        sessions: SessionSource,
-    ) {
-        stores.rememberModCredentials(providers)
+    internal fun prepareModObservations(sessions: SessionSource) {
         modRunner.start(
             ModCallRows(sessions, modLaunches, stores.modText, modSessions),
             recoveredSessions = modTracking.ready,
@@ -317,7 +324,6 @@ internal class ControlPlane(
         if (config.getConfig().debug) log("[daemon] debug logging enabled\n")
         val sharing = mcp.planner(controlPort)
         val bound = mcp.host(sharing, heads.values.mapNotNull { it.launchSpec })
-        providerAssembly.codeModeCatalogs.attach(bound.host)
         val mcpServices = mcp.services(bound)
         val health = ControlHealth(topology, clientVersions, bound.verdict)
         val signals = health.signals(heads, sessions, probes, statePaths.homeDir)
@@ -379,7 +385,7 @@ internal class ControlPlane(
                 speeds = speeds.of(heads, services.desktop?.servedProviders),
                 door = services.desktop?.claude,
             ),
-        ).also { gatherers.attach(it, heads) }
+        )
     }
 
     private fun consolePorts(

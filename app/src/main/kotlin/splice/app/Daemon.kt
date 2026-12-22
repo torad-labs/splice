@@ -48,6 +48,7 @@ import splice.app.head.ManagedHeadFactory
 import splice.app.head.ServedProviderAssembly
 import splice.app.head.books.QuotaPollSeams
 import splice.app.provider.AntigravityJoin
+import splice.app.provider.CredentialChanged
 import splice.app.provider.ProviderBuild
 import splice.app.server.DaemonServer
 import splice.app.share.DaemonShare
@@ -81,6 +82,7 @@ import splice.modeshost.ModeHooks
 import splice.modeshost.ModeServerRoutes
 import splice.modeshost.ModeTools
 import splice.modeshost.ProjectTools
+import splice.mods.events.ModSecretSources
 import splice.oauth.codex.CodexRefresh
 import splice.share.client.RemoteTrees
 import splice.storage.compaction.CompactionInstructions
@@ -193,7 +195,8 @@ public class Daemon internal constructor(
         },
         log,
         snapshot = snapshot,
-    ).also { it.compaction = compactionInstructions }
+        compaction = compactionInstructions,
+    )
 
     private val poolCatalogKeys = BooksKeys(topology).poolCatalogKeys()
     private val controlPlane = ControlPlane(
@@ -229,6 +232,8 @@ public class Daemon internal constructor(
         compactionInstructions = compactionInstructions,
         performanceHeads = BooksKeys(topology).all(),
         modeFactory = ControlModes(::modesFor),
+        modSecrets = ModSecretSources(statePaths.envReader, providers = topology.providers),
+        rosterChanged = CredentialChanged { republishDesktop() },
     ).also {
         // `[server.probe]` and `[server.upstreams.<provider>]`: set before any head (and so any pool) is built.
         // Assigned rather than passed: every constructor between here and the pools is at its width ceiling.
@@ -297,6 +302,10 @@ public class Daemon internal constructor(
         background = controlPlane.probeScope,
         onDemandDesktopRefresh = DesktopRosterRefresh { refreshDesktop() },
     )
+
+    private suspend fun republishDesktop() {
+        desktop.republish()
+    }
 
     private suspend fun refreshDesktop() {
         antigravity.refresh(controlPlane.probeScope, providers)
@@ -408,7 +417,12 @@ public class Daemon internal constructor(
         ClaudeAccountMigration(statePaths.stateDir, log).beforeDiscovery(topology)
         val rosterProviders = rosterProviders(legacySolo).filterKeys { it !in poolCatalogKeys }
         controlPlane.modelRosters.resolve(rosterProviders)
-        controlPlane.modelRosters.start(controlPlane.probeScope, rosterProviders, firstModels())
+        controlPlane.modelRosters.start(
+            controlPlane.probeScope,
+            rosterProviders,
+            firstModels(),
+            desktop::checkLogins,
+        )
     }
 
     public suspend fun start() {
@@ -421,7 +435,7 @@ public class Daemon internal constructor(
         val controlPort = cfg.controlPort
         // Mods and control read the same live head map, including heads added as startup progresses.
         val sessions = controlPlane.sessions(heads, controlPort)
-        controlPlane.prepareModObservations(topology.providers, sessions)
+        controlPlane.prepareModObservations(sessions)
         // PER-HEAD BOOT ISOLATION (audit 2026-07-18): one head that fails to assemble (a valid
         // TOML the builder can't wire, e.g. a registered auth kind on an incompatible dialect) must
         // NOT abort the whole daemon with a stack trace to /dev/null. Log the degraded head and

@@ -10,9 +10,8 @@ import splice.upstream.transport.HeaderRedaction
 public class ModSecretSources(
     private val env: EnvReader,
     names: Set<String> = ProcessRunner().environmentNames(),
+    private val providers: Map<String, ProviderConfig> = emptyMap(),
 ) {
-    @Volatile public var providers: Map<String, ProviderConfig> = emptyMap()
-
     private val environmentNames = (names + setOf("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"))
         .filter { !it.startsWith("XDG_SESSION_") && (HeaderRedaction.isSecret(it) || "LOGIN" in it) }
     private val stored = StoredCredential()

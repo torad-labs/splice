@@ -66,9 +66,7 @@ internal class LifecycleMount(
     private val restart = RestartAfterCompactions(compactions, LifecycleScope(ProcessDispatchers().background()), log)
 
     /** The daemon's ONE restart decision and wait; AddMount's save takes its restart through it too. */
-    internal val restarts = DaemonRestarts(restart).also { restarts ->
-        ports.lifecycle.successor?.let(restarts::wireSuccessor)
-    }
+    internal val restarts = DaemonRestarts(restart, ports.lifecycle.successor)
 
     // the drain cap the commands themselves stop with (HeadServerFactory builds every head on HeadPolicy's default)
     private val daemonRoutes = DaemonRoutes(

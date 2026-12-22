@@ -33,7 +33,6 @@ internal class CodexResponsesArm(
     private val codeMode: CodexCodeModeAssembly = CodexCodeModeAssembly(statePaths, probeScope, log),
 ) {
     internal val codeModeControls get() = codeMode.controls
-    internal val codeModeCatalogs get() = codeMode.catalogs
 
     private val tuning = ResponsesTuning(statePaths)
     private val quirksOverlay = QuirksOverlay()

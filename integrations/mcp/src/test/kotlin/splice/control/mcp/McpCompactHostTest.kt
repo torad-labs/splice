@@ -85,9 +85,7 @@ class McpCompactHostTest {
 
             override fun read(uri: String): JsonArray? = null
         }
-        val host = makeHost(JsonObject(emptyMap())).also {
-            it.inProcess = InProcessMcp { name, _, _ -> largeServer.takeIf { name == "big" } }
-        }
+        val host = makeHost(JsonObject(emptyMap())) { name, _, _ -> largeServer.takeIf { name == "big" } }
         val init = host.compact.post("big", null, MCP_HOST_INIT)
         assertEquals(HttpStatus.OK, init.status)
         val sid = checkNotNull(init.sessionId)
@@ -182,7 +180,7 @@ class McpCompactHostTest {
             }
         }
 
-    private fun makeHost(entries: JsonObject): McpHost {
+    private fun makeHost(entries: JsonObject, inProcess: InProcessMcp? = null): McpHost {
         val sharing = McpSharing(
             enabled = true,
             exclude = emptySet(),
@@ -190,7 +188,7 @@ class McpCompactHostTest {
             bearer = { "k-test" },
             isDirectory = DirectoryProbe { false },
         )
-        return McpHost(sharing, GlobalMcpServers { entries }, log = LogSink {})
+        return McpHost(sharing, GlobalMcpServers { entries }, log = LogSink {}, inProcess = inProcess)
     }
 
     private fun toolSpec(name: String, description: String): JsonObject = buildJsonObject {

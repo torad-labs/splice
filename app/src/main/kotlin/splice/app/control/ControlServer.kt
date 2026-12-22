@@ -18,6 +18,7 @@
 // ports and the guard is built in StandaloneMounts, beside the mount shape, for the same reason.
 package splice.app.control
 
+import io.ktor.server.application.Application
 import io.ktor.server.application.pluginOrNull
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.netty.NettyApplicationEngine
@@ -65,6 +66,8 @@ import splice.core.util.LogSink
 import splice.core.version.ClientVersionTracker
 import splice.diagnostics.doctor.accounts.AccountRoster
 import splice.diagnostics.logs.LogFileSource
+import splice.harness.workers.GathererHead
+import splice.launch.recipe.HeadlessLaunch
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
 import splice.sessions.peercontrol.PeerServices
@@ -109,6 +112,14 @@ internal class ControlServer(
 ) {
     // Views over [runtime], never copies: a stored copy would fix the value at construction.
     private val launchService: LaunchService? get() = runtime.launchService
+    private val headless = launchService?.let(::HeadlessLaunch)
+    internal val catalogs get() = runtime.mcpHost?.catalogs
+
+    internal fun gatherer(key: String): GathererHead? {
+        val head = heads[key] ?: return null
+        return GathererHead(LaunchHeadAdapter.adapt(head), headless ?: return null)
+    }
+
     private val shutdownDaemon: ShutdownDaemon get() = runtime.shutdownDaemon
     private val sessions: SessionSource? get() = runtime.sessions
     private val clientVersions: ClientVersionTracker get() = runtime.clientVersions
@@ -232,12 +243,12 @@ internal class ControlServer(
 
     /** Shared lock serializing `/api/mcp/harnesses/{import,sync}` with daemon background harness auto-sync. */
     internal val mcpHarnessSyncLock: Mutex? get() = mcp?.harnessSyncLock
-    private val mounts: List<ControlMount> = listOf(
+    private fun mounts(app: Application?): List<ControlMount> = listOf(
         ControlMount(fleet::register),
         ControlMount(lifecycle::register),
         ControlMount(add::register),
         ControlMount(configuration::register),
-        ControlMount(usage::register),
+        ControlMount { usage.register(it, app) },
         ControlMount(accounts::register),
         ControlMount(turns::register),
         ControlMount(trace::register),
@@ -257,10 +268,9 @@ internal class ControlServer(
         listen,
         guard,
         readings,
-        mounts,
+        ::mounts,
         standalone.last,
         runtime.callDispatcher,
-        prepare = usage::prepare,
     )
 
     @Volatile

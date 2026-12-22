@@ -35,6 +35,11 @@ public fun interface AccountMembershipRefresh {
     public fun reread(): Unit = refresh()
 }
 
+/** Binds the refresh source to the pool it updates, once the pool has its initial members. */
+public fun interface AccountMembershipFactory {
+    public fun create(pool: AccountPool): AccountMembershipRefresh?
+}
+
 /** Hears the pins change on their own, so the pins saved between daemon runs change with them: [labels] are the logins
  *  whose pins let go because each read a limit it did not read when it was pinned (none when only a limit cleared), and
  *  [over] is what each login still pinned is pinned over now. */

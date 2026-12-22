@@ -164,7 +164,8 @@ class DesktopMcpModeDaemonTest {
                     asked.flush()
                 }
                 ask("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}""")
-                assertTrue("\"visual\"" in answers.readLine())
+                val opened = answers.readLine().orEmpty()
+                assertTrue("\"visual\"" in opened, opened)
                 val program = process.info().command().orElse("")
                 assertTrue("perl" in program, "what Desktop's process runs now: $program")
                 ask("""{"jsonrpc":"2.0","method":"notifications/initialized"}""")

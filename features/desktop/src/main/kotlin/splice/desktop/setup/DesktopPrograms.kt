@@ -20,6 +20,7 @@ package splice.desktop.setup
 import splice.client.mcp.McpAccessKey
 import splice.core.config.Knob
 import splice.core.util.EnvReader
+import splice.core.util.HandledFailures
 import splice.desktop.catalog.DesktopCodeWindows
 import splice.sessions.peerhost.PeerMcpLaunch
 import splice.storage.config.InstallPaths
@@ -27,6 +28,7 @@ import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.storage.install.SeatdOnMachine
 import splice.storage.io.SecureFile
+import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -115,7 +117,7 @@ public class DesktopPrograms(
             mapOf(
                 "relay" to relay.toString(),
                 "port" to port.toString(),
-                "key_file" to McpAccessKey(paths.stateDir, source = MgmtKey(paths)::get).publicationFile().toString(),
+                "key_file" to accessKeyFile().toString(),
             ),
         )
         val text = spliceExecScript(
@@ -127,6 +129,19 @@ public class DesktopPrograms(
         )
         layExecutable(mcp, text)
         return mcp
+    }
+
+    /** The MCP access key's file, with the key in it. The daemon writes a new install's at the first call that needs it,
+     *  and the relay only reads it, so without one yet it would leave every server to the Java bridge. */
+    private fun accessKeyFile(): Path {
+        val key = McpAccessKey(paths.stateDir, paths.mgmtKeyFile, source = MgmtKey(paths)::get)
+        try {
+            val _ = key()
+        } catch (failure: IOException) {
+            // the bridge says why, at the first call Desktop makes
+            HandledFailures.record("desktop_programs.publish_mcp_key", failure)
+        }
+        return key.publicationFile()
     }
 
     private fun layExecutable(file: Path, text: String) {

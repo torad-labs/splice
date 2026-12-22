@@ -30,7 +30,7 @@ internal object CodeModeJsonFloat {
     }
 }
 
-// why: 17 significant digits round-trip any f64; zmij 1.0.19, the float writer of the serde_json 1.0.149 Codex
+// why: 17 significant digits round-trip any f64; zmij 1.0.19, the float writer of the serde_json 1.0.157 Codex
 // pins, sets the f64 MAX_DIGITS10 to 17 (src/traits.rs:22).
 private const val MAX_F64_DIGITS = 17
 

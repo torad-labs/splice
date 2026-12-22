@@ -1,186 +1,186 @@
 {
   "schema": 2,
-  "release": "0.165.0",
-  "tag": "rust-v0.165.0",
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-  "releaseUrl": "https://github.com/openai/codex/releases/tag/rust-v0.165.0",
+  "release": "0.179.0",
+  "tag": "rust-v0.179.0",
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+  "releaseUrl": "https://github.com/openai/codex/releases/tag/rust-v0.179.0",
   "artifacts": [
     {
       "platform": "linux-amd64",
-      "release": "0.165.0",
-      "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-      "archiveSha256": "9577b09b2a546eeb3da8a09807de6d58fbaa207755256390113772ea4f05235e",
-      "sha256": "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
-      "assetId": 682734791,
-      "origin": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
-      "size": 77002000,
-      "tag": "rust-v0.165.0",
-      "executableSha256": "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
+      "release": "0.179.0",
+      "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+      "archiveSha256": "38d6eed0a9bd7c7aad9d038c9a9c3bad36edf669b9523aec4723abef11b3763a",
+      "sha256": "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
+      "assetId": 898230335,
+      "origin": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
+      "size": 58952216,
+      "tag": "rust-v0.179.0",
+      "executableSha256": "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
       "releaseAsset": {
-        "id": 682734791,
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
-        "sha256": "9577b09b2a546eeb3da8a09807de6d58fbaa207755256390113772ea4f05235e"
+        "id": 898230335,
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "38d6eed0a9bd7c7aad9d038c9a9c3bad36edf669b9523aec4723abef11b3763a"
       },
       "sourceLinkage": {
         "state": "verified",
         "method": "sigstore-attestation",
-        "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-        "executableSha256": "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
+        "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+        "executableSha256": "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
         "kind": "sigstore-blob-signature",
-        "workflowIdentity": "https://github.com/openai/codex/.github/workflows/rust-release.yml@refs/tags/rust-v0.165.0",
-        "workflowSha": "360319d8dee62d87e2d59fc0c21805d79519cfed",
+        "workflowIdentity": "https://github.com/openai/codex/.github/workflows/rust-release.yml@refs/tags/rust-v0.179.0",
+        "workflowSha": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
         "oidcIssuer": "https://token.actions.githubusercontent.com",
         "slsaProvenance": false,
         "archivedExecutionArtifacts": [],
         "evidence": [
           {
             "path": "tools/codemode-parity/current-provenance/release.json",
-            "sha256": "0883d7f8764d31d414ca5b4578d90668941cb919c48c9112cd209f5b6fdbc422",
-            "bytes": 547881
+            "sha256": "d92ebc420b07c3fc848892a229321f4f44628480cfd6a331adb47215c7410939",
+            "bytes": 345294
           },
           {
             "path": "tools/codemode-parity/current-provenance/tag.json",
-            "sha256": "7995e9f45dd4c057899e9104e941ba1175e72dabb341cc429195c8dadfb9fc2a",
-            "bytes": 664
+            "sha256": "bbaf468eb3c72e28abdb29fdca0e7ef78085650f94ecae22a348bef8e6e8f621",
+            "bytes": 655
           },
           {
             "path": "tools/codemode-parity/current-provenance/source-workflow-runs.json",
-            "sha256": "cbb4aba92b877580d87972f5e922eb0a32398d0bd04a799418b516447c13ca82",
-            "bytes": 18962
+            "sha256": "39907fcf45fbb51d9a354f2b9d94844ad4ac4d8c244c59458c7733a982ab3d59",
+            "bytes": 27586
           },
           {
             "path": "tools/codemode-parity/current-provenance/linux-amd64/codex-code-mode-host-x86_64-unknown-linux-musl.sigstore",
-            "sha256": "de8ee070a4a4494ed6df795d494356ded5046cdec2525de8532eed492b66bf2d",
+            "sha256": "7b85d58b7b05b0759dce8332b94f00f5b9cf940641ca7646cd22759564f5c37d",
             "bytes": 8509
           },
           {
             "path": "tools/codemode-parity/current-provenance/linux-amd64/verification-bundle.sigstore",
-            "sha256": "39d7da4bf82b25577b745cee2947472b5215577038988cd47aaa2771bc4a043b",
-            "bytes": 9690
+            "sha256": "fe66b5080a0643755ae4267d29cb7ab657237aa50948be8bf920b820950e0c82",
+            "bytes": 9639
           },
           {
             "path": "tools/codemode-parity/current-provenance/linux-amd64/source-linkage-verification.json",
-            "sha256": "d4527966b4a3d4680b29b9bb2ca0b74684f7b7b9ad869ad7b71ffc586b4b603b",
+            "sha256": "c4ad0cb597278d2a2a8e7a8035d042411c3822a5d6951255e8e533bed9cd0235",
             "bytes": 421
           }
         ]
       },
       "packagedGzip": {
         "path": "integrations/codemode/native/linux-amd64/codex-code-mode-host.gz",
-        "sha256": "686792080433b3712a71675a1dd88b51f3cfe2cd030c3484a565dbb026e37aa1",
-        "bytes": 27937905
+        "sha256": "b1a1489f54c2a16923c6b6f6d15b10f235c3e95f42965dc4e35f267d55c8a1af",
+        "bytes": 23038464
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/linux-amd64/host.properties",
-        "sha256": "27fdf0efc10bbad1045390a6a842403adc58d95af00158418143f7715b28c440",
+        "sha256": "08ecc2d8818cbf15abf07f4e66e1947b35fe84fa04b3c4e8f4bcd4905973574c",
         "bytes": 748
       },
       "archiveCapture": {
         "file": "codex-code-mode-host-x86_64-unknown-linux-musl.tar.gz",
-        "sha256": "9577b09b2a546eeb3da8a09807de6d58fbaa207755256390113772ea4f05235e"
+        "sha256": "38d6eed0a9bd7c7aad9d038c9a9c3bad36edf669b9523aec4723abef11b3763a"
       }
     },
     {
       "platform": "linux-aarch64",
-      "release": "0.165.0",
-      "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-      "archiveSha256": "400956c325a2118768029f235958b7d2fd2ea4e59c5466d336fb4fb7f0e94b61",
-      "sha256": "fd7a4a1f29871fb0015c19ad2f885ef6a878244643260703e17663418695aa14",
-      "assetId": 682726360,
-      "origin": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
-      "size": 70183264,
-      "tag": "rust-v0.165.0",
-      "executableSha256": "fd7a4a1f29871fb0015c19ad2f885ef6a878244643260703e17663418695aa14",
+      "release": "0.179.0",
+      "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+      "archiveSha256": "7dd644f82480a0b45ea7e0591b2a5153d3052d8493d952ef2dbd4d8562b20d35",
+      "sha256": "daaa67b565c1e8480b94f6f23565c1d7e4cb349f11cb8f63fff37f8cee8e6e84",
+      "assetId": 898225219,
+      "origin": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
+      "size": 61925720,
+      "tag": "rust-v0.179.0",
+      "executableSha256": "daaa67b565c1e8480b94f6f23565c1d7e4cb349f11cb8f63fff37f8cee8e6e84",
       "releaseAsset": {
-        "id": 682726360,
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
-        "sha256": "400956c325a2118768029f235958b7d2fd2ea4e59c5466d336fb4fb7f0e94b61"
+        "id": 898225219,
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
+        "sha256": "7dd644f82480a0b45ea7e0591b2a5153d3052d8493d952ef2dbd4d8562b20d35"
       },
       "sourceLinkage": {
         "state": "verified",
         "method": "sigstore-attestation",
-        "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-        "executableSha256": "fd7a4a1f29871fb0015c19ad2f885ef6a878244643260703e17663418695aa14",
+        "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+        "executableSha256": "daaa67b565c1e8480b94f6f23565c1d7e4cb349f11cb8f63fff37f8cee8e6e84",
         "kind": "sigstore-blob-signature",
-        "workflowIdentity": "https://github.com/openai/codex/.github/workflows/rust-release.yml@refs/tags/rust-v0.165.0",
-        "workflowSha": "360319d8dee62d87e2d59fc0c21805d79519cfed",
+        "workflowIdentity": "https://github.com/openai/codex/.github/workflows/rust-release.yml@refs/tags/rust-v0.179.0",
+        "workflowSha": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
         "oidcIssuer": "https://token.actions.githubusercontent.com",
         "slsaProvenance": false,
         "archivedExecutionArtifacts": [],
         "evidence": [
           {
             "path": "tools/codemode-parity/current-provenance/release.json",
-            "sha256": "0883d7f8764d31d414ca5b4578d90668941cb919c48c9112cd209f5b6fdbc422",
-            "bytes": 547881
+            "sha256": "d92ebc420b07c3fc848892a229321f4f44628480cfd6a331adb47215c7410939",
+            "bytes": 345294
           },
           {
             "path": "tools/codemode-parity/current-provenance/tag.json",
-            "sha256": "7995e9f45dd4c057899e9104e941ba1175e72dabb341cc429195c8dadfb9fc2a",
-            "bytes": 664
+            "sha256": "bbaf468eb3c72e28abdb29fdca0e7ef78085650f94ecae22a348bef8e6e8f621",
+            "bytes": 655
           },
           {
             "path": "tools/codemode-parity/current-provenance/source-workflow-runs.json",
-            "sha256": "cbb4aba92b877580d87972f5e922eb0a32398d0bd04a799418b516447c13ca82",
-            "bytes": 18962
+            "sha256": "39907fcf45fbb51d9a354f2b9d94844ad4ac4d8c244c59458c7733a982ab3d59",
+            "bytes": 27586
           },
           {
             "path": "tools/codemode-parity/current-provenance/linux-aarch64/codex-code-mode-host-aarch64-unknown-linux-musl.sigstore",
-            "sha256": "a389688cc34a0c727b368432c934833c7d8c45edf27b4a11e65fce890ce44764",
-            "bytes": 8489
+            "sha256": "19ec85402f2683d4d906547548ab5a7d2fd7250e0bc2c33b67e321f9f465a7a6",
+            "bytes": 8509
           },
           {
             "path": "tools/codemode-parity/current-provenance/linux-aarch64/verification-bundle.sigstore",
-            "sha256": "e4eea3a3706037acae044bd4122651d093616704084f5ee17a35d6df33a07c7e",
-            "bytes": 9674
+            "sha256": "231a0dcd7ac552dbc10e6b67051f004b386b5454b2e6844c984c15be790e336a",
+            "bytes": 9639
           },
           {
             "path": "tools/codemode-parity/current-provenance/linux-aarch64/source-linkage-verification.json",
-            "sha256": "0aedbe80d2e2a10f7acdb9ac3a44b562ee6de7cf8b207ca42f780670fa129b5c",
+            "sha256": "7013668d9232ff6aaccbeae63d09bda60487a24ab25c24606c1eed316fca45ff",
             "bytes": 421
           }
         ]
       },
       "packagedGzip": {
         "path": "integrations/codemode/native/linux-aarch64/codex-code-mode-host.gz",
-        "sha256": "48ee04112da4d9d7b9afadf595ae34f6645cd89e276e7656c448293ced17baaa",
-        "bytes": 26456930
+        "sha256": "acb73d22cb54ee0d9923d382fd299553e9ec373d04f55ba87324e358fa3173fc",
+        "bytes": 23384342
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/linux-aarch64/host.properties",
-        "sha256": "389b5e8851606c6ebc3d9a9c8d8ad8e8a6b98c2e1030cdbeb74c4eff2e6068f5",
+        "sha256": "fbc335d391fa61ad0054baa721b5c30978f2361b60ba079271ba612d0f5ccd5d",
         "bytes": 751
       },
       "archiveCapture": {
         "file": "codex-code-mode-host-aarch64-unknown-linux-musl.tar.gz",
-        "sha256": "400956c325a2118768029f235958b7d2fd2ea4e59c5466d336fb4fb7f0e94b61"
+        "sha256": "7dd644f82480a0b45ea7e0591b2a5153d3052d8493d952ef2dbd4d8562b20d35"
       }
     },
     {
       "platform": "darwin-aarch64",
-      "release": "0.165.0",
-      "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-      "archiveSha256": "d861a7dd3656e91d04d3753f2ca5624f100e37401993b299661ab6631bda8610",
-      "sha256": "e723d01c65aba4b81451d486d57318232b2738889de67c35051734be917d96ba",
-      "assetId": 682722294,
-      "origin": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-aarch64-apple-darwin.tar.gz",
-      "size": 68543056,
-      "tag": "rust-v0.165.0",
-      "executableSha256": "e723d01c65aba4b81451d486d57318232b2738889de67c35051734be917d96ba",
+      "release": "0.179.0",
+      "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+      "archiveSha256": "46ae079ac2362fe08aa1d9b54fc14e72c90f7986a7933665a67f1b1f963b7839",
+      "sha256": "688664cd7a94fd10e14f5620356fef2114141ddd419e0da50c7d6aacffd332cf",
+      "assetId": 898221645,
+      "origin": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-aarch64-apple-darwin.tar.gz",
+      "size": 59678976,
+      "tag": "rust-v0.179.0",
+      "executableSha256": "688664cd7a94fd10e14f5620356fef2114141ddd419e0da50c7d6aacffd332cf",
       "releaseAsset": {
-        "id": 682722294,
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-aarch64-apple-darwin.tar.gz",
-        "sha256": "d861a7dd3656e91d04d3753f2ca5624f100e37401993b299661ab6631bda8610"
+        "id": 898221645,
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-aarch64-apple-darwin.tar.gz",
+        "sha256": "46ae079ac2362fe08aa1d9b54fc14e72c90f7986a7933665a67f1b1f963b7839"
       },
       "sourceLinkage": {
         "state": "verified",
         "method": "official-actions-artifact",
-        "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-        "executableSha256": "e723d01c65aba4b81451d486d57318232b2738889de67c35051734be917d96ba",
-        "workflowRunId": 40558883763,
-        "workflowRunUrl": "https://github.com/openai/codex/actions/runs/40558883763",
-        "workflowSha": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-        "artifactId": 12762748639,
-        "artifactDigest": "sha256:e72cf30442e8a9f0ac7b615012476a91f28af13af4c0d34d1b06ca7c44bf6bc8",
+        "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+        "executableSha256": "688664cd7a94fd10e14f5620356fef2114141ddd419e0da50c7d6aacffd332cf",
+        "workflowRunId": 50157277748,
+        "workflowRunUrl": "https://github.com/openai/codex/actions/runs/50157277748",
+        "workflowSha": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+        "artifactId": 17170904854,
+        "artifactDigest": "sha256:250c589114dcd17bf8b7ad324bb84a0a8b032c7d00c2ca63055d93d6b3fe0c0a",
         "archiveMembers": [
           "codex-code-mode-host"
         ],
@@ -188,108 +188,108 @@
         "evidence": [
           {
             "path": "tools/codemode-parity/current-provenance/release.json",
-            "sha256": "0883d7f8764d31d414ca5b4578d90668941cb919c48c9112cd209f5b6fdbc422",
-            "bytes": 547881
+            "sha256": "d92ebc420b07c3fc848892a229321f4f44628480cfd6a331adb47215c7410939",
+            "bytes": 345294
           },
           {
             "path": "tools/codemode-parity/current-provenance/tag.json",
-            "sha256": "7995e9f45dd4c057899e9104e941ba1175e72dabb341cc429195c8dadfb9fc2a",
-            "bytes": 664
+            "sha256": "bbaf468eb3c72e28abdb29fdca0e7ef78085650f94ecae22a348bef8e6e8f621",
+            "bytes": 655
           },
           {
             "path": "tools/codemode-parity/current-provenance/source-workflow-runs.json",
-            "sha256": "cbb4aba92b877580d87972f5e922eb0a32398d0bd04a799418b516447c13ca82",
-            "bytes": 18962
+            "sha256": "39907fcf45fbb51d9a354f2b9d94844ad4ac4d8c244c59458c7733a982ab3d59",
+            "bytes": 27586
           },
           {
             "path": "tools/codemode-parity/current-provenance/darwin-aarch64/source-linkage-verification.json",
-            "sha256": "4854104e0503461a991de308bf46f7546e3a2cc864224a341d5fa3e67fed2de9",
+            "sha256": "d5e6f0d6a7d76c17d1674ec974780f714bc270e21dcef918bda5695d19b5e147",
             "bytes": 557
           }
         ]
       },
       "packagedGzip": {
         "path": "integrations/codemode/native/darwin-aarch64/codex-code-mode-host.gz",
-        "sha256": "710f323b55ed4deac859a7c47835645eefb337e4d1c7cbcb331264c76240db6d",
-        "bytes": 24202861
+        "sha256": "08dc38874d710b52fc578850fc3ca7cf756ad3f5472492ef4c0c033ab29fefff",
+        "bytes": 21002870
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/darwin-aarch64/host.properties",
-        "sha256": "0ba32c31859f38913b531d30ae93fd081c267430867c9d3cd29bfbe809b78a13",
+        "sha256": "2c80101adf4e4a7bf055bfc2d5a319375ed6cffc20b3a1e9f9a2cfedb6cd8d08",
         "bytes": 522
       },
       "archiveCapture": {
         "file": "codex-code-mode-host-aarch64-apple-darwin.tar.gz",
-        "sha256": "d861a7dd3656e91d04d3753f2ca5624f100e37401993b299661ab6631bda8610"
+        "sha256": "46ae079ac2362fe08aa1d9b54fc14e72c90f7986a7933665a67f1b1f963b7839"
       }
     },
     {
       "platform": "windows-amd64",
-      "release": "0.165.0",
-      "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-      "archiveSha256": "67de9681bd42623b7a8e2560ad01d7456fdc936d4e480909ba2f5e3ada45b2d7",
-      "sha256": "c15b0ec7c44be4bef2516c251cc8b9f3f4ab9f8727cf2d567d1f183fd415ef2d",
-      "assetId": 682732906,
-      "origin": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-x86_64-pc-windows-msvc.exe.tar.gz",
-      "size": 78139696,
-      "tag": "rust-v0.165.0",
-      "executableSha256": "c15b0ec7c44be4bef2516c251cc8b9f3f4ab9f8727cf2d567d1f183fd415ef2d",
+      "release": "0.179.0",
+      "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+      "archiveSha256": "f0b40bf1cbd6eafc365d30b427a673222f68b4454e1311942cfb1a51241988aa",
+      "sha256": "99dda69333934211bbe36af14bd281dfd9627f82926bb383dd48d40758217cfa",
+      "assetId": 898228974,
+      "origin": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-x86_64-pc-windows-msvc.exe.tar.gz",
+      "size": 67982128,
+      "tag": "rust-v0.179.0",
+      "executableSha256": "99dda69333934211bbe36af14bd281dfd9627f82926bb383dd48d40758217cfa",
       "releaseAsset": {
-        "id": 682732906,
-        "url": "https://github.com/openai/codex/releases/download/rust-v0.165.0/codex-code-mode-host-x86_64-pc-windows-msvc.exe.tar.gz",
-        "sha256": "67de9681bd42623b7a8e2560ad01d7456fdc936d4e480909ba2f5e3ada45b2d7"
+        "id": 898228974,
+        "url": "https://github.com/openai/codex/releases/download/rust-v0.179.0/codex-code-mode-host-x86_64-pc-windows-msvc.exe.tar.gz",
+        "sha256": "f0b40bf1cbd6eafc365d30b427a673222f68b4454e1311942cfb1a51241988aa"
       },
       "sourceLinkage": {
         "state": "verified",
         "method": "official-actions-artifact",
-        "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-        "executableSha256": "c15b0ec7c44be4bef2516c251cc8b9f3f4ab9f8727cf2d567d1f183fd415ef2d",
-        "workflowRunId": 40558883763,
-        "workflowRunUrl": "https://github.com/openai/codex/actions/runs/40558883763",
-        "workflowSha": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-        "artifactId": 12763408691,
-        "artifactDigest": "sha256:cedea5f1adf80f1952acbb0b46da27b470d426a10408312e7f17143ebc9a3f89",
+        "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+        "executableSha256": "99dda69333934211bbe36af14bd281dfd9627f82926bb383dd48d40758217cfa",
+        "workflowRunId": 50157277748,
+        "workflowRunUrl": "https://github.com/openai/codex/actions/runs/50157277748",
+        "workflowSha": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+        "artifactId": 17168970279,
+        "artifactDigest": "sha256:d4eb71c52e766ee751ee64d615674a3d5943fcbbe080d7d0ee1aa9f4dbe503ac",
         "archiveMembers": [
-          "openai_codex_cli_bin-0.165.0-py3-none-win_amd64.whl",
+          "openai_codex_cli_bin-0.179.0-py3-none-win_amd64.whl",
           "codex_cli_bin/bin/codex-code-mode-host.exe"
         ],
-        "extractedMember": "openai_codex_cli_bin-0.165.0-py3-none-win_amd64.whl -> codex_cli_bin/bin/codex-code-mode-host.exe",
+        "extractedMember": "openai_codex_cli_bin-0.179.0-py3-none-win_amd64.whl -> codex_cli_bin/bin/codex-code-mode-host.exe",
         "evidence": [
           {
             "path": "tools/codemode-parity/current-provenance/release.json",
-            "sha256": "0883d7f8764d31d414ca5b4578d90668941cb919c48c9112cd209f5b6fdbc422",
-            "bytes": 547881
+            "sha256": "d92ebc420b07c3fc848892a229321f4f44628480cfd6a331adb47215c7410939",
+            "bytes": 345294
           },
           {
             "path": "tools/codemode-parity/current-provenance/tag.json",
-            "sha256": "7995e9f45dd4c057899e9104e941ba1175e72dabb341cc429195c8dadfb9fc2a",
-            "bytes": 664
+            "sha256": "bbaf468eb3c72e28abdb29fdca0e7ef78085650f94ecae22a348bef8e6e8f621",
+            "bytes": 655
           },
           {
             "path": "tools/codemode-parity/current-provenance/source-workflow-runs.json",
-            "sha256": "cbb4aba92b877580d87972f5e922eb0a32398d0bd04a799418b516447c13ca82",
-            "bytes": 18962
+            "sha256": "39907fcf45fbb51d9a354f2b9d94844ad4ac4d8c244c59458c7733a982ab3d59",
+            "bytes": 27586
           },
           {
             "path": "tools/codemode-parity/current-provenance/windows-amd64/source-linkage-verification.json",
-            "sha256": "2e9b533d013e82c82f87281aaa8999e4aa8d108ac8908387fff8de7336355b7b",
+            "sha256": "c11c1b68a36608f89ae32a60e88f5a1ad02da74f5b7f85fca3d8830c531b18dc",
             "bytes": 638
           }
         ]
       },
       "packagedGzip": {
         "path": "integrations/codemode/native/windows-amd64/codex-code-mode-host.gz",
-        "sha256": "07bde86c123c55a5b44ee9ae81d464a33fac5aba83d74acaae2d96f2c9a5015e",
-        "bytes": 29810426
+        "sha256": "ca2ed8ff19746be6b9f2326a6e6b5176b79c020c3d6aa3a8e0be0ed0b2803531",
+        "bytes": 26288745
       },
       "packagedManifest": {
         "path": "integrations/codemode/native/windows-amd64/host.properties",
-        "sha256": "157595effc2227aabb5e88d42f69630bbd0258d02436588252ab6d26a07c37bc",
+        "sha256": "d84bad6efa06e978690ba91a8a38d438d02feb2ceb977261110e38e6332a2a19",
         "bytes": 530
       },
       "archiveCapture": {
         "file": "codex-code-mode-host-x86_64-pc-windows-msvc.exe.tar.gz",
-        "sha256": "67de9681bd42623b7a8e2560ad01d7456fdc936d4e480909ba2f5e3ada45b2d7"
+        "sha256": "f0b40bf1cbd6eafc365d30b427a673222f68b4454e1311942cfb1a51241988aa"
       }
     }
   ],

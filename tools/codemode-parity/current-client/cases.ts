@@ -10,7 +10,8 @@ const recoverable=new Set(["execute-missing-event","execute-outcome-before-start
 export const faultCases=[...originalFaults.map(input=>recoverable.has(input.fault_mode)?{...input,steps:[...input.steps,{op:"execute",as:"after-fault",source:"scripted recovery request"}]}:input),
   ...["callback-complete-not-found","notification-ack-unavailable","callback-empty-runtime-id","notification-duplicate-id"].map(fault_mode=>({id:`rust-client/fault/${fault_mode}`,fault_mode,steps:[{op:"execute",as:"fake",source:"scripted peer request",enabled_tools:[plain],notification_delay_ms:50}]})),
 ];
-export const currentClientCases:any[]=[...cases.map(input=>input.id==="rust-client/store-session-isolation-and-shutdown"||input.id==="rust-client/host-loss-fails-live-observation"?{...input,provider:"process",adapter:"logical"}:input),...faultCases,...focusedCases];
+// A host that has lost the session makes Codex open another. In Splice the logical session does that, above the connection.
+export const currentClientCases:any[]=[...cases.map(input=>input.id==="rust-client/store-session-isolation-and-shutdown"||input.id==="rust-client/host-loss-fails-live-observation"?{...input,provider:"process",adapter:"logical"}:input),...faultCases.map(input=>input.fault_mode==="wait-session-not-found"?{...input,adapter:"logical"}:input.fault_mode==="callback-repeated-id"?{...input,steps:input.steps.map((step:any)=>({...step,callback_delay_ms:200}))}:input),...focusedCases];
 export function expandedClientInput(case_:any,nonce:string):any{
   const input={...case_,nonce,steps:case_.steps.map((step:any)=>({...step}))};
   if(case_.callback_result_bytes!==undefined){if(!Number.isSafeInteger(case_.callback_result_bytes)||case_.callback_result_bytes<0||case_.callback_result_bytes>64*1024*1024)throw Error("invalid deterministic completion boundary size");input.steps[0].callback_result="x".repeat(case_.callback_result_bytes);}

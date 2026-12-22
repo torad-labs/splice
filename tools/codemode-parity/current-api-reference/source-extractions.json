@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
   "records": [
     {
       "id": "codex-rs/core/src/tools/code_mode/wait_spec.rs#function_item@124",
@@ -16,11 +16,15 @@
       "localFunctionStart": 89
     },
     {
+      "id": "codex-rs/core/src/tools/handlers/mod.rs#function_item@4228",
       "file": "codex-rs/core/src/tools/handlers/mod.rs",
+      "kind": "function_item",
       "label": "parse_arguments",
-      "start": 3416,
-      "end": 3696,
+      "line": 108,
+      "start": 4228,
+      "end": 4508,
       "sha256": "8ffef8f20f658647d6dd0ce5f94eef01f765e15f32da9147c7a4f4dde69b869a",
+      "ownership": "ported",
       "extraction": "unchanged complete source function",
       "localFile": "src/parse_arguments.rs",
       "localFunctionStart": 60
@@ -28,33 +32,47 @@
     {
       "file": "codex-rs/core/src/tools/handlers/tool_search.rs",
       "label": "handle_call argument validation statements",
-      "start": 7503,
-      "end": 7952,
+      "start": 8004,
+      "end": 8453,
       "sha256": "2e5277820284058358acf7c880fe7a90f659ba9d84656cec42154ffb77807a3e",
       "extraction": "unchanged statement span; does NOT claim full handle_call execution",
       "localFile": "src/search_arguments.rs",
       "localFunctionStart": 326
     },
     {
-      "id": "codex-rs/core/src/tools/code_mode/tool_definitions.rs#function_item@349",
+      "id": "codex-rs/core/src/tools/code_mode/tool_definitions.rs#function_item@818",
       "file": "codex-rs/core/src/tools/code_mode/tool_definitions.rs",
       "kind": "function_item",
       "label": "prepare_code_mode_tool_definitions",
-      "line": 10,
-      "start": 349,
-      "end": 1226,
-      "sha256": "6e42595410cbad02fb07e907f1eb1fcee7d3d04f16f59f69fd86db54cb9b5b29",
+      "line": 24,
+      "start": 818,
+      "end": 1639,
+      "sha256": "444f882b781bfe8d721077a3e32362120a11a5164e102351247099190670908e",
       "ownership": "ported",
+      "extraction": "unchanged complete function; None-runtime branch, declaration-only CoreToolRuntime trait shell",
       "localFile": "src/prepare_definitions.rs",
-      "localFunctionStart": 131,
-      "extraction": "unchanged complete function; None-runtime branch, declaration-only CoreToolRuntime trait shell"
+      "localFunctionStart": 171
+    },
+    {
+      "id": "codex-rs/prompts/src/model_messages.rs#function_item@11019",
+      "file": "codex-rs/prompts/src/model_messages.rs",
+      "kind": "function_item",
+      "label": "validate_description_prefix_budget",
+      "line": 251,
+      "start": 11019,
+      "end": 12230,
+      "sha256": "ebca8141b20c23f06aaa29e6527087297e9fc526fbcba3290982cee9d05fa71d",
+      "ownership": "ported",
+      "extraction": "unchanged complete function; local receiver holds only the catalog messages it reads",
+      "localFile": "src/prefix_budget.rs",
+      "localFunctionStart": 300
     },
     {
       "file": "codex-rs/core/src/tools/code_mode/response_adapter.rs",
       "localFile": "src/response_adapter.rs",
-      "sha256": "702b85e1a50baf24470f5018c355f27d7630134a2a9ea7b9a938c292702568f7",
+      "sha256": "9b69ff19f937803ec58548e7357bd1f2e8c4184e128a1241e9f92b59abd978c0",
       "start": 0,
-      "end": 1934,
+      "end": 1338,
       "extraction": "unchanged complete source file; actual codex-code-mode/protocol types",
       "localFunctionStart": 0
     }

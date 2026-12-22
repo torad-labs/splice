@@ -14,7 +14,7 @@ internal object CodeModeJsonString {
 private class JsonStringReader(private val source: String, start: Int, private val use: CodeModeStringUse) {
     private val result = StringBuilder()
     private var cursor = start + 1
-    private var invalidUnicode = false
+    private var firstInvalid: Int? = null
 
     fun read(): Pair<String, Int> {
         while (cursor < source.length) {
@@ -27,7 +27,7 @@ private class JsonStringReader(private val source: String, start: Int, private v
                     if (use == CodeModeStringUse.VALUE) cursor else cursor - 1,
                 )
                 else -> {
-                    invalidUnicode = invalidUnicode || unpaired(cursor - 1)
+                    if (firstInvalid == null && unpaired(cursor - 1)) firstInvalid = result.length
                     append(character)
                 }
             }
@@ -36,8 +36,16 @@ private class JsonStringReader(private val source: String, start: Int, private v
     }
 
     private fun closed(): Pair<String, Int> {
-        if (invalidUnicode && use == CodeModeStringUse.VALUE) fail("invalid unicode code point", cursor)
+        val invalid = firstInvalid
+        if (invalid != null && use == CodeModeStringUse.VALUE) invalidUnicode(invalid)
         return result.toString() to cursor
+    }
+
+    /** serde_json counts back from the closing quote over the decoded text, so escapes make the column approximate. */
+    private fun invalidUnicode(first: Int): Nothing {
+        val decoded = result.substring(first).toByteArray(Charsets.UTF_8).size
+        val end = CodeModeJsonBytes.offset(source, cursor)
+        throw CodeModeJsonFailure("invalid unicode code point", cursor, end - decoded)
     }
 
     private fun unpaired(index: Int): Boolean = when {
@@ -105,8 +113,8 @@ private class JsonStringReader(private val source: String, start: Int, private v
         throw CodeModeJsonFailure(reason, start, CodeModeJsonBytes.offset(source, start) + 1)
 }
 
-// why: a JSON unicode escape has exactly four hex digits (RFC 8259 section 7); serde_json 1.0.149
-// src/read.rs:1075 decodes four.
+// why: a JSON unicode escape has exactly four hex digits (RFC 8259 section 7); serde_json 1.0.157
+// src/read.rs:1156 decodes four.
 private const val HEX_DIGITS = 4
 
 // why: those escape digits are hexadecimal (RFC 8259 section 7), so they parse in base 16.

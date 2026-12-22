@@ -1,4 +1,4 @@
-// PORT-OF: serde_json 1.0.149 de.rs parse_integer/decimal/exponent and f64_from_parts (default features).
+// PORT-OF: serde_json 1.0.157 de.rs parse_integer/decimal/exponent and f64_from_parts (default features).
 package splice.upstream.codemode.json
 
 import kotlinx.serialization.json.Json
@@ -97,7 +97,7 @@ internal class CodeModeJsonNumber(private val source: String, private val offset
 private val JSON_NUMBER = Json
 private val NEGATIVE_INTEGER_MAGNITUDE = BigInteger.valueOf(Long.MIN_VALUE).negate()
 
-// why: serde_json 1.0.149's default f64_from_parts (src/de.rs:639) uses POW10, 1e0 through 1e308 (src/de.rs:1307),
+// why: serde_json 1.0.157's default f64_from_parts (src/de.rs:639) uses POW10, 1e0 through 1e308 (src/de.rs:1425),
 // and divides by 1e308 past it (src/de.rs:666).
 private const val MAX_DECIMAL_POWER = 308
 private val POWERS_OF_TEN = DoubleArray(MAX_DECIMAL_POWER + 1) { "1e$it".toDouble() }

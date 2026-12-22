@@ -6,7 +6,7 @@ import splice.codemode.bridge.catalog.NoCodeModeModelCatalog
 /** Session settings corresponding to Codex's CodeModeConfig and description-order feature. */
 public data class CodexCodeModeSettings(
     val defaultExecYieldTimeMs: Long = splice.upstream.codemode.CodeModeManual.DEFAULT_EXEC_YIELD_TIME_MS,
-    val toolDescriptionFirst: Boolean = false,
+    val toolDescriptionFirst: Boolean = true,
     val showCellOverhead: Boolean = false,
     val toolInputSchemaMaxBytes: Int? = null,
     val modelCatalog: CodeModeModelCatalog = NoCodeModeModelCatalog,

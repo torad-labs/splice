@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/tools/src/code_mode.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/tools/src/code_mode.rs @ rust-v0.179.0.
 package splice.upstream.codemode
 
 import kotlinx.serialization.json.JsonArray

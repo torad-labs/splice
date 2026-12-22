@@ -5,6 +5,7 @@ import io.grpc.StatusRuntimeException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import splice.codemode.nativehost.NATIVE_MAX_FRAME_BYTES
 import splice.codemode.nativehost.NativeOperation
 import splice.codemode.nativehost.grpc.NativeGrpcChannel
 import splice.codemode.nativehost.grpc.NativeGrpcDeadlines
@@ -33,6 +34,7 @@ internal class NativeGrpcExecutionDriver(
 ) {
     suspend fun drive(run: NativeGrpcExecutionRun) {
         try {
+            bounded(run.request)
             NativeGrpcStream(
                 channel,
                 NativeGrpcRequest("Execute", run.request, run.session.route, null, run.span.traceparent),
@@ -62,6 +64,18 @@ internal class NativeGrpcExecutionDriver(
         } catch (error: IllegalStateException) {
             fail(run, error)
             sink.invalidate(run.session, error)
+        }
+    }
+
+    // PORT-OF: grpc_session/operations.rs execute, which refuses an oversized request by name. Sent anyway, it
+    // would read as a lost connection.
+    private fun bounded(request: DynamicMessage) {
+        val encoded = request.serializedSize
+        if (encoded > NATIVE_MAX_FRAME_BYTES) {
+            throw NativeGrpcProtocolException(
+                "code-mode execute request of $encoded encoded bytes exceeds the gRPC message limit of " +
+                    "$NATIVE_MAX_FRAME_BYTES bytes",
+            )
         }
     }
 

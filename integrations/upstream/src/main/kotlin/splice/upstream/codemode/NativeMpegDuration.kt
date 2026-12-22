@@ -80,11 +80,11 @@ internal object NativeMpegDuration {
 
     private fun table(value: String): IntArray = value.split(' ').map(String::toInt).toIntArray()
 
-    fun read(data: NativeAudioBytes): Double? {
+    fun read(data: NativeAudioBytes): NativeAudioTime? {
         val first = first(data) ?: return null
         val tag = NativeMpegTags.read(data, first.first, first.second)
         val samples = if (tag != null) tag.samples else estimate(data, first.first)?.times(first.second.samples)
-        return samples?.toDouble()?.div(first.second.rate)
+        return samples?.let { NativeAudioTime(it, first.second.rate.toLong()) }
     }
 
     private fun first(data: NativeAudioBytes): Pair<Int, NativeMpegFrame>? {

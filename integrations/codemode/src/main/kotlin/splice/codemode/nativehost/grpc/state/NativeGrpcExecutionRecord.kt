@@ -30,7 +30,7 @@ internal class NativeGrpcCallbackState {
     val notifications = HashMap<String, NativeGrpcPendingCallback>()
 }
 
-// why: Codex rust-v0.164.0 code-mode/src/grpc_session/state.rs:15 sets MAX_RECENT_CALLBACK_IDS = 4_096.
+// why: Codex rust-v0.179.0 code-mode/src/grpc_session/state.rs:16 sets MAX_RECENT_CALLBACK_IDS = 4_096.
 private const val NATIVE_GRPC_RECENT_IDS: Int = 4_096
 
 /** Matches the per-session recent callback ledgers in the official gRPC client. */

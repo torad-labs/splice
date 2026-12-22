@@ -5,7 +5,7 @@ import splice.codemode.bridge.catalog.CodeModePresentation
 /** Current step policy travels with dispatch, including model-owned image capability. */
 public data class CodeModeToolPolicy(
     val deferredNames: Set<String> = emptySet(),
-    val toolDescriptionFirst: Boolean = false,
+    val toolDescriptionFirst: Boolean = true,
     val supportsOriginal: Boolean = false,
     val showCellOverhead: Boolean = false,
     val inputSchemaMaxBytes: Int? = null,

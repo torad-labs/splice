@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compareControlPackets, gatewayInputBytes, protocolSequence } from "./compare";
+import { compareControlPackets, gatewayInputBytes, hostCellIds, protocolSequence } from "./compare";
 import { nativeCompletion } from "./native-events";
 import { actionItems, isTitleRequest, yieldedCell } from "./scripted-upstream";
 import type { CliRun, CliScenario, ObjectValue } from "./types";
@@ -78,5 +78,15 @@ describe("real-client evidence guards", () => {
     expect(() => compareControlPackets(source(), wrongOrder)).toThrow();
     const callerItemId = structuredClone(input); callerItemId[0]!.id = "caller-owned-item";
     expect(protocolSequence(callerItemId)).not.toEqual(protocolSequence(input));
+  });
+
+  test("Splice's cell handle stands for the host id only in its exact form and for one session binding", () => {
+    const binding = "g1:3394cc31-3a2b-4223-a04a-7d1974aecc5a:", other = "g1:af8fc1c8-dba3-4f1e-88c8-1725987c10b6:";
+    const wait = (cell: string): ObjectValue => ({ type: "function_call", name: "wait", call_id: "w", arguments: JSON.stringify({ cell_id: cell }) });
+    const running = (cell: string): ObjectValue => ({ type: "custom_tool_call_output", call_id: "e", output: `Script running with cell ID ${cell}\nWall time 0.0 seconds\nOutput:\n` });
+    expect(hostCellIds([running(binding + "3"), wait(binding + "3")])).toEqual([running("3"), wait("3")]);
+    expect(hostCellIds([wait(binding + "4")])).not.toEqual([wait("3")]);
+    expect(() => hostCellIds([running(binding + "3"), wait(other + "3")])).toThrow("more than one session binding");
+    for (const altered of [binding.replace("g1", "g2") + "3", binding + "x", binding.replace("-4223-", "-1223-") + "3"]) expect(hostCellIds([wait(altered)])).toEqual([wait(altered)]);
   });
 });

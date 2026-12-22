@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/core/src/tools/catalog_parameters.rs @ rust-v0.164.0.
+// PORT-OF: codex-rs/core/src/tools/catalog_parameters.rs @ rust-v0.179.0.
 package splice.codemode.bridge.catalog
 
 import kotlinx.serialization.json.JsonObject

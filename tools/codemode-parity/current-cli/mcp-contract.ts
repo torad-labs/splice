@@ -29,7 +29,7 @@ export function mcpFixtureCall(name: unknown, argumentsValue: unknown): McpExcha
   assert.deepEqual(Object.keys(argumentsObject), ["value"], "MCP arguments differ from the advertised schema");
   assert.equal(typeof argumentsObject.value, "string", "MCP value must be a string");
   const value = argumentsObject.value as string;
-  // CallToolResult in codex-rs/protocol/src/mcp.rs at rust-v0.165.0 retains these four fields. ToolOutput removes
+  // CallToolResult in codex-rs/protocol/src/mcp.rs at rust-v0.179.0 retains these four fields. ToolOutput removes
   // only top-level _meta before resolving the nested call; ordinary isError output remains a resolved value.
   const result: ObjectValue = {
     content: [{ type: "text", text: `mcp-${name}-${value}` }],
@@ -44,6 +44,9 @@ function object(value: unknown, label: string): ObjectValue {
   assert.ok(value !== null && typeof value === "object" && !Array.isArray(value), `${label} must be an object`);
   return value as ObjectValue;
 }
+
+/** The newer protocol's opening request, which a server of 2025-06-18 does not know. */
+export const mcpDiscovery = { method: "server/discover", refusal: { code: -32601, message: "Method not found" } } as const;
 
 /** Validate the actual peer's complete request/response transcript, including catalog and response ownership. */
 export function parseMcpTranscript(bytes: string): McpTranscript {
@@ -92,6 +95,8 @@ export function parseMcpTranscript(bytes: string): McpTranscript {
           assert.equal(response.error, undefined, "MCP peer returned an unbound RPC failure");
           assert.deepEqual(response.result, call.expected.result, "Actual peer tool result differs from its bound input");
         }
+      } else if (request.method === mcpDiscovery.method) {
+        assert.deepEqual(response.error, mcpDiscovery.refusal, "MCP peer did not refuse the newer protocol");
       } else assert.equal(response.error, undefined, "MCP peer returned an unexpected protocol failure");
     }
   }
@@ -125,7 +130,7 @@ export function sourceMcpTranscript(source: CliRun): McpTranscript {
   return transcript;
 }
 
-/** tools/src/mcp_tool.rs:mcp_call_tool_result_output_schema at immutable rust-v0.165.0. */
+/** tools/src/mcp_tool.rs:mcp_call_tool_result_output_schema at immutable rust-v0.179.0. */
 function outputSchema(tool: ObjectValue): ObjectValue {
   return {
     type: "object",

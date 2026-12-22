@@ -1,4 +1,4 @@
-// PORT-OF: bm25 2.3.2 default_tokenizer.rs, the tokenizer used by Codex rust-v0.164.0.
+// PORT-OF: bm25 2.3.2 default_tokenizer.rs, the tokenizer used by Codex rust-v0.179.0.
 package splice.upstream.codemode
 
 import splice.upstream.codemode.search.SearchDeunicode

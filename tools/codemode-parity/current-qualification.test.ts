@@ -269,16 +269,17 @@ test("a receipt cannot attach an unexecuted source unit to an otherwise matching
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("legacy transport context depends on exact current gRPC selection and cannot exclude active availability", async () => {
+test("remote-endpoint context depends on the exact core host selection and cannot exclude the transport Splice's host uses", async () => {
   const value: CurrentInventory = readCurrentRecord("inventory");
   const review: Dispositions = readCurrentRecord("dispositions");
-  const legacy = value.units.find(unit => unit.file === "codex-rs/code-mode/src/remote_session.rs" && unit.kind === "function_item" && unit.label === "new");
-  expect(legacy).toBeDefined(); expect(contextReason(legacy!, value)).toContain("current core host adapter constructs GrpcCodeModeSessionProvider");
+  const member = (label: string) => value.units.find(unit => unit.file === "codex-rs/code-mode/src/grpc_session/mod.rs" && unit.kind === "function_item" && unit.label === label);
+  const remote = member("with_http_client_factory");
+  expect(remote).toBeDefined(); expect(contextReason(remote!, value)).toContain("core ProcessOwned provider uses with_transport");
   const selected = value.files.find(file => file.path === "codex-rs/core/src/code_mode_host.rs")!; selected.sha256 = "f".repeat(64);
-  expect(contextReason(legacy!, value)).toBeUndefined();
-  expect(dispositionFindings(value, review).join("\n")).toContain(`in-scope behavior cannot be removed as implementation context: ${legacy!.id}`);
-  const availability = value.units.find(unit => unit.file === "codex-rs/code-mode/src/remote_session.rs" && unit.kind === "function_item" && unit.label === "availability");
-  expect(availability).toBeDefined(); expect(contextReason(availability!, value)).toBeUndefined();
+  expect(contextReason(remote!, value)).toBeUndefined();
+  expect(dispositionFindings(value, review).join("\n")).toContain(`in-scope behavior cannot be removed as implementation context: ${remote!.id}`);
+  const active = member("with_transport");
+  expect(active).toBeDefined(); expect(contextReason(active!, value)).toBeUndefined();
 });
 
 test("selected installed Codex package drift is checked independently of archived reference paths", async () => {

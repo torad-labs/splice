@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import splice.codemode.nativehost.grpc.NativeGrpcChannel
@@ -19,6 +21,10 @@ import splice.codemode.nativehost.trace.NativeTracing
 import splice.core.util.JsonScalars
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+
+// why: Codex rust-v0.179.0 code-mode/src/grpc_session/mod.rs:92 sets MAX_IN_FLIGHT_COMPLETIONS = 64. More small
+// result requests at once can use up the host's HTTP/2 frame budget, and it then drops every session it holds.
+private const val NATIVE_GRPC_COMPLETIONS_IN_FLIGHT: Int = 64
 
 /** One host callback the client answers, a tool invocation or a notification, and the job that completes it. A
  *  cancellation can arrive before the job exists, and then the job is cancelled as it starts. */
@@ -61,6 +67,7 @@ internal class NativeGrpcDelegateCompletions(
     private val pending: ConcurrentHashMap<String, NativeGrpcDelegate>,
 ) {
     private val completions = ConcurrentHashMap<NativeGrpcDelegate, Job>()
+    private val inFlight = Semaphore(NATIVE_GRPC_COMPLETIONS_IN_FLIGHT)
 
     fun answer(frame: JsonObject): Job? {
         val id = requireNotNull(JsonScalars.str(frame, "id"))
@@ -98,8 +105,10 @@ internal class NativeGrpcDelegateCompletions(
             // cell on this answer, and the cell's closing can reach us before the acknowledgement does; that closing
             // cancels only a callback nothing has decided.
             delegate.span?.outcomeIfUndecided(answerOutcome(result))
-            NativeGrpcDeadlines.startup("tool invocation completion") {
-                channel.unary(NativeGrpcRequest("CompleteToolCall", message, delegate.session.route, null))
+            inFlight.withPermit {
+                NativeGrpcDeadlines.startup("tool invocation completion") {
+                    channel.unary(NativeGrpcRequest("CompleteToolCall", message, delegate.session.route, null))
+                }
             }
             answered(id, delegate, result)
         } catch (error: StatusRuntimeException) {

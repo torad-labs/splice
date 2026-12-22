@@ -74,7 +74,10 @@ internal object NativeCodeModeTruncation {
             when (JsonScalars.str(item, "type")) {
                 "input_text" -> appendText(JsonScalars.str(item, "text").orEmpty())
                 "input_audio" -> {
-                    val cost = NativeCodeModeAudio.tokens(JsonScalars.str(item, "audio_url").orEmpty())
+                    val url = JsonScalars.str(item, "audio_url")
+                    val byFile = url == null && JsonScalars.str(item, "file_id") != null
+                    val inline = url.orEmpty()
+                    val cost = if (byFile) NativeCodeModeAudio.fileTokens() else NativeCodeModeAudio.tokens(inline)
                     if (cost <= remaining) {
                         output.add(item)
                         remaining -= cost

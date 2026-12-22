@@ -1,4 +1,4 @@
-// PORT-OF: serde_json 1.0.149 parse_any_number/scan_exponent with release arbitrary_precision.
+// PORT-OF: serde_json 1.0.157 parse_any_number/scan_exponent with release arbitrary_precision.
 package splice.upstream.codemode.json
 
 import kotlinx.serialization.json.Json
@@ -7,7 +7,11 @@ import kotlinx.serialization.json.JsonPrimitive
 /** Release Value numbers preserve their decimal text after serde's integer and exponent normalization. */
 internal object CodeModeJsonLexemes {
     fun value(text: String): JsonPrimitive {
-        val integer = if (text.startsWith('-')) text.toLongOrNull()?.toString() else text.toULongOrNull()?.toString()
+        val integer = when {
+            text == NEGATIVE_ZERO -> null
+            text.startsWith('-') -> text.toLongOrNull()?.toString()
+            else -> text.toULongOrNull()?.toString()
+        }
         if (integer != null) return JSON_LEXEMES.parseToJsonElement(integer) as JsonPrimitive
         val exponent = text.indexOfFirst { it == 'e' || it == 'E' }
         val canonical = if (exponent < 0) {
@@ -22,8 +26,10 @@ internal object CodeModeJsonLexemes {
         return JSON_LEXEMES.parseToJsonElement(canonical) as JsonPrimitive
     }
 
-    fun arbitrary(value: JsonPrimitive): Boolean =
+    fun arbitrary(value: JsonPrimitive): Boolean = value.content == NEGATIVE_ZERO ||
         value.content.toLongOrNull() == null && value.content.toULongOrNull() == null
 }
 
+// why: serde_json 1.0.157 src/de.rs:948 keeps this one integer as text, because an i64 would lose its sign.
+internal const val NEGATIVE_ZERO = "-0"
 private val JSON_LEXEMES = Json

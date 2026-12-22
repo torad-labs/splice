@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-  "referenceCliSha256": "c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5",
-  "nativeHostSha256": "522935d4392ec9674fab60b239b5495992c6a93e4deb65113a216b6f5451ccd4",
-  "peerTranscriptSha256": "19edd441fb9dc49b622cc38865ef09bff28db72cc84f6a400dc46cd95cf666e5",
-  "modelRequestsSha256": "9f9b0f919f879dcede79f0b40aee7cea99cd818271934bd2d6ae2b54bc3bd4a1",
-  "origin": "Actual rust-v0.165.0 signed interactive Codex CLI with deterministic loopback and fixed JSON-RPC peer; each script resolved rather than rejected.",
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+  "referenceCliSha256": "edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316",
+  "nativeHostSha256": "f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec",
+  "peerTranscriptSha256": "b427ab284aea241989f411cbaaf6742de469e7f4db457a976103bfa3ba53c8d1",
+  "modelRequestsSha256": "8fb4d8272c2aada6419111f5bea1db882eb7985d3829de04faaf377fa30582d3",
+  "origin": "Actual rust-v0.179.0 signed interactive Codex CLI with deterministic loopback and fixed JSON-RPC peer; each script resolved rather than rejected.",
   "vectors": [
     {
       "id": "object",

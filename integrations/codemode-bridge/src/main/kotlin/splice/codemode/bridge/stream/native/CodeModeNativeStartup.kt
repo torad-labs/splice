@@ -88,9 +88,8 @@ internal class CodeModeNativeStartup(private val registry: CodexCodeModeRegistry
                 options,
             )
         } else {
-            val definitions = CodeModeCatalogMessages(
-                context.turn.toolPolicy.modelMessages,
-            ).namespacePrefixes.codeMode(
+            val messages = CodeModeCatalogMessages(context.turn.toolPolicy.modelMessages)
+            val definitions = messages.namespacePrefixes(context.turn.toolDefinitions).codeMode(
                 CodeModeManual.prepare(
                     context.turn.toolDefinitions,
                     context.turn.toolPolicy.toolDescriptionFirst,

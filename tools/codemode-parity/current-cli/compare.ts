@@ -27,6 +27,16 @@ export function protocolSequence(input: ObjectValue[]): ObjectValue[] {
   ));
 }
 
+// NativeSessionBinding.publicCellId: the host's own id behind the generation and random id of its session binding.
+const cellHandle = /\bg1:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:(?=\d+\b)/g;
+
+/** The model gets an opaque cell handle from Splice and the host's id from Codex. One run must keep one binding. */
+export function hostCellIds(input: ObjectValue[]): ObjectValue[] {
+  const text = JSON.stringify(input), bindings = new Set(text.match(cellHandle));
+  assert.ok(bindings.size <= 1, "Gateway cell handles name more than one session binding");
+  return JSON.parse(text.replace(cellHandle, "")) as ObjectValue[];
+}
+
 export function compareControlPackets(source: CliRun, candidate: ObjectValue, candidateDirectory?: string): void {
   const hash = (value: string) => createHash("sha256").update(value).digest("hex");
   assert.equal(source.inputSha256, hash(JSON.stringify(source.scenario)), "Reference scenario identity differs");
@@ -36,7 +46,7 @@ export function compareControlPackets(source: CliRun, candidate: ObjectValue, ca
   if (!source.observations.length) throw Error("Actual reference supplied no actual model requests");
   const input = candidate.posted.at(-1);
   if (!Array.isArray(input) || input.some(item => item === null || typeof item !== "object" || Array.isArray(item))) throw Error("Invalid candidate model input");
-  const reference = protocolSequence(source.observations.at(-1)!.input), actual = protocolSequence(input as ObjectValue[]);
+  const reference = protocolSequence(source.observations.at(-1)!.input), actual = protocolSequence(hostCellIds(input as ObjectValue[]));
   const mcp = source.scenario.mcp ? sourceMcpTranscript(source) : undefined;
   let packets = [reference, actual];
   if (mcp && source.scenario.rankedSearch) {

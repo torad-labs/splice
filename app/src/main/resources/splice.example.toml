@@ -235,7 +235,7 @@ model_slots = { opus = "gpt-6-sol", sonnet = "gpt-5.6-terra", haiku = "gpt-6-lun
 maxInflight = "100"            # the concurrency this account has tolerated in daily use (fan-outs included)
 # Code Mode controls go here and require a restart. Omitted keys retain Codex's defaults.
 # codeModeDefaultExecYieldTimeMs = "30000" # ordinary exec observation; a first-line pragma overrides it
-# codeModeToolDescriptionFirst = "false" # tool instructions precede namespace guidance when true
+# codeModeToolDescriptionFirst = "true" # tool instructions precede namespace guidance; false puts them after
 # codeModeShowCellOverhead = "false" # show handler, host and overhead timing in native tool output
 # codeModeToolInputSchemaMaxBytes = "16000" # optional larger declaration budget; the bundled minimum still applies
 # codeModeUnifiedImageBudget = "false" # hide legacy detail guidance for a selected lite/original-capable model

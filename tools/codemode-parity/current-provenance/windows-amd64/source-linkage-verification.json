@@ -1,14 +1,14 @@
 {
   "schema": 2,
-  "checkedAt": "2026-10-28T00:18:01.072Z",
+  "checkedAt": "2026-12-22T10:46:07.091Z",
   "verifier": "Fresh official completed Actions workflow/artifact metadata, archive SHA-256 and exact extracted executable byte equality",
-  "sourceRevision": "360319d8dee62d87e2d59fc0c21805d79519cfed",
-  "executableSha256": "c15b0ec7c44be4bef2516c251cc8b9f3f4ab9f8727cf2d567d1f183fd415ef2d",
-  "workflowRunId": 40558883763,
-  "artifactId": 12763408691,
-  "artifactDigest": "sha256:cedea5f1adf80f1952acbb0b46da27b470d426a10408312e7f17143ebc9a3f89",
+  "sourceRevision": "def35dcf1e9d26e96d542cbe87d9db15d088cb6b",
+  "executableSha256": "99dda69333934211bbe36af14bd281dfd9627f82926bb383dd48d40758217cfa",
+  "workflowRunId": 50157277748,
+  "artifactId": 17168970279,
+  "artifactDigest": "sha256:d4eb71c52e766ee751ee64d615674a3d5943fcbbe080d7d0ee1aa9f4dbe503ac",
   "members": [
-    "openai_codex_cli_bin-0.165.0-py3-none-win_amd64.whl",
+    "openai_codex_cli_bin-0.179.0-py3-none-win_amd64.whl",
     "codex_cli_bin/bin/codex-code-mode-host.exe"
   ]
 }

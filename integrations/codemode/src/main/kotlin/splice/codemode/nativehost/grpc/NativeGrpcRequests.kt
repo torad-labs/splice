@@ -1,4 +1,4 @@
-// PORT-OF: codex-rs/code-mode/src/grpc_session/conversion.rs at rust-v0.164.0.
+// PORT-OF: codex-rs/code-mode/src/grpc_session/conversion.rs at rust-v0.179.0.
 package splice.codemode.nativehost.grpc
 
 import com.google.protobuf.ByteString
@@ -26,7 +26,13 @@ internal object NativeGrpcRequests {
                 ),
             )
         }
-        return NativeGrpcWire.message("OpenSessionRequest", mapOf("cell_execution_limits" to message))
+        return NativeGrpcWire.message(
+            "OpenSessionRequest",
+            mapOf(
+                "cell_execution_limits" to message,
+                "max_pending_delegate_calls" to NATIVE_GRPC_PENDING_CALLBACKS,
+            ),
+        )
     }
 
     fun execute(session: String, execution: String, request: JsonObject): DynamicMessage = NativeGrpcWire.message(

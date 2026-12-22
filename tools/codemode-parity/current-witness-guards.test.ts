@@ -70,6 +70,11 @@ test("a healthy bootstrap result cannot hide a leaked abandoned opening lease",(
  expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),cancel,execute])).not.toThrow();
  expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),execute])).toThrow("lease remained live");
  expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),execute,cancel])).toThrow("lease remained live");
+ const close=(session_id:string)=>({direction:"received",method:"CloseSession",value:{session_id}});
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),close("target"),execute,cancel])).not.toThrow();
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),close("target"),execute])).toThrow("lease remained live");
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),close("bootstrap"),execute,cancel])).toThrow("lease remained live");
+ expect(()=>assertClientCausality({},input,[opened("bootstrap"),opened("target"),execute,close("target"),cancel])).toThrow("lease remained live");
 });
 test("constant peer errors cannot hide changed Execute source, caller id, options or tool descriptors",()=>{
  const tool={name:"plain",tool_name:{name:"plain"},description:"plain",kind:"function"};

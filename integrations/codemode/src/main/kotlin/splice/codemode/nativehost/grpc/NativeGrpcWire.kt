@@ -11,9 +11,9 @@ import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
 private const val NATIVE_GRPC_DESCRIPTOR_SHA: String =
-    "9a139e1d6a48900cd117dc0510be96bc003f72fde29e7dff9ba1db8a92aaab09"
+    "a0c4d013c7d92a75c2bd74f9d5d754803896f1bfea6c24f4d47a30e2b5ca7557"
 
-/** Uses the exact official 0.164.0 schema, including proto3 optional-field presence. */
+/** Uses the exact official 0.179.0 schema, including proto3 optional-field presence. */
 internal object NativeGrpcWire {
     private val descriptor: Descriptors.FileDescriptor by lazy {
         val resource = "/splice/codemode/native/grpc/codex.code_mode.v1.desc"

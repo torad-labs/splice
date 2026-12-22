@@ -13,10 +13,10 @@ import splice.core.util.JsonWire
 class CodexMessageValuesTest {
     @Test
     fun `model messages and their persisted cache match immutable typed catalog values`() {
-        val bytes = checkNotNull(javaClass.getResourceAsStream("/codex-model-messages-0.165.json"))
+        val bytes = checkNotNull(javaClass.getResourceAsStream("/codex-model-messages-0.179.json"))
             .use { it.readAllBytes() }
         val vectors = Json.parseToJsonElement(bytes.decodeToString()).jsonObject
-        assertEquals("360319d8dee62d87e2d59fc0c21805d79519cfed", JsonScalars.str(vectors, "sourceRevision"))
+        assertEquals("def35dcf1e9d26e96d542cbe87d9db15d088cb6b", JsonScalars.str(vectors, "sourceRevision"))
         for (element in vectors.getValue("cases").jsonArray) {
             val case = element.jsonObject
             val result = ModelMetadataProbe.evaluate(case.getValue("input").jsonObject)

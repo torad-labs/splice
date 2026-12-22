@@ -1,6 +1,6 @@
 package splice.upstream.codemode.search
 
-/** Exact unchanged subset of Codex 0.165's regular, prefixed MCP tool construction. */
+/** Exact unchanged subset of Codex 0.179's regular, prefixed MCP tool construction. */
 public object CodeModeMcpSearchNames {
     /**
      * All configured regular servers must be present; null means their tool list is unknown. A source rename,

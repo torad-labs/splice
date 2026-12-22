@@ -7,7 +7,7 @@ import { sha256 } from "./qualification";
 
 const inventory: CurrentInventory = readCurrentRecord("inventory");
 const id = (kind: string, offset: number) => `codex-rs/protocol/src/models.rs#${kind}@${offset}`;
-const customInput = id("field_declaration", 44249), customOutput = id("field_declaration", 45059);
+const customInput = id("field_declaration", 48738), customOutput = id("field_declaration", 49625);
 function paired(items: ObjectValue[]) {
   const source = { observations: [{ request: 1, input: items }] } as CliRun;
   const candidate: ObjectValue = { posted: [structuredClone(items)] };
@@ -26,9 +26,9 @@ test("CLI DTO observations bind exact present raw fields and keep the two respon
   expect(mapped.get(customInput)?.path).toEqual(["observations", 0, "input", 0, "input"]);
   expect(mapped.get(customInput)?.valueSha256).toBe(sha256(JSON.stringify('text("literal");')));
   expect(mapped.get(customOutput)?.path).toEqual(["observations", 0, "input", 1, "output"]);
-  expect(mapped.has(id("enum_item", 37444))).toBe(true);
-  expect(mapped.has(id("enum_variant", 43666))).toBe(true);
-  expect(mapped.has(id("enum_variant", 44657))).toBe(false); // stripped output IDs never grant a whole item.
+  expect(mapped.has(id("enum_item", 41240))).toBe(true);
+  expect(mapped.has(id("enum_variant", 48078))).toBe(true);
+  expect(mapped.has(id("enum_variant", 49146))).toBe(false); // stripped output IDs never grant a whole item.
   expect(values.every(value => value.id.startsWith("codex-rs/protocol/src/models.rs#"))).toBe(true);
   expect(values.some(value => inventory.units.find(unit => unit.id === value.id)?.label === "success")).toBe(false);
   expect(mapped.has(id("field_declaration", 44000))).toBe(false); // no same-name or nearest-span guessing.
@@ -41,8 +41,8 @@ test("normalized wall time cannot certify a raw output field or its handwritten 
   ] }]);
   (rows[0]!.output as ObjectValue[])[0]!.text = "Script completed\nWall time 0.2 seconds\nOutput:\n";
   const mapped = new Set(cliResponseMemberValues(source, candidate, inventory).map(value => value.id));
-  for (const missing of [customOutput, id("struct_item", 85218), id("field_declaration", 85261), id("enum_item", 85423), id("enum_variant", 85479)]) expect(mapped.has(missing)).toBe(false);
-  expect(mapped.has(id("field_declaration", 44815))).toBe(true);
+  for (const missing of [customOutput, id("struct_item", 87574), id("field_declaration", 87617), id("enum_item", 87779), id("enum_variant", 87835)]) expect(mapped.has(missing)).toBe(false);
+  expect(mapped.has(id("field_declaration", 49381))).toBe(true);
 });
 
 test("raw object-key order and absent optional members remain material to CLI value credit", () => {
@@ -52,8 +52,8 @@ test("raw object-key order and absent optional members remain material to CLI va
   rows[0]!.output = [{ text: "actual output", type: "input_text" }];
   const mapped = new Set(cliResponseMemberValues(source, candidate, inventory).map(value => value.id));
   expect(mapped.has(customOutput)).toBe(false);
-  expect(mapped.has(id("field_declaration", 44931))).toBe(false);
-  expect(mapped.has(id("field_declaration", 45193))).toBe(false);
+  expect(mapped.has(id("field_declaration", 49497))).toBe(false);
+  expect(mapped.has(id("field_declaration", 49759))).toBe(false);
 });
 
 test("a reviewed source declaration, its full file and the immutable typed root cannot drift", () => {

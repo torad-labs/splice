@@ -108,8 +108,8 @@ verified native identities on other packaged targets are separate claims.
 Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
-The 0.179 ledger lists 35,553 source units. 634 are compared with Splice through named
-mandatory cases, 927 belong to the packaged host, and 33,992 are context that a source
+The 0.179 ledger lists 35,553 source units. 633 are compared with Splice through named
+mandatory cases, 927 belong to the packaged host, and 33,993 are context that a source
 predicate excludes. None is unreviewed and no reference is unresolved. Either would be a
 completeness blocker for `inventory-check` and `qualify-current`. Each unit needs a
 concrete witness or an explicit source predicate; a path or file name is not one.

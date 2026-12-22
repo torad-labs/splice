@@ -4,6 +4,9 @@ import { canonical } from "./current-protocol";
 import { declaredTools } from "./current-discovery";
 import { assertNativeEntries } from "./packaging-cases";
 import { probePath } from "./interactive-gateway";
+import { assertApiCandidateLaunch } from "./current-core-api-witness";
+import { candidateCommand } from "./candidate-command";
+import { inJsonCorpus } from "./current-json-fixtures";
 
 describe("a missing cell in two transcripts", () => {
   const answer = (cell: string, named: string) => canonical([{ cell_id: cell }, { Result: { cell_id: cell, error_text: `exec cell ${named} not found` } }]);
@@ -44,6 +47,18 @@ describe("the native files in the jar", () => {
     for (const extra of ["grpc/other.proto", "freebsd-amd64/host.properties", "linux-amd64/helper"]) expect(() => assertNativeEntries([...shipped, root + extra], ["linux-amd64"])).toThrow();
     for (const name of shipped) expect(() => assertNativeEntries(shipped.filter(entry => entry !== name), ["linux-amd64"])).toThrow();
   });
+});
+
+test("a ranking case's list of documents is not the JSON corpus", () => {
+  expect([{ corpus: "json-value-bytes" }, { corpus: ["json-reader"] }, { corpus: "documents" }, {}].map(inJsonCorpus)).toEqual([true, false, false, false]);
+});
+
+test("API rows count only when this jar and this probe runner produced them in this run", () => {
+  const jar = { path: "/jars/cand.jar" }, probes = { path: "/jars/probes.jar" }, launch = (...parts: [string, string, string]) => candidateCommand("/opt/java/bin/java", parts[0], parts[1], "--current-core-fixture", parts[2]);
+  const check = (argv: string[], runner: typeof probes | undefined = probes) => () => assertApiCandidateLaunch(argv, jar, runner, "run-1");
+  expect(check(launch(jar.path, probes.path, "run-1"))).not.toThrow();
+  for (const argv of [launch("/jars/other.jar", probes.path, "run-1"), launch(jar.path, "/jars/other-probes.jar", "run-1"), launch(jar.path, probes.path, "run-2"), launch(jar.path + ":/jars/patched.jar", probes.path, "run-1")]) expect(check(argv)).toThrow();
+  expect(() => assertApiCandidateLaunch(launch(jar.path, probes.path, "run-1"), jar, undefined, "run-1")).toThrow("names no probe runner");
 });
 
 test("the interactive scenarios see system commands and Java, not the developer's own programs", () => {

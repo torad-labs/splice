@@ -1,5 +1,6 @@
 package splice.desktop.setup
 
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -13,6 +14,7 @@ import splice.client.desktop.DesktopPolicyField
 import splice.client.desktop.DesktopPolicyGroup
 import splice.client.desktop.DesktopPolicyKind
 import splice.client.desktop.GatewayModel
+import splice.core.util.JsonScalars
 
 /** A single validation pass for console edits and for values read back from disk. Only a PATCH can reset a key. */
 public class DesktopPolicySettings(private val catalog: DesktopPolicyCatalog = DesktopPolicyCatalog()) {
@@ -20,9 +22,23 @@ public class DesktopPolicySettings(private val catalog: DesktopPolicyCatalog = D
         public val set: Map<String, JsonElement>,
         public val reset: Set<String>,
         public val refused: Map<String, String>,
-    )
+    ) {
+        public val applied: Set<String> get() = set.keys + reset
 
-    public fun parse(body: JsonObject): Edits {
+        /** Only a well-formed patch containing a valid edit can succeed partially. */
+        public fun refusal(): String? {
+            if (set.isNotEmpty() || reset.isNotEmpty()) return null
+            val first = refused.entries.firstOrNull() ?: return "name at least one policy key"
+            return "${first.key}: ${first.value}"
+        }
+
+        public fun applyTo(held: JsonObject): JsonObject = JsonObject(held + set - reset)
+    }
+
+    /** Reject duplicate keys and non-JSON tokens before kotlinx can discard their spelling. */
+    public fun patch(text: String): Edits? = JsonScalars.strictObjectOrNull(Json, text)?.let(::parse)
+
+    internal fun parse(body: JsonObject): Edits {
         val kept = mutableMapOf<String, JsonElement>()
         val reset = mutableSetOf<String>()
         val refused = mutableMapOf<String, String>()

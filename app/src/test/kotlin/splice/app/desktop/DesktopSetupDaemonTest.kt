@@ -240,6 +240,7 @@ class DesktopSetupDaemonTest {
             }
             assertEquals(200, listed.status.value, listed.bodyAsText())
             assertEquals("false", get(mgmt, "/api/desktop/policy").str("restart_required"), "reopened, it asked")
+            assertMalformedPolicyUnchanged(mgmt, statePaths.desktopPolicyOverridesFile, configFile)
         }
     }
 
@@ -469,6 +470,25 @@ class DesktopSetupDaemonTest {
         val text = response.bodyAsText()
         assertEquals(200, response.status.value, text)
         return json.parseToJsonElement(text).jsonObject
+    }
+
+    private suspend fun assertMalformedPolicyUnchanged(key: String, overrides: Path, applied: Path) {
+        val saved = Files.readString(overrides)
+        val published = Files.readString(applied)
+        val malformed = listOf(
+            """{"desktopHome":"simple","desktopHome":null}""",
+            """{"desktopHome":simple,"mcpToolTimeoutSec":700}""",
+        )
+        for (body in malformed) {
+            val reply = client.patch("http://127.0.0.1:$controlPort/api/desktop/policy") {
+                header("Authorization", "Bearer $key")
+                setBody(body)
+            }
+            assertEquals(400, reply.status.value)
+            assertEquals(saved, Files.readString(overrides))
+            assertEquals(published, Files.readString(applied))
+            assertEquals("false", get(key, "/api/desktop/policy").str("restart_required"))
+        }
     }
 
     private suspend fun patch(key: String, path: String, body: String): JsonObject {

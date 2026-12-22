@@ -21,8 +21,13 @@ public fun interface McpSessionsByPid {
 /** Where the two halves are read: the hub's bindings and the registry's sessions. */
 public data class McpHolders(public val attached: McpAttached, public val sessions: McpSessionsByPid)
 
+/** The processes a process started. */
+internal fun interface McpChildren {
+    fun of(pid: Long): List<Long>
+}
+
 /** One measurement's view: the hub's bindings and the registry's sessions, each read once. */
-internal class McpHeldBy(attached: McpAttached, sessions: McpSessionsByPid) {
+internal class McpHeldBy(attached: McpAttached, sessions: McpSessionsByPid, private val children: McpChildren) {
     private val hub = attached.sessions()
     private val byPid = sessions.all()
 
@@ -30,6 +35,11 @@ internal class McpHeldBy(attached: McpAttached, sessions: McpSessionsByPid) {
      *  pid the registry does not know (a session that ended, or one it cannot read) is left out, never named by id. */
     public fun of(server: String, owners: Collection<Long>): List<McpSessionRef> {
         val launches = hub[server].orEmpty().mapNotNull(String::toLongOrNull)
-        return (owners + launches).distinct().mapNotNull(byPid::get).distinctBy { it.id }
+        return (owners + launches).distinct().flatMap(::named).distinctBy { it.id }
     }
+
+    /** The session [pid] runs, or for a launch of Claude Desktop's the one under it: seatd's pipe takes the launcher's
+     *  process and starts Claude Code as its child. */
+    private fun named(pid: Long): List<McpSessionRef> =
+        byPid[pid]?.let(::listOf) ?: children.of(pid).mapNotNull(byPid::get)
 }

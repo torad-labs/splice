@@ -645,6 +645,38 @@ test("an MCP server splice cannot share says why", async () => {
   }
 }, 30_000);
 
+// Dec 22, 2026: the page could import servers and connect apps, as two separate rows; one button now does both.
+test("Move all to Splice takes in every app's servers, connects every app, and says what an app kept for itself", async () => {
+  const app = (id: string, label: string, connected: boolean, detected = true) => ({ id, label, detected, connected });
+  const before = {
+    servers: [{ name: "notes", transport: "http", source: "claude-code" }],
+    available: [
+      { name: "search", transport: "stdio", source: "codex", source_label: "Codex" },
+      { name: "search", transport: "stdio", source: "agy", source_label: "Antigravity" },
+      { name: "files", transport: "stdio", source: "agy", source_label: "Antigravity" },
+    ],
+    harnesses: [app("claude", "Claude Code", false), app("agy", "Antigravity", false), app("codex", "Codex", false, false)],
+  };
+  const after = { servers: [...before.servers, ...before.available.slice(1)], available: [], harnesses: [app("claude", "Claude Code", true), app("agy", "Antigravity", true), app("codex", "Codex", false, false)] };
+  s.answers["GET /api/mcp/harnesses"] = before;
+  s.answers["POST /api/mcp/harnesses/sync"] = { ok: true, outcomes: [{ harness: "agy", ok: true, changed: true, kept: ["notes"] }], state: after };
+  const page = await at();
+  try {
+    await page.locator('[data-part="mcp"]').click();
+    const row = glass(page).locator('[data-item="mcpMove"]');
+    await expect(row).toContainText("2 servers from Codex and Antigravity · changed files are backed up");
+    await row.getByRole("button", { name: "Move all to Splice" }).click();
+    await expect(row.locator(".sv")).toContainText("Moved 2 · Antigravity keeps its own notes");
+    bunExpect(sent("POST", "/api/mcp/harnesses/sync").map((c) => c.body)).toEqual([{ import: true, harnesses: ["claude", "agy"] }]);
+    await expect(row).toContainText("Every app here uses the servers in Splice");
+    await expect(row.getByRole("button")).toHaveCount(0);
+  } finally {
+    delete s.answers["GET /api/mcp/harnesses"];
+    delete s.answers["POST /api/mcp/harnesses/sync"];
+    await page.close();
+  }
+}, 30_000);
+
 test("fresh null effort shows Default, partial provider reasoning deduplicates, and Add provider keeps restart state", async () => {
   const baseEffective = { ...effective, effort: null };
   const baseKnobs = Object.fromEntries(Object.entries(baseEffective).map(([k, v]) => [

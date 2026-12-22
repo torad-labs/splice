@@ -1,5 +1,6 @@
 package splice.setup.beside
 
+import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -8,9 +9,12 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.desktop.setup.DesktopPrograms
+import java.net.InetSocketAddress
+import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.CopyOnWriteArrayList
 
 class DesktopLaunchFilesTest {
     @TempDir
@@ -204,6 +208,55 @@ class DesktopLaunchFilesTest {
         assertEquals(0, f.args().count { "\"splice-peers\"" in it })
     }
 
+    // Dec 21, 2026: every Code session of Desktop's started its own copy of each MCP server, because its launcher never
+    // asked for the hub's addresses.
+    @Test
+    fun `a door session is given the hub's servers, and one off the door or with its own servers alone is not`() =
+        UserHome.within(home) {
+            val asked = CopyOnWriteArrayList<Map<String, String>>()
+            val hub = "--mcp-config=${home.resolve("the hub's launch.json")}"
+            val door = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            door.createContext("/hooks/desktop-mcp") { ex ->
+                val form = ex.requestBody.readBytes().decodeToString().split('&').associate { field ->
+                    val (name, value) = field.split('=', limit = 2)
+                    name to URLDecoder.decode(value, Charsets.UTF_8)
+                }
+                asked += form + ("key" to ex.requestHeaders.getFirst("Authorization").orEmpty())
+                val said = "$hub\n--plugin-dir-no-mcp=/plugins/one two\n".toByteArray()
+                ex.sendResponseHeaders(200, said.size.toLong())
+                ex.responseBody.use { it.write(said) }
+            }
+            door.start()
+            try {
+                val port = door.address.port
+                val f = DesktopFileRig(home)
+                f.putIn(port)
+                val onDoor = mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:$port/door", "CLAUDE_CONFIG_DIR" to "/own")
+                f.run(onDoor)
+                val words = f.args().dropWhile { it != f.words.first() }
+                assertEquals(setOf(hub, "--plugin-dir-no-mcp=/plugins/one two"), words.subList(2, 4).toSet())
+                assertEquals(f.scriptFlags + f.words.drop(1), words.drop(4), "Desktop's own words follow as they were")
+                val form = asked.single()
+                assertEquals(f.words.first(), form["claude"])
+                assertEquals(home.toRealPath().toString(), form["cwd"])
+                assertEquals("/own", form["config"])
+                assertTrue(form.getValue("launch").toLong() > 0)
+                assertTrue(form.getValue("key").startsWith("Bearer "))
+
+                f.run(onDoor, extraWords = listOf("--strict-mcp-config"))
+                assertFalse(hub in f.args(), "the session asked for its own servers alone")
+                f.run(mapOf("ANTHROPIC_BASE_URL" to "https://provider.invalid"))
+                assertFalse(hub in f.args(), "off the door")
+                assertEquals(1, asked.size)
+            } finally {
+                door.stop(0)
+            }
+            // The daemon gone: the session starts on its own servers, and at once.
+            val f = DesktopFileRig(home)
+            f.run(mapOf("ANTHROPIC_BASE_URL" to "http://127.0.0.1:${door.address.port}/door"))
+            assertEquals(f.doorWords, f.args().dropWhile { it != f.words.first() })
+        }
+
     @Test
     fun `desktop launcher defaults prompt cache TTL to 1h on the door only and preserves caller overrides`() =
         UserHome.within(home) {
@@ -351,5 +404,7 @@ private val LAUNCH_VARIABLES = listOf(
     "peer_mcp",
     "code_config_dir",
     "script_mod",
+    "mcp_url",
+    "auth_file",
     "SPLICE_STATE_DIR",
 )

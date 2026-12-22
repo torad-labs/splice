@@ -81,6 +81,25 @@ if on_door "${ANTHROPIC_BEDROCK_MANTLE_BASE_URL:-}" || on_door "${ANTHROPIC_BASE
     shift
     set -- "$program" "--allowedTools=mcp__splice-scripts__run" "--plugin-dir=$script_mod" "$@"
   fi
+  # The MCP hub's addresses for this session's servers, one word to a line. They stand in for the copies Claude Code
+  # would start for itself, and with no answer it starts those. This process is the session's own: exec keeps it.
+  ask_hub=1
+  for word in "$@"; do
+    case "$word" in --strict-mcp-config|--bare|--safe-mode) ask_hub=0 ;; esac
+  done
+  if [ "$ask_hub" = 1 ] && [ -n "${mcp_url:-}" ] && [ "$#" -ge 1 ]; then
+    hub_words=$(curl -q -s -f --noproxy '*' -m 3 -X POST -H "@$auth_file" --data-urlencode "launch=$$" \
+      --data-urlencode "cwd=$PWD" --data-urlencode "config=${CLAUDE_CONFIG_DIR:-}" --data-urlencode "claude=$1" \
+      "$mcp_url" 2>/dev/null) || hub_words=
+    program=$1
+    shift
+    while IFS= read -r word; do
+      [ -z "$word" ] || set -- "$word" "$@"
+    done <<EOF
+$hub_words
+EOF
+    set -- "$program" "$@"
+  fi
   if [ -n "${peer_mcp:-}" ] && [ "$#" -ge 1 ]; then
     case "$*" in
       *'"splice-peers"'*) ;;

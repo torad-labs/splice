@@ -15,6 +15,7 @@
 package splice.launch.recipe
 
 import splice.client.ClaudeConfigMaterializer
+import splice.client.mcp.HubLaunchArgs
 import splice.client.mcp.McpHubLaunch
 import splice.client.mcp.OwnMcpLaunch
 import splice.client.resume.MovingTrust
@@ -82,13 +83,14 @@ public class LaunchService(
     private val onGateway = GatewayLaunch(owners)
 
     /** What a launch of `claude` on the [door] runs. */
-    internal val onDoor = DoorRecipe(
-        wrap,
-        wrapState,
-        claudeBinary,
-        envReader,
-        LaunchNoticesNow { plugins.launchNotices },
-    ) { plugins.ownMcp }
+    internal val onDoor = DoorRecipe(wrap, wrapState, claudeBinary, envReader, plugins = plugins)
+
+    private val doorMcp = DoorMcp(wrap, plugins)
+
+    /** The MCP hub's servers for a session Claude Desktop starts over the config home [root], the person's own when
+     *  null, in the words that go before its own. */
+    internal fun desktopMcp(root: String?, caller: LaunchCaller, claude: String): HubLaunchArgs =
+        doorMcp.hosted(root, caller, claude)
 
     /** What a launch merges with the environment it inherits: NO_PROXY and the custom headers. */
     private val ambient = LaunchAmbient(envReader)

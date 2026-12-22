@@ -241,7 +241,6 @@ class LaunchRecipeArgsTest {
         claudeBinary = "claude",
         envReader = EnvReader { null },
         settingsDir = state.resolve(DOOR_SETTINGS_DIR),
-        ownMcp = OwnMcpNow { null },
     )
 
     private fun hookEntry(matcher: String, command: String): JsonObject = buildJsonObject {

@@ -184,7 +184,11 @@
       body.replaceChildren(h('p', 'faint', msg));
       return;
     }
+    // a refresh that finishes while the filter is being typed in draws a new box, which takes the cursor over
+    const typed = document.activeElement, at = typed && typed.classList.contains('gw-search') ? [typed.selectionStart, typed.selectionEnd] : null;
     body.replaceChildren(overviewStrip(d), catalogPanel(d), defaultsPanel(d));
+    const box = at && body.querySelector('.gw-search');
+    if (box) { box.focus({ preventScroll: true }); box.setSelectionRange(...at); }
   }
 
   function overviewStrip(d) {

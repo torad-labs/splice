@@ -1373,6 +1373,16 @@ post_install() {
     echo "splice: Desktop setup did not finish. Check local models with splice status before retrying."
   fi
 
+  # Offer to move every app's MCP servers into Splice, on an install that already has a configuration: a new one is
+  # asked by `splice setup`, which it runs next. Says nothing when there is nothing to move.
+  if [ "$HAD_CONFIG" = 1 ]; then
+    mcp_offer=(mcp move --offer)
+    [ "$_interactive_tty" = 1 ] || mcp_offer+=(--show)
+    if ! SPLICE_JAR="$JAR_DST" run_jar "$JAR_DST" "${mcp_offer[@]}"; then
+      echo "splice: not every app's MCP servers were moved; run 'splice mcp move' to finish"
+    fi
+  fi
+
   # A command an earlier release left linked to the shim is doctor's row above, with the rm that clears it:
   # only the topology knows whether a command is still claimed. The hardcoded claudeor notice that stood here
   # told an operator whose topology names `command = "claudeor"` to delete a working command (2026-09-23).

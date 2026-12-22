@@ -7,8 +7,19 @@
   one tool call, and its own calls run in the session beside it, so a script is no longer parked between requests or cut
   short when its session moves on. See
   [GPT scripts in Desktop Code sessions](docs/wiki/configuration-reference.md#gpt-scripts-in-desktop-code-sessions).
+- **Move every MCP server to Splice in one step.** **Move all to Splice** under Settings → MCP servers, `splice mcp
+  move`, a question in `splice setup` and one in the installer take in the servers of Claude Code, Claude Desktop,
+  Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Fixed
+- **Sessions share MCP servers again.** `claude` on the gateway and Claude Desktop's Code tab started a copy of every
+  MCP server for each session. Both now use the shared ones. A running session changes over when you restart it.
+- Claude Desktop reaches Splice's own MCP servers through a small relay (about 18 MB) where it ran a Java program for
+  each. Quit and reopen Desktop to change over.
+- The MCP memory figures count Claude Desktop's Code sessions.
+- On the Gateway page, a models refresh no longer takes the cursor out of the filter you are typing in.
+- Request traces are still recorded when the disk is low. Splice stops saving prompts and answers first, and stops the
+  records only at an eighth of that free space.
 - Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
 - `splice doctor` now fails when `seatd` is missing, because Splice requires it. If you upgrade from 0.7.3 or earlier
   without `seatd`, the upgrade is undone. Run `splice setup --update` first to install it. An older copy that Splice

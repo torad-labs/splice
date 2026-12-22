@@ -17,9 +17,13 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import splice.core.util.WallClock
+import splice.storage.process.linuxProcRoot
+import java.nio.file.Path
 
-// why: Claude Code runs as ~/.local/share/claude/versions/<version>, so its process is named for the version.
-private const val CLAUDE_CODE_EXE = "/claude/versions/"
+// why: Claude Code runs as ~/.local/share/claude/versions/<version>, and the one Claude Desktop brings as
+// .../claude-code/<version>/<build>/claude. Until Dec 21, 2026 the second was not known, and a machine with 33 Desktop
+// sessions read as having none.
+private val CLAUDE_CODE_EXE = Regex("/claude/versions/|/claude-code/\\d+\\.\\d+\\.\\d+[^/]*/")
 
 // why: Claude Code's Bash tool starts every command by sourcing its shell snapshot; such a shell is never a server,
 // though the command it runs may name one.
@@ -46,12 +50,13 @@ public class McpMemory(
     private val holders: McpHolders,
     private val daemon: Long = ProcessHandle.current().pid(),
     private val clock: WallClock = WallClock(System::currentTimeMillis),
+    private val procRoot: Path = linuxProcRoot,
 ) {
     /** GET /api/mcp/memory: every declared stdio server, its copies and sessions, its bytes now and if shared. */
     public fun json(): String {
         val declared = signatures.all()
-        val table = ProcTable()
-        val claudes = table.pids.filter { table.exe(it)?.contains(CLAUDE_CODE_EXE) == true }.toSet()
+        val table = ProcTable(procRoot)
+        val claudes = table.pids.filter { pid -> table.exe(pid)?.let(CLAUDE_CODE_EXE::containsMatchIn) == true }.toSet()
         val owners = Owners(claudes, declared)
         val held = table.pids.filter { table.inSlice(it, slice) }.toSet()
         // each scope's first process, the holder: its parent is outside the slice. A daemon child placed in the slice
@@ -59,7 +64,7 @@ public class McpMemory(
         val holderPids = held.filter { table.parentOf(it) !in held && table.parentOf(it) != daemon }
         val copies = (claudes + daemon).flatMap { owner -> copiesUnder(table, owner, owners) } +
             holderPids.mapNotNull { copyOf(table, it, daemon, owners) }
-        val heldBy = McpHeldBy(holders.attached, holders.sessions)
+        val heldBy = McpHeldBy(holders.attached, holders.sessions, table::childrenOf)
         // one server can be declared in several files; the one a plan decides speaks for it
         val servers = declared.groupBy { it.name }
             .map { (name, sigs) ->

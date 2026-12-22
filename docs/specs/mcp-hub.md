@@ -56,6 +56,10 @@ Measured on Oct 12: 51 plain `claude` sessions ran 45 copies of ast-grep (3.0 Gi
    run on the machine (its front.json exists) and while a front answers on port 3095. Otherwise
    Claude Code starts its own servers, and the launch says so in one line.
 
+7. **Every way in (Dec 21, 2026).** Until then only a head's launch asked the hub, so once `claude` moved to the door
+   each session started its own copies again. `claude` on the door now gets the same file from `/launch`, and Claude
+   Desktop's Code tab gets it from `POST /hooks/desktop-mcp`, which its launcher calls before starting Claude Code.
+
 ## Seamless setup, update and crash: one mechanism
 
 Proof (c) set the bound: Claude Code 2.1.296 never resumes an MCP session id. It re-initializes

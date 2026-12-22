@@ -154,7 +154,7 @@ public class ActivityDays(
         val today = day(now)
         val file = dir.resolve("$prefix-$today.jsonl")
         return AsyncFileIo.submit(owner = dir) {
-            HandledFailures.recordResult(
+            val written =
                 Cancellables.runCatchingCancellable {
                     AutoCloseable(record::finished).use {
                         // A reason this dir stayed open is not said per append: it sits inside the state dir,
@@ -177,9 +177,13 @@ public class ActivityDays(
                         }
                         if (sweptFor.getAndSet(today) != today) sweep(today)
                     }
-                }.also { if (it.isFailure) AsyncFileIo.reportWriteFailure() },
-                "activity_days.append_row",
-            )
+                }
+            if (written.isFailure) AsyncFileIo.reportWriteFailure()
+            // The store's own refusal, which its writer says once a day: a line for each refused record said it again
+            // 10,800 times in one afternoon (Dec 21, 2026).
+            if (written.exceptionOrNull() !is DayBodyCapacityException) {
+                HandledFailures.recordResult(written, "activity_days.append_row")
+            }
         }
     }
 

@@ -43,6 +43,9 @@ private const val HUB_LAUNCH_FILE_PREFIX = "launch-"
 private const val HUB_LAUNCH_FILE_SUFFIX = ".json"
 private const val HUB_FRONT_HOST = "127.0.0.1"
 private const val HUB_FRONT_STATE = "front.json"
+
+// why: Claude Desktop's binary sits two folders below the one its version names.
+private const val BINARY_PATH_NAMES = 3
 private const val HUB_UNREACHED =
     "this session starts its own MCP servers: the MCP hub is not answering, or its launch file could not be written"
 private const val HUB_UNREACHED_OVERLAY =
@@ -101,6 +104,7 @@ public class McpHubLaunch(
     /** The V4-445 file a wrapped launch carries when the hub carries nothing. */
     private val overlay: HostedMcpOverlay? = null,
 ) {
+    private val versionName = Regex("\\d+\\.\\d+\\.\\d+.*")
     private val dir: Path get() = front.dir
     private val frontPort: Int get() = front.port
     private val procRoot: Path get() = front.procRoot
@@ -172,11 +176,12 @@ public class McpHubLaunch(
             .keys.associateWith { it.toString() }
     }
 
-    /** The binary's version is its real file's name (`~/.local/share/claude/versions/<version>`); a binary that does
-     *  not resolve to one is a version no check covers. */
+    /** The binary's version is its real file's name (`~/.local/share/claude/versions/<version>`), or for the one Claude
+     *  Desktop brings a folder above it (`claude-code/<version>/<build>/claude`); a binary that does not resolve to
+     *  one is a version no check covers. */
     private fun flagHolds(claude: Path?): Boolean {
         val version = try {
-            claude?.toRealPath()?.fileName?.toString()
+            claude?.toRealPath()?.map(Path::toString)?.takeLast(BINARY_PATH_NAMES)?.lastOrNull(versionName::matches)
         } catch (failure: IOException) {
             HandledFailures.record("mcp_hub_launch.claude_real_path", failure)
             null

@@ -20,8 +20,12 @@ import splice.mcp.harness.McpGlobalRead
 import splice.mcp.harness.McpHarnessCliArgs
 import splice.mcp.harness.McpHarnessDiscovery
 import splice.mcp.harness.McpHarnessSyncSeams
+import splice.mcp.harness.McpSyncReport
 import splice.mcp.harness.McpTransport
 import splice.setup.mcp.sync.McpHarnessSync
+import splice.setup.mcp.sync.McpMoveAll
+import splice.setup.wizard.SetupMcpSync
+import splice.setup.wizard.SetupPrompts
 import splice.storage.config.StatePaths
 import splice.storage.mcp.McpUserRegistry
 import splice.topology.TopologyStatePaths
@@ -33,7 +37,7 @@ private const val FLAG_JSON = "--json"
 private const val IMPORT_USAGE =
     "usage: splice mcp import [--from claude-code|claude-desktop|agy|codex|all] [--server NAME]..."
 
-/** Executes `splice mcp status`, `splice mcp import`, and `splice mcp sync`. */
+/** Executes `splice mcp status`, `splice mcp move`, `splice mcp import`, and `splice mcp sync`. */
 internal class McpHarnessCli(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
@@ -46,6 +50,7 @@ internal class McpHarnessCli(
 
     suspend fun run(args: List<String>): Int = when (args.firstOrNull()) {
         "status" -> runStatus(args.drop(1))
+        "move" -> runMove(args.drop(1))
         "import" -> runImport(args.drop(1))
         "sync" -> runSync(args.drop(1))
         else -> {
@@ -77,6 +82,33 @@ internal class McpHarnessCli(
             renderStatusText(active, snapshot.harnesses, detected, discovered)
         }
         return 0
+    }
+
+    /** Every server of every app into Splice, and every app connected to it. With `--offer`, as the installer asks. */
+    private suspend fun runMove(args: List<String>): Int {
+        when (args) {
+            emptyList<String>() -> Unit
+            listOf("--offer"), listOf("--offer", "--show") -> {
+                val offered = SetupMcpSync(env, seams).offerMove(SetupPrompts(err), showOnly = args.size > 1)
+                return if (offered) 0 else 1
+            }
+            else -> {
+                err.line("usage: splice mcp move")
+                return 2
+            }
+        }
+        val home = resolveHome()
+        val mover = McpMoveAll(home, resolvePaths(home), env, seams)
+        return try {
+            val move = mover.plan()
+            val report = mover.run(move)
+            out.line("Moved ${move.servers.size} MCP server(s) into Splice.")
+            move.servers.forEach { out.line("  ${it.name} (from ${it.source.displayName})") }
+            said(report)
+        } catch (failure: IOException) {
+            err.line("Could not update Splice MCP registry (${failure::class.simpleName}).")
+            1
+        }
     }
 
     private fun runImport(args: List<String>): Int {
@@ -147,7 +179,10 @@ internal class McpHarnessCli(
             out.line("No target harnesses found. Pass --to claude,agy,codex to select harnesses explicitly.")
             return 0
         }
-        val report = McpHarnessSync(home, paths, env, LogSink {}, seams).sync(targets, parsed.adoptUnmanaged)
+        return said(McpHarnessSync(home, paths, env, LogSink {}, seams).sync(targets, parsed.adoptUnmanaged))
+    }
+
+    private fun said(report: McpSyncReport): Int {
         out.line("Synced ${report.serverCount} MCP server(s) (${report.hostedCount} hosted via Splice MCP):")
         report.outcomes.forEach { outcome ->
             val mark = if (outcome.ok) "ok" else "failed"

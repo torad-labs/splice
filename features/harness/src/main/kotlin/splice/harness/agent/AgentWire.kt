@@ -52,6 +52,8 @@ internal class AgentWire {
 
     fun isCall(block: JsonObject): Boolean = type(block) == TOOL_USE
 
+    fun isThinking(block: JsonObject): Boolean = type(block) in THINKING
+
     fun callName(block: JsonObject): String? = JsonScalars.str(block, NAME)
 
     fun callId(block: JsonObject): String? = JsonScalars.str(block, ID)
@@ -77,6 +79,7 @@ private const val TYPE = "type"
 private const val TEXT = "text"
 private const val NAME = "name"
 private const val ID = "id"
+private val THINKING = setOf("thinking", "redacted_thinking")
 private const val TOOL_USE = "tool_use"
 private const val TOOL_RESULT = "tool_result"
 private const val TOOL_USE_ID = "tool_use_id"

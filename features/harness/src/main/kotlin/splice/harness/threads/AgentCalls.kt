@@ -64,11 +64,10 @@ internal class AgentCalls(
     }
 
     suspend fun around(request: HarnessRequest, turn: HarnessTurn): AgentEnd {
-        val session = request.sessionId
+        val session = request.sessionId ?: return AgentEnd.Go()
         val on = CallFor(head, turn, request)
         val ported = ported(request, on)
-        val idle = agents.isEmpty() && ported.tools.isEmpty()
-        if (session == null || idle) return AgentEnd.Go()
+        if (idle(session, request, ported)) return AgentEnd.Go()
         val sent = turn.sending
         val kept = when (val owed = besides.paid(session, history.matches(sent, records.of(session)), on)) {
             is Owed.Refused -> return AgentEnd.Refused(owed.why)
@@ -95,6 +94,13 @@ internal class AgentCalls(
             AgentRounds(session, it, retained, on, answers, keep, AgentAsk(body, turn))
         }
         return AgentEnd.Go(body.takeUnless { it === sent }, rounds)
+    }
+
+    /** Whether [request] is offered nothing and owed nothing. The calls [session] keeps go back on a request that is
+     *  offered no tool too. */
+    private fun idle(session: String, request: HarnessRequest, ported: Ported): Boolean {
+        if (agents.isNotEmpty() || ported.tools.isNotEmpty()) return false
+        return !request.shape.tools || records.of(session).isEmpty()
     }
 
     /** The port's tools and prompts for [request]: only a turn that carries tools is offered them, and never the

@@ -1,0 +1,13 @@
+name: Zig compiler
+description: Keep the pinned Zig compiler between runs
+# features/lifecycle builds its seatd exchange libraries with Zig. Its build.sh downloads the compiler (about 50 MB) into
+# this folder when it isn't there, and checks it against a pinned SHA-256. Every job did that on every run, and on a slow
+# day for ziglang.org each one waited up to 20 minutes. release.yml doesn't use this step: a release always downloads and
+# checks its own compiler.
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: features/lifecycle/build/zig-toolchain
+        key: zig-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('features/lifecycle/src/native/seatd-exchange/build.sh') }}

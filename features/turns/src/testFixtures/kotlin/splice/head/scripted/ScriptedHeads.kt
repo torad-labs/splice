@@ -18,6 +18,10 @@ import splice.core.failure.VoiceFacts
 import splice.core.head.HeldTurnReading
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.perf.observation.NoPerfObserver
+import splice.core.perf.observation.PerfIdentity
+import splice.core.perf.observation.PerfObserver
+import splice.core.perf.observation.PerfRecorder
 import splice.core.turn.WatchdogBudget
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.LogSink
@@ -340,6 +344,7 @@ public class ScriptedHeads(
     private val tmp: Path,
     public val time: VirtualTime,
     private val sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
+    private val observer: PerfObserver = NoPerfObserver,
 ) {
     /** The provider every head built here talks to. */
     public val provider: ScriptedProvider = ScriptedProvider(time)
@@ -497,9 +502,12 @@ public class ScriptedHeads(
         val suffix = "-$key-${built.incrementAndGet()}"
         val pool = accounts.loginPool(time)
         val quota = if (accounts.tracksQuota) QuotaTracker(tmp.resolve("quota$suffix.json"), time.wall) else null
+        val stores = headStores(tmp, suffix = suffix)
+        val identity = PerfIdentity(key, kind, shape.model, suffix)
+        val observations = PerfRecorder(identity, observer, time.elapsed, time.wall)
         val deps = base.copy(
             traffic = base.traffic.copy(liveTurns = liveTurns),
-            stores = headStores(tmp, suffix = suffix),
+            stores = stores.copy(captures = stores.captures.copy(observations = observations)),
             policy = base.policy.copy(stopDrainMs = 0, forwardClientAuth = accounts.login == HeadLogin.FORWARDED),
             quotaBundle = quotaFor(quota, pool, budget = accounts.budget ?: NoHeadBudget),
         )
@@ -546,14 +554,16 @@ public class ScriptedHeads(
 /**
  * Runs [block] against heads in front of one scripted provider, and stops them all when it ends, even when it was
  * cancelled. A failure to stop never hides the block's own failure: it rides on it as a suppressed exception.
+ * [observer] hears what each head observes of its turns, as the daemon's own observer does.
  */
 public suspend fun <T> withScriptedHeads(
     tmp: Path,
     time: VirtualTime = VirtualTime(autoAdvance = true),
     sessions: HeadDeps.SessionSeams = HeadDeps.SessionSeams(),
+    observer: PerfObserver = NoPerfObserver,
     block: suspend ScriptedHeads.() -> T,
 ): T {
-    val heads = ScriptedHeads(tmp, time, sessions)
+    val heads = ScriptedHeads(tmp, time, sessions, observer)
     val outcome = runCatching { heads.block() }
     val stopped = withContext(NonCancellable) { runCatching { heads.stop() } }
     stopped.exceptionOrNull()?.let { failure -> outcome.exceptionOrNull()?.addSuppressed(failure) }

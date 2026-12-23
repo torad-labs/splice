@@ -4,10 +4,13 @@ package splice.codemode.bridge.clientscripts
 
 import kotlinx.coroutines.sync.withLock
 import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.CodexCodeModeRegistry
 import splice.codemode.bridge.state.CodeModeTurnIdentity
+import splice.codemode.bridge.stream.CodeModeLocalOutcome
 import splice.codemode.bridge.stream.CodeModeRuntimeRun
 import splice.core.turn.GatewayCustomCall
+import splice.core.turn.TurnOutcome
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
@@ -26,6 +29,7 @@ public class ClientScripts internal constructor(
     private val runs = ConcurrentHashMap<String, ClientScriptRun>()
     private val sessions = ConcurrentHashMap<String, Long>()
     private val identity = CodeModeTurnIdentity()
+    private val contexts = registry.contexts
 
     /** One exec or wait the client is about to be handed. Nothing runs until the mod asks for its first step, so a
      *  call the person refuses never starts. */
@@ -36,6 +40,20 @@ public class ClientScripts internal constructor(
         sessions[run.owner] = run.touchedMs
         runs[run.id] = run
         return run.id
+    }
+
+    /** [outcome] of a step of [turn]'s conversation as the client should read it. Claude Code takes each answer's input
+     *  as the size of the conversation, so a step that measured none repeats the size last measured. */
+    internal fun reported(turn: CodexCodeModeBridge.Turn, outcome: TurnOutcome): TurnOutcome =
+        contexts.report(identity.turnKey(turn), outcome)
+
+    /** What the client must load before the model reads what [scripts] answered: the tools they found that [turn]
+     *  does not offer. */
+    internal fun load(scripts: List<String>, turn: CodexCodeModeBridge.Turn): ClientScriptLoader? {
+        val missing = scripts.flatMap { outputs.find(it)?.loaded.orEmpty() }.toSet() - turn.tools
+        if (missing.isEmpty()) return null
+        val step = reported(turn, CodeModeLocalOutcome.success(hasToolUse = true))
+        return ClientScriptLoader(scripts.last(), missing, step)
     }
 
     /** The answer to one message about run [id], or null when this process does not hold it. */

@@ -124,14 +124,12 @@ public class CodexCodeModeBridge(
     }
 
     /** [turn]'s scripts go to the client whole, each as one tool call. */
-    internal fun clientInterceptor(turn: Turn, results: ClientScriptResults): RoundInterceptor =
-        ClientScriptInterceptor(ClientScriptContext(turn, results), clientScripts, wire)
+    internal fun clientInterceptor(turn: Turn, rendering: CodeModeClientResults): RoundInterceptor =
+        ClientScriptInterceptor(ClientScriptContext(turn, ClientScriptResults(json, rendering)), clientScripts, wire)
 
-    /** The scripts the client ran, back in the request as the calls the model made. */
-    internal fun restoreClientScripts(request: JsonObject): JsonObject = clientScriptHistory.restore(request)
-
-    internal fun clientScriptResults(rendering: CodeModeClientResults): ClientScriptResults =
-        ClientScriptResults(json, rendering)
+    /** The scripts the client ran, back in the request as the calls the model made, with what [loads] brought. */
+    internal fun restoreClientScripts(request: JsonObject, loads: Map<String, String>): JsonObject =
+        clientScriptHistory.restore(request, loads)
 
     /** Repository-level maintenance surface (census, age-trim, clear) for this live Code Mode head. */
     public fun keptStore(): CodeModeKeptStore =

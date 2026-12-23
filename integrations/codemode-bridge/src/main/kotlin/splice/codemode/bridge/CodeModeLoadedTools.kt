@@ -10,6 +10,7 @@ import splice.core.wire.ToolDefinition
 import splice.core.wire.ToolResultBlock
 import splice.core.wire.UnknownBlock
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
+import splice.upstream.codemode.CodeModeFoundTool
 import splice.upstream.codemode.CodeModeManual
 import splice.upstream.codemode.CodeModeToolDefinitions
 import java.util.IdentityHashMap
@@ -20,9 +21,13 @@ internal class CodeModeLoadedTools(
     private val availability: ResponsesDynamicToolChanges.Availability =
         ResponsesDynamicToolChanges.availability(body.typed),
 ) {
-    private val loaded: Map<UnknownBlock, ToolDefinition> = IdentityHashMap<UnknownBlock, ToolDefinition>().apply {
-        availability.loadedDefinitions.forEach { put(it.reference, it.definition) }
-    }
+    /** Repeated identical references retain their own schema instead of reading the latest revision. */
+    private val loaded: Map<UnknownBlock, CodeModeFoundTool> =
+        IdentityHashMap<UnknownBlock, CodeModeFoundTool>().apply {
+            availability.loadedDefinitions.forEach { (reference, tool) ->
+                put(reference, CodeModeFoundTool(tool.name, described(tool)))
+            }
+        }
 
     /** V4-388: `ALL_TOOLS` descriptions include the declaration even for tools omitted from the manual. */
     fun descriptions(): Map<String, String> = availability.currentCatalog.associate { it.name to described(it) }
@@ -36,16 +41,11 @@ internal class CodeModeLoadedTools(
         ),
     )
 
-    /** Only references with a real definition at their source boundary may leave the initial manual. */
-    fun names(results: List<ToolResultBlock>): Set<String> = results.flatMap { it.content }
-        .filterIsInstance<UnknownBlock>()
-        .mapNotNull { loaded[it]?.name }
-        .toSet()
+    /** The tool a reference loaded, when it has a real definition at its source boundary. */
+    fun tool(part: UnknownBlock): CodeModeFoundTool? = loaded[part]
 
-    /** Repeated identical references retain their own schema instead of reading the latest revision. */
-    fun text(part: UnknownBlock): String? {
-        val tool = loaded[part] ?: return null
-        val call = "tools.${CodeModeManual.identifier(tool.name)}"
-        return "[tool loaded: ${tool.name}. A cell calls it as $call.]\n${described(tool)}\n"
+    /** The tools each of [results] loaded, by that result's id. */
+    fun byResult(results: List<ToolResultBlock>): Map<String, List<CodeModeFoundTool>> = results.associate { result ->
+        result.toolUseId to result.content.filterIsInstance<UnknownBlock>().mapNotNull(::tool)
     }
 }

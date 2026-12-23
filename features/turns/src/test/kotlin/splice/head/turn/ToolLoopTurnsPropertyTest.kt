@@ -11,11 +11,10 @@
 // A prompt is the person's words, wherever Claude Code puts them. It sends the text a person types while a tool runs in
 // the same user message as that tool's result (claudex's trace, 29 distinct user messages
 // carried a tool result and then a text block, 10 of them with one result and text of 20 characters or less), and it
-// files its own notes for the model — system reminders — as text blocks too, which are never a message
-// (integrations/claude-code ClientEcho.kt:8). So text beside a tool result opens a turn and a reminder beside one does
-// not. A subagent is told apart by the agent id Claude Code heads its requests with (the same trace, on
-// every request of all 13 subagents, on no main thread's), because two subagents of one session whose
-// first messages are identical share a conversation key by design (TurnScope.conversationKey).
+// files its own notes for the model as text blocks too, which are never a message (ClientNotes). So text beside a tool
+// result opens a turn and a note beside one does not. A subagent is told apart by the agent id Claude Code heads its
+// requests with (the same trace, on every request of all 13 subagents, on no main thread's), because two subagents of
+// one session whose first messages are identical share a conversation key by design (TurnScope.conversationKey).
 package splice.head.turn
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -36,6 +35,13 @@ private const val STEPS = 60
 /** More conversations than the 1,024 open turns the first cut of this rule kept, so a turn left open while they join
  *  would be the one dropped. */
 private const val CROWD = 1_200
+
+/** What Claude Code writes beside a tool's result: a reminder, the line after a result that loaded a tool, or both. */
+private val CLIENT_NOTES = listOf(
+    listOf("<system-reminder>a note the client adds for the model</system-reminder>"),
+    listOf("Tool loaded."),
+    listOf("Tool loaded.\\n", "<system-reminder>a tool the session already has</system-reminder>"),
+)
 
 class ToolLoopTurnsPropertyTest {
 
@@ -65,11 +71,11 @@ class ToolLoopTurnsPropertyTest {
             turnToken = null
         }
 
-        /** A tool result with the client's own note to the model beside it, which is not a prompt. */
-        fun toolResultWithReminder() {
+        /** A tool result with the client's own [notes] to the model beside it, which are not a prompt. */
+        fun toolResultWithNotes(notes: List<String>) {
             messages += call()
-            val note = "<system-reminder>a note the client adds for the model</system-reminder>"
-            messages += """{"role":"user","content":[${result()},{"type":"text","text":${quoted(note)}}]}"""
+            val texts = notes.joinToString("") { """,{"type":"text","text":${quoted(it)}}""" }
+            messages += """{"role":"user","content":[${result()}$texts]}"""
         }
 
         private fun call(): String {
@@ -138,7 +144,7 @@ class ToolLoopTurnsPropertyTest {
                     !conversation.started || random.nextInt(3) == 0 ->
                         conversation.prompt("prompt ${random.nextInt(3)}")
                     random.nextInt(4) == 0 -> conversation.promptAfterToolResult("prompt ${random.nextInt(3)}")
-                    random.nextInt(4) == 0 -> conversation.toolResultWithReminder()
+                    random.nextInt(4) == 0 -> conversation.toolResultWithNotes(CLIENT_NOTES.random(random))
                     else -> conversation.toolResult()
                 }
                 val meta = send(turns, conversation)
@@ -159,7 +165,7 @@ class ToolLoopTurnsPropertyTest {
     }
 
     @Test
-    fun `text the person types beside a tool result starts a turn, and a reminder beside one does not`() {
+    fun `text the person types beside a tool result starts a turn, and the client's notes beside one do not`() {
         val turns = ToolLoopTurns()
         val conversation = Conversation("session-interrupted", "conv-interrupted")
 
@@ -167,15 +173,13 @@ class ToolLoopTurnsPropertyTest {
         assertNull(sendAnswered(turns, conversation, "token-first-turn"), "the prompt opens a turn with no token")
         conversation.toolResult()
         assertEquals("token-first-turn", echoed(send(turns, conversation)), "the tool result continues that turn")
-        conversation.toolResultWithReminder()
-        assertEquals(
-            "token-first-turn",
-            echoed(send(turns, conversation)),
-            "a note the client files beside a result is not a new prompt",
-        )
+        for (notes in CLIENT_NOTES) {
+            conversation.toolResultWithNotes(notes)
+            assertEquals("token-first-turn", echoed(send(turns, conversation)), "nobody typed $notes")
+        }
 
         // The person types while the second tool runs: Claude Code sends the words in that tool's result message.
-        conversation.promptAfterToolResult("stop and summarize instead")
+        conversation.promptAfterToolResult("<system-reminder>a note</system-reminder> stop and summarize instead")
         assertNull(sendAnswered(turns, conversation, "token-second-turn"), "the new prompt starts without a token")
         conversation.toolResult()
         assertEquals(

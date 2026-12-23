@@ -11,7 +11,7 @@ import splice.core.wire.ContentBlock
 import splice.core.wire.ImageBlock
 import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
-import splice.upstream.codemode.CodeModeManual
+import splice.upstream.codemode.CodeModeFoundTool
 import splice.upstream.codemode.CodeModeResult
 
 /** What the script and the model get from one nested answer: the script's value, and the images as the model sees
@@ -20,16 +20,13 @@ internal data class ClientScriptValue(val value: CodeModeResult, val images: Lis
 
 internal class ClientScriptResults(private val json: Json, private val rendering: CodeModeClientResults) {
     fun read(result: ClientScriptResult, turn: CodexCodeModeBridge.Turn): ClientScriptValue {
-        val loaded = result.loaded.mapNotNull { name -> turn.descriptions[name]?.let { loadedText(name, it) } }
-        val text = if (loaded.isEmpty()) result.text else loaded.joinToString("")
+        val loaded = result.loaded.map { CodeModeFoundTool(it, turn.descriptions[it] ?: DECLARED_AFTER) }
+        val text = if (loaded.isEmpty()) result.text else loaded.joinToString("") { it.text }
         val content = listOf(TextBlock(text)).filter { it.text.isNotEmpty() || result.images.isEmpty() } +
             result.images.mapNotNull(::image)
         val block = ToolResultBlock(result.id, content, result.isError)
-        return ClientScriptValue(rendering.value(block), rendering.media(block))
+        return ClientScriptValue(rendering.value(block).copy(loaded = loaded), rendering.media(block))
     }
-
-    private fun loadedText(name: String, described: String): String =
-        "[tool loaded: $name. A cell calls it as tools.${CodeModeManual.identifier(name)}.]\n$described\n"
 
     private fun image(block: JsonObject): ImageBlock? = try {
         json.decodeFromJsonElement(ContentBlock.serializer(), block) as? ImageBlock
@@ -38,3 +35,7 @@ internal class ClientScriptResults(private val json: Json, private val rendering
         null
     }
 }
+
+// Claude Code sends the schema with its next request, which the model's next step reads (ClientScriptLoader).
+private const val DECLARED_AFTER =
+    "Its declaration comes after this script's output, and the next script can call it."

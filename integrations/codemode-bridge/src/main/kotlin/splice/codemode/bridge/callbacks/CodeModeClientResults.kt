@@ -70,7 +70,7 @@ internal class CodeModeClientResults(private val media: ResponsesToolResultMedia
         is TextBlock -> part.text
         is ImageBlock -> imageMarker(toolUseId, part.source, dispositions.next())
         is DocumentBlock -> omitted(toolUseId, "document", part.source, DOCUMENT_REASON)
-        is UnknownBlock -> loaded?.text(part)
+        is UnknownBlock -> loaded?.tool(part)?.text
             ?: omitted(toolUseId, "non-text content", null, DOCUMENT_REASON)
         is RedactedThinkingBlock, is ThinkingBlock, is ToolResultBlock, is ToolUseBlock ->
             omitted(toolUseId, "non-text content", null, DOCUMENT_REASON)

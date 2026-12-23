@@ -37,7 +37,7 @@ internal class CodeModeResumeResults(private val validation: CodexCodeModeValida
     ): Map<String, List<JsonElement>> = turn.rendering.media.filterKeys { it !in record.results }
 
     /**
-     * V4-336: whether what the client added stops the script. Role=system content (a peer's message,
+     * V4-336: whether what the client added stops the script. SYSTEM content (a peer's message,
      * a task notification, a hook's output) waits for the script's output once every call the script
      * issued has its result, and the rewrite keeps it after the record's canonical output: live, 85 of
      * the 86 records cut by "additional client content arrived" had every result back, and the model
@@ -53,10 +53,10 @@ internal class CodeModeResumeResults(private val validation: CodexCodeModeValida
     private fun answered(record: CodeModeRecord): Boolean =
         record.progress.pending.all { it.clientId in record.results }
 
-    fun runtime(record: CodeModeRecord): List<CodeModeResult> = record.progress.pending
+    fun runtime(record: CodeModeRecord, turn: CodexCodeModeBridge.Turn): List<CodeModeResult> = record.progress.pending
         .filter { it.clientId in record.results }
         .map { pending ->
             val result = record.results.getValue(pending.clientId)
-            result.copy(id = pending.runtimeId)
+            result.copy(id = pending.runtimeId, loaded = turn.rendering.loaded[pending.clientId].orEmpty())
         }
 }

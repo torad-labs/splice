@@ -446,9 +446,13 @@ class TailnetPeersTest {
         val pid = ProcessHandle.current().pid()
         val socks = dir.resolve("cc-socks")
         val desktopSocket = socks.resolve("d.sock")
-        Files.writeString(sessions.resolve("desktop.json"), plain(pid, DESKTOP_ID, DESKTOP_NAME, desktopSocket))
-        Files.writeString(sessions.resolve("ended.json"), plain(0L, "9f1e2d3c-0000", "ended", socks.resolve("e.sock")))
-        Files.writeString(sessions.resolve("quiet.json"), plain(pid, "7a6b5c4d-0000", "no inbox", socket = null))
+        // Named past any real pid, so none of them is the file the seat registered here has.
+        Files.writeString(sessions.resolve("5000001.json"), plain(pid, DESKTOP_ID, DESKTOP_NAME, desktopSocket))
+        Files.writeString(
+            sessions.resolve("5000002.json"),
+            plain(0L, "9f1e2d3c-0000", "ended", socks.resolve("e.sock")),
+        )
+        Files.writeString(sessions.resolve("5000003.json"), plain(pid, "7a6b5c4d-0000", "no inbox", socket = null))
         val standIn = buildJsonObject {
             put("pid", pid)
             put("sessionId", "3c2b1a09-0000")
@@ -456,7 +460,7 @@ class TailnetPeersTest {
             put("messagingSocketPath", dir.resolve("run/stand-in.sock").toString())
             put("spliceStandIn", DESK)
         }
-        Files.writeString(sessions.resolve("stand-in.json"), standIn.toString())
+        Files.writeString(sessions.resolve("5000004.json"), standIn.toString())
         val answer = runBlocking { mount.sharePeers.list(MACHINE) }
         val rows = (answer.body["peers"] as JsonArray).map { it.jsonObject }
             .filter { JsonScalars.str(it, "source") == "session" }
@@ -479,17 +483,17 @@ class TailnetPeersTest {
         val sessions = Files.createDirectories(dir.resolve("sessions"))
         val pid = ProcessHandle.current().pid()
         val socks = dir.resolve("cc-socks")
-        val records = mapOf(
-            "desktop" to plain(pid, DESKTOP_ID, DESKTOP_NAME, socks.resolve("d.sock")),
-            "seated" to plain(pid, "1a2b3c4d-seat", "seated one", socks.resolve("s.sock")),
-            "owner" to plain(pid, "2b3c4d5e-owner", "owned one", socks.resolve("o.sock")),
-            "unnamed" to plain(pid, "4d5e6f70-none", null, socks.resolve("u.sock")),
-            "quoted" to plain(pid, "5e6f7081-quote", "a \"quoted\" <name>", socks.resolve("q.sock")),
-            "twin-a" to plain(pid, "6f708192-twin", "twin a", socks.resolve("t.sock")),
-            "twin-b" to plain(pid, "708192a3-twin", "twin b", socks.resolve("t.sock")),
-            "short" to plain(pid, "abc", "short id", socks.resolve("x.sock")),
+        val records = listOf(
+            plain(pid, DESKTOP_ID, DESKTOP_NAME, socks.resolve("d.sock")),
+            plain(pid, "1a2b3c4d-seat", "seated one", socks.resolve("s.sock")),
+            plain(pid, "2b3c4d5e-owner", "owned one", socks.resolve("o.sock")),
+            plain(pid, "4d5e6f70-none", null, socks.resolve("u.sock")),
+            plain(pid, "5e6f7081-quote", "a \"quoted\" <name>", socks.resolve("q.sock")),
+            plain(pid, "6f708192-twin", "twin a", socks.resolve("t.sock")),
+            plain(pid, "708192a3-twin", "twin b", socks.resolve("t.sock")),
+            plain(pid, "abc", "short id", socks.resolve("x.sock")),
         )
-        records.forEach { (file, body) -> Files.writeString(sessions.resolve("$file.json"), body) }
+        records.forEachIndexed { at, body -> Files.writeString(sessions.resolve("${at + 1}.json"), body) }
         val registry = SessionRegistry(sessions, RouteOfPid { SessionRoute.Unknown })
         val shown = listOf(
             buildJsonObject {

@@ -75,6 +75,16 @@ class SessionRegistryTest {
         )
     }
 
+    /** Other programs keep JSON in the folder too, a terminal manager's conversation maps for one; each such file was
+     *  listed as an ended session with no id (Dec 22, 2026). */
+    @Test
+    fun `a file not named for a pid is no session`(@TempDir dir: Path) {
+        write(dir, 11, """{"pid":11,"sessionId":"s-11","updatedAt":$now}""")
+        Files.writeString(dir.resolve("acp-map-11.json"), """{"agySessionId":"a-1","lastSyncedUuid":"u-1"}""")
+        Files.writeString(dir.resolve("11-copy.json"), """{"pid":11,"sessionId":"s-copy","updatedAt":$now}""")
+        assertEquals(listOf("s-11"), registry(dir, alive = setOf(11L)).read().map { it.sessionId })
+    }
+
     /** Claude Code writes pidDomain and procStart; they decide before the start-time tolerance does. */
     @Test
     fun `another domain's pid, or a pid whose start time moved, is GONE whatever process holds it - review 2026-09-14`(

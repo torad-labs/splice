@@ -16,6 +16,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
 import splice.storage.io.PathProbe
+import splice.storage.process.SessionRegistrationFiles
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 import java.nio.file.Files
@@ -218,7 +219,7 @@ public class SessionRegistry(
     private fun registrations(): Pair<List<Path>, Throwable?> {
         if (!Files.exists(sessionsDir)) return emptyList<Path>() to null
         return try {
-            Files.newDirectoryStream(sessionsDir, "*.json").use { it.toList() } to null
+            Files.newDirectoryStream(sessionsDir, SessionRegistrationFiles).use { it.toList() } to null
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("session_registry.list_dir", failure)
             emptyList<Path>() to null

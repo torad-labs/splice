@@ -353,7 +353,8 @@ class ConsoleActivityPublishTest {
 
 /** The Claude Code session registry of the home [paths] lives under, where ConsoleWiring reads it. */
 private class ClaudeSessionFiles(private val paths: StatePaths) {
-    /** Registers [session] under [name] on [pid]. */
+    /** Registers [session] under [name] on [pid]. Sessions here share one live pid, so a file is named for its session:
+     *  a number, as every registration's name is. */
     fun register(
         session: String,
         name: String,
@@ -364,7 +365,7 @@ private class ClaudeSessionFiles(private val paths: StatePaths) {
         val dir = Files.createDirectories(Path.of(requireNotNull(paths.envReader("HOME"))).resolve(".claude/sessions"))
         val at = socket?.let { ""","messagingSocketPath":"$it"""" }.orEmpty()
         Files.writeString(
-            dir.resolve("$session.json"),
+            dir.resolve("${session.hashCode().toUInt()}.json"),
             """{"pid":$pid,"sessionId":"$session","name":"$name","updatedAt":$updatedAt$at}""",
         )
     }

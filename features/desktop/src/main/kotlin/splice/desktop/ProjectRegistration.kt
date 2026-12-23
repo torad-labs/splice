@@ -15,6 +15,7 @@ import splice.sessions.peer.codex.NativeProcess
 import splice.storage.config.StatePaths
 import splice.storage.io.PathProbe
 import splice.storage.process.LinuxProc
+import splice.storage.process.SessionRegistrationFiles
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -73,7 +74,7 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
         if (!safe(home) || !owned(config)) return emptyList()
         if (!safe(sessions)) return emptyList()
         val settings = read(home.resolve(".claude.json"), TRUST_BYTES) ?: return emptyList()
-        val found = Files.newDirectoryStream(sessions, "*.json").use { files ->
+        val found = Files.newDirectoryStream(sessions, SessionRegistrationFiles).use { files ->
             files.asSequence().mapNotNull { file -> readable(file, id) }.toList()
         }
         return found.filter { grant.trusted(settings, it.second) }
@@ -86,14 +87,11 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
             .getOrNull()
 
     private fun registration(file: Path, id: String): Pair<NativeProcess, Path>? {
-        val pid = file.fileName.toString().removeSuffix(".json").toLongOrNull() ?: return null
+        val pid = SessionRegistrationFiles.pid(file) ?: return null
         val row = read(file, REGISTRATION_BYTES, registration = true) ?: return null
         val cwd = PathProbe.spelled(JsonScalars.strIfString(row["cwd"]))?.takeIf { it.isAbsolute }
-        return when {
-            JsonScalars.strIfString(row["sessionId"]) != id -> null
-            file.fileName.toString() != "$pid.json" -> null
-            else -> cwd?.let { folder -> process(pid, row)?.let { it to folder.toRealPath() } }
-        }
+        return cwd?.takeIf { JsonScalars.strIfString(row["sessionId"]) == id }
+            ?.let { folder -> process(pid, row)?.let { it to folder.toRealPath() } }
     }
 
     private fun process(pid: Long, row: JsonObject): NativeProcess? {

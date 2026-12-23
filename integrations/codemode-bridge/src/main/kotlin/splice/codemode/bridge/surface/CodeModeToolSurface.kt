@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.codemode.bridge.CLIENT_SEARCH_TOOL
 import splice.codemode.bridge.CODE_MODE_FIELD_INPUT
 import splice.codemode.bridge.CODE_MODE_FIELD_TYPE
 import splice.codemode.bridge.CODE_MODE_TOOL_NAME
@@ -39,7 +40,7 @@ internal class CodeModeToolSurface(private val log: LogSink) {
             ?.takeIf { string(it, CODE_MODE_FIELD_TYPE) == TYPE_ADDITIONAL_TOOLS }
         val prefix = declaration(
             leading ?: emptyInitialDeclaration(),
-            reachable(clientTools) - policy.loadedNames,
+            reachable(clientTools),
             policy,
         )
         val history = if (leading == null) input.toList() else input.drop(1)
@@ -71,7 +72,9 @@ internal class CodeModeToolSurface(private val log: LogSink) {
         val undeclared = (documented - enabled.map { it.codeModeName }.toSet())
             .map { CodeModeManual.NestedTool(it, "", null) }
         val nested = messages.namespacePrefixes(functions + undeclared).prompt(functions)
-        val deferred = (documented - nested.map { it.codeModeName }.toSet()).isNotEmpty()
+        // A client with a search of its own holds tools back, from the first request to the last.
+        val deferred = CLIENT_SEARCH_TOOL in documented ||
+            (documented - nested.map { it.codeModeName }.toSet()).isNotEmpty()
         val beside = namespace.members(tools).filterNot {
             string(it as? JsonObject, CODE_MODE_FIELD_TYPE) in setOf("function", "custom", "namespace", "tool_search")
         }

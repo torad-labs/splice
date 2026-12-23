@@ -2,9 +2,12 @@ package splice.upstream.codemode.diagnostics
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import splice.core.util.JsonScalars
+import splice.upstream.codemode.CodeModeFoundTool
 import splice.upstream.codemode.CodeModeRankedSearch
 import splice.upstream.codemode.CodeModeSchemaProjection
 import splice.upstream.codemode.CodeModeSearchTokenizer
@@ -96,10 +99,22 @@ public object CodeModeCoreProbe {
             ?: entries.flatMap { it.tools }.map { it.codeModeName }.toSet()
         val search =
             CodeModeRankedSearch(entries, names, CodeModeProbeTools.flag(input, "tool_description_first", true))
+        val arguments = (input["arguments"] as? JsonObject) ?: JsonObject(emptyMap())
         return try {
-            search.search((input["arguments"] as? JsonObject) ?: JsonObject(emptyMap()))
+            found(search.matches(search.query(arguments)).take(search.limit(arguments)))
         } catch (error: IllegalArgumentException) {
             buildJsonObject { put("error", error.message.orEmpty()) }
+        }
+    }
+
+    private fun found(tools: List<CodeModeFoundTool>): JsonObject = buildJsonObject {
+        putJsonArray("tools") {
+            for (tool in tools) {
+                addJsonObject {
+                    put("name", tool.identifier)
+                    put("description", tool.description)
+                }
+            }
         }
     }
 }

@@ -19,17 +19,19 @@ import java.security.MessageDigest
 import java.time.Clock
 
 /** What a finished script gave the model: its output as the Responses wire carries it, the progress it reported on
- *  the way, named for the exec that reported it, and the images its calls read. */
+ *  the way, named for the exec that reported it, the images its calls read and the tools its searches loaded. */
 @Serializable
 internal data class ClientScriptOutput(
     val output: JsonElement,
     val notifications: List<String> = emptyList(),
     val notifiedBy: String = "",
     val media: List<JsonElement> = emptyList(),
+    val loaded: List<String> = emptyList(),
 )
 
-/** Finished outputs by upstream call id. The client's own copy is text alone, and it shortens a long one, so the exact
- *  output is kept here: in memory, and in one owner-only file each while the head keeps its code-mode work. */
+/** Finished outputs by upstream call id, and what each load told the model by its own ([ClientScriptCalls.loadId]). The
+ *  client's own copy is text alone, and it shortens a long one, so the exact output is kept here: in memory, and in one
+ *  owner-only file each while the head keeps its code-mode work. */
 internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clock: Clock, private val log: LogSink) {
     private val dir: Path = state.dir.resolve(OUTPUTS_DIR)
     private val journaling = state.journaling

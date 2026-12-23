@@ -54,8 +54,8 @@ internal class ClientScriptDriver(
 
     suspend fun submit(run: ClientScriptRun, given: List<ClientScriptResult>): ClientScriptStep {
         val ready = given.mapNotNull { result ->
-            val (value, images) = run.context.results.read(result, run.turn)
-            value.takeIf { run.answered(result.id, images) }
+            val answer = run.context.results.read(result, run.turn)
+            answer.value.takeIf { run.answered(answer) }
         }
         val cell = run.cell?.engine?.takeIf { run.done == null }
         if (cell != null && ready.isNotEmpty()) {

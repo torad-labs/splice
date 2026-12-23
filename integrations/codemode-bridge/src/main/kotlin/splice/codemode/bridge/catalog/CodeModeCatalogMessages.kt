@@ -56,4 +56,4 @@ internal class CodeModeCatalogMessages(messages: JsonObject?) {
 }
 
 /** Claude names every MCP tool `mcp__<server>__<tool>`. */
-private const val MCP_TOOL_PREFIX = "mcp__"
+internal const val MCP_TOOL_PREFIX = "mcp__"

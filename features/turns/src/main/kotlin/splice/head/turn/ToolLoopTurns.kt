@@ -14,9 +14,8 @@
 // The prompt is the person's words, wherever Claude Code puts them: a user message that answers no tool call, and also
 // one that answers a tool call and carries words beside it, which is how the client sends text a person types while a
 // tool runs (the same trace: 29 distinct user messages carried a tool result and then a text
-// block). The notes the client writes for the model — system reminders, a background task's notification, the caveat
-// before a command — ride as text blocks too and are never a message (ClientEcho.kt in integrations/claude-code), so
-// a result with one beside it continues its turn.
+// block). The notes the client writes for the model ride as text blocks too and are never a message (ClientNotes), so a
+// result with one beside it continues its turn.
 //
 // A request with no session, no conversation key or no prompt joins nothing (a bare curl, a head whose dialect keys no
 // conversation). Nothing is dropped while it can still be continued, so the live turns grow with the conversations a
@@ -25,6 +24,7 @@
 package splice.head.turn
 
 import kotlinx.serialization.json.JsonArray
+import splice.core.client.ClientNotes
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnUpstreamHeaders
@@ -36,11 +36,9 @@ import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
-/** What the client opens its own notes with, as ClientEcho reads them: text beginning with one of these is Claude
- *  Code writing to the model, not a person writing a prompt. */
-private val CLIENT_NOTES = listOf("<system-reminder>", "<local-command-caveat>", "<task-notification>")
-
 internal class ToolLoopTurns {
+    private val notes = ClientNotes()
+
     /** Each conversation's live turn, by the digest of who owns it. */
     private val live = HashMap<String, LiveTurn>()
 
@@ -82,8 +80,5 @@ internal class ToolLoopTurns {
         message.content.none { it is ContentBlock.ToolResultBlock } || message.content.any { block -> words(block) }
 
     /** A text block the person wrote: blank text and the client's own notes are not. */
-    private fun words(block: ContentBlock): Boolean {
-        val text = (block as? ContentBlock.TextBlock)?.text?.trimStart() ?: return false
-        return text.isNotEmpty() && CLIENT_NOTES.none { text.startsWith(it) }
-    }
+    private fun words(block: ContentBlock): Boolean = block is ContentBlock.TextBlock && !notes.only(block.text)
 }

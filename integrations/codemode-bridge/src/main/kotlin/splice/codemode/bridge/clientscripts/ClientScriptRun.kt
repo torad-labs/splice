@@ -61,6 +61,7 @@ internal class ClientScriptRun(
     private val notified = mutableListOf<String>()
     private val history = NativeCodeModeHistory()
     private val media = mutableListOf<JsonElement>()
+    private val loaded = LinkedHashSet<String>()
     private var answers = 0
 
     fun issued(calls: List<ClientScriptCall>): Unit = synchronized(monitor) { calls.forEach { waiting[it.id] = it } }
@@ -69,10 +70,11 @@ internal class ClientScriptRun(
     fun undelivered(have: List<String>): List<ClientScriptCall> =
         synchronized(monitor) { waiting.values.filter { it.id !in have } }
 
-    /** Whether [id] was still waiting; a result handed in twice reaches the script once. */
-    fun answered(id: String, images: List<JsonElement>): Boolean = synchronized(monitor) {
-        if (waiting.remove(id) == null) return@synchronized false
-        media += images
+    /** Whether the call [answer] is for was still waiting; a result handed in twice reaches the script once. */
+    fun answered(answer: ClientScriptValue): Boolean = synchronized(monitor) {
+        if (waiting.remove(answer.value.id) == null) return@synchronized false
+        media += answer.images
+        loaded += answer.value.loaded.map { it.name }
         answers++
         true
     }
@@ -103,7 +105,7 @@ internal class ClientScriptRun(
     fun whole(step: CodeModeStep): CodeModeStep = yielded.drainInto(step)
 
     fun output(output: JsonElement): ClientScriptOutput = synchronized(monitor) {
-        ClientScriptOutput(output, notified.toList(), cell?.callId ?: call.callId, media.toList())
+        ClientScriptOutput(output, notified.toList(), cell?.callId ?: call.callId, media.toList(), loaded.toList())
     }
 }
 

@@ -11,7 +11,10 @@ import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.GatewayCustomCall
 import splice.core.util.JsonScalars
+import splice.core.wire.ANTHROPIC_ASSISTANT_ROLE
+import splice.core.wire.AnthropicMessage
 import splice.core.wire.ToolDefinition
+import splice.core.wire.ToolResultBlock
 import splice.core.wire.ToolUseBlock
 import splice.dialect.responses.request.ResponsesDynamicToolChanges
 
@@ -28,6 +31,18 @@ internal class ClientScriptCalls {
     }
 
     fun listed(body: AnthropicTurnBody): Boolean = body.typed.tools.any { it.name == CLIENT_SCRIPT_TOOL }
+
+    /** The scripts the client has just answered, which the model has not read yet. */
+    fun unread(body: AnthropicTurnBody): List<String> =
+        results(body.typed.messages.takeLastWhile { it.role != ANTHROPIC_ASSISTANT_ROLE })
+            .mapNotNull { callId(it.toolUseId) }
+
+    /** What the client's own searches for its scripts answered ([loadId]). */
+    fun loads(body: AnthropicTurnBody): List<ToolResultBlock> =
+        results(body.typed.messages).filter { it.toolUseId.startsWith(LOAD_PREFIX) }
+
+    private fun results(messages: List<AnthropicMessage>): List<ToolResultBlock> =
+        messages.flatMap { it.content }.filterIsInstance<ToolResultBlock>()
 
     /** The script tool carries the model's scripts; no script calls it, and the model never sees it. */
     fun withoutTool(tools: ResponsesDynamicToolChanges.Availability): ResponsesDynamicToolChanges.Availability =
@@ -48,6 +63,9 @@ internal class ClientScriptCalls {
 
     fun callId(blockId: String): String? =
         blockId.takeIf { it.startsWith(BLOCK_PREFIX) }?.removePrefix(BLOCK_PREFIX)?.takeIf(String::isNotEmpty)
+
+    /** The client's own search for the tools that [callId]'s script found. */
+    fun loadId(callId: String): String = "$LOAD_PREFIX$callId"
 
     fun input(run: String, call: GatewayCustomCall): JsonObject = buildJsonObject {
         put(FIELD_RUN, run)
@@ -73,6 +91,7 @@ internal class ClientScriptCalls {
 
 // The block id's prefix. It differs from CODE_MODE_CLIENT_ID_PREFIX, which marks a parked script's nested call.
 private const val BLOCK_PREFIX = "toolu_script_"
+private const val LOAD_PREFIX = "toolu_load_"
 private const val FIELD_RUN = "run"
 private const val FIELD_SOURCE = "source"
 private const val FIELD_WAIT = "wait"

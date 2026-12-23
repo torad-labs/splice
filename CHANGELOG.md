@@ -13,6 +13,12 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Fixed
+- **GPT can call the MCP tools Claude Code holds back.** Claude Code sends most MCP tools' schemas only once its own
+  search has found them. A search in one of GPT's scripts did not count, so GPT found such a tool and could not call it,
+  or was told there was none. The session now loads what a script finds, and the next script can call it. A search for a
+  tool's short name, such as `preview_start`, or for its server's name finds it too.
+- With `client_scripts = false` or a remote door, a GPT script that searched for a tool was stopped by the note Claude Code
+  writes beside the answer. It now runs on.
 - **Sessions share MCP servers again.** `claude` on the gateway and Claude Desktop's Code tab started a copy of every
   MCP server for each session. Both now use the shared ones. A running session changes over when you restart it.
 - Claude Desktop reaches Splice's own MCP servers through a small relay (about 18 MB) where it ran a Java program for

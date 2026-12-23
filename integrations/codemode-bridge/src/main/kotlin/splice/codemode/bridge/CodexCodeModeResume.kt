@@ -169,7 +169,7 @@ internal class CodexCodeModeResume(
     }
 
     private suspend fun continueRuntime(record: CodeModeRecord, context: CodeModeRunContext): TurnOutcome {
-        val batch = results.runtime(record)
+        val batch = results.runtime(record, context.turn)
         return if (batch.isEmpty() && record.progress.pending.isNotEmpty()) {
             CodexCodeModeIncrementalOutcomes.waitingForResults(
                 registry,
@@ -250,9 +250,10 @@ internal class CodexCodeModeResume(
 
 /**
  * What the client added after a parked script's baseline that the script does not own (V4-336):
- * nothing; only role=system messages, which Claude Code sends for a peer's message, a task
- * notification or a hook's output, and which wait for the script's output when its every call is
- * answered; or STEERING, anything else the operator's side gave (typed text, an image, a replay item
- * nobody expected, a baseline that no longer matches), which stops the script as it always did.
+ * nothing; only SYSTEM text, which Claude Code itself writes for a peer's message, a task
+ * notification, a hook's output or a loaded tool, as role=system or in the person's place, and which
+ * waits for the script's output when its every call is answered; or STEERING, anything else the
+ * operator's side gave (typed text, an image, a replay item nobody expected, a baseline that no longer
+ * matches), which stops the script as it always did.
  */
 internal enum class CodeModeExtra { NONE, SYSTEM, STEERING }

@@ -4,11 +4,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.codemode.bridge.CODE_MODE_FIELD_ROLE
 import splice.codemode.bridge.CODE_MODE_FIELD_TYPE
+import splice.codemode.bridge.CODE_MODE_ROLE_USER
 import splice.codemode.bridge.CodeModeRecord
 import splice.codemode.bridge.CodexCodeModeHistoryCodec
 import splice.codemode.bridge.history.CodeModeDeliveredEchoes
 import splice.codemode.bridge.history.CodeModeOwnership
 import splice.codemode.bridge.history.CodeModeScriptPlacements
+import splice.core.client.ClientNotes
+import splice.core.util.JsonScalars
 import splice.dialect.responses.request.AssistantPhase
 import splice.dialect.responses.request.ResponsesAssistantText
 import splice.dialect.responses.request.ResponsesContextMessage
@@ -20,6 +23,7 @@ internal class CodeModeClientEchoes(
     scripts: CodeModeScriptPlacements,
 ) {
     private val delivered = CodeModeDeliveredEchoes(codec, scripts)
+    private val notes = ClientNotes()
 
     fun indexes(
         items: List<JsonElement>,
@@ -51,11 +55,15 @@ internal class CodeModeClientEchoes(
         return callback || index in followUps || isSystemMessage(item)
     }
 
+    /** Text for the model that the client wrote itself, some of it in the person's place. */
     fun isSystemMessage(element: JsonElement): Boolean {
         val item = element as? JsonObject
         val message = codec.string(item, CODE_MODE_FIELD_TYPE) in setOf("", "message")
-        return (message && codec.string(item, CODE_MODE_FIELD_ROLE) == ResponsesContextMessage.CLIENT_ROLE) ||
-            ResponsesContextMessage.isContext(item)
+        return ResponsesContextMessage.isContext(item) || message && when (codec.string(item, CODE_MODE_FIELD_ROLE)) {
+            ResponsesContextMessage.CLIENT_ROLE -> true
+            CODE_MODE_ROLE_USER -> JsonScalars.str(item, "content")?.let(notes::only) == true
+            else -> false
+        }
     }
 
     private fun echoedIndexes(

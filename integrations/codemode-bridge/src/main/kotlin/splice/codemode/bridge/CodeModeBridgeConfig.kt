@@ -6,6 +6,7 @@ import splice.codemode.bridge.catalog.CodeModeMcpSearchCatalog
 import splice.codemode.bridge.state.lease.CodeModeCellLease
 import splice.core.util.LogSink
 import splice.upstream.codemode.CodeModeCall
+import splice.upstream.codemode.CodeModeFoundTool
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeRuntime
 import splice.upstream.codemode.availability.CodeModeAvailability
@@ -96,7 +97,7 @@ public data class CodeModeStateLocation(
     val mcpSearch: CodeModeMcpSearchCatalog = CodeModeMcpSearchCatalog { emptyMap() },
 )
 
-/** V4-179: the two renderings of a turn's code-mode results that the script itself never sees. */
+/** V4-179: what a turn's code-mode results carry beside the text and value their script reads. */
 public data class CodeModeResultRendering(
     /** Per code-mode result id, the follow-up wire items its images render to (the ordinary dialect policy,
      *  rendered once by CodexCodeModeTurnBuilder). The record persists them and the history replays them. */
@@ -106,6 +107,11 @@ public data class CodeModeResultRendering(
     val legacy: List<CodeModeResult> = emptyList(),
     /** Sole-marker typed candidates; admission still requires scoped accepted state and a verified prefix. */
     val clearedCallbacks: Map<String, CodeModeCall> = emptyMap(),
+    /** Per code-mode result id, the tools it loaded, for the script's search. A record never keeps them: its replay
+     *  identity is its text. */
+    val loaded: Map<String, List<CodeModeFoundTool>> = emptyMap(),
+    /** What each search the client ran for one of its scripts answered, by that search's id (ClientScriptLoader). */
+    val loads: Map<String, String> = emptyMap(),
 ) {
     internal val verifiedCleared: MutableMap<String, MutableSet<String>> = mutableMapOf()
 

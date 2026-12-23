@@ -18,6 +18,7 @@ import splice.dialect.responses.request.ResponsesDynamicToolChanges
 import splice.dialect.responses.request.ResponsesSchemaTool
 import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.upstream.BuiltTurn
+import splice.upstream.RoundInterceptor
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.availability.CodeModeToolMode
 
@@ -38,8 +39,8 @@ internal class CodexCodeModeTurnBuilder(
     private val results = CodeModeClientResults(media)
     private val scriptCalls = ClientScriptCalls()
 
-    /** The provider's compaction flag is deliberately absent: the bridge rides a compaction exactly as it rides a
-     *  turn, so a preparation that could read the flag could also diverge on it (see [eligible]). */
+    /** The bridge rides a compaction exactly as it rides a turn, so nothing that shapes the request may read the
+     *  provider's compaction flag (see [eligible]). Only the choice of who answers it does ([clientScripts]). */
     fun prepare(
         body: AnthropicTurnBody,
         sessionId: String?,
@@ -64,8 +65,9 @@ internal class CodexCodeModeTurnBuilder(
         if (resolved.knownDefinitions.any { it.name == CODE_MODE_TOOL_NAME }) return built
         val cleared = CodeModeClearedCandidates.read(body)
         val loaded = CodeModeLoadedTools(body, resolved)
+        val parked = results.blocks(body)
+        val loads = scriptCalls.loads(body)
         val toolPolicy = catalogs.policy(body, built, resolved, requestedMode(built.meta.route.upstreamModel))
-            .copy(loadedNames = loaded.names(results.blocks(body)))
         val messages = CodeModeCatalogMessages(toolPolicy.modelMessages)
         val definitions = catalogs.definitions(body, built.requestBody, resolved)
         val turn = CodexCodeModeBridge.Turn(
@@ -78,6 +80,8 @@ internal class CodexCodeModeTurnBuilder(
                 toolMedia(body).filterKeys { it !in cleared },
                 legacyResults(body),
                 cleared,
+                loaded.byResult(parked),
+                loads.associate { it.toolUseId to results.value(it, loaded).output },
             ),
             catalog = splice.codemode.bridge.catalog.CodeModeTurnCatalog(
                 messages.functions(definitions),
@@ -86,9 +90,20 @@ internal class CodexCodeModeTurnBuilder(
                 manager.mcpSearch.entries(definitions).toMap(),
             ),
         )
-        val disableParallel = body.typed.toolChoice?.disableParallelToolUse == true
-        val scripts = if (scriptCalls.offered(body)) manager.clientScriptResults(results) else null
-        return CodeModePreparedSurface.prepare(manager, body, built, turn, disableParallel, scripts)
+        val scripts = if (scriptCalls.offered(body)) clientScripts(manager, body, turn, built.meta.compact) else null
+        return CodeModePreparedSurface.prepare(manager, body, built, turn, scripts)
+    }
+
+    /** What answers a turn whose scripts the client runs. */
+    private fun clientScripts(
+        manager: CodexCodeModeBridge,
+        body: AnthropicTurnBody,
+        turn: CodexCodeModeBridge.Turn,
+        compact: Boolean,
+    ): RoundInterceptor {
+        // A compaction must answer in text, and it drops the conversation the tools were found in.
+        val load = if (compact) null else manager.clientScripts.load(scriptCalls.unread(body), turn)
+        return load ?: manager.clientInterceptor(turn, results)
     }
 
     // 2026-09-21 (cache law, QuirksConfig.compactEffort): a compaction is built EXACTLY like a turn.

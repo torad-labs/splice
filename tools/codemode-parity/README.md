@@ -139,6 +139,9 @@ Known differences from Codex 0.179:
 - Codex replaces a sound in a result with a short note when its format is unknown, its data is broken
   or it is larger than 50 MiB. Splice sends it to OpenAI unchanged.
 - On a head without Code Mode, a custom tool call that the model was not offered still ends the turn.
+- `tool_search` puts the tools a query names, or whose names have all its words, before the rest, and finds them where
+  Codex's index does not hold the name: a search for `report` starts with `mcp__desk__report`, where Codex can start with
+  a tool that only describes a report. It also asks a client that has a tool search of its own, and joins the two answers.
 
 Candidate conformance runs before installation and exits successfully as
 `CANDIDATE_CONFORMANT` only after every candidate proof passes. Its sealed receipt

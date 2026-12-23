@@ -25,8 +25,9 @@ internal class ClientScriptInterceptor(
     override suspend fun intercept(body: RoundBody, sink: WireSink, postRound: InterceptedRoundPost): RoundResult {
         val sent = wire.upstream(wire.body(body))
         val result = if (postRound is RoundBodyPost) postRound.post(sent) else postRound(sent.text)
-        val round = (result as? RoundResult.Outcome)?.outcome as? TurnOutcome.Success ?: return result
-        if (round.handoffs.customCalls.isEmpty()) return result
+        if (result !is RoundResult.Outcome) return result
+        val round = scripts.reported(context.turn, result.outcome)
+        if (round !is TurnOutcome.Success || round.handoffs.customCalls.isEmpty()) return RoundResult.Outcome(round)
         for (call in round.handoffs.customCalls) {
             val index = sink.openTool(calls.blockId(call.callId), CLIENT_SCRIPT_TOOL)
             sink.inputJsonDelta(index, JsonWire.string(calls.input(scripts.register(context, call), call)))

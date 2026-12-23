@@ -170,6 +170,7 @@ client_scripts = false
 GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that call Claude Code's tools. Elsewhere, and with the setting off, splice parks a script each time it calls a tool and resumes it on the session's next request. A session on the door gets each script as one tool call, `mcp__splice-scripts__run`, and a small Claude Code mod that splice loads into the session runs the script's tool calls beside it. splice still runs the script itself. Nothing is parked between requests, so a script no longer ends early because its session moved on, and a script with many calls in a row finishes sooner.
 
 - The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
+- Claude Code holds back most MCP tools' schemas until its own `ToolSearch` finds them. When a script finds such tools, with `ToolSearch` or `tool_search`, the session runs one `ToolSearch` call that loads them, and the next script can call them.
 - A terminal shows a script as its steps, each as it runs, with the lines an edit changed. The expanded view (`ctrl+o`, or `verbose`) adds the script.
 - Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
 - Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.

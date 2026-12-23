@@ -27,6 +27,7 @@ import splice.codemode.bridge.CodeModeBridgeConfig
 import splice.codemode.bridge.CodeModeStateLocation
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.CodexCodeModeWiring
+import splice.codemode.bridge.clientscripts.ClientScripts
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
 import splice.core.turn.ReasoningDisplay
@@ -63,6 +64,9 @@ private const val SUMMARIZER = "You are a helpful AI assistant tasked with summa
 internal const val SUMMARY_ASK =
     "Your task is to create a detailed summary of the conversation so far, paying close attention to the requests."
 
+/** What Claude Code writes beside a result that loaded a tool, in the person's place. */
+internal const val TOOL_NOTE = "Tool loaded."
+
 /** Codex's result for a call that never ran (codex-rs context_manager/normalize.rs). */
 private const val ABORTED = "aborted"
 
@@ -97,7 +101,7 @@ private val TOOLS = buildJsonArray {
 internal class CodeModeConversation(
     val session: String,
     opening: String,
-    private val tools: JsonArray = TOOLS,
+    private var tools: JsonArray = TOOLS,
 ) {
     val messages = mutableListOf(message("user", JsonPrimitive(opening)))
     private var system: String? = null
@@ -115,17 +119,52 @@ internal class CodeModeConversation(
         return toolUses(content)
     }
 
-    fun result(id: String, text: String) {
-        messages += message(
-            "user",
-            buildJsonArray {
-                addJsonObject {
-                    put("type", "tool_result")
-                    put("tool_use_id", id)
-                    put("content", text)
-                }
-            },
-        )
+    fun result(id: String, text: String) = results(id to text)
+
+    /** The client answers every tool call of one message together: each call's id and its result's text. */
+    fun results(vararg answers: Pair<String, String>) {
+        messages += message("user", JsonArray(answers.map { (id, text) -> toolResult(id, JsonPrimitive(text)) }))
+    }
+
+    /** The client's ToolSearch call [id] found [found]: its result names them, with what Claude Code writes beside such
+     *  a result, and every request from now on declares those it had held back, marked as it marks them. */
+    fun loaded(id: String, vararg found: JsonObject) {
+        val references = found.map { tool ->
+            buildJsonObject {
+                put("type", "tool_reference")
+                put("tool_name", checkNotNull(tool["name"]))
+            }
+        }
+        val names = tools.map { it.jsonObject["name"] }
+        val (sent, heldBack) = found.partition { it["name"] in names }
+        val notes = if (sent.isEmpty()) {
+            listOf(TOOL_NOTE)
+        } else {
+            val known = sent.joinToString(", ") { JsonScalars.str(it, "name").orEmpty() }
+            val reminder = "Already available in this conversation: $known. Call it directly."
+            listOf("$TOOL_NOTE\n", "<system-reminder>\n$reminder\n</system-reminder>")
+        }
+        val texts = notes.map { note ->
+            buildJsonObject {
+                put("type", "text")
+                put("text", note)
+            }
+        }
+        messages += message("user", JsonArray(listOf(toolResult(id, JsonArray(references))) + texts))
+        tools = JsonArray(tools + heldBack.map(::heldBack))
+    }
+
+    /** The server of the held-back tool [tool] now describes it this way. */
+    fun changed(tool: JsonObject) {
+        tools = JsonArray(tools.map { if (it.jsonObject["name"] == tool["name"]) heldBack(tool) else it })
+    }
+
+    private fun heldBack(tool: JsonObject) = JsonObject(tool + ("defer_loading" to JsonPrimitive(true)))
+
+    private fun toolResult(id: String, content: JsonElement): JsonObject = buildJsonObject {
+        put("type", "tool_result")
+        put("tool_use_id", id)
+        put("content", content)
     }
 
     fun user(text: String) {
@@ -255,6 +294,10 @@ internal class ScriptedGpt {
     /** Reasoning, then [source] written for exec. The runtime reads its cell, whether it yields and whether it asks
      *  the client to Read from the source's words. */
     fun exec(source: String): GptAnswer = respond { n -> listOf(reasoning(n), execCall(n, source)) }
+
+    /** Reasoning, then [source] written for exec twice, the second script under the next number. */
+    fun execTwice(source: String): GptAnswer =
+        respond { n -> listOf(reasoning(n), execCall(n, source), execCall(++serial, source)) }
 
     fun waitOn(cell: String): GptAnswer = respond { n -> listOf(reasoning(n), waitCall(n, cell)) }
 
@@ -728,7 +771,13 @@ internal class BackendLedger(private val heads: ScriptedHeads, private val gpt: 
 }
 
 /** A codex head in code mode over the scripted backend, with a scripted runtime under it. */
-internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLedger, private val model: String) {
+internal class CodeModeRig(
+    val head: ScriptedHead,
+    private val ledger: BackendLedger,
+    private val model: String,
+    /** The scripts the client runs itself, as the mod's requests reach them. */
+    val clientScripts: ClientScripts,
+) {
 
     /** One request of [talk], answered by [answers] in order, the last repeating. A head that never answers fails
      *  the test with what the backend read and what the head logged, rather than holding the run. */
@@ -799,9 +848,10 @@ internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLe
             val (webSocket, model, runtime) = head
             val kind = if (webSocket) "codex-ws" else "codex"
             var prefix = ""
+            lateinit var bridge: CodexCodeModeBridge
             val scripted = heads.custom(kind) { tuning, log ->
                 prefix = tuning.catalog.discoveryPrefix
-                val bridge = CodexCodeModeBridge(
+                bridge = CodexCodeModeBridge(
                     CodeModeBridgeConfig(
                         runtimes = runtime,
                         state = CodeModeStateLocation(tmp.resolve("records-$kind"), tmp.resolve("legacy-$kind.json")),
@@ -828,7 +878,7 @@ internal class CodeModeRig(val head: ScriptedHead, private val ledger: BackendLe
                     codeMode = CodexCodeModeWiring(bridge, listOf(model)),
                 )
             }
-            return CodeModeRig(scripted, ledger, "$prefix$model")
+            return CodeModeRig(scripted, ledger, "$prefix$model", bridge.clientScripts)
         }
     }
 }

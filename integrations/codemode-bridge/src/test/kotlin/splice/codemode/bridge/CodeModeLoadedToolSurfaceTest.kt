@@ -42,9 +42,10 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
     fun `a tool loaded mid-conversation leaves the first item byte for byte as the turn before sent it`() {
         val builder = builder(ScriptedRuntime(ArrayDeque()))
         val before = builder.prepare(body(loaded = false), SESSION, built(listOf(READ, SEARCH)))
-        val after = builder.prepare(body(loaded = true), SESSION, built(listOf(READ, SEARCH, MONITOR)))
+        val after = builder.prepare(body(loaded = true), SESSION, built(listOf(READ, SEARCH)))
 
         assertEquals(firstItem(before), firstItem(after))
+        assertTrue("Some deferred nested tools may be omitted" in firstItem(before), firstItem(before))
     }
 
     @Test
@@ -63,7 +64,7 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
     @Test
     fun `the loaded tool stays callable from a cell`() = runTest {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Calls(listOf(call("cell-call", "Monitor"))))))
-        val prepared = builder(runtime).prepare(body(loaded = true), SESSION, built(listOf(READ, SEARCH, MONITOR)))
+        val prepared = builder(runtime).prepare(body(loaded = true), SESSION, built(listOf(READ, SEARCH)))
         val sink = RecordingSink()
         checkNotNull(prepared.roundInterceptor).intercept(prepared.requestBody.toString(), sink) {
             RoundResult.Outcome(outerOutcome())
@@ -84,7 +85,8 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
             (if (loaded) LOAD_HISTORY else "") + "]}",
     )
 
-    /** The Responses lite request the dialect built for those tools, as code mode receives it. */
+    /** The Responses lite request the dialect built for [tools], as code mode receives it. It declares no tool the client
+     *  held back. */
     private fun built(tools: List<String>): BuiltTurn {
         val base = built("gpt-6-astra", lite = true)
         val input = base.requestBody.getValue("input").jsonArray
@@ -104,14 +106,12 @@ private const val READ =
     """{"type":"function","name":"Read","description":"Reads a file.","parameters":{"type":"object"}}"""
 private const val SEARCH =
     """{"type":"function","name":"ToolSearch","description":"Fetches deferred tools.","parameters":{"type":"object"}}"""
-private const val MONITOR = """{"type":"function","name":"Monitor","description":"Start a background monitor.",""" +
-    """"parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}"""
 
 private val TOOLS = listOf(
     """{"name":"Read","description":"Reads a file.","input_schema":{"type":"object"}}""",
     """{"name":"ToolSearch","description":"Fetches deferred tools.","input_schema":{"type":"object"}}""",
-    """{"name":"Monitor","description":"Start a background monitor.","input_schema":{"type":"object",""" +
-        """"properties":{"command":{"type":"string"}},"required":["command"]}}""",
+    """{"name":"Monitor","description":"Start a background monitor.","defer_loading":true,""" +
+        """"input_schema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}""",
 )
 
 private val LOAD_HISTORY =

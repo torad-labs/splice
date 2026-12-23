@@ -5,7 +5,6 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.client.SESSION_HEADER
-import splice.core.config.UserHome
 import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -22,15 +21,16 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
 
 /** Only DesktopDoor.answer, after checking the local door key. A key at the network listener is not enough. */
-internal object DoorProjects {
+internal class DoorProjects(private val home: Path) {
     private val forwarded = setOf("forwarded", "x-real-ip", "via")
+    private val registration = ProjectRegistration(home)
 
     public fun witness(call: ApplicationCall, caller: DoorCaller, body: JsonObject): ProjectWitness? {
         if (caller !is TerminalCaller && caller !is DesktopCaller) return null
         val id = session(call.request.headers, body) ?: return null
         val peer = call.request.local
         val socket = LinuxDoorSocket(peer.remoteAddress, peer.remotePort, peer.localAddress, peer.localPort)
-        return DoorProject(id, socket)
+        return DoorProject(id, socket, home, registration)
     }
 
     /** Claims select a record to verify. Ambiguity withholds extensions without changing normal turn routing. */
@@ -55,7 +55,8 @@ internal object DoorProjects {
 internal class DoorProject(
     private val id: String,
     private val socket: LinuxDoorSocket,
-    private val home: Path = UserHome.dir(),
+    private val home: Path,
+    private val registration: ProjectRegistration,
 ) : ProjectWitness {
     private data class Bound(val process: NativeProcess, val inode: String, val root: Path, val directory: String)
 
@@ -80,7 +81,7 @@ internal class DoorProject(
         if (!Files.isDirectory(mods, NOFOLLOW_LINKS) || !Files.isDirectory(mods.parent, NOFOLLOW_LINKS)) return null
         val root = candidate.toRealPath()
         if (root.parent == null || root == home.toRealPath()) return null
-        return ProjectRegistration(home).trusted(id, root).mapNotNull { verified(it, root) }.singleOrNull()
+        return registration.trusted(id, root).mapNotNull { verified(it, root) }.singleOrNull()
     }
 
     /** [process] as the caller: on Linux only the one that holds this request's connection. */

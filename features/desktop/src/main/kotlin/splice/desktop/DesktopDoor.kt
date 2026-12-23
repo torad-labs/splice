@@ -17,6 +17,7 @@ import io.ktor.server.application.ApplicationCall
 import kotlinx.serialization.json.JsonObject
 import splice.client.desktop.GatewayDiscovery
 import splice.core.client.SESSION_HEADER
+import splice.core.config.UserHome
 import splice.core.json.SpliceJson
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.util.JsonScalars
@@ -52,6 +53,7 @@ public class DesktopDoor(
     private val windows = DoorAppWindows(desktop)
     private val discovery = GatewayDiscovery()
     private val gatewayModels = GatewayModels()
+    private val projects = DoorProjects(UserHome.dir())
 
     /** `POST /door/v1/messages`, with or without `?beta=true`. */
     public suspend fun messages(call: ApplicationCall): Unit = answer(call, counting = false)
@@ -125,7 +127,7 @@ public class DesktopDoor(
         val route = routing.of(lineup, ask, caller.default(lineup), caller.runsNamedModels)
             ?: desktopOnlyRoute(call, caller, lineup, ask)
             ?: return
-        val project = if (local && !counting) DoorProjects.witness(call, caller, request) else null
+        val project = if (local && !counting) projects.witness(call, caller, request) else null
         val admission = DoorAdmission(caller.window(lineup), project)
         val resolved = windows.resolve(headers, ask, lineup, route).copy(admission = admission)
         toProvider.send(call, caller, route, resolved, counting)

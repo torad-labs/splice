@@ -16,12 +16,16 @@ private const val GRANT_ACCEPTED = "hasTrustDialogAccepted"
 /** Claude Code trusts a folder when its `projects` record, or one of a parent up to the folder's git root, carries
  *  `hasTrustDialogAccepted: true` (bundle fn dS). Without a git root only the folder's own record counts. */
 public class ClaudeFolderGrant {
-    /** Whether [state], a `.claude.json` already read, trusts [folder], an absolute real path. */
-    public fun trusted(state: JsonObject, folder: Path): Boolean {
-        val projects = state[GRANT_PROJECTS] as? JsonObject ?: return false
+    /** The folders [state], a `.claude.json` already read, carries that grant for, as it spells them: a copy, so a
+     *  caller that keeps it does not keep [state]. */
+    public fun accepted(state: JsonObject): Set<String> = (state[GRANT_PROJECTS] as? JsonObject).orEmpty()
+        .filterValues { (it as? JsonObject)?.get(GRANT_ACCEPTED) == JsonPrimitive(true) }
+        .keys.toSet()
+
+    /** Whether the folders a `.claude.json` [accepted] trust [folder], an absolute real path. */
+    public fun trusted(accepted: Set<String>, folder: Path): Boolean {
         val root = gitRoot(folder)
         val lineage = generateSequence(folder) { dir -> dir.parent?.takeIf { dir != root } }.toList()
-        val accepted = projects.filterValues { (it as? JsonObject)?.get(GRANT_ACCEPTED) == JsonPrimitive(true) }.keys
         if (lineage.any { it.toString() in accepted }) return true
         // A record spelled through a link names the folder the link reaches: on macOS /tmp is /private/tmp, and a
         // session's real folder still finds the record written under the spelling the client was started in.

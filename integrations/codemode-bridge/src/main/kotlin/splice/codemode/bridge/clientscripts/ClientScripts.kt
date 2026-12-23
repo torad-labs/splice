@@ -83,14 +83,18 @@ public class ClientScripts internal constructor(
             sessions.remove(owner)
             engine.closeSession(owner)
         }
-        outputs.trimBefore(config.clock.millis() - config.retention.ttl.inWholeMilliseconds)
+        trimOutputs()
     }
 
     internal fun clear() {
         runs.clear()
         sessions.clear()
         engine.clear()
+        // The next daemon goes by the files alone, so what was asked for since the last sweep reaches them now.
+        trimOutputs()
     }
+
+    private fun trimOutputs() = outputs.trimBefore(config.clock.millis() - config.retention.ttl.inWholeMilliseconds)
 }
 
 // why: a client that reads a script asks again every four minutes at most, so one silent this long has gone.

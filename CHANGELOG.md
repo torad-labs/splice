@@ -38,6 +38,9 @@
 - A project's tools work in an answer that is still going when Splice restarts. The call waits for the project's mods to
   load again and then runs, where it failed with "no longer running"; the same goes for a call made while its mod
   reloads. A result that was on its way when Splice restarted is no longer lost.
+- GPT keeps the full output of its earlier scripts, images included, in a session that stays busy for more than a day.
+  Splice deleted the saved copies while the session still used them, so after a restart GPT got Claude Code's shortened
+  text instead.
 - The result of a project's tool, a mode's or an advisor's reaches the model. When the model called one together
   with Claude Code's own tools, the result was dropped if Claude Code sent the conversation back without its thinking,
   as Haiku sessions do.

@@ -44,7 +44,7 @@ internal class CodeModeGatewaySettingsProbe(
                         "configured",
                         buildJsonObject {
                             put("codeModeDefaultExecYieldTimeMs", 1)
-                            put("codeModeToolDescriptionFirst", true); put("codeModeShowCellOverhead", true)
+                            put("codeModeToolDescriptionFirst", false); put("codeModeShowCellOverhead", true)
                             put("codeModeToolInputSchemaMaxBytes", CUSTOM_SCHEMA_BUDGET)
                         },
                     ),

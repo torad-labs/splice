@@ -10,6 +10,7 @@ import splice.core.util.JsonScalars
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.failure.CodeModeInfrastructureException
+import splice.upstream.failure.CodeModeToolException
 import splice.upstream.failure.CodeModeWorkerLostException
 
 /** Dispatch is independent of observations so callback replies and termination can release a live cell. */
@@ -47,6 +48,8 @@ internal class CodeModeParityProtocol(
                     failed(id, error.message.orEmpty(), "splice.upstream.failure.CodeModeWorkerLostException")
                 } catch (error: CodeModeInfrastructureException) {
                     failed(id, error.message.orEmpty(), "splice.upstream.failure.CodeModeInfrastructureException")
+                } catch (error: CodeModeToolException) {
+                    failed(id, error.diagnostic, "splice.upstream.failure.CodeModeToolException")
                 } catch (error: IllegalArgumentException) {
                     failed(id, error.message.orEmpty())
                 } catch (error: IllegalStateException) {
@@ -64,7 +67,7 @@ internal class CodeModeParityProtocol(
         val session = JsonScalars.str(request, "sessionId").orEmpty()
         when (JsonScalars.str(request, "method")) {
             "session/open" -> {
-                runtime.openNativeSession(session)
+                cells.open(session)
                 frames.send(
                     CodeModeParityMessages.response(id, CodeModeParityMessages.session(session, "session/ready")),
                 )

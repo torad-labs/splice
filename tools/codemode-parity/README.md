@@ -76,6 +76,12 @@ bun tools/codemode-parity qualify-current \
   --evidence /absolute/current-artifacts
 ```
 
+`CODEX_REFERENCE_REPO` must name a Codex clone for this command, because the historical
+formatter reads an older revision that no release tag points to. The clone needs both
+`sourceRevision` in `contract.json` and `sourceRevision` in `current-reference.json`.
+The interactive scenarios run the installed Claude Code version that `interactive-gateway.ts`
+names. They see only `/usr/bin`, `/bin` and Java's folder on `PATH`.
+
 Compiler-backed source selection is explicit: add
 `--compiler-bindings /absolute/reviewed-proof-manifest.json` to inventory generation,
 `inventory-check`, `qualify-current`, `attest-install-current`, and `readiness`.
@@ -102,11 +108,11 @@ verified native identities on other packaged targets are separate claims.
 Normal gate tests validate the verifier mechanism; their green result does not
 qualify the product.
 
-The 0.179 ledger lists 35,553 source units. 509 are compared with Splice through named
-mandatory cases, 927 belong to the packaged host, and 33,955 are context that a source
-predicate excludes. The other 162 are unreviewed, and 53 references are unresolved.
-These are completeness blockers for `inventory-check` and `qualify-current`. Each one
-needs a concrete witness or an explicit source predicate; a path or file name is not one.
+The 0.179 ledger lists 35,553 source units. 633 are compared with Splice through named
+mandatory cases, 927 belong to the packaged host, and 33,993 are context that a source
+predicate excludes. None is unreviewed and no reference is unresolved. Either would be a
+completeness blocker for `inventory-check` and `qualify-current`. Each unit needs a
+concrete witness or an explicit source predicate; a path or file name is not one.
 
 A reviewed exclusion can name the functions its unit is reached through (`through` in
 `current-context.json.gz`), for example the approval review that Codex runs before its own

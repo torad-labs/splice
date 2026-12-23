@@ -16,7 +16,7 @@ import { tokenizerFixtures, assertTokenizerCorpus } from "./current-tokenizer-fi
 import { coreValueWitnesses, originalCoreSources } from "./current-core-values";
 import { runCurrentCoreApi } from "./current-core-api";
 import { budgetBoundaryFixtures } from "./current-boundary-fixtures";
-import { jsonCorpusFixtures, assertJsonCorpus } from "./current-json-fixtures";
+import { jsonCorpusFixtures, assertJsonCorpus, inJsonCorpus } from "./current-json-fixtures";
 import { audioFixtures } from "./current-audio-fixtures";
 import { assertMcpSearchRank, mcpSearchRankFixtures } from "./current-cli/mcp-search-cases";
 
@@ -229,7 +229,7 @@ export async function runCurrentCore(java: string, jar: string, probeRunner: str
     const uniqueFixtures = [...new Map(fixtures.map(fixture => [fixture.id, fixture])).values()];
     fixtures.splice(0, fixtures.length, ...uniqueFixtures);
     assertTokenizerCorpus(fixtures.filter(fixture => fixture.operation === "tokenize"));
-    assertJsonCorpus(fixtures.filter(fixture => fixture.corpus?.startsWith("json-")));
+    assertJsonCorpus(fixtures.filter(inJsonCorpus));
     const input = fixtures.map(value => JSON.stringify(value)).join("\n") + "\n"; await save("input.jsonl", input);
     const reference = await capturedCommand([resolve(directory, "target/debug/splice-current-core-oracle")], directory, input, 180_000);
     const candidate = await capturedCommand(candidateCommand(java, jar, probeRunner, "--current-core-fixture", runId), directory, input, 180_000);

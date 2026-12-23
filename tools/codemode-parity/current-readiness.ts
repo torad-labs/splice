@@ -124,7 +124,7 @@ export async function inspectCurrentReceipt(receipt: CurrentReceipt | undefined,
   const caseWitnesses = (receipt.executions ?? []).flatMap(execution => execution.cases ?? []);
   findings.push(...await coreCorpusFindings(receipt.executions?.find(execution => execution.id === "current.tools-and-description"), receipt.runId));
   findings.push(...await executedCaseWitnessFindings(caseWitnesses.filter(witness => witness.producer === undefined || witness.producer === "core-source") as CoreCaseWitness[], inventory, receipt.runId));
-  findings.push(...await apiWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-api-llvm") as ApiCaseWitness[], inventory, receipt.runId, receipt.candidateJar));
+  findings.push(...await apiWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-api-llvm") as ApiCaseWitness[], inventory, receipt.runId, receipt.candidateJar, receipt.probeRunner));
   if (receipt.probeRunner) {
     findings.push(...await sourceCliWitnessFindings(caseWitnesses.filter(witness => witness.producer === "core-cli-llvm") as CliSourceCaseWitness[], inventory, receipt.runId, receipt.candidateJar, lock, receipt.probeRunner));
     findings.push(...await cliControlFindings(receipt.executions?.find(entry => entry.id === "current.gateway-history"), receipt.runId, lock, receipt.candidateJar, receipt.reference, receipt.probeRunner, inventory));

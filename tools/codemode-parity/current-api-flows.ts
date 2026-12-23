@@ -28,7 +28,7 @@ export function assertCurrentHeadSettings(value: any, nonce: string): void {
     const outputs = outputItems(post, `settings-${label}-${nonce}`).concat(outputItems(post, `settings-wait-${label}-${nonce}`));
     const texts = textParts(outputs); assert.ok(texts.includes(`settings-${label}-completed`));
     const catalog = texts.find(text => text.includes("Health check") && text.includes("Namespace guidance.")); assert.ok(catalog, "actual native ALL_TOOLS metadata omitted namespace/tool documentation");
-    assert.equal(catalog.indexOf("Health check") < catalog.indexOf("Namespace guidance."), label === "configured", "head description order did not reach native tool metadata");
+    assert.equal(catalog.indexOf("Health check") < catalog.indexOf("Namespace guidance."), label === "default", "head description order did not reach native tool metadata");
     const headers = outputs.map(item => item.output?.[0]?.text).filter((item: any) => typeof item === "string");
     if (label === "configured") assert.ok(headers.some((header: string) => /\(code-mode .* seconds; overhead .* seconds\)/.test(header)), "configured actual provider output omitted cell overhead");
     else assert.equal(headers.some((header: string) => header.includes("(code-mode ")), false);

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { recordHandledError } from "../gate/src/lib/handled-error";
 
 type Obj = Record<string, any>;
+/** The only API key the isolated client is ever given. It is not a credential. */
+export const SYNTHETIC_CLIENT_KEY = "SYNTHETIC_PROBE_CLIENT_ONLY";
 const TERM_GRACE_MS = 250;
 const KILL_REAP_MS = 1000;
 
@@ -49,7 +51,7 @@ export async function interactiveClient(options: {
   timeoutMs: number;
 }): Promise<InteractiveClientResult> {
   const root = join(options.env.CLAUDE_CONFIG_DIR!, "projects");
-  if (options.env.ANTHROPIC_API_KEY !== "synthetic-probe-client-only") {
+  if (options.env.ANTHROPIC_API_KEY !== SYNTHETIC_CLIENT_KEY) {
     throw new Error("interactive fixture accepts only its isolated synthetic API key");
   }
   let tail = "", terminalBytes = 0, fixtureKeyAccepted = false;
@@ -74,7 +76,8 @@ export async function interactiveClient(options: {
           fixtureKeyAccepted = true;
           terminal.write("\x1b[A\r");
         }
-        if (requestedExit && !confirmedExit && plain.includes("PressCtrl-Dagaintoexit")) {
+        // 2.1.310 asked "Press Ctrl-D again to exit"; 2.1.355 asks "ctrl+d again to exit" and redraws only the letters that change.
+        if (requestedExit && !confirmedExit && /ctrl[-+]dagain/i.test(plain)) {
           confirmedExit = true;
           terminal.write("\x04");
         }

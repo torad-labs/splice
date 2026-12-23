@@ -20,7 +20,7 @@ class SessionProjectTest {
         val live = tmp.resolve("live-project").toAbsolutePath()
         val transcript = tmp.resolve("old-project").toAbsolutePath()
         Files.writeString(
-            sessions.resolve("worker.json"),
+            sessions.resolve("4101.json"),
             """{"sessionId":"session-1","cwd":"$live"}""",
         )
         val encoded = Files.createDirectories(projects.resolve("-old-project"))
@@ -53,9 +53,9 @@ class SessionProjectTest {
     fun `unknown malformed and relative projects degrade to no project`() {
         val sessions = Files.createDirectories(tmp.resolve("sessions"))
         val projects = Files.createDirectories(tmp.resolve("projects"))
-        Files.writeString(sessions.resolve("broken.json"), "not json")
+        Files.writeString(sessions.resolve("4102.json"), "not json")
         Files.writeString(
-            sessions.resolve("relative.json"),
+            sessions.resolve("4103.json"),
             """{"sessionId":"relative","cwd":"not/absolute"}""",
         )
 
@@ -66,12 +66,29 @@ class SessionProjectTest {
         assertNull(resolver.projectFor(null))
     }
 
+    /** The folder is shared: only the name Claude Code gives a registration makes a file one, whatever it holds. */
+    @Test
+    fun `a file not named for a pid names no project`() {
+        val sessions = Files.createDirectories(tmp.resolve("sessions"))
+        val projects = Files.createDirectories(tmp.resolve("projects"))
+        val cwd = tmp.resolve("live-project").toAbsolutePath()
+        val row = """{"sessionId":"shared","cwd":"$cwd"}"""
+        for (name in listOf("acp-map-4101.json", "4101-copy.json", "04101.json", "4101.json.tmp", "4101")) {
+            Files.writeString(sessions.resolve(name), row)
+        }
+        val resolver = SessionProject(sessions, projects)
+        assertNull(resolver.projectFor("shared"))
+
+        Files.writeString(sessions.resolve("4101.json"), row)
+        assertEquals(cwd.normalize(), resolver.projectFor("shared"))
+    }
+
     @Test
     fun `successful registry lookup is invalidated by registry disappearance`() {
         val sessions = Files.createDirectories(tmp.resolve("sessions"))
         val projects = Files.createDirectories(tmp.resolve("projects"))
         val cwd = tmp.resolve("cached-project").toAbsolutePath()
-        val registry = sessions.resolve("worker.json")
+        val registry = sessions.resolve("4101.json")
         Files.writeString(registry, """{"sessionId":"cached","cwd":"$cwd"}""")
         var now = 0L
         val resolver = SessionProject(sessions, projects, ElapsedClock { now })
@@ -91,7 +108,7 @@ class SessionProjectTest {
         val resolver = SessionProject(sessions, projects, ElapsedClock { now })
 
         assertNull(resolver.projectFor("new"))
-        Files.writeString(sessions.resolve("new.json"), """{"sessionId":"new","cwd":"$cwd"}""")
+        Files.writeString(sessions.resolve("4104.json"), """{"sessionId":"new","cwd":"$cwd"}""")
         assertEquals(cwd.normalize(), resolver.projectFor("new"))
         now = 5_000L
         assertEquals(cwd.normalize(), resolver.projectFor("new"))
@@ -118,7 +135,7 @@ class SessionProjectTest {
         val sessions = Files.createDirectories(tmp.resolve("sessions"))
         val projects = Files.createDirectories(tmp.resolve("projects"))
         val cwd = tmp.resolve("cached-project").toAbsolutePath()
-        val registry = sessions.resolve("worker.json")
+        val registry = sessions.resolve("4101.json")
         Files.writeString(registry, """{"sessionId":"cached","cwd":"$cwd"}""")
         val resolver = SessionProject(sessions, projects, ElapsedClock { 0L })
         assertEquals(cwd.normalize(), resolver.projectFor("cached"))

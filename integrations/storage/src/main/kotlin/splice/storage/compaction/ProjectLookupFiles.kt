@@ -12,6 +12,7 @@ import splice.core.util.JsonScalars
 import splice.storage.io.PathProbe
 import java.io.IOException
 import java.io.UncheckedIOException
+import java.nio.file.DirectoryStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -31,15 +32,22 @@ internal class ProjectLookupFiles(private val clock: ElapsedClock, private val h
     private val registrations = ProjectEvidenceCache<ProjectRegistration>(heap)
     private val transcripts = ProjectEvidenceCache<TranscriptProject>(heap)
 
-    fun entries(dir: Path): List<Path> {
+    /** What [dir] holds that [kept] accepts; a folder is always asked with the same [kept]. The rest is left out before
+     *  the listing is cached, so other programs' files in a sessions folder take none of the cache's bytes. */
+    fun entries(dir: Path, kept: DirectoryStream.Filter<Path> = DirectoryStream.Filter { true }): List<Path> {
         val started = clock()
         val evidence = ProjectEvidenceReader.read(dir) ?: return emptyList()
         if (!evidence.directory) return emptyList()
-        return directories.lookup(dir, evidence)?.value ?: inventory(dir, evidence, started)
+        return directories.lookup(dir, evidence)?.value ?: inventory(dir, kept, evidence, started)
     }
 
-    private fun inventory(dir: Path, evidence: ProjectEvidence, started: Long): List<Path> {
-        val entries = list(dir) ?: return emptyList()
+    private fun inventory(
+        dir: Path,
+        kept: DirectoryStream.Filter<Path>,
+        evidence: ProjectEvidence,
+        started: Long,
+    ): List<Path> {
+        val entries = list(dir, kept) ?: return emptyList()
         if (ProjectEvidenceReader.read(dir) == evidence) {
             val bytes = pathBytes(dir) + entries.sumOf(::pathBytes)
             directories.remember(dir, evidence, entries, bytes, started)
@@ -49,8 +57,8 @@ internal class ProjectLookupFiles(private val clock: ElapsedClock, private val h
         return entries
     }
 
-    private fun list(dir: Path): List<Path>? = try {
-        Files.list(dir).use { it.toList() }
+    private fun list(dir: Path, kept: DirectoryStream.Filter<Path>): List<Path>? = try {
+        Files.list(dir).use { it.filter(kept::accept).toList() }
     } catch (failure: IOException) {
         HandledFailures.record("project_lookup.list_dir", failure)
         null

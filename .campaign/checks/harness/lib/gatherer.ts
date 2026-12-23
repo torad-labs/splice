@@ -479,10 +479,11 @@ export function folder(s: Splice, name: string): string {
 }
 
 /** Session `session` registered under the Claude config folder `dir` the way Claude Code registers a running one,
- *  in `cwd`: its live record in `sessions/`, and its transcript under `projects/`, which holds the message typed. */
+ *  in `cwd`: its live record in `sessions/`, and its transcript under `projects/`, which holds the message typed. Claude
+ *  Code names a record by its pid; sessions here share this process, so each one is named by a number of its own. */
 export function register(dir: string, session: string, cwd: string, typed = ""): void {
   mkdirSync(join(dir, "sessions"), { recursive: true });
-  writeFileSync(join(dir, "sessions", `${process.pid}-${session.slice(0, 8)}.json`), JSON.stringify({ pid: process.pid, sessionId: session, cwd, startedAt: Date.now() }));
+  writeFileSync(join(dir, "sessions", `${Bun.hash.crc32(session)}.json`), JSON.stringify({ pid: process.pid, sessionId: session, cwd, startedAt: Date.now() }));
   const project = join(dir, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(project, { recursive: true });
   const row = { type: "user", sessionId: session, cwd, uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: "user", content: typed } };

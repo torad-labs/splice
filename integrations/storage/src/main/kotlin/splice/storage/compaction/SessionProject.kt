@@ -23,6 +23,7 @@ import splice.core.memory.HeapReservations
 import splice.core.util.ElapsedClock
 import splice.core.util.MonoClock
 import splice.storage.io.PathProbe
+import splice.storage.process.SessionRegistrationFiles
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -54,8 +55,7 @@ public class SessionProject(
         val read = HashSet<Path>()
         return sessionsDirs.asSequence()
             .filter { read.add(realPath(it)) }
-            .flatMap { files.entries(it).asSequence() }
-            .filter { it.fileName.toString().endsWith(".json") }
+            .flatMap { files.entries(it, SessionRegistrationFiles).asSequence() }
             .mapNotNull(files::registration)
             .firstOrNull { it.sessionId == sessionId }
             ?.cwd

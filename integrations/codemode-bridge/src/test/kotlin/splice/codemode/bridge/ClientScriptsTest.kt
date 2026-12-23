@@ -31,6 +31,8 @@ import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.NativeCodeModeNotification
 import splice.upstream.codemode.NativeCodeModeOptions
+import java.time.Clock
+import kotlin.time.Duration.Companion.hours
 
 /** A client that lists the script tool runs GPT's scripts itself; every other client keeps the parked path. */
 class ClientScriptsTest : CodeModeBridgeTestSupport() {
@@ -83,6 +85,63 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         assertTrue("data:image/png;base64,$ONE_PIXEL" in answered.toString(), answered.toString())
         assertFalse("what the client kept" in answered.toString(), answered.toString())
         assertEquals(first, restarted)
+    }
+
+    @Test
+    fun `an output the conversation keeps sending outlives a day, and one it dropped does not`() = runTest {
+        val clock = MutableClock(System.currentTimeMillis())
+        val client = Client(Engine(CodeModeStep.Completed("one"), CodeModeStep.Completed("two")), clock)
+        val kept = history(client.ran(exec("c1", "text('one')")), CLIENT_COPY)
+        val dropped = history(client.ran(exec("c2", "text('two')")), CLIENT_COPY)
+        val sent = client.prepare(history = kept).requestBody
+
+        for (hour in 1..30) {
+            clock.now += 1.hours.inWholeMilliseconds
+            // As a compaction does, the third hour leaves the second script out of the history from then on.
+            client.prepare(history = if (hour < 3) kept + dropped else kept)
+            client.scripts.sweep()
+        }
+
+        val restarted = Client(Engine(), clock)
+        assertFalse(CLIENT_COPY in sent.toString(), sent.toString())
+        assertEquals(sent, restarted.prepare(history = kept).requestBody)
+        val expired = restarted.prepare(history = dropped).requestBody.getValue("input").jsonArray.last().jsonObject
+        assertEquals(CLIENT_COPY, JsonScalars.str(expired, "output"))
+    }
+
+    @Test
+    fun `an output last sent just before a restart is kept for a day from then`() = runTest {
+        val clock = MutableClock(System.currentTimeMillis())
+        val client = Client(Engine(CodeModeStep.Completed("one")), clock)
+        val script = history(client.ran(exec("c1", "text('one')")), CLIENT_COPY)
+        clock.now += 20.hours.inWholeMilliseconds
+        val sent = client.prepare(history = script).requestBody
+        client.handOver()
+        client.end()
+
+        clock.now += 20.hours.inWholeMilliseconds
+        val restarted = Client(Engine(), clock)
+        restarted.scripts.sweep()
+        assertFalse(CLIENT_COPY in sent.toString(), sent.toString())
+        assertEquals(sent, restarted.prepare(history = script).requestBody)
+    }
+
+    @Test
+    fun `a daemon that ends after handing over leaves the next one's later use in place`() = runTest {
+        val clock = MutableClock(System.currentTimeMillis())
+        val client = Client(Engine(CodeModeStep.Completed("one")), clock)
+        val script = history(client.ran(exec("c1", "text('one')")), CLIENT_COPY)
+        val sent = client.prepare(history = script).requestBody
+        client.handOver()
+        clock.now += 2.hours.inWholeMilliseconds
+        Client(Engine(), clock).prepare(history = script)
+        client.end()
+
+        clock.now += 23.hours.inWholeMilliseconds
+        val restarted = Client(Engine(), clock)
+        restarted.scripts.sweep()
+        assertFalse(CLIENT_COPY in sent.toString(), sent.toString())
+        assertEquals(sent, restarted.prepare(history = script).requestBody)
     }
 
     @Test
@@ -241,8 +300,8 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         assertNull(client.scripts.step("0f0f0f0f-0000-0000-0000-000000000000", ClientScriptRequest()))
     }
 
-    private inner class Client(val engine: Engine) {
-        private val bridge = bridge(engine)
+    private inner class Client(val engine: Engine, clock: Clock = MutableClock(1_000)) {
+        private val bridge = bridge(engine, clock = clock)
         val scripts = bridge.clientScripts
         private val builder = CodexCodeModeTurnBuilder(bridge, media(), codeModeOnly = backendCodeModeOnly)
 
@@ -279,6 +338,22 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             val id = run(round(call).sink.tools.single().args.toString())
             return checkNotNull(scripts.step(id, ClientScriptRequest())?.done)
         }
+
+        /** Runs [call]'s script to its end, and gives the tool call the client keeps for it. */
+        suspend fun ran(call: GatewayCustomCall): SeenTool {
+            val sent = round(call).sink.tools.single()
+            checkNotNull(scripts.step(run(sent.args.toString()), ClientScriptRequest())?.done)
+            return sent
+        }
+
+        /** `splice restart`: the next daemon starts here, while this one finishes the answers it is giving. */
+        fun handOver() {
+            bridge.onHeadRetire()
+            bridge.onProviderStop()
+        }
+
+        /** The daemon that handed over has given its last answer. */
+        fun end() = bridge.onHeadStop()
     }
 
     private data class Round(val sink: RecordingSink, val outcome: TurnOutcome.Success)
@@ -363,6 +438,8 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         }
     }
 }
+
+private const val CLIENT_COPY = "what the client kept"
 
 private const val ONE_PIXEL =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="

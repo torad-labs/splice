@@ -17,6 +17,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
 import java.time.Clock
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /** What a finished script gave the model: its output as the Responses wire carries it, the progress it reported on
  *  the way, named for the exec that reported it, and the images its calls read. */
@@ -37,6 +39,10 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     private val hot = LinkedHashMap<String, Pair<ClientScriptOutput, Int>>(HOT_INITIAL, LruSizing.LOAD_FACTOR, true)
     private var hotChars = 0L
 
+    // When each output found in memory was last asked for, until a trim gives its file that time. A request looks up
+    // every script in its history, so a lookup writes nothing.
+    private val askedAt = ConcurrentHashMap<String, Instant>()
+
     fun save(callId: String, output: ClientScriptOutput) {
         val text = json.encodeToString(ClientScriptOutput.serializer(), output)
         remember(callId, output, text.length)
@@ -53,7 +59,11 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
         }
     }
 
-    fun find(callId: String): ClientScriptOutput? = synchronized(hot) { hot[callId]?.first } ?: read(callId)
+    fun find(callId: String): ClientScriptOutput? {
+        val held = synchronized(hot) { hot[callId]?.first } ?: return read(callId)
+        askedAt[callId] = clock.instant()
+        return held
+    }
 
     private fun remember(callId: String, output: ClientScriptOutput, chars: Int): Unit = synchronized(hot) {
         hot.put(callId, output to chars)?.let { hotChars -= it.second }
@@ -86,6 +96,7 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
     /** Saved outputs last asked for before [beforeMs] go; a conversation resumed later sends the client's copy. */
     fun trimBefore(beforeMs: Long) {
         try {
+            dateFiles()
             if (!Files.isDirectory(dir)) return
             Files.newDirectoryStream(dir).use { files ->
                 files.filter { Files.getLastModifiedTime(it).toMillis() < beforeMs }.forEach(Files::deleteIfExists)
@@ -93,6 +104,16 @@ internal class ClientScriptOutputs(state: CodeModeStateLocation, private val clo
         } catch (failure: IOException) {
             HandledFailures.record("codemode.clientScripts.output_sweep", failure)
         }
+    }
+
+    /** Moves each file's time up to when its output was last asked for. A daemon that handed over may find a later time
+     *  there, from the next one. An output kept in memory alone has no file. */
+    private fun dateFiles() = askedAt.forEach { (callId, at) ->
+        val path = file(callId)
+        if (Files.exists(path) && Files.getLastModifiedTime(path).toInstant() < at) {
+            Files.setLastModifiedTime(path, FileTime.from(at))
+        }
+        askedAt.remove(callId, at)
     }
 
     // A model's call id names no file: it is hashed, so nothing in it can reach outside the folder.

@@ -19,7 +19,7 @@ export function ciSelection(root: string, changed: readonly string[]) {
     ...declaredProjectDeps(readFileSync(join(root, module.dir, "build.gradle.kts"), "utf8"), true),
   ])]]));
   const scope = repoScope();
-  const executionInputs = ["tools/gate/ci.init.gradle", "tools/gate/src/ci/**", "tools/gate/src/ci-coverage/**", "tools/gate/src/commands/ci.ts", "tools/gate/config/ci-*.json", ".github/workflows/ci.yml", ".github/workflows/coverage.yml", ".github/actions/ci-setup/**"];
+  const executionInputs = ["tools/gate/ci.init.gradle", "tools/gate/src/ci/**", "tools/gate/src/ci-coverage/**", "tools/gate/src/commands/ci.ts", "tools/gate/config/ci-*.json", ".github/workflows/ci.yml", ".github/workflows/coverage.yml", ".github/actions/**"];
   return prePushScope({
     scope: { ...scope, full: [...scope.full, ...executionInputs.map((glob) => ({ glob, why: "changes how CI executes module checks" }))] },
     legs: readLadder(root), modules: modules.map((module) => module.path),

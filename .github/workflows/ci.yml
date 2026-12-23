@@ -207,7 +207,8 @@ jobs:
       matrix:
         lane: ${{ fromJSON(needs.platforms.outputs.macos) }}
     runs-on: macos-15
-    timeout-minutes: 30
+    # A main run takes 19 to 26 minutes on a normal day.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,6 +222,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - uses: ./.github/actions/zig-compiler
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24

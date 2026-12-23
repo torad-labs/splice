@@ -1,7 +1,8 @@
 package splice.mcp.harness
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import splice.control.mcp.GlobalMcpServers
 import splice.core.json.SpliceJson
 import splice.core.mcp.McpServerInput
@@ -9,6 +10,7 @@ import splice.core.util.DaemonLog
 import splice.core.util.HandledFailures
 import splice.core.util.LogSink
 import splice.storage.config.StatePaths
+import splice.storage.io.KeptReading
 import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
@@ -19,12 +21,17 @@ import java.nio.file.Path
 /** `mcpServers` from `<home>/.claude.json`; absent, unreadable or malformed reads as no servers,
  *  matching the materializer's tolerant global read — a bad operator file never fails a launch. */
 public class McpGlobalRead(
-    private val home: Path,
+    home: Path,
     private val log: LogSink = LogSink(DaemonLog::write),
     private val services: splice.client.mcp.McpServiceRegistry = splice.client.mcp.McpServiceRegistry(home),
     private val registry: McpUserRegistry = McpUserRegistry(StatePaths(homeDir = home)),
 ) : GlobalMcpServers {
+    /** The servers a config declares; [reason] says why there are none when it cannot be used. */
+    private data class Declared(val servers: JsonObject = JsonObject(emptyMap()), val reason: String? = null)
+
     private val json = SpliceJson.ignoreUnknown
+    private val file = home.resolve(".claude.json")
+    private val config = KeptReading(file) { declaredIn(Files.readString(it)) }
     private var lastFailure: String? = null
 
     @Synchronized
@@ -38,30 +45,33 @@ public class McpGlobalRead(
     }
 
     private fun declared(): JsonObject {
-        val file = home.resolve(".claude.json")
-        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return empty(null)
-        val text = readFileText(file) ?: return buildJsonObject {}
-        val parsed = parse(text)
-        val servers = parsed?.get("mcpServers") as? JsonObject
-        return when {
-            parsed == null -> empty("global MCP configuration is malformed")
-            servers != null -> servers.also { lastFailure = null }
-            parsed.containsKey("mcpServers") -> empty("global MCP server map is malformed")
-            else -> empty(null)
+        val read = if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) read() else Declared()
+        val reason = read.reason
+        if (reason != null && reason != lastFailure) {
+            log("[mcp-host] $reason; server discovery unavailable (file content withheld)\n")
         }
+        lastFailure = reason
+        return read.servers
     }
 
-    private fun readFileText(file: Path): String? = try {
-        Files.readString(file)
+    private fun read(): Declared = try {
+        config.current()
     } catch (failure: NoSuchFileException) {
         HandledFailures.record("mcp_global_read.read_missing", failure)
         val present = Files.exists(file, LinkOption.NOFOLLOW_LINKS)
-        empty(if (present) "global MCP configuration is unreadable" else null)
-        null
+        Declared(reason = if (present) "global MCP configuration is unreadable" else null)
     } catch (failure: IOException) {
         HandledFailures.record("mcp_global_read.read_config", failure)
-        empty("global MCP configuration is unreadable")
-        null
+        Declared(reason = "global MCP configuration is unreadable")
+    }
+
+    private fun declaredIn(text: String): Declared {
+        val parsed = parse(text) ?: return Declared(reason = "global MCP configuration is malformed")
+        return when (val servers = parsed["mcpServers"]) {
+            null -> Declared()
+            is JsonObject -> Declared(servers)
+            is JsonArray, is JsonPrimitive -> Declared(reason = "global MCP server map is malformed")
+        }
     }
 
     private fun parse(text: String): JsonObject? = try {
@@ -69,13 +79,5 @@ public class McpGlobalRead(
     } catch (failure: IllegalArgumentException) {
         HandledFailures.record("mcp_global_read.parse_config", failure)
         null
-    }
-
-    private fun empty(reason: String?): JsonObject {
-        if (reason != null && reason != lastFailure) {
-            log("[mcp-host] $reason; server discovery unavailable (file content withheld)\n")
-        }
-        lastFailure = reason
-        return buildJsonObject {}
     }
 }

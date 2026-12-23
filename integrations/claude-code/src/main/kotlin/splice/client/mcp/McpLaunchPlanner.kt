@@ -103,7 +103,7 @@ public class McpLaunchPlanner(
 
     /** Home, or a trusted record for the folder or a parent up to its git root. */
     private fun trusted(state: JsonObject, folder: Path): Boolean =
-        folder == realPath(home) || grant.trusted(state, folder)
+        folder == realPath(home) || grant.trusted(grant.accepted(state), folder)
 
     /** The settings Claude Code reads for the folder, lowest precedence first: the user's, the folder's checked-in and
      *  local ones once it is trusted, then managed settings. */

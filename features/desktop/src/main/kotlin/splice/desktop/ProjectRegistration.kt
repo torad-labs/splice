@@ -13,6 +13,7 @@ import splice.core.util.JsonScalars
 import splice.mods.ProjectTrust
 import splice.sessions.peer.codex.NativeProcess
 import splice.storage.config.StatePaths
+import splice.storage.io.KeptReading
 import splice.storage.io.PathProbe
 import splice.storage.process.LinuxProc
 import splice.storage.process.SessionRegistrationFiles
@@ -50,6 +51,8 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
         home.fileSystem.userPrincipalLookupService.lookupPrincipalByName(System.getProperty("user.name"))
     }
     private val grant = ClaudeFolderGrant()
+    private val settings = this.home.resolve(".claude.json")
+    private val grants = KeptReading(settings) { file -> parsed(file, TRUST_BYTES)?.let(grant::accepted).orEmpty() }
 
     /** The live client processes registered for session [id] in [root], when the operator trusts [root]. A session
      *  picked up again while its last process is still ending has two. */
@@ -60,11 +63,7 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
     override fun folder(id: String): Path? = live(id).map { it.second }.distinct().singleOrNull()
 
     /** Whether the operator's own config trusts [root], a real path. */
-    override fun granted(root: Path): Boolean {
-        if (!safe(home)) return false
-        val settings = read(home.resolve(".claude.json"), TRUST_BYTES) ?: return false
-        return grant.trusted(settings, root)
-    }
+    override fun granted(root: Path): Boolean = safe(home) && grant.trusted(accepted(), root)
 
     private fun live(id: String): List<Pair<NativeProcess, Path>> {
         val config = home.resolve(UserHome.CLAUDE_DIR)
@@ -73,11 +72,12 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
         // comes from the private sessions directory and the separate, protected .claude.json.
         if (!safe(home) || !owned(config)) return emptyList()
         if (!safe(sessions)) return emptyList()
-        val settings = read(home.resolve(".claude.json"), TRUST_BYTES) ?: return emptyList()
+        val accepted = accepted()
+        if (accepted.isEmpty()) return emptyList()
         val found = Files.newDirectoryStream(sessions, SessionRegistrationFiles).use { files ->
             files.asSequence().mapNotNull { file -> readable(file, id) }.toList()
         }
-        return found.filter { grant.trusted(settings, it.second) }
+        return found.filter { grant.trusted(accepted, it.second) }
     }
 
     /** One registration that cannot be read says nothing of the session's others. */
@@ -150,10 +150,18 @@ public class ProjectRegistration(home: Path) : ProjectTrust {
         return Files.getPosixFilePermissions(path, NOFOLLOW_LINKS).none { it == GROUP_WRITE || it == OTHERS_WRITE }
     }
 
+    /** The folders the operator's config trusts. Every call checks that only the operator can write the file; what it
+     *  says is read again once it changes. */
+    private fun accepted(): Set<String> =
+        if (Files.isRegularFile(settings, NOFOLLOW_LINKS) && safe(settings)) grants.current() else emptySet()
+
     private fun read(file: Path, limit: Int, registration: Boolean = false): JsonObject? {
         if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return null
         val allowed = if (registration) owned(file) else safe(file)
-        if (!allowed) return null
+        return if (allowed) parsed(file, limit) else null
+    }
+
+    private fun parsed(file: Path, limit: Int): JsonObject? {
         val bytes = Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(limit + 1) }
         return bytes.takeIf { it.size <= limit }?.let {
             JsonScalars.strictObjectOrNull(Json, it.decodeToString(throwOnInvalidSequence = true))

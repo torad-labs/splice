@@ -1,6 +1,7 @@
 // Single-read strict snapshot of Splice's global MCP sources (`mcp-registry.json`, `~/.claude.json`,
 // and registered services) used by `McpHarnessSync` and `McpHarnessAutoSync` so `~/.claude.json` is
-// read and parsed once per sync without a TOCTOU second read that could silently collapse to empty.
+// read at most once per sync without a TOCTOU second read that could silently collapse to empty. The
+// auto-sync also wakes when another watched file changes, and then `~/.claude.json` is not read again.
 package splice.mcp.harness
 
 import kotlinx.serialization.json.JsonObject
@@ -11,6 +12,7 @@ import splice.core.mcp.McpServerInput
 import splice.core.util.EnvReader
 import splice.core.util.JsonScalars
 import splice.storage.config.StatePaths
+import splice.storage.io.KeptReading
 import splice.storage.mcp.McpUserRegistry
 import java.io.IOException
 import java.nio.file.Files
@@ -22,7 +24,7 @@ public data class McpSyncSnapshot(
     public val inputs: List<McpServerInput>,
 )
 
-/** Reads `mcp-registry.json` and `~/.claude.json` strictly once each, failing closed on corruption or `EACCES`. */
+/** Reads `mcp-registry.json` and `~/.claude.json` strictly, failing closed on corruption or `EACCES`. */
 public class McpStrictSyncSnapshot(
     private val home: Path,
     private val paths: StatePaths,
@@ -30,10 +32,12 @@ public class McpStrictSyncSnapshot(
     private val registry: McpUserRegistry = McpUserRegistry(paths),
 ) {
     private val json = SpliceJson.ignoreUnknown
+    private val claudeJson = home.resolve(".claude.json")
+    private val globalServers = KeptReading(claudeJson, ::serversIn)
 
     public fun read(): McpSyncSnapshot {
         val regSnapshot = registry.readStrict()
-        val claudeServers = readClaudeJsonStrict(home.resolve(".claude.json"))
+        val claudeServers = if (Files.notExists(claudeJson)) JsonObject(emptyMap()) else globalServers.current()
         val serviceInputs = McpServiceRegistry(home, env, paths).strictInputs()
         val imported = regSnapshot.entryMap().map { (name, entry) -> McpServerInput(name, entry) }
         val declared = claudeServers.map { (name, entry) -> McpServerInput(name, entry) }
@@ -41,10 +45,8 @@ public class McpStrictSyncSnapshot(
         return McpSyncSnapshot(regSnapshot.harnesses, combined)
     }
 
-    private fun readClaudeJsonStrict(file: Path): JsonObject {
-        if (Files.notExists(file)) return JsonObject(emptyMap())
-        val text = Files.readString(file)
-        val parsed = JsonScalars.objectOrNull(json, text)
+    private fun serversIn(file: Path): JsonObject {
+        val parsed = JsonScalars.objectOrNull(json, Files.readString(file))
             ?: throw IOException("Malformed global MCP configuration: $file")
         val servers = parsed["mcpServers"]
         return when {

@@ -198,7 +198,6 @@ features/auth/src/main/kotlin/splice/auth/claude/ClaudeResetGrants.kt::ResetKind
 features/auth/src/main/kotlin/splice/auth/claude/ClaudeResetGrants.kt::ResetWords
 features/configuration/src/main/kotlin/splice/configuration/topology/OperatorTelemetrySecrets.kt::OperatorTelemetrySecrets
 features/desktop/src/main/kotlin/splice/desktop/DesktopPayloadDigest.kt::DesktopPayloadDigest
-features/desktop/src/main/kotlin/splice/desktop/DoorProjects.kt::DoorProjects
 features/desktop/src/main/kotlin/splice/desktop/catalog/DoorModelWire.kt::DesktopEffort
 features/desktop/src/main/kotlin/splice/desktop/seatd/SeatdAdvice.kt::SeatdAdvice
 features/desktop/src/main/kotlin/splice/desktop/setup/DesktopAppLibrary.kt::DesktopManagedPolicy

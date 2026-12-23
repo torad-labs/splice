@@ -41,10 +41,10 @@ import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.NativeCodeModeOptions
 import java.nio.file.Path
 
-private const val SCRIPT_TOOL = "mcp__splice-scripts__run"
 private const val SEARCH = "ToolSearch"
 private const val HELD_BACK = "mcp__garden__measure"
 private const val ALSO_HELD_BACK = "mcp__garden__report"
+private const val SKILL = "Skill"
 private const val CELL = "search-cell"
 private const val PROPERTY = "sample"
 private const val SUMMARY = "synthetic summary of the conversation"
@@ -330,6 +330,22 @@ class CodeModeToolLoadTest {
     }
 
     @Test
+    fun `a script that finds the skill tool is told that GPT calls it itself`(@TempDir tmp: Path) = runBlocking {
+        withScriptedHeads(tmp) {
+            for (search in listOf(search(SEARCH, "select:$SKILL"), search("tool_search", "skill"))) {
+                val session = LoadSession.start(this, tmp.resolve(search.name), search, also = listOf(SKILL))
+                session.finishScript(ClientScriptResult("find", loaded = listOf(SKILL)))
+                session.assertSkillIsGpts()
+            }
+            val search = search(SEARCH, "select:$SKILL")
+            val session =
+                LoadSession.start(this, tmp.resolve("no mod"), search, scriptTool = false, also = listOf(SKILL))
+            session.talk.loaded(session.call(session.script()).id, tool(SKILL))
+            session.assertSkillIsGpts()
+        }
+    }
+
+    @Test
     fun `a conversation that kept the search and dropped the script still reads whole`(
         @TempDir tmp: Path,
     ) = runBlocking {
@@ -414,9 +430,6 @@ private fun conversationSize(answer: ClientAnswer): Int {
         .sumOf { JsonScalars.str(end.getValue("usage").jsonObject, it)?.toInt() ?: 0 }
 }
 
-/** A tool call the head asked the client for. */
-private data class AskedTool(val id: String, val name: String, val input: JsonObject)
-
 /** One conversation whose first script makes one search and then answers [FOUND]. */
 private class LoadSession(
     private val rig: CodeModeRig,
@@ -451,17 +464,8 @@ private class LoadSession(
     fun call(answer: ClientAnswer): AskedTool = calls(answer).single()
 
     private fun calls(answer: ClientAnswer): List<AskedTool> {
-        val uses = CodeModeConversation.content(answer).map { it.jsonObject }
-            .filter { JsonScalars.str(it, "type") == "tool_use" }
-        talk.answered(answer)
         sizes += conversationSize(answer)
-        return uses.map { use ->
-            AskedTool(
-                JsonScalars.str(use, "id").orEmpty(),
-                JsonScalars.str(use, "name").orEmpty(),
-                use.getValue("input").jsonObject,
-            )
-        }
+        return talk.asked(answer)
     }
 
     /** The client runs GPT's script, whose one search answers [result], and keeps its answer. */
@@ -493,6 +497,13 @@ private class LoadSession(
         val load = call(rig.turn(talk, gpt.answer("too early")))
         assertEquals(before, ledger.requestCount(), "nothing goes to GPT before the client has loaded the tool")
         return load
+    }
+
+    /** The script was told who calls the skill tool, and GPT goes on: the client has nothing to load. */
+    suspend fun assertSkillIsGpts() {
+        assertTrue("synthetic answer" in answer().text)
+        val told = runtime.given.single().output
+        assertTrue("functions.$SKILL" in told && "tools.$SKILL" !in told, told)
     }
 
     /** What GPT last read as its script's output. */

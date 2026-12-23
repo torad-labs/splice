@@ -11,6 +11,7 @@ import splice.codemode.bridge.CODE_MODE_TOOL_NAME
 import splice.codemode.bridge.CodeModeToolPolicy
 import splice.codemode.bridge.FIELD_TOOLS
 import splice.codemode.bridge.TYPE_ADDITIONAL_TOOLS
+import splice.codemode.bridge.UnscriptedTools
 import splice.codemode.bridge.catalog.CodeModeCatalogMessages
 import splice.codemode.bridge.catalog.CodeModeWaitTool
 import splice.core.util.JsonScalars
@@ -24,9 +25,11 @@ import java.util.concurrent.ConcurrentHashMap
 /** The declaration and reachable manual share one per-wire collision log. */
 internal class CodeModeToolSurface(private val log: LogSink) {
     private val namespace = ResponsesFunctionNamespace()
+    private val unscripted = UnscriptedTools()
     private val announcedCollisions: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** V4-388: client functions live inside exec, including definitions added in source history.
+    /** V4-388: client functions live inside exec, including definitions added in source history. The ones GPT
+     *  calls itself stay beside it ([UnscriptedTools]).
      *  [clientTools] is the initial catalog, keeping its historical manual stable. Later schemas
      *  stay documented at their own boundary, without becoming direct upstream function handlers.
      *  The provider captures current nested membership separately and retains native deferral. */
@@ -75,8 +78,10 @@ internal class CodeModeToolSurface(private val log: LogSink) {
         // A client with a search of its own holds tools back, from the first request to the last.
         val deferred = CLIENT_SEARCH_TOOL in documented ||
             (documented - nested.map { it.codeModeName }.toSet()).isNotEmpty()
-        val beside = namespace.members(tools).filterNot {
-            string(it as? JsonObject, CODE_MODE_FIELD_TYPE) in setOf("function", "custom", "namespace", "tool_search")
+        val beside = namespace.members(tools).filter { tool ->
+            val item = tool as? JsonObject
+            unscripted.isDirect(string(item, "name")) ||
+                string(item, CODE_MODE_FIELD_TYPE) !in setOf("function", "custom", "namespace", "tool_search")
         }
         val exec = execTool(
             CodeModeManual.description(
@@ -102,8 +107,9 @@ internal class CodeModeToolSurface(private val log: LogSink) {
 
     /** The worker and manual use the same normalized identifiers and collision rule. */
     private fun reachable(clientTools: Set<String>): Set<String> {
-        val kept = CodeModeManual.nestedNames(clientTools).toSet()
-        (clientTools - kept).filter { announcedCollisions.add(it) }.forEach { name ->
+        val scripted = unscripted.without(clientTools)
+        val kept = CodeModeManual.nestedNames(scripted).toSet()
+        (scripted - kept).filter { announcedCollisions.add(it) }.forEach { name ->
             val global = CodeModeManual.identifier(name)
             log("[code-mode] skipping client tool '$name': its code-mode name $global is taken")
         }

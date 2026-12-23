@@ -11,8 +11,8 @@ type Hook = (engine: unknown, event: unknown, next: unknown) => Promise<{ result
 const SCRIPT = "mcp__splice-scripts__run";
 const runId = (level: number) => `00000000-0000-4000-8000-${String(level).padStart(12, "0")}`;
 
-/** A Claude Code session with the mod loaded. Each script runs the skill one level down, whose agent answers with a
- *  script of its own; the deepest one reads a file. */
+/** A Claude Code session with the mod loaded. Each script starts the agent one level down, which works in a script of
+ *  its own; the deepest one reads a file. */
 class Session {
   readonly #hooks: Hook[] = [];
   // Claude Code's rule for `$`: a call made inside a hook skips that hook and runs every other, the same mod's too.
@@ -39,7 +39,7 @@ class Session {
     fs: { read: async () => "authorization: Bearer test" },
     ui: { invalidate: () => undefined },
     clock: { sleep: async () => undefined },
-    agent: { call: async ({ tool, input }: Call) => ({ text: tool === "Skill" ? await this.script(Number(input.args)) : "beta" }) },
+    agent: { call: async ({ tool, input }: Call) => ({ text: tool === "Agent" ? await this.script(Number(input.prompt)) : "beta" }) },
     http: { fetch: async (url: string, init: { body: string }) => ({ ok: true, status: 200, text: await this.#step(url, init.body) }) },
   };
 
@@ -53,7 +53,7 @@ class Session {
     this.#results.set(run, Promise.withResolvers());
     const level = Number(run.slice(-12));
     const call = level < this.levels
-      ? { id: "a", name: "Skill", input: { skill: "code-review", args: String(level + 1) } }
+      ? { id: "a", name: "Agent", input: { description: "review", prompt: String(level + 1) } }
       : { id: "a", name: "Read", input: { file_path: "two.txt" } };
     return JSON.stringify({ calls: [call] });
   }
@@ -63,7 +63,7 @@ test("a script's own call reaches the session", async () => {
   expect(await new Session(1).script(1)).toBe("script(beta)");
 });
 
-test("a skill that a script runs can run scripts of its own, and so can the skills under it", async () => {
+test("an agent that a script starts can run scripts of its own, and so can the agents under it", async () => {
   expect(await new Session(2).script(1)).toBe("script(script(beta))");
   expect(await new Session(5).script(1)).toBe("script(script(script(script(script(beta)))))");
 });

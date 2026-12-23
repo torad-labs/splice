@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.core.client.ClientNotes
 import splice.core.session.transcript.KIND_TAKEN_BACK
 import splice.core.session.transcript.SKIPPED_SIDECHAIN
 import splice.core.session.transcript.SKIPPED_UNPARSEABLE
@@ -51,10 +52,6 @@ private object ClientReplies {
     }
 }
 
-/** How Claude Code opens the text it files when a turn is stopped or a tool call refused, whether or not it goes on to
- *  say "for tool use". */
-private const val INTERRUPTED_MARKER = "[Request interrupted by user"
-
 // why: the most messages one record may make; they share its offset and are told apart by this many slots.
 internal const val PER_RECORD: Long = 1024
 
@@ -76,6 +73,7 @@ internal class PageAssembly(
     private val records = TranscriptRecords()
     private val peers = PeerEnvelope()
     private val echoes = ClientEcho()
+    private val notes = ClientNotes()
     private val lineage = TranscriptLineage()
     private var pending: PendingAssistant? = null
 
@@ -159,7 +157,7 @@ internal class PageAssembly(
             is EchoReading.Command -> person(record, ts, echo.line)
             is EchoReading.Output -> ledger.text(at, TranscriptRole.SYSTEM, ts, echo.text)
             is EchoReading.Plain ->
-                if (echo.text.startsWith(INTERRUPTED_MARKER)) {
+                if (notes.isInterruption(echo.text)) {
                     ledger.interrupted(at, ts, echo.text)
                 } else if (speaker == TranscriptRole.USER) {
                     person(record, ts, echo.text)

@@ -67,6 +67,9 @@ internal const val SUMMARY_ASK =
 /** What Claude Code writes beside a result that loaded a tool, in the person's place. */
 internal const val TOOL_NOTE = "Tool loaded."
 
+/** The tool Splice's mod adds to the client, which then runs GPT's scripts itself. */
+internal const val SCRIPT_TOOL = "mcp__splice-scripts__run"
+
 /** Codex's result for a call that never ran (codex-rs context_manager/normalize.rs). */
 private const val ABORTED = "aborted"
 
@@ -86,8 +89,8 @@ private val ANSWERS = mapOf(
     "tool_search_call" to "tool_search_output",
 )
 
-/** The ids GPT's numbered responses give their reasoning, scripts and waits; the number names the response. */
-private val AUTHORED = Regex("(rs_synthetic|call_exec|call_wait)_\\d+")
+/** The ids GPT's numbered responses give their reasoning, scripts and own calls; the number names the response. */
+private val AUTHORED = Regex("(rs_synthetic|call_[A-Za-z]+)_\\d+")
 
 private val TOOLS = buildJsonArray {
     addJsonObject {
@@ -96,6 +99,9 @@ private val TOOLS = buildJsonArray {
         putJsonObject("input_schema") { put("type", "object") }
     }
 }
+
+/** A tool call the head asked the client for. */
+internal data class AskedTool(val id: String, val name: String, val input: JsonObject)
 
 /** One Claude Code conversation: its messages so far, as the client keeps and sends them. */
 internal class CodeModeConversation(
@@ -113,13 +119,24 @@ internal class CodeModeConversation(
     }
 
     /** Keeps the assistant's answer as the client does, and returns the ids of the tools it asks for. */
-    fun answered(answer: ClientAnswer): List<String> {
+    fun answered(answer: ClientAnswer): List<String> = asked(answer).map { it.id }
+
+    /** [answered], with each call's tool and input. */
+    fun asked(answer: ClientAnswer): List<AskedTool> {
         val content = content(answer)
         messages += message("assistant", content)
-        return toolUses(content)
+        return content.map { it.jsonObject }.filter { JsonScalars.str(it, "type") == "tool_use" }.map { use ->
+            AskedTool(
+                JsonScalars.str(use, "id").orEmpty(),
+                JsonScalars.str(use, "name").orEmpty(),
+                use.getValue("input").jsonObject,
+            )
+        }
     }
 
-    fun result(id: String, text: String) = results(id to text)
+    /** The client answers tool call [id], and writes [beside] for the model next to the result. */
+    fun result(id: String, text: String, vararg beside: String) =
+        answer(toolResult(id, JsonPrimitive(text)), beside.asList())
 
     /** The client answers every tool call of one message together: each call's id and its result's text. */
     fun results(vararg answers: Pair<String, String>) {
@@ -144,14 +161,18 @@ internal class CodeModeConversation(
             val reminder = "Already available in this conversation: $known. Call it directly."
             listOf("$TOOL_NOTE\n", "<system-reminder>\n$reminder\n</system-reminder>")
         }
-        val texts = notes.map { note ->
+        answer(toolResult(id, JsonArray(references)), notes)
+        tools = JsonArray(tools + heldBack.map(::heldBack))
+    }
+
+    private fun answer(result: JsonObject, beside: List<String>) {
+        val texts = beside.map { text ->
             buildJsonObject {
                 put("type", "text")
-                put("text", note)
+                put("text", text)
             }
         }
-        messages += message("user", JsonArray(listOf(toolResult(id, JsonArray(references))) + texts))
-        tools = JsonArray(tools + heldBack.map(::heldBack))
+        messages += message("user", JsonArray(listOf(result) + texts))
     }
 
     /** The server of the held-back tool [tool] now describes it this way. */
@@ -299,7 +320,11 @@ internal class ScriptedGpt {
     fun execTwice(source: String): GptAnswer =
         respond { n -> listOf(reasoning(n), execCall(n, source), execCall(++serial, source)) }
 
-    fun waitOn(cell: String): GptAnswer = respond { n -> listOf(reasoning(n), waitCall(n, cell)) }
+    fun waitOn(cell: String): GptAnswer = call("wait", """{"cell_id":"$cell","yield_time_ms":1000}""")
+
+    /** Reasoning, then a call of [tool] that GPT makes itself, not from a script. */
+    fun call(tool: String, arguments: String): GptAnswer =
+        respond { n -> listOf(reasoning(n), ownCall(n, tool, arguments)) }
 
     /** Reasoning, then the script [pieces] spell, written for exec one piece a delta, as GPT streams a long script.
      *  Before piece [holdAfter] the backend waits for [gate], as GPT pauses mid-file. */
@@ -590,12 +615,12 @@ internal class ScriptedGpt {
         put("input", "// $source\nconst file = await tools.Read({});\ntext(file);")
     }
 
-    private fun waitCall(n: Int, cell: String): JsonObject = buildJsonObject {
+    private fun ownCall(n: Int, tool: String, arguments: String): JsonObject = buildJsonObject {
         put("type", "function_call")
         put("id", "fc_synthetic_$n")
-        put("call_id", "call_wait_$n")
-        put("name", "wait")
-        put("arguments", """{"cell_id":"$cell","yield_time_ms":1000}""")
+        put("call_id", "call_${tool}_$n")
+        put("name", tool)
+        put("arguments", arguments)
     }
 
     private fun message(n: Int, text: String): JsonObject = buildJsonObject {

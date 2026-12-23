@@ -19,7 +19,7 @@ import splice.dialect.responses.buildResponsesTestRequest
  * a code_mode_only turn carries the surface codex-rs sends
  * (core/src/tools/spec_plan.rs:932-936 + code_mode/execute_spec.rs): native `exec` and `wait`,
  * with the lark grammar on exec, every client tool nested in its manual as a TypeScript
- * declaration, and no client function tool beside them. Before V4-388 splice sent every client tool
+ * declaration, and no client function tool beside them but the skill tool. Before V4-388 splice sent every client tool
  * top-level plus a 478-char `splice_exec` with a text format, and the model called exec on 0-10% of turns.
  */
 class CodeModeExecSurfaceTest : CodeModeBridgeTestSupport() {

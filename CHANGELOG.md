@@ -19,6 +19,9 @@
   tool's short name, such as `preview_start`, or for its server's name finds it too.
 - With `client_scripts = false` or a remote door, a GPT script that searched for a tool was stopped by the note Claude Code
   writes beside the answer. It now runs on.
+- **GPT reads the skills it loads.** GPT could load a skill only from a script, and Claude Code gives a skill's
+  instructions to the model, not to a script, so GPT never got them. With `client_scripts = false` or a remote door
+  they arrived but ended the script early. GPT now calls the `Skill` tool itself, outside its scripts.
 - **Sessions share MCP servers again.** `claude` on the gateway and Claude Desktop's Code tab started a copy of every
   MCP server for each session. Both now use the shared ones. A running session changes over when you restart it.
 - Claude Desktop reaches Splice's own MCP servers through a small relay (about 18 MB) where it ran a Java program for

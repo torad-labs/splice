@@ -406,8 +406,8 @@ private const val TTL_MS = 30L * 60 * 1000
 
 /** Item kinds the server ALREADY holds after the previous response: it produced them, so
  *  the builder's rebuild of them is a duplicate that must be dropped from the delta.
- *  `custom_tool_call` is code mode's `exec` (V4-446): since V4-388 it is the only tool a GPT
- *  model calls, and leaving it out bailed every code-mode round to a full send.
+ *  `custom_tool_call` is code mode's `exec` (V4-446): since V4-388 a GPT model makes nearly
+ *  all its calls through it, and leaving it out bailed every code-mode round to a full send.
  *  FILE SCOPE ON PURPOSE: one shared immutable set, read per delta item. */
 internal const val REASONING_ITEM_TYPE = "reasoning"
 internal val observedServerItems = setOf(REASONING_ITEM_TYPE, "function_call", "custom_tool_call")

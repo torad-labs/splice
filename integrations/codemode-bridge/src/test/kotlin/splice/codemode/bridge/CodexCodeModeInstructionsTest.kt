@@ -161,6 +161,7 @@ class CodexCodeModeInstructionsTest : CodeModeBridgeTestSupport() {
             assertTrue("run_in_background" in guidance)
             assertTrue("completion notification" in guidance)
             assertTrue("functions.wait" in guidance && "Script running with cell ID" in guidance)
+            assertTrue("functions.Skill" in guidance, "a script cannot read what the client writes beside a result")
             assertFalse("yield_time_ms" in guidance, "the orchestration layer must not prescribe a fixed wait")
         }
     }

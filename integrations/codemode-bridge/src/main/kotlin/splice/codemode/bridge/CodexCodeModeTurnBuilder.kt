@@ -38,6 +38,7 @@ internal class CodexCodeModeTurnBuilder(
     private val operatorModels: Set<String> = CodexCodeModeModels.normalize(models.orEmpty())
     private val results = CodeModeClientResults(media)
     private val scriptCalls = ClientScriptCalls()
+    private val unscripted = UnscriptedTools()
 
     /** The bridge rides a compaction exactly as it rides a turn, so nothing that shapes the request may read the
      *  provider's compaction flag (see [eligible]). Only the choice of who answers it does ([clientScripts]). */
@@ -53,7 +54,7 @@ internal class CodexCodeModeTurnBuilder(
         // API client calling the door with its own tools) takes its tools directly, as on
         // a head with code mode off. Requiring one here ended every such turn as a 529 "fault in splice".
         val session = sessionId?.takeIf(String::isNotBlank) ?: return built
-        val resolved = scriptCalls.withoutTool(
+        val resolved = unscripted.without(
             availability ?: ResponsesDynamicToolChanges.availability(body.typed, policy),
         )
         if (!eligible(body, built, resolved) || !CodeModePreparedSurface.permitted(policy, resolved.currentCatalog)) {

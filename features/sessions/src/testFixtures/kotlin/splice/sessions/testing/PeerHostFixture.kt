@@ -29,6 +29,9 @@ object PeerHostFixture {
     fun sessionRows(registry: SessionSource, listed: List<JsonObject>): List<JsonObject> =
         TailnetSessionRows(registry).rows(listed)
 
+    /** The pid of the host serving [state]'s peers; null until one has started. */
+    fun hostPid(state: Path): Long? = PeerHostFiles(state).host()?.pid
+
     fun request(state: Path, name: String) {
         PeerHostFiles(state).request(name, currentBuild)
     }

@@ -31,7 +31,10 @@ import splice.harness.hook.HookRun
 import splice.harness.hook.HookSpec
 import splice.harness.hook.HookWorker
 import splice.harness.hook.ModeHookPort
+import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.HexFormat
 
 class ModeHooksTest(@param:TempDir private val tmp: Path) {
     private val rig = CapabilityRig(tmp)
@@ -85,6 +88,47 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
 
         val body = Json.parseToJsonElement(rig.provider.single()).jsonObject
         assertEquals("astra-small", body.getValue("model").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `what a session-start hook left stays when the first message comes back as a bare string`() = runBlocking {
+        val hooks = ModeHookPort { _ ->
+            listOf(HookAnswer.AddContext("from the demo mode"), HookAnswer.ChooseModel("astra-small")).map { answer ->
+                val worker = HookWorker.InProcess(HookRun { answer })
+                HookSpec("demo", HookMoment.SESSION_START, 0, TIMEOUT_MS, false, worker)
+            }
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+
+        rig.send(head, Turn("s1", MARKED_OPENING))
+        rig.send(head, Turn("s1", BARE_LATER))
+
+        assertEquals(2, rig.provider.size)
+        rig.provider.forEach { body ->
+            val model = Json.parseToJsonElement(body).jsonObject.getValue("model").jsonPrimitive.content
+            assertEquals("astra-small", model, body)
+            assertEquals(listOf("Fix the bug", "from the demo mode"), firstUserTexts(body), body)
+        }
+    }
+
+    @Test
+    fun `a thread recorded under a bare first message keeps its context across an update`() = runBlocking {
+        val sha = { text: String ->
+            HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray()))
+        }
+        val records = Files.createDirectories(tmp.resolve("records"))
+        val left = """{"name":"mode:demo","state":"hook-context","text":"from the demo mode"}"""
+        val firstHash = sha("\"Fix the bug\"")
+        Files.writeString(
+            records.resolve("${sha("s1")}.json"),
+            """{"first":"TAKEN","firstHash":"$firstHash","hooks":[$left]}""",
+        )
+        val hooks = port(HookMoment.SESSION_START) { error("the thread's first turn has come") }
+        val head = rig.head(emptyList(), records, workers = RigWorkers(hooks = hooks))
+
+        rig.send(head, Turn("s1", BARE_LATER))
+
+        assertEquals(listOf("Fix the bug", "from the demo mode"), firstUserTexts(rig.provider.single()))
     }
 
     @Test
@@ -270,3 +314,10 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
 }
 
 private const val TIMEOUT_MS = 5_000L
+
+/** A first message as Claude Code writes it while nothing follows it, and the same one from the next request on. */
+private const val MARKED_OPENING =
+    """[{"role":"user","content":[{"type":"text","text":"Fix the bug","cache_control":{"type":"ephemeral"}}]}]"""
+private const val BARE_LATER =
+    """[{"role":"user","content":"Fix the bug"},{"role":"assistant","content":[{"type":"text","text":"ok"}]},""" +
+        """{"role":"user","content":[{"type":"text","text":"go on"}]}]"""

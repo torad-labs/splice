@@ -126,16 +126,16 @@ internal class ThreadRecords(private val dir: Path?, private val log: LogSink) {
         SecureFile.writeAtomic0600(path, lenientJson.encodeToString(ThreadRecord.serializer(), record))
     }
 
-    /** The hash a thread's first user message is known by: its content as the client sent it, with the
-     *  `cache_control` marks left out, since Claude Code moves them from turn to turn. */
-    fun hashOf(content: JsonElement?): String? = content?.let { digest(JsonWire.string(unmarked(it))) }
+    /** The hash a thread's first user message is known by. Claude Code writes one message in two ways: with its
+     *  `cache_control` mark on a block while the message is the newest, and later without it, a lone text then as a
+     *  bare string. So the marks are left out, and a lone text is read as its bare string. */
+    fun hashOf(content: JsonElement?): String? = content?.let { digest(JsonWire.string(settled(it))) }
 
-    private fun unmarked(content: JsonElement): JsonElement =
-        if (content is JsonArray) {
-            JsonArray(content.map { block -> (block as? JsonObject)?.let { JsonObject(it - MARK) } ?: block })
-        } else {
-            content
-        }
+    private fun settled(content: JsonElement): JsonElement {
+        if (content !is JsonArray) return content
+        val blocks = content.map { block -> (block as? JsonObject)?.let { JsonObject(it - MARK) } ?: block }
+        return (blocks.singleOrNull() as? JsonObject)?.get("text") ?: JsonArray(blocks)
+    }
 
     private fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))

@@ -36,6 +36,8 @@
   a call, and the message says so.
 - A session resumed after a crash or a reboot gets its project's tools back. The dead process's leftover registration
   made Splice withhold them from that session until the file was gone.
+- What a mode's session-start hook or a first-turn capability adds to a conversation, a text or the model it chose, stays
+  for all of it. When the first message was a single text, it could be gone from the second request on.
 - A busy disk no longer holds up `splice restart`. The old daemon could wait up to 20 seconds for its performance
   records to be saved before the next one could start, or fail to hand over at all. It now waits one second at most.
 - A project's tools and mods keep working while `splice restart` waits for MCP servers to stop. They went away about

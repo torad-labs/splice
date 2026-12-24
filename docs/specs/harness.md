@@ -143,10 +143,11 @@ text as one more user item after them, before the first answer. A dialect that c
 alone, and the turn's record says so.
 
 The client never saw that block, so its history does not hold it. splice stores the text with a hash of the first
-user message's content as the client sent it (its `cache_control` marks left out, since Claude Code moves them from
-turn to turn), and adds the same bytes, through one function, to every request of the session whose first user
-message has that hash: the first turn, every later turn, and the compaction request. After the first compaction
-the first user message is the summary, the hash no longer matches, and nothing is added. So:
+user message's content as the client sent it (its `cache_control` marks left out and a lone text block read as a bare
+string, since Claude Code changes both from turn to turn), and adds the same bytes, through one function, to every
+request of the session whose first user message has that hash: the first turn, every later turn, and the compaction
+request. After the first compaction the first user message is the summary, the hash no longer matches, and nothing is
+added. So:
 
 - The added bytes are the same on every request, and every cached prefix of the session already includes them.
 - `/clear` starts a new session. `/model` and `--continue` keep the session and its first message, so the text

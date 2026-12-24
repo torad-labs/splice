@@ -4,7 +4,9 @@
 // shapes (ModelListWire), each by the id the route's completions send on to the provider's server. A pool's rows are
 // the ones a member it has checked lists now, which is where a completion is placed (OpenAiRoute.ChatRelay); while no
 // member is up, or none has a checked list, the list is refused as a completion would be, and a lookup of a model no
-// member lists is answered as a completion on it is (PoolModelListing.missing).
+// member lists is answered as a completion on it is (PoolModelListing.missing). One state of the pool decides all of
+// that: the catalog is read from the pool too, so an answer takes the two only when the pool read the same before and
+// after the catalog.
 //
 // Until Dec 15, 2026 the route answered a pool's live observation, or relayed the provider server's own `/models` and
 // read one model out of it for a lookup (ModelLookup), so it listed whatever that server listed and nothing the door
@@ -34,10 +36,10 @@ internal class ProviderModelListing(private val parts: ServerParts, private val 
     /** [command]'s models, or the one of them [id] names when it names one. */
     suspend fun answer(call: ApplicationCall, command: ServedCommand, id: String?) {
         val pool = parts.upstreams.pool(command)
-        val refusal = pool?.let(::refusal)
+        val (observed, catalog) = read(command, pool)
+        val refusal = refusal(pool, observed)
         if (refusal != null) return pools.unavailable(call, refusal.message, refusal.retryAfterSeconds)
-        val observed = pool?.let(parts.upstreams::observation)
-        val rows = rows(command, observed)
+        val rows = catalog?.let { listedNow(it, observed) }
             ?: return pools.unavailable(call, DOOR_NOT_OPEN, parts.limits.load.retryAfterSeconds)
         val body = if (id == null) listed.page(rows) else rows.firstOrNull { JsonScalars.str(it, "id") == id }
         when {
@@ -47,22 +49,33 @@ internal class ProviderModelListing(private val parts: ServerParts, private val 
         }
     }
 
-    /** Why [pool] can take no completion now, which its list says too. */
-    private fun refusal(pool: UpstreamPool): UpstreamRefusal? {
-        val known = parts.upstreams.observation(pool)?.known
-        return parts.upstreams.noneUp(pool)
-            ?: UpstreamRefusal(NO_CHECKED_LIST, pool.recheckSeconds).takeIf { known == false }
+    /** The catalog's rows of [command]'s provider and its pool's model evidence, as they stood together: both are read
+     *  again while the pool moves under the catalog's read. */
+    private suspend fun read(command: ServedCommand, pool: UpstreamPool?): Reading {
+        var observed = pool?.let(parts.upstreams::observation)
+        while (true) {
+            val catalog = parts.carriers.gateway?.providerModels { _, names -> command.key in names }
+            val after = pool?.let(parts.upstreams::observation)
+            if (after == observed) return Reading(observed, catalog)
+            observed = after
+        }
     }
 
-    /** The catalog's rows of [command]'s provider; of a pool's, the ones a member lists now ([observed]). */
-    private suspend fun rows(command: ServedCommand, observed: PoolObservation?): List<JsonObject>? {
-        val catalog = parts.carriers.gateway?.providerModels { _, names -> command.key in names } ?: return null
-        return if (observed == null) {
+    /** Why [pool] can take no completion now, which its list says too; null without a pool. */
+    private fun refusal(pool: UpstreamPool?, observed: PoolObservation?): UpstreamRefusal? = pool?.let {
+        parts.upstreams.noneUp(it)
+            ?: UpstreamRefusal(NO_CHECKED_LIST, it.recheckSeconds).takeIf { observed?.known == false }
+    }
+
+    /** Of a pool's [catalog] rows, the ones a member lists now ([observed]); all of them without a pool. */
+    private fun listedNow(catalog: List<JsonObject>, observed: PoolObservation?): List<JsonObject> =
+        if (observed == null) {
             catalog
         } else {
             catalog.filter { row -> observed.rows.any { it.id == JsonScalars.str(row, "id") } }
         }
-    }
+
+    private data class Reading(val observed: PoolObservation?, val catalog: List<JsonObject>?)
 }
 
 // What a list is refused with before the daemon has opened the door whose catalog it reads.

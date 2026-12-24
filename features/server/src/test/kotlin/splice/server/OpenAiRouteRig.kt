@@ -167,6 +167,9 @@ internal class ScriptedBox(private val name: String) {
  *  the provider `box`, which the head `team` (`claude-team`) runs, so a grant may call it by any of those names, and a
  *  filter that names none of them gets none of its rows. Null [rows] is a door not open yet. It serves no turn. */
 internal class CatalogStandIn(@Volatile var rows: List<JsonObject>? = catalogRows) : TeamGateway {
+    /** What one read of the catalog gives; a test moves the pool from inside it. */
+    @Volatile var read: () -> List<JsonObject>? = { rows }
+
     override suspend fun routed(
         call: ApplicationCall,
         voice: RefusalVoice,
@@ -182,7 +185,7 @@ internal class CatalogStandIn(@Volatile var rows: List<JsonObject>? = catalogRow
         voice.refuse(call, HttpStatus.NOT_FOUND, NO_TEAM_DOOR)
 
     override suspend fun providerModels(serves: ProviderFilter): List<JsonObject>? =
-        rows?.let { listed -> if (serves("box", setOf("box", "team", "claude-team"))) listed else emptyList() }
+        read()?.let { listed -> if (serves("box", setOf("box", "team", "claude-team"))) listed else emptyList() }
 }
 
 /** A provider that speaks openai-chat, as the daemon describes one to the listener: its `extra_headers` say

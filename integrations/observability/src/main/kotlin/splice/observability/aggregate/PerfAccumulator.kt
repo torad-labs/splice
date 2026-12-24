@@ -3,7 +3,6 @@ package splice.observability.aggregate
 import splice.core.perf.observation.PerfAggregateSnapshot
 import splice.core.perf.observation.PerfAggregateSource
 import splice.core.perf.observation.PerfCoverage
-import splice.core.perf.observation.PerfDimensions
 import splice.core.perf.observation.PerfEventKind
 import splice.core.perf.observation.PerfIdentity
 import splice.core.perf.observation.PerfIssue
@@ -46,11 +45,9 @@ public class PerfAccumulator(identity: PerfIdentity) :
         }
     }
     private val checkpointPages = PerfCheckpointPages(identity, cells, gauges, timeline, checkpointCoverage)
-    private val seen = PerfRecentIds(memory)
     private val usageSeen = PerfRecentIds(memory)
     private var observed = 0L
     private var accepted = 0L
-    private var invalid = 0L
     private var mismatched = 0L
     private var recordingDrops = 0L
 
@@ -59,11 +56,7 @@ public class PerfAccumulator(identity: PerfIdentity) :
         when {
             closed -> false
             observation.stamp.identity != identity -> { mismatched++; false }
-            PerfDimensions.id(observation.stamp.observationId) == null -> { invalid++; false }
-            else -> {
-                val reserved = lifecycle.terminalReservation(observation)
-                if (seen.add(observation.stamp.observationId, reserved)) accumulate(observation, reserved) else false
-            }
+            else -> accumulate(observation)
         }
     }
 
@@ -116,7 +109,6 @@ public class PerfAccumulator(identity: PerfIdentity) :
             gauges.clear()
             scopes.clear()
             lifecycle.clear()
-            seen.clear()
             usageSeen.clear()
             memory.close()
         }
@@ -151,45 +143,30 @@ public class PerfAccumulator(identity: PerfIdentity) :
         PerfCoverage(timeline.first, timeline.last, 0, listOf(PerfIssue(code, ACCUMULATOR)), listOf(status())),
     )
 
-    private fun accumulate(observation: PerfObservation, terminalReservation: Long): Boolean {
-        val safe = observation.copy(
-            scope = PerfDimensions.scope(observation.scope),
-            links = PerfDimensions.links(observation.links),
-        )
-        val at = if (safe.kind == PerfEventKind.USAGE_RECORDED) {
-            timeline.attributed(safe.stamp)
+    /** The recorder has already checked every dimension, link and value, and gives each observation once. */
+    private fun accumulate(event: PerfObservation): Boolean {
+        val at = if (event.kind == PerfEventKind.USAGE_RECORDED) {
+            timeline.attributed(event.stamp)
         } else {
-            timeline.advance(safe.stamp)
+            timeline.advance(event.stamp)
         }
         cells.expire(timeline.last)
         gaugePreview.advance(cells, gauges, accepted, timeline.last)
-        if (!lifecycle.record(safe, at, terminalReservation)) return false
+        if (!lifecycle.record(event, at)) return false
         accepted++
-        val recordUsage = acceptUsage(safe)
-        return accumulateValues(safe, at, recordUsage)
-    }
-
-    private fun accumulateValues(safe: PerfObservation, at: Long, recordUsage: Boolean): Boolean {
-        var valid = true
-        safe.values.forEach { (metric, value) ->
-            if (!PerfMetricRegistry.accepts(metric, safe.kind, value)) {
-                invalid++
-                valid = false
-            } else {
-                if (recordUsage || !PerfMetricRegistry.isUsageMetric(metric)) {
-                    valid = recordValue(safe, metric, value, at) && valid
-                }
+        val recordUsage = acceptUsage(event)
+        var recorded = true
+        event.values.forEach { (metric, value) ->
+            if (recordUsage || !PerfMetricRegistry.isUsageMetric(metric)) {
+                recorded = recordValue(event, metric, value, at) && recorded
             }
         }
-        return valid
+        return recorded
     }
 
-    private fun acceptUsage(event: PerfObservation): Boolean {
-        val hasUsage = event.values.any { (metric, value) ->
-            PerfMetricRegistry.isUsageMetric(metric) && PerfMetricRegistry.accepts(metric, event.kind, value)
-        }
-        return !hasUsage || usageSeen.add(event.links.requestId ?: event.stamp.observationId)
-    }
+    private fun acceptUsage(event: PerfObservation): Boolean =
+        event.values.keys.none(PerfMetricRegistry::isUsageMetric) ||
+            usageSeen.add(event.links.requestId ?: event.stamp.observationId)
 
     private fun recordValue(event: PerfObservation, metric: String, value: Double, at: Long): Boolean {
         if (metric == "self_dropped") recordingDrops += value.toLong()
@@ -209,7 +186,6 @@ public class PerfAccumulator(identity: PerfIdentity) :
 
     private fun issues(view: PerfCells): List<PerfIssue> {
         val counts = linkedMapOf(
-            "invalid_observation" to invalid,
             "identity_mismatch" to mismatched,
             "aggregate_overflow" to view.dropped,
             "series_overflow" to running.dropped,

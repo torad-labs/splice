@@ -36,8 +36,9 @@ Standalone MCP tools do not become model arrivals or goodput candidates.
 
 Arrival-to-terminal includes admission and delivery work. First protocol progress,
 first meaningful content, first reasoning, first text, first tool content and
-first successful client write/flush are distinct boundaries. A heartbeat cannot
-establish meaningful content or successful delivery.
+first successful client write/flush are distinct boundaries. Each is published
+once, however many frames follow. A heartbeat cannot establish meaningful content
+or successful delivery.
 
 Upstream gaps, downstream gaps, local read blocking and client write/flush time
 have different owners. Independent attempt/tool spans may overlap or outlive the

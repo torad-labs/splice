@@ -15,7 +15,7 @@ public object PerfObservationLimits {
     // why: Cap live request, attempt and tool bookkeeping independently of the shared byte budget.
     public const val MAX_HANDLES: Int = 1024
 
-    // why: Keep duplicate-observation and terminal tombstones finite instead of retaining every lifetime identifier.
+    // why: Keep terminal and usage tombstones finite instead of retaining every lifetime identifier.
     public const val MAX_DEDUP: Int = 2048
 
     // why: Bound concurrently integrated gauge series so active resources cannot exhaust observation state.
@@ -50,7 +50,7 @@ public object PerfObservationLimits {
     // why: Reserve bounded dimension strings and set/map overhead for each retained family scope.
     public const val OBSERVATION_SCOPE_BYTES: Long = 1024L
 
-    // why: Charge each bounded observation/terminal identifier and its deduplication entry.
+    // why: Charge each bounded terminal or usage identifier and its deduplication entry.
     public const val ID_BYTES: Long = 512L
 
     // why: Reserve the series key, current value and integration state for each active gauge.

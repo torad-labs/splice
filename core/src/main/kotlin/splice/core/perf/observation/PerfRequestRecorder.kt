@@ -32,7 +32,7 @@ public class PerfRequestRecorder internal constructor(
         if (!finished) {
             currentScope = PerfDimensions.scope(scope)
             currentLinks = PerfDimensions.links(links).copy(requestId = currentLinks.requestId)
-            recorder.emit(currentScope, PerfEventKind.CHECKPOINT, links = currentLinks)
+            recorder.record(currentScope, PerfEventKind.CHECKPOINT, emptyMap(), currentLinks)
         }
     }
 
@@ -75,7 +75,10 @@ public class PerfRequestRecorder internal constructor(
 
     private fun observeOpen(kind: PerfEventKind, values: Map<String, Double>, outcome: String?): Boolean {
         if (kind == PerfEventKind.REQUEST_ADMITTED) admitted = true
-        measurements.observe(kind, values)
-        return recorder.emit(currentScope, kind, values, currentLinks, outcome)
+        val news = measurements.news(values)
+        if (news.isEmpty() && values.isNotEmpty()) return false
+        measurements.observe(kind, news)
+        val recorded = recorder.record(currentScope, kind, news, currentLinks, outcome)
+        return recorded && news.size == values.size
     }
 }

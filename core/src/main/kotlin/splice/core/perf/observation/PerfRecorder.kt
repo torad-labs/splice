@@ -22,6 +22,15 @@ public class PerfRecorder(
         values: Map<String, Double> = emptyMap(),
         links: PerfLinks = PerfLinks(),
         outcome: String? = null,
+    ): Boolean = record(PerfDimensions.scope(scope), kind, values, PerfDimensions.links(links), outcome)
+
+    /** For a request, attempt or tool: it checked its scope and links once, and every event of its stream has them. */
+    internal fun record(
+        scope: PerfScope,
+        kind: PerfEventKind,
+        values: Map<String, Double>,
+        links: PerfLinks,
+        outcome: String? = null,
     ): Boolean = if (observer === NoPerfObserver) {
         true
     } else {
@@ -30,9 +39,10 @@ public class PerfRecorder(
 
     public fun request(scope: PerfScope, arrivalMonotonicMs: Long, arrivalEpochMs: Long): PerfRequestRecorder {
         val arrival = PerfStamp(nextId(), identity, arrivalEpochMs, arrivalMonotonicMs)
+        val arrivalScope = PerfDimensions.scope(scope)
         val links = PerfLinks(requestId = arrival.observationId)
-        val request = PerfRequestRecorder(this, PerfDimensions.scope(scope), links, arrivalMonotonicMs)
-        publish(PerfObservation(arrival, scope, PerfEventKind.REQUEST_ARRIVED, links = links))
+        val request = PerfRequestRecorder(this, arrivalScope, links, arrivalMonotonicMs)
+        publish(PerfObservation(arrival, arrivalScope, PerfEventKind.REQUEST_ARRIVED, links = links))
         return request
     }
 
@@ -93,24 +103,19 @@ public class PerfRecorder(
     private fun nextId(): String =
         "${identity.bootId.take(PerfObservationLimits.MAX_LABEL / 2)}:$recorderId:${sequence.incrementAndGet()}"
 
+    /** Its scope and links are already checked; its values and outcome are checked here. */
     internal fun publish(observation: PerfObservation): Boolean {
         if (observer === NoPerfObserver) return true
-        val values = observation.values.filter { (key, value) ->
-            PerfMetricRegistry.accepts(key, observation.kind, value)
+        val dropped = observation.values.count { (key, value) ->
+            !PerfMetricRegistry.accepts(key, observation.kind, value)
         }
-        val safe = observation.copy(
-            values = values,
-            scope = PerfDimensions.scope(observation.scope),
-            links = PerfDimensions.links(observation.links),
-            outcome = observation.outcome?.let(PerfDimensions::terminalOutcome),
-        )
-        val accepted = observer.record(safe)
-        val dropped = observation.values.size - values.size
+        val whole = dropped == 0 && observation.outcome == null
+        val accepted = observer.record(if (whole) observation else admitted(observation))
         if (dropped > 0) {
             observer.record(
                 PerfObservation(
                     stamp(),
-                    safe.scope,
+                    observation.scope,
                     PerfEventKind.SELF_COST,
                     mapOf("self_dropped" to dropped.toDouble()),
                 ),
@@ -118,6 +123,13 @@ public class PerfRecorder(
         }
         return accepted && dropped == 0
     }
+
+    private fun admitted(observation: PerfObservation): PerfObservation = observation.copy(
+        values = observation.values.filter { (key, value) ->
+            PerfMetricRegistry.accepts(key, observation.kind, value)
+        },
+        outcome = observation.outcome?.let(PerfDimensions::terminalOutcome),
+    )
 }
 
 // why: A span identifier is 8 bytes represented by 16 hexadecimal characters.

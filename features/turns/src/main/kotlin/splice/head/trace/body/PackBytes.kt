@@ -48,6 +48,9 @@ internal const val TRACE_REFERENCE_TAG = "trace_chunks"
 /** One entry's header: the bytes it stores, the raw chunk they decode to and that chunk's digest. */
 internal data class TracePackEntry(val stored: Int, val raw: Int, val hash: String)
 
+/** One whole entry as its writer left it: how many [bytes] it takes, header included, and their CRC32C. */
+internal data class TraceEntryCheck(val bytes: Int, val crc: Int)
+
 /** How a pack stores its entries. V1 is the raw store every trace day before 2026-10-05 wrote, and is only read now;
  *  V2 is the store new bodies go to. A body reference's `trace_chunks` is its store's [version]. */
 internal enum class TracePackFormat(
@@ -87,12 +90,12 @@ internal enum class TracePackFormat(
     /** Whether [reference] resolves against this store, by its [TRACE_REFERENCE_TAG]. */
     fun names(reference: JsonObject): Boolean = reference[TRACE_REFERENCE_TAG] == JsonPrimitive(version)
 
-    /** The bytes a v2 entry stores for [raw], and the header in front of them. */
-    fun encode(raw: ByteArray, digest: ByteArray): Pair<ByteArray, ByteArray> {
+    /** The v2 entry for [raw], whole: its header, then its zstd frame. */
+    fun encode(raw: ByteArray, digest: ByteArray): ByteArray {
         check(this == V2) { "a v1 pack is read, never written" }
         val stored = Zstd.compress(raw, TRACE_PACK_ZSTD_LEVEL)
-        val header = ByteBuffer.allocate(headerBytes).putInt(stored.size).putInt(raw.size).put(digest).array()
-        return header to stored
+        return ByteBuffer.allocate(headerBytes + stored.size)
+            .putInt(stored.size).putInt(raw.size).put(digest).put(stored).array()
     }
 
     /** The raw chunk an entry stores, or null when its bytes do not decode to exactly [raw] bytes. */
@@ -122,8 +125,7 @@ internal object TracePackBytes {
             .putLong(generation.mostSignificantBits)
             .putLong(generation.leastSignificantBits)
         channel.truncate(0)
-        channel.position(0)
-        write(channel, header.array())
+        write(channel, 0, header.array())
         return generation
     }
 
@@ -138,34 +140,36 @@ internal object TracePackBytes {
     fun entry(channel: FileChannel, format: TracePackFormat, offset: Long, length: Int, hash: String): TracePackEntry? =
         format.entry(channel, offset)?.takeIf { it.raw == length && it.hash == hash }
 
-    /** The CRC32C of a stored payload as written: what the writer compares a reused entry's bytes against, in place of
-     *  decoding them and hashing the raw chunk again. Zero is kept for "not yet taken" (TracePackIndex). */
-    fun checksum(stored: ByteArray): Int = CRC32C().apply { update(stored) }.value.toInt()
+    /** What the writer compares a reused [entry]'s bytes against, header and all, in place of decoding its payload and
+     *  hashing the raw chunk again. */
+    fun check(entry: ByteArray): TraceEntryCheck =
+        TraceEntryCheck(entry.size, CRC32C().apply { update(entry) }.value.toInt())
 
-    /** The same CRC32C, of the [length] stored bytes at [offset], read through [scratch]. A reused entry is checked on
-     *  every chunk of every traced body, and reading each payload into its own array was a fifth of the daemon's
-     *  allocation on Oct 20 (JFR, 60 s); streamed, the check allocates nothing. */
-    fun checksum(channel: FileChannel, offset: Long, length: Int, scratch: ByteBuffer): Int {
+    /** Whether the entry at [offset] still has the bytes [check] was taken of, read through [scratch]. A reused entry
+     *  is checked on every chunk of every traced body, and reading each payload into its own array was a fifth of the
+     *  daemon's allocation on Oct 20 (JFR, 60 s); streamed, the check allocates nothing. Since Dec 24 it covers the
+     *  header too, so one read of an entry checks it: its header was read, sized and compared on its own before. */
+    fun intact(channel: FileChannel, offset: Long, check: TraceEntryCheck, scratch: ByteBuffer): Boolean {
         val crc = CRC32C()
-        val end = offset + length
+        val end = offset + check.bytes
         var at = offset
         while (at < end) {
             scratch.clear().limit(minOf(scratch.capacity().toLong(), end - at).toInt())
             val count = channel.read(scratch, at)
-            if (count < 0) throw IOException("trace body chunk is missing at byte $at")
+            if (count < 0) return false
             scratch.flip()
             crc.update(scratch)
             at += count
         }
-        return crc.value.toInt()
+        return crc.value.toInt() == check.crc
     }
 
     fun hashOf(bytes: ByteArray): String =
         HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
-    fun write(channel: FileChannel, bytes: ByteArray) {
+    fun write(channel: FileChannel, offset: Long, bytes: ByteArray) {
         val buffer = ByteBuffer.wrap(bytes)
-        while (buffer.hasRemaining()) channel.write(buffer)
+        while (buffer.hasRemaining()) channel.write(buffer, offset + buffer.position())
     }
 
     fun read(channel: FileChannel, offset: Long, length: Int): ByteArray {

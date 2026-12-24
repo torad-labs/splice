@@ -1,5 +1,6 @@
 // The bytes the transport keeps for one round body, both ways a body arrives: they equal the
-// text's UTF-8 byte for byte, and the declared size matches what is sent.
+// text's UTF-8 byte for byte, the declared size matches what is sent, and the digest a trace
+// records is theirs, whether or not they ride compressed.
 package splice.upstream.transport
 
 import kotlinx.serialization.json.Json
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import splice.core.util.JsonWire
 import splice.upstream.RoundBody
+import java.security.MessageDigest
+import java.util.HexFormat
 import kotlin.random.Random
 
 private const val MESSAGES = 420
@@ -129,6 +132,10 @@ class RequestBodyBytesTest {
         assertArrayEquals(expected, RequestBody(composed).bytes, "a text's bytes, $label")
         assertEquals(size, composed.byteSize(), "a text's size after its bytes, $label")
         assertEquals(size, RoundBody.Text(text).byteSize(), "a text's size before its bytes, $label")
+
+        val sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(expected))
+        assertEquals(sha256, RequestBody(RoundBody.Text(text)).sha256, "the digest of a body sent as it is, $label")
+        assertEquals(sha256, RequestBody(RoundBody.Tree(tree), zstd = true).sha256, "a compressed body's, $label")
     }
 
     /** The tree a string rides in, built directly rather than parsed, so a lone surrogate reaches it as it is. */

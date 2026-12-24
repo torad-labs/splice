@@ -40,6 +40,7 @@ import splice.head.TurnsHead
 import splice.head.TurnsHeadLookup
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
+import splice.head.syntheticWireRequest
 import splice.head.trace.body.TraceBodyPack
 import splice.head.trace.body.TracePackFormat
 import splice.head.trace.body.TracePackIndex
@@ -50,7 +51,6 @@ import splice.storage.ActivityDays
 import splice.storage.DayBodyBudget
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
 import java.nio.file.Path
@@ -78,11 +78,10 @@ private fun meta(session: String) = TurnMeta(
 
 private fun attempt(n: Int) = WireAttempt(
     attempt = 1,
-    request = WireRequest(
+    request = syntheticWireRequest(
         url = "https://openrouter.ai/api/v1/chat/completions",
-        headers = mapOf("Authorization" to "[redacted]", "content-type" to "application/json"),
         body = """{"upstream":$n}""",
-        encoding = null,
+        headers = mapOf("Authorization" to "[redacted]", "content-type" to "application/json"),
     ),
     response = WireResponse(status = 200, headers = mapOf("x-request-id" to "r$n"), errorText = null),
     failure = null,

@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import splice.core.util.ElapsedClock
+import splice.core.util.Utf8Digest
 import splice.upstream.BodyAmendment
 import splice.upstream.Waiter
 import splice.upstream.failure.Replies
@@ -69,8 +70,9 @@ class UpstreamClientWireObserverTest {
         assertEquals(1, attempt.attempt)
         assertEquals("https://api.example.test/v1/messages", attempt.request.url)
         assertEquals("""{"model":"m","messages":[]}""", attempt.request.body)
-        val sent = engine.requestHistory.single().body.toByteArray().decodeToString()
-        assertEquals("""{"model":"m","messages":[]}""", sent, "the transport was handed the same bytes")
+        val sent = engine.requestHistory.single().body.toByteArray()
+        assertEquals("""{"model":"m","messages":[]}""", sent.decodeToString(), "the transport was handed the same")
+        assertEquals(Utf8Digest().of(sent), attempt.request.bodySha256, "the digest is of the bytes sent")
         assertNull(attempt.request.encoding)
         assertEquals(HeaderRedaction.REDACTED, attempt.request.headers["x-api-key"], "the credential never crosses")
         assertEquals(HeaderRedaction.REDACTED, attempt.request.headers["X-Session-Token"], "a token-named extra too")
@@ -112,7 +114,9 @@ class UpstreamClientWireObserverTest {
 
         client(engine).posted(context(wire, amend), """{"draft":"v1"}""") { "done" }
 
-        assertEquals(listOf("""{"draft":"v1"}""", """{"draft":"v2"}"""), wire.attempts.map { it.request.body })
+        val bodies = listOf("""{"draft":"v1"}""", """{"draft":"v2"}""")
+        assertEquals(bodies, wire.attempts.map { it.request.body })
+        assertEquals(bodies.map { Utf8Digest().of(it) }, wire.attempts.map { it.request.bodySha256 })
         assertEquals(listOf(400, 200), wire.attempts.map { it.response.status })
     }
 

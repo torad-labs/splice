@@ -22,7 +22,7 @@ Files: features/turns, integrations/upstream transport/RoundBody, the affected d
 
 - Remove redundant full-record sizing, encoding, escaping, temporary body Strings and copies where the same representation is already available. Keep correct heap admission and exact UTF-8 behavior.
 - Reuse byte-verified immutable message fragments and serialized lengths under bounded ownership. Prefer existing representation seams over a wholesale parser rewrite. Input identity alone is insufficient when model, dialect, prompt layers, tool schema, code-mode or effort changes.
-- Keep existing trace prefix reuse, correct Unicode/chunk boundaries, current compressed-payload checks and writer healing. Do not trust a saved header digest as evidence about current payload bytes.
+- Keep trace reuse of text the pack already holds, wherever in a body it lies and whichever conversation wrote it, correct Unicode/chunk boundaries, current compressed-payload checks and writer healing. Do not trust a saved header digest as evidence about current payload bytes.
 - Bound trace search hydration across nonmatching records. Avoid retaining decoded history after its last consumer. Retain complete search results and existing omission/error semantics.
 - Consider boundary-preserving paired Gear updates only when the current recurrence and masks permit it. No new chunk layout or digest identity merely to get a speedup.
 

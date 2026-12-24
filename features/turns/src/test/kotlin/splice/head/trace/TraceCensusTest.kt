@@ -22,6 +22,7 @@ import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.wire.ClientInbound
 import splice.head.wire.TraceKinds
 import splice.head.wire.TraceStore
@@ -31,7 +32,6 @@ import splice.storage.ActivityDays
 import splice.storage.DayFiles
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
@@ -116,7 +116,7 @@ class TraceCensusTest {
         val body = """{"input":"${"x".repeat(BODY_CHARS)}"}"""
         val url = "https://openrouter.ai/api/v1"
         attempted(
-            WireAttempt(n, WireRequest(url, emptyMap(), body, null), WireResponse(200, emptyMap(), null), null, 40),
+            WireAttempt(n, syntheticWireRequest(url, body), WireResponse(200, emptyMap(), null), null, 40),
         )
     }
 

@@ -17,6 +17,7 @@ import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.wire.ClientInbound
 import splice.head.wire.TraceStore
 import splice.head.wire.TurnIdMint
@@ -24,7 +25,6 @@ import splice.head.wire.TurnTrace
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.io.IOException
 import java.nio.file.Files
@@ -82,7 +82,7 @@ class TraceTailTest {
         now += SECOND
         val url = "https://openrouter.ai/api/v1"
         attempted(
-            WireAttempt(n, WireRequest(url, emptyMap(), "{}", null), WireResponse(200, emptyMap(), null), null, 40),
+            WireAttempt(n, syntheticWireRequest(url, "{}"), WireResponse(200, emptyMap(), null), null, 40),
         )
     }
 

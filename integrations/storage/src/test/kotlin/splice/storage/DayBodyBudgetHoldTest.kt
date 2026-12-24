@@ -4,12 +4,16 @@
 // rolled index generations, v2 and v1 packs, eviction markers, locks, an undated pack and a file named for an
 // impossible date. One generated sequence of body and index admissions then runs over each copy, and every grant is
 // followed by exactly the granted bytes, as the trace writer writes them. Run A asks inside one hold of the first
-// directory, run B gives each call a hold of its own. A hold changes nothing a caller can see, so the two must decide
-// every call alike and leave the same files, and neither may let a directory's dated packs pass the body cap or its
+// directory, run B gives each call a hold of its own. A hold changes nothing a caller can see, so the runs must decide
+// every call alike and leave the same files, and none may let a directory's dated packs pass the body cap or its
 // dated index files pass the index cap.
 // Oct 26, 2026, on review: some calls are for the second directory, and run A makes them inside its hold of the
 // first. Such a call must list its own directory, and what it grants or deletes must not move the hold's listing.
 // Oct 26, 2026, on review again: the hold and each call spell their directory six ways, one through the other's link.
+// Dec 24, 2026: a writer now keeps its listing from one hold to the next while no name in the directory changes. Run B
+// makes the calls through two writers in turn, as two processes are, each in a hold of its own, with every change dated
+// long enough ago for its listing to be kept. Both runs are held against run C, where a writer that has listed nothing
+// yet makes each call.
 package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,6 +27,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -71,6 +76,10 @@ private const val PACK_FILE_MAX = 1_200L
 private const val INDEX_FILE_MAX = 800L
 private const val CHUNK_MAX_BYTES = 600L
 private const val LINE_MAX_BYTES = 400L
+
+// why: each change to a directory is dated a millisecond after the one before it, from an hour before the first call,
+// so that no listing is of a directory changed just now and no two changes share a time
+private val CHANGED = START - 3_600_000L
 
 // why: free space while a step does not probe the floor: far above every cap, and nowhere near an overflow
 private const val PLENTY = Long.MAX_VALUE / 4
@@ -127,33 +136,34 @@ private fun throughTwin(dir: Path): Path =
 
 class DayBodyBudgetHoldTest {
     @Test
-    fun `one hold over calls for its directory and another decides each as a hold per call would and passes no cap`(
+    fun `one hold, or two writers' holds in turn, decide each call as a writer that lists all would and pass no cap`(
         @TempDir root: Path,
     ) {
         val random = Random(SEED)
         val counts = HoldOutcome.entries.associateWith { 0 }.toMutableMap()
         repeat(CASES) { n ->
             val case = HoldCase(random)
-            val one = run(Files.createDirectory(root.resolve("one-$n")), case, oneHold = true)
-            val each = run(Files.createDirectory(root.resolve("each-$n")), case, oneHold = false)
+            val runs = Asking.entries.associateWith { run(Files.createDirectory(root.resolve("$it-$n")), case, it) }
+            val fresh = runs.getValue(Asking.FRESH_WRITERS)
             case.admissions.forEachIndexed { i, admission ->
-                val step = "case $n step $i: $admission"
-                assertEquals(each[i + 1].outcome, one[i + 1].outcome, "$step decides as a hold of its own would")
-                assertEquals(each[i + 1].files, one[i + 1].files, "$step leaves the files a hold of its own would")
-                for (decisions in listOf(one, each)) capped(case, admission, decisions[i + 1], step)
-                outcomes(case, admission, one[i + 1].outcome, one[i].files, one[i + 1].files)
+                for ((asking, decisions) in runs) {
+                    val step = "case $n step $i, $asking: $admission"
+                    assertEquals(fresh[i + 1].outcome, decisions[i + 1].outcome, "$step decides as a fresh one would")
+                    assertEquals(fresh[i + 1].files, decisions[i + 1].files, "$step leaves the files one would")
+                    capped(case, admission, decisions[i + 1], step)
+                }
+                outcomes(case, admission, fresh[i + 1].outcome, fresh[i].files, fresh[i + 1].files)
                     .forEach { counts[it] = counts.getValue(it) + 1 }
             }
-            listOf("one-$n", "each-$n").forEach { remove(root.resolve(it)) }
+            Asking.entries.forEach { remove(root.resolve("$it-$n")) }
         }
         val table = counts.entries.joinToString { (outcome, n) -> "$outcome $n" }
         counts.forEach { (outcome, n) -> assertTrue(n >= OUTCOME_FLOOR) { "too few $outcome to test: $table" } }
     }
 
-    /** [case] in two directories under [root]: inside one hold of the held directory when [oneHold], else in a hold
-     *  per call. The first entry is the directories as built, then what each admission decided and the files it
-     *  left. */
-    private fun run(root: Path, case: HoldCase, oneHold: Boolean): List<HoldDecision> {
+    /** [case] in two directories under [root], its calls made as [asking] says. The first entry is the directories as
+     *  built, then what each admission decided and the files it left. */
+    private fun run(root: Path, case: HoldCase, asking: Asking): List<HoldDecision> {
         DIRS.forEach { Files.createDirectory(root.resolve(it)) }
         // The link the through-the-twin spelling of each directory passes, to that directory's own subdirectory.
         for (dir in DIRS) {
@@ -165,31 +175,54 @@ class DayBodyBudgetHoldTest {
             if (name.endsWith(DAY_BODY_EVICTED_SUFFIX)) Files.write(file, MARKER) else Files.write(file, zeros(bytes))
         }
         val built = HoldDecision("built", files(root))
+        var changes = settled(root, 0)
         var free = PLENTY
         var now = START
-        val budget = DayBodyBudget(
-            case.bodyCap,
-            FLOOR,
-            DayVolumeSpace { free },
-            WallClock { now },
-            JsonlForce { _, _ -> },
-            indexMaxBytes = case.indexCap,
-        )
-        val ask = { admission: HoldAdmission ->
+        val writer = {
+            DayBodyBudget(
+                case.bodyCap,
+                FLOOR,
+                DayVolumeSpace { free },
+                WallClock { now },
+                JsonlForce { _, _ -> },
+                indexMaxBytes = case.indexCap,
+            )
+        }
+        val writers = List(2) { writer() }
+        val ask = { admission: HoldAdmission, writerOfTwo: Int ->
             free = admission.free
             now = admission.now
             val dir = admission.spelling.of(root.resolve(admission.dir))
+            val budget = when (asking) {
+                Asking.ONE_HOLD -> writers.first()
+                Asking.TWO_WRITERS -> writers[writerOfTwo]
+                Asking.FRESH_WRITERS -> writer()
+            }
             // Every writer takes its directory's lock first, however it spells the directory. Inside run A's hold this
             // nests and opens no hold of its own, so a call for the other directory, or for the held one spelled
             // otherwise than the hold, is made while the held directory's hold is open.
-            HoldDecision(budget.withLock(dir) { decide(budget, dir, admission) }, files(root))
+            val outcome = budget.withLock(dir) { decide(budget, dir, admission) }
+            changes = settled(root, changes)
+            HoldDecision(outcome, files(root))
         }
-        val decided = if (oneHold) {
-            budget.withLock(case.hold.of(root.resolve(HELD_DIR))) { case.admissions.map(ask) }
+        val decided = if (asking == Asking.ONE_HOLD) {
+            writers.first().withLock(case.hold.of(root.resolve(HELD_DIR))) { case.admissions.zip(case.writers, ask) }
         } else {
-            case.admissions.map(ask)
+            case.admissions.zip(case.writers, ask)
         }
         return listOf(built) + decided
+    }
+
+    /** Dates whatever just changed each directory under [root] by its place after the [changes] before it, and returns
+     *  how many there were by then. */
+    private fun settled(root: Path, changes: Int): Int {
+        var count = changes
+        for (dir in DIRS.map(root::resolve)) {
+            if (Files.getLastModifiedTime(dir).toMillis() >= START) {
+                Files.setLastModifiedTime(dir, FileTime.fromMillis(CHANGED + count++))
+            }
+        }
+        return count
     }
 
     /** Asks [budget] for [admission] in [dir] and, once it is granted, writes exactly the granted bytes at the end of
@@ -333,6 +366,9 @@ private enum class HoldOutcome {
     DELETION_SPELLED_OTHERWISE,
 }
 
+/** How a run makes a case's calls: all in one hold, each in a hold of one of two writers, or each by a new writer. */
+private enum class Asking { ONE_HOLD, TWO_WRITERS, FRESH_WRITERS }
+
 /** How run A's hold, or one call, names its directory, an absolute path. Every spelling names that directory on disk.
  *  The lock reads all but the last as that directory too, and the last as its twin. */
 private enum class Spelling(val of: (Path) -> Path) {
@@ -361,7 +397,7 @@ private data class HoldAdmission(
 private data class HoldDecision(val outcome: String, val files: Map<String, Long>)
 
 /** One generated case: the two directories it starts from, each file by its directory and name with its size, its two
- *  caps, how run A's hold spells the held directory, and its admissions. */
+ *  caps, how run A's hold spells the held directory, its admissions, and which of run B's two writers makes each. */
 private class HoldCase(random: Random) {
     val heads: List<String> = HEADS.take(random.nextInt(2, HEADS.size + 1))
     val bodyCap: Long = random.nextLong(BODY_CAP_MIN, BODY_CAP_MAX + 1)
@@ -377,6 +413,7 @@ private class HoldCase(random: Random) {
             admission(random, now)
         }
     }
+    val writers: List<Int> = List(STEPS) { random.nextInt(2) }
 
     /** One generated trace directory, [dir]: every head's days, the directory's lock, and two files no day counts. */
     private fun directory(files: MutableMap<String, Long>, random: Random, dir: String) {

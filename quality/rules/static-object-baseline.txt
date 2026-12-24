@@ -328,7 +328,6 @@ features/turns/src/main/kotlin/splice/head/surface/SessionSurface.kt::SurfaceBod
 features/turns/src/main/kotlin/splice/head/trace/JsonTokens.kt::ByteKinds
 features/turns/src/main/kotlin/splice/head/trace/JsonTokens.kt::Tokens
 features/turns/src/main/kotlin/splice/head/trace/body/PackBytes.kt::TracePackBytes
-features/turns/src/main/kotlin/splice/head/trace/body/TraceLiteral.kt::TraceLiteral
 features/turns/src/main/kotlin/splice/head/transport/CallerCredential.kt::CallerCredential
 features/turns/src/main/kotlin/splice/head/transport/CallerCredential.kt::ListValuedHeaders
 features/turns/src/main/kotlin/splice/head/transport/PlannedClose.kt::PlannedClose
@@ -344,7 +343,6 @@ features/turns/src/main/kotlin/splice/head/usage/UsageStore.kt::ProviderAnswerJs
 features/turns/src/main/kotlin/splice/head/wire/ClientChannel.kt::ModelAccounting
 features/turns/src/main/kotlin/splice/head/wire/DeltaPacer.kt::DeltaFields
 features/turns/src/main/kotlin/splice/head/wire/DeltaPacer.kt::EndingFields
-features/turns/src/main/kotlin/splice/head/wire/TurnTrace.kt::Utf8Digest
 features/turns/src/main/kotlin/splice/head/wire/Utf8Length.kt::Utf8Length
 features/turns/src/main/kotlin/splice/head/wire/VisibleDeltaSlices.kt::VisibleDeltaSplitter
 features/turns/src/main/kotlin/splice/head/wire/WireRoutes.kt::WireTapOff

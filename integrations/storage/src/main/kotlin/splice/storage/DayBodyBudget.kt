@@ -7,6 +7,9 @@
 // 2026-10-26, on review: a call joins the hold when its directory is the hold's on disk, however its path spells it.
 // 2026-10-26, on review again: a hold whose own path the filesystem cannot resolve is the directory of no other
 // spelling, so a call spelled otherwise lists its own directory and is decided as it would be outside the hold.
+// 2026-12-24: a hold starts from the last one's listing while no name in the directory has changed since, and measures
+// only the files a writer can still add to. Every trace record listed and measured each file of every day kept: 214 of
+// them on that day, 12 of which could have grown.
 package splice.storage
 
 import splice.core.util.Cancellables
@@ -24,6 +27,7 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -64,6 +68,10 @@ internal const val BODY_BUDGET_SPENT: String = "shared rolling trace body budget
 /** How a day's v2 and v1 body packs end: the day file's `.jsonl`, then the format's suffix. */
 private const val DAY_PACK_V2_ENDING = ".jsonl$DAY_BODY_V2_SUFFIX"
 private const val DAY_PACK_V1_ENDING = ".jsonl$DAY_BODY_SUFFIX"
+
+// why: a directory changed twice within one tick of its filesystem's clock keeps one time for both changes, and the
+// coarsest tick in use is FAT's two seconds, so a listing this close to a change may have missed a second one.
+private const val SETTLED_AFTER_MS = 2_000L
 
 /** A day file's name once any rolled generation is cut off, `<head>-<yyyy-MM-dd>.jsonl`, with its date. */
 private val DAY_DATE = Regex(".+-(\\d{4}-\\d{2}-\\d{2})\\.jsonl")
@@ -109,6 +117,10 @@ public class DayBodyBudget(
 ) {
     // The listing this thread's outermost withLock keeps, absent outside one.
     private val held = ThreadLocal<DayHold>()
+
+    // The last whole listing, which later holds start from while the directory's names stay as they were.
+    @Volatile
+    private var kept: DayListing? = null
     private val floor = VolumeFloor(minFreeBytes, space, TRACE_FLOOR_VOLUME_SHARE)
     private val recordFloor =
         VolumeFloor(minFreeBytes / RECORD_FLOOR_DEPTH, space, TRACE_FLOOR_VOLUME_SHARE * RECORD_FLOOR_DEPTH)
@@ -254,6 +266,17 @@ public class DayBodyBudget(
 
     private data class BodyDay(val day: Path, val date: LocalDate, val pack: Path, val bytes: Long)
 
+    /** What a listing found in [dir], whose names last changed at [changed]: the [packs] and [index] bytes of the days
+     *  before [open], and the [growing] files of the days from it on, which each hold measures for itself. */
+    private data class DayListing(
+        val dir: Path,
+        val changed: FileTime,
+        val open: LocalDate,
+        val packs: List<BodyDay>,
+        val index: Map<LocalDate, Long>,
+        val growing: List<Path>,
+    )
+
     /** One listing of [dir] for one hold of its lock: each dated body pack with its size, and each date's index bytes
      *  over every head and rolled generation. It is taken at first use, moved by the hold's own grants, and
      *  forgotten before a deletion, so the next use lists again. */
@@ -294,6 +317,7 @@ public class DayBodyBudget(
             val at = packs.indexOfFirst { it.pack.fileName == pack.fileName }
             if (at >= 0) {
                 packs[at] = packs[at].copy(bytes = packs[at].bytes + bytes)
+                grew(packs[at].date)
                 return
             }
             val created = bodyDay(pack, pack.fileName.toString(), bytes)
@@ -302,7 +326,14 @@ public class DayBodyBudget(
 
         /** A line of [bytes] granted to a day file dated [date], or to an undated one when it is null. */
         fun lined(date: LocalDate?, bytes: Long) {
-            if (listed && date != null) index[date] = index.getOrDefault(date, 0L) + bytes
+            if (date == null) return
+            if (listed) index[date] = index.getOrDefault(date, 0L) + bytes
+            grew(date)
+        }
+
+        /** A day the kept listing counts as over is written to after all, so the next hold lists again. */
+        private fun grew(date: LocalDate) {
+            if (kept?.open?.isAfter(date) == true) kept = null
         }
 
         /** A file this listing counts is about to be deleted. */
@@ -314,8 +345,36 @@ public class DayBodyBudget(
             if (listed) return
             packs.clear()
             index.clear()
-            for (file in DirectoryEntries.of(dir)) count(file, file.fileName.toString())
+            val changed = lastChange()
+            val last = kept?.takeIf { it.dir == dir && it.changed == changed }
+            if (last != null) {
+                packs += last.packs
+                index += last.index
+            }
+            for (file in last?.growing ?: whole(changed)) count(file, file.fileName.toString())
             listed = true
+        }
+
+        /** Counts every file of the days that are over, keeps that for the holds after this one, and returns the files
+         *  of the others: today's and yesterday's, as a record taken just before midnight is written after it. */
+        private fun whole(changed: FileTime?): List<Path> {
+            val open = Instant.ofEpochMilli(clock()).atZone(ZoneOffset.UTC).toLocalDate().minusDays(1)
+            val (over, growing) = DirectoryEntries.of(dir).partition { file ->
+                val name = file.fileName.toString()
+                (bodyDay(file, name, 0L)?.date ?: dateOf(name))?.isBefore(open) ?: true
+            }
+            for (file in over) count(file, file.fileName.toString())
+            val settled = changed != null && clock() - changed.toMillis() >= SETTLED_AFTER_MS
+            kept = if (settled) DayListing(dir, changed, open, packs.toList(), index.toMap(), growing) else null
+            return growing
+        }
+
+        /** When a file of [dir] last came, went or was replaced, or null where the filesystem does not say. */
+        private fun lastChange(): FileTime? = try {
+            Files.getLastModifiedTime(dir)
+        } catch (failure: IOException) {
+            HandledFailures.record("day_body_budget.last_change", failure, log)
+            null
         }
 
         /** Counts [file], named [name], when it is a dated body pack or a dated index file, and only when it is a

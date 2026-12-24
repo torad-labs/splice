@@ -8,6 +8,7 @@ import splice.core.auth.CredentialKey
 import splice.core.auth.Credentials
 import splice.core.client.LocalLaunchHeaders
 import splice.core.perf.UpstreamAttemptTiming
+import splice.core.util.Utf8Digest
 import splice.upstream.RoundBody
 import splice.upstream.sse.AttemptRecorder
 import java.util.concurrent.atomic.AtomicReference
@@ -35,6 +36,10 @@ internal class RequestBody(val body: RoundBody, private val zstd: Boolean = fals
 
     /** Original text, never decoded from lossy UTF-8 bytes: lone surrogates remain intact for amenders. */
     val json: String get() = body.text
+
+    /** The SHA-256 of the JSON's UTF-8 bytes, in hex, for the trace: of [bytes], or of the text encoded again where
+     *  only their compressed form is kept. Taken once for every send of the body. */
+    val sha256: String by lazy { if (zstd) Utf8Digest().of(json) else Utf8Digest().of(bytes) }
 
     /** The content-encoding the bytes ride under, for the trace; null when they are the JSON itself. */
     val encoding: String? get() = if (zstd) "zstd" else null

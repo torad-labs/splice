@@ -184,6 +184,7 @@ class PeerOwnerProcessesTest {
         assertNull(matched("seat", "--group", "checks", "--kind", "worker", "--", "opencode", "--acp"))
         assertNull(matched("other-program", "--program", "claude", "--", "desktop"))
         assertEquals("seatd-pipe", matched("acp", "--acp"))
+        assertEquals("seatd-pipe", matched("agy", "--agy"))
         assertEquals("seatd-pipe", matched("desktop", "--program", "desktop", "--group", "desktop", "claude"))
     }
 

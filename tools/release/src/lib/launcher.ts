@@ -13,7 +13,7 @@ import { homeArms } from "./launcher/home.ts";
 import { launchArms } from "./launcher/launch.ts";
 
 export { SELECTORS } from "./launcher/environment.ts";
-export { HEAP_CEILING_ARM } from "./launcher/startup.ts";
+export { HEAP_BOUNDS_ARM } from "./launcher/startup.ts";
 
 /** What one rehearsal runs: `arms` names the arms to run, in their order (all of them when unset), and `memoryMax` is
  *  the memory limit of Ctx.memoryMax. */

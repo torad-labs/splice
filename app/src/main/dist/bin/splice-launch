@@ -13,7 +13,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-41"
+SPLICE_SHIM_VERSION="shim-42"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -277,11 +277,11 @@ elif [ -x "$LAUNCH_SHARE/java" ]; then
 else
   JAVA=java
 fi
-# shim-23: the heap's ceiling flags for SPLICE_JVM_OPTS below. 16 GiB where 75% of the memory the daemon may use
-# reaches it, otherwise the JVM's own 75%. That memory is the machine's RAM, MemTotal from /proc/meminfo on Linux or
-# hw.memsize on macOS, or the memory limit of this process's control group or of a group above it where one is lower:
-# a container, or a unit with MemoryMax, from which the JVM takes its own 75% too. Read with builtins; when nothing
-# reads as a number, the JVM's 75% stands. 22369622 KiB is the memory whose 75% is 16 GiB.
+# shim-23: the heap's bounds for SPLICE_JVM_OPTS below. 1.5 to 16 GiB where 75% of the memory the daemon may use
+# reaches 16 GiB, otherwise 512 MiB to the JVM's own 75%. That memory is the machine's RAM, MemTotal from
+# /proc/meminfo on Linux or hw.memsize on macOS, or the memory limit of this process's control group or of a group
+# above it where one is lower: a container, or a unit with MemoryMax, from which the JVM takes its own 75% too. Read
+# with builtins; when nothing reads as a number, the JVM's 75% stands. 22369622 KiB is the memory whose 75% is 16 GiB.
 # usable_memory_kb leaves that memory in hcf_kb, in KiB, or leaves it empty.
 usable_memory_kb() {
   hcf_kb=""
@@ -326,15 +326,15 @@ usable_memory_kb() {
   fi
 }
 
-heap_ceiling_flags() {
+heap_bounds_flags() {
   usable_memory_kb
   case $hcf_kb in
-    '' | *[!0-9]*) printf '%s' "-XX:MaxRAMPercentage=75" ;;
+    '' | *[!0-9]*) printf '%s' "-Xms512m -XX:MaxRAMPercentage=75" ;;
     *)
       if [ "$hcf_kb" -ge 22369622 ]; then
-        printf '%s' "-Xmx16g -XX:G1HeapRegionSize=32m"
+        printf '%s' "-Xms1536m -Xmx16g -XX:G1HeapRegionSize=32m"
       else
-        printf '%s' "-XX:MaxRAMPercentage=75"
+        printf '%s' "-Xms512m -XX:MaxRAMPercentage=75"
       fi
       ;;
   esac
@@ -367,10 +367,13 @@ cli_heap_flag() {
 # GCTimeRatio=12 grows the heap rather than collect during the boot burst. Min/MaxHeapFreeRatio 20/40 hold committed
 # within 1.25 to 1.67 times live at each concurrent cycle, GCTimeRatio=4 lets a burst spend up to 20% of its time
 # collecting before the heap grows, and the 60s periodic collection returns an idle heap.
+# shim-42: those ratios need a floor. At 300 MiB live they held the heap near 600 MiB, where G1 collected every 4 to 6
+# seconds: 9 to 16 ms of CPU per turn on Dec 24, up to a fifth of the daemon's. The same daemon, given 1376 MiB, spent
+# 1.5 ms, for 0.8 GB more RSS, so -Xms keeps 1.5 GiB. A machine too small for the 16 GiB ceiling keeps 512 MiB.
 # shim-39: no -XX:+UseStringDeduplication. It hashed every string that survived a few collections, 11% of the
 # daemon's CPU on Dec 16; a 12-minute A/B with identical answers ran 105 ms of CPU per turn with it and 84 without.
 # The CPU saving was chosen over the peak memory it costs: peak RSS 3.6-3.7 GiB with it, 4.2-6.0 GiB without.
-SPLICE_JVM_OPTS=${SPLICE_JVM_OPTS:-"-XX:+UseG1GC $(heap_ceiling_flags) -Xms512m -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:GCTimeRatio=4 -XX:G1PeriodicGCInterval=60000"}
+SPLICE_JVM_OPTS=${SPLICE_JVM_OPTS:-"-XX:+UseG1GC $(heap_bounds_flags) -XX:MinHeapFreeRatio=20 -XX:MaxHeapFreeRatio=40 -XX:GCTimeRatio=4 -XX:G1PeriodicGCInterval=60000"}
 KEY_FILE=$STATE_DIR/mgmt-key
 # Safe by default: the daemon never adds --dangerously-skip-permissions unless explicitly told to.
 if [ "${CLAUDEX_DANGEROUSLY_SKIP_PERMISSIONS-}" = 1 ]; then DANGEROUS=true; else DANGEROUS=false; fi

@@ -12,6 +12,12 @@
   move`, a question in `splice setup` and one in the installer take in the servers of Claude Code, Claude Desktop,
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
+### Changed
+- **The daemon spends less CPU collecting garbage, and its heap no longer shrinks below 1.5 GB.** As its live data
+  shrank, Java held the heap near 600 MB and collected it every few seconds, up to a fifth of the daemon's CPU. The
+  daemon now uses up to about 1 GB more memory. A machine with less than about 22 GB keeps the old minimum, 512 MB.
+  `SPLICE_JVM_OPTS` still replaces these options.
+
 ### Fixed
 - **A session's own peer name wins over a seat or harness above it.** An agent run inside a `seatd` seat could be named
   `seatd-pipe-<pid>` by its `splice-peers` tools instead of the peer registered for it, and so could one started inside a

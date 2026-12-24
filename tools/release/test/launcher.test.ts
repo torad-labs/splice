@@ -2,11 +2,11 @@
 // the packaged CLI and private systemd suites exercise the actual resolver and supervisor.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
-import { ARM_NAMES, HEAP_CEILING_ARM, SELECTORS, launcherRehearsal } from "../src/lib/launcher.ts";
+import { ARM_NAMES, HEAP_BOUNDS_ARM, SELECTORS, launcherRehearsal } from "../src/lib/launcher.ts";
 import { shimMarkers, shimPath } from "../src/lib/shim.ts";
 
 const { repoRoot } = layout();
@@ -61,9 +61,17 @@ describe("the launch shim", () => {
 
   // A container, or a unit with MemoryMax, holds less memory than the machine, and the JVM takes its 75% from that
   // limit. Inside an 8 GiB limit, where 75% is 6 GiB, the 16 GiB ceiling would let the heap outgrow the memory it may
-  // use. The limit is a real systemd scope, so the test needs systemd's user manager.
-  test.skipIf(!userScopes()).concurrent("inside an 8 GiB memory limit the daemon's heap ceiling is 75% of the limit", async () => {
-    expect(await launcherRehearsal(shipped, { arms: [HEAP_CEILING_ARM], memoryMax: "8G" })).toBeNull();
+  // use, and the 1.5 GiB minimum would hold a fifth of it. The limit is a real systemd scope, so the test needs systemd's
+  // user manager.
+  test.skipIf(!userScopes()).concurrent("inside an 8 GiB memory limit the daemon's heap is 512 MiB to 75% of the limit", async () => {
+    expect(await launcherRehearsal(shipped, { arms: [HEAP_BOUNDS_ARM], memoryMax: "8G" })).toBeNull();
+  }, 60_000);
+
+  // The rehearsal above reads the limit it runs under itself, often one too small for the 1.5 to 16 GiB heap. A scope of
+  // its own reaches that heap. The machine needs the 32 GiB too: Java sizes a heap from its limit even where the limit
+  // is more than the machine has, and the shim takes the lower of the two.
+  test.skipIf(!userScopes() || totalmem() < 32 * 1024 ** 3).concurrent("inside a 32 GiB memory limit the daemon's heap is 1.5 to 16 GiB", async () => {
+    expect(await launcherRehearsal(shipped, { arms: [HEAP_BOUNDS_ARM], memoryMax: "32G" })).toBeNull();
   }, 60_000);
 
   test("a rehearsal of an arm that does not exist is a refusal, not a pass", async () => {

@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { resolveJdk21 } from "../../../../gate/src/lib/jdk.ts";
 import { type Arm, type Ctx, SELECTORS, read, javaRuns, delegated, selectorValue } from "./environment.ts";
 
-export const HEAP_CEILING_ARM =
-  "the daemon's heap ceiling is 16 GiB, or 75% of the memory the machine or its limit holds, where that is less";
+export const HEAP_BOUNDS_ARM =
+  "the daemon's heap is 1.5 to 16 GiB, or 512 MiB to 75% of the memory the machine or its limit holds, where that is less than 16";
 
 const SIXTEEN_GIB = 16 * 1024 * 1024 * 1024;
 const FOUR_GIB = 4 * 1024 * 1024 * 1024;
+const ONE_AND_A_HALF_GIB = 1536 * 1024 * 1024;
+const HALF_GIB = 512 * 1024 * 1024;
 const THIRTY_TWO_MIB = 32 * 1024 * 1024;
 
 /** The real JDK the heap arm asks, found once, when this module loads and before any rehearsal starts: resolveJdk21 runs
@@ -21,7 +23,7 @@ async function finalFlags(
   java: string,
   flags: readonly string[],
   limit: readonly string[],
-): Promise<{ MaxHeapSize?: number; G1HeapRegionSize?: number }> {
+): Promise<{ MinHeapSize?: number; MaxHeapSize?: number; G1HeapRegionSize?: number }> {
   const proc = Bun.spawn([...limit, java, ...flags, "-XX:+PrintFlagsFinal", "-version"], {
     stdin: "ignore",
     stdout: "pipe",
@@ -33,7 +35,7 @@ async function finalFlags(
     const match = new RegExp(`^\\s*\\S+\\s+${name}\\s+:?=\\s+(\\d+)`, "m").exec(printed);
     return match ? Number(match[1]) : undefined;
   };
-  return { MaxHeapSize: value("MaxHeapSize"), G1HeapRegionSize: value("G1HeapRegionSize") };
+  return { MinHeapSize: value("MinHeapSize"), MaxHeapSize: value("MaxHeapSize"), G1HeapRegionSize: value("G1HeapRegionSize") };
 }
 
 export const startupArms: readonly Arm[] = [
@@ -301,9 +303,11 @@ export const startupArms: readonly Arm[] = [
     // The daemon's heap ceiling (2026-10-25, a cap near 16 GB approved, though the cap is not to be the
     // only way things are kept under control). The heap may grow to 16 GiB, or to 75% of the memory the machine or its
     // limit holds where that is less, and where the 16 GiB ceiling applies G1 keeps the 32 MB regions it picked for the
-    // old 75% ceiling on a big machine, so only an object of 16 MB or more is humongous. The real JVM is asked, with the flags the shim gives the
-    // daemon, what ceiling it ends up with: what is checked is the heap the daemon gets, not the text of its flags.
-    name: HEAP_CEILING_ARM,
+    // old 75% ceiling on a big machine, so only an object of 16 MB or more is humongous. Such a machine also spares the
+    // 1.5 GiB the heap never shrinks below, so the daemon collects far less often; a smaller one keeps 512 MiB. The real
+    // JVM is asked, with the flags the shim gives the daemon, what bounds it ends up with: what is checked is the heap
+    // the daemon gets, not the text of its flags.
+    name: HEAP_BOUNDS_ARM,
     run: async (ctx) => {
       // Under a memory limit the shim and both JVMs below run inside one systemd scope each, all holding the same limit.
       const limit =
@@ -328,6 +332,10 @@ export const startupArms: readonly Arm[] = [
       const ceiling = Math.min(SIXTEEN_GIB, machine.MaxHeapSize);
       if (daemonHeap.MaxHeapSize !== ceiling) {
         return `the daemon's heap ceiling is ${daemonHeap.MaxHeapSize} bytes, want ${ceiling} (16 GiB, or 75% of the memory: ${machine.MaxHeapSize})`;
+      }
+      const floor = ceiling === SIXTEEN_GIB ? ONE_AND_A_HALF_GIB : HALF_GIB;
+      if (daemonHeap.MinHeapSize !== floor) {
+        return `the daemon's heap may shrink to ${daemonHeap.MinHeapSize} bytes, want ${floor} under a ceiling of ${ceiling}`;
       }
       if (ceiling === SIXTEEN_GIB && daemonHeap.G1HeapRegionSize !== THIRTY_TWO_MIB) {
         return `under the 16 GiB ceiling G1's regions are ${daemonHeap.G1HeapRegionSize} bytes, want 32 MiB`;

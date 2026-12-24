@@ -111,14 +111,12 @@ internal class TraceKnownText(heap: HeapReservations) {
         return chunk
     }
 
-    /** Keeps [chunk] among those that open with [opening], in place of one of the same text whose entry was damaged. */
+    /** Keeps [chunk] as the newest of those that open with [opening]: found before one of the same text whose entry was
+     *  damaged. */
     private fun remember(opening: TracePrint, chunk: TraceKnownChunk) {
         val alike = chunks.getOrPut(opening) { ArrayList(1) }
-        count -= alike.size
-        alike.removeIf { it.print == chunk.print }
         alike += chunk
-        if (alike.size > TRACE_LOOK_ALIKES) alike.removeAt(0)
-        count += alike.size
+        if (alike.size > TRACE_LOOK_ALIKES) alike.removeAt(0) else count++
         val openings = chunks.values.iterator()
         while (count > TRACE_KNOWN_CHUNKS) {
             count -= openings.next().size

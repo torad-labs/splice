@@ -192,7 +192,7 @@ class DayBodyBudgetHoldTest {
         val ask = { admission: HoldAdmission, writerOfTwo: Int ->
             free = admission.free
             now = admission.now
-            val dir = admission.spelling.of(root.resolve(admission.dir))
+            val dir = asked(root, admission, asking)
             val budget = when (asking) {
                 Asking.ONE_HOLD -> writers.first()
                 Asking.TWO_WRITERS -> writers[writerOfTwo]
@@ -211,6 +211,13 @@ class DayBodyBudgetHoldTest {
             case.admissions.zip(case.writers, ask)
         }
         return listOf(built) + decided
+    }
+
+    /** The directory of [admission] under [root], as its caller spells it. A listing is kept under the path its writer
+     *  gives, and a daemon's writers each spell theirs one way, so run B's do too. */
+    private fun asked(root: Path, admission: HoldAdmission, asking: Asking): Path {
+        val spelling = if (asking == Asking.TWO_WRITERS) Spelling.AS_IS else admission.spelling
+        return spelling.of(root.resolve(admission.dir))
     }
 
     /** Dates whatever just changed each directory under [root] by its place after the [changes] before it, and returns

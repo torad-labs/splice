@@ -187,23 +187,28 @@ class TraceKnownTextTest {
     }
 
     @Test
-    fun `the memory of stored text stops growing once it is full, and still holds what came last`() {
+    fun `the memory of stored text stops growing once it is full, and holds what came last or was asked for since`() {
         val heap = syntheticHeapBudget()
         val known = TraceKnownText(heap)
         val start = TraceMark(TRACE_LITERAL_OPENS, 0)
         val texts = List(2 * TRACE_KNOWN_CHUNKS) { "${it / ALIKE}".padEnd(LONG_OPENING) + it }
+        val found = { text: String -> known.find(text, start)?.part?.hash == text }
         val (first, last) = texts.chunked(TRACE_KNOWN_CHUNKS)
         val free = heap.available.value
         val (full, twice) = listOf(first, last).map { half ->
-            half.forEach { known.keep(it, start, TraceMark(it.length + 1, 0), TracePart(it, 0L, it.length)) }
+            val asked = half.count { text ->
+                val _ = known.keep(text, start, TraceMark(text.length + 1, 0), TracePart(text, 0L, text.length))
+                // A conversation that goes on asks for its first chunk again at every turn.
+                found(texts.first())
+            }
+            assertEquals(half.size, asked, "what is asked for all along is held all along")
             free - heap.available.value
         }
         // A chunk is charged for before the one it takes the room of is let go.
         assertTrue(twice <= full + full / 100) { "$full bytes of the heap once full, $twice after twice as much text" }
-        val gone = first.dropLast(ALIKE).count { known.find(it, start) != null }
-        assertEquals(0, gone, "what came first has made room")
-        val kept = last.drop(ALIKE)
-        assertEquals(kept, kept.mapNotNull { known.find(it, start)?.part?.hash })
+        val unused = first.drop(ALIKE).dropLast(ALIKE)
+        assertEquals(0, unused.count(found), "what came first and was not asked for has made room")
+        assertEquals(emptyList<String>(), last.drop(ALIKE).filterNot(found), "what came last is held")
     }
 
     /** What is wrong with how [texts] are stored, one after another, in the pack of [day], or read back from it. */

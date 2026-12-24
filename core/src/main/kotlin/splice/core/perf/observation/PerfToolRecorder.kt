@@ -21,7 +21,7 @@ public class PerfToolRecorder internal constructor(
         when {
             finished -> false
             kind == PerfEventKind.TOOL_FINISHED -> finish(outcome ?: "?", values)
-            kind == PerfEventKind.TOOL_PHASE -> recorder.emit(scope, kind, ownership(values), links, outcome)
+            kind == PerfEventKind.TOOL_PHASE -> recorder.record(scope, kind, ownership(values), links, outcome)
             else -> false
         }
     }
@@ -29,7 +29,7 @@ public class PerfToolRecorder internal constructor(
     public fun finish(outcome: String, values: Map<String, Double> = emptyMap()): Boolean = synchronized(lock) {
         if (finished) return false
         finished = true
-        recorder.emit(
+        recorder.record(
             scope,
             PerfEventKind.TOOL_FINISHED,
             terminalValues(values),

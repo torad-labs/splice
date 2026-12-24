@@ -12,6 +12,7 @@ public object PerfMetricRegistry {
         PerfLegacyMetrics.definitions() + PerfRequestMetrics.definitions() +
             PerfSystemMetrics.definitions() + PerfTransportMetrics.definitions()
         ).associateBy { it.id }
+    private val checks = definitions.mapValues { (_, definition) -> PerfMetricCheck(definition) }
     private val bounds = listOf(
         BOUND_0_MS,
         BOUND_1_MS,
@@ -77,45 +78,15 @@ public object PerfMetricRegistry {
 
     public fun definition(metric: String): PerfMetricDefinition? = definitions[metric]
 
-    public fun isBoundaryTiming(metric: String): Boolean = definitions[metric]?.let {
-        val progress = PerfEventKind.CONTENT_PROGRESS in it.events || PerfEventKind.CLIENT_PROGRESS in it.events
-        val terminalHistogram = PerfEventKind.REQUEST_FINISHED in it.events && it.type == PerfMetricType.HISTOGRAM
-        progress && terminalHistogram
-    } == true
+    public fun isBoundaryTiming(metric: String): Boolean = checks[metric]?.boundaryTiming == true
 
-    public fun isUsageMetric(metric: String): Boolean =
-        definitions[metric]?.events?.contains(PerfEventKind.USAGE_RECORDED) == true
+    public fun isUsageMetric(metric: String): Boolean = checks[metric]?.usage == true
 
-    public fun isAttemptMilestone(metric: String): Boolean = definitions[metric]?.let {
-        it.type == PerfMetricType.HISTOGRAM && PerfEventKind.PROTOCOL_PROGRESS in it.events
-    } == true
+    public fun isAttemptMilestone(metric: String): Boolean = checks[metric]?.attemptMilestone == true
 
     public fun accepts(metric: String, kind: PerfEventKind, value: Double): Boolean =
-        validValue(metric, value) && definitions[metric]?.events?.contains(kind) == true
-
-    private fun validValue(metric: String, value: Double): Boolean = if (metric in setOf(
-            "gate_saturated",
-            "tool_native_span",
-        )
-    ) {
-        value == 0.0 || value == 1.0
-    } else {
-        value.isFinite() && value in 0.0..MAX_MEASUREMENT &&
-            (metric !in TOOL_INTEGER_METRICS || value % 1.0 == 0.0)
-    }
+        checks[metric]?.accepts(kind, value) == true
 }
-
-// why: Bound accepted sample magnitudes before summation; larger inputs count as dropped observations.
-private const val MAX_MEASUREMENT = 1.0e18
-private val TOOL_INTEGER_METRICS = setOf(
-    "tool_calls_per_turn",
-    "tool_timeouts",
-    "tool_cancelled",
-    "tool_admission_depth",
-    "tool_admission_capacity",
-    "tool_occupied_cells",
-    "tool_buffered_bytes",
-)
 
 // why: Separate measured zero durations from every positive latency in the shared histogram schema.
 private const val BOUND_0_MS = 0.0

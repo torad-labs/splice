@@ -24,17 +24,13 @@
 // conversations of that trace's 2 hours 42 minutes of heavy use.
 package splice.head.turn
 
-import kotlinx.serialization.json.JsonArray
 import splice.core.client.ClientNotes
 import splice.core.client.SKILL_TOOL
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnUpstreamHeaders
-import splice.core.util.JsonWire
 import splice.core.wire.AnthropicMessage
 import splice.core.wire.ContentBlock
-import java.io.OutputStream
-import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 
@@ -61,21 +57,32 @@ internal class ToolLoopTurns {
     /** A digest of the session, the conversation and the subagent; null when the request names no conversation. */
     private fun ownerOf(meta: TurnMeta, agent: String?): String? {
         val ids = listOf(meta.scope.sessionId, meta.scope.conversationKey)
-        if (ids.any { it.isNullOrEmpty() }) return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update((ids + agent.orEmpty()).joinToString("\u0000").toByteArray(Charsets.UTF_8))
-        return HexFormat.of().formatHex(digest.digest())
+        return if (ids.any { it.isNullOrEmpty() }) null else digest(ids + agent.orEmpty())
     }
 
     /** A digest of the person's prompt and where it sits: kept in memory only, and never the words. */
     private fun promptOf(body: AnthropicTurnBody): String? {
         val messages = body.typed.messages
         val at = (messages.lastIndex downTo 0).firstOrNull { messages[it].role == "user" && opensATurn(messages, it) }
-        val prompt = at?.let { (body.raw["messages"] as? JsonArray)?.getOrNull(it) } ?: return null
-        val digest = MessageDigest.getInstance("SHA-256")
-        digest.update("$at\u0000".toByteArray(Charsets.UTF_8))
-        DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(prompt, it) }
-        return HexFormat.of().formatHex(digest.digest())
+        return at?.let { digest(listOf("$it") + textsAndFiles(messages[it])) }
+    }
+
+    private fun digest(parts: List<String?>): String = HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest(parts.joinToString("\u0000").toByteArray(Charsets.UTF_8)),
+    )
+
+    /** What tells one prompt from another. Its JSON does not, since Claude Code writes one message in two ways: with
+     *  its cache mark on the last block while the message is the newest, and from the next request on without it, a
+     *  lone text then as a bare string. */
+    private fun textsAndFiles(message: AnthropicMessage): List<String> = message.content.mapNotNull {
+        when (it) {
+            is ContentBlock.TextBlock -> it.text
+            is ContentBlock.ImageBlock -> "${it.source}"
+            is ContentBlock.DocumentBlock -> "${it.source}"
+            is ContentBlock.ThinkingBlock, is ContentBlock.RedactedThinkingBlock, is ContentBlock.ToolUseBlock,
+            is ContentBlock.ToolResultBlock, is ContentBlock.UnknownBlock,
+            -> null
+        }
     }
 
     /** Whether the user message at [at] is a prompt: it answers no tool call, or it carries the person's words beside

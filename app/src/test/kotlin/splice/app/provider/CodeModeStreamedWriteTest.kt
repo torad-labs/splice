@@ -13,6 +13,9 @@
 package splice.app.provider
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -32,6 +35,7 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import splice.core.perf.observation.PerfObserver
 import splice.core.turn.ReasoningDisplay
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
@@ -99,7 +103,14 @@ class CodeModeStreamedWriteTest {
         webSocket: Boolean,
         @TempDir tmp: Path,
     ) = runBlocking {
-        withScriptedHeads(tmp) {
+        // The frames the head has finished writing to the client, each counted once its write is timed.
+        val written = MutableStateFlow(0)
+        val observer = PerfObserver { seen ->
+            // One observation of a frame carries its size, and only that one is counted.
+            if ("downstream_bytes" in seen.values) written.update { it + 1 }
+            true
+        }
+        withScriptedHeads(tmp, observer = observer) {
             val gpt = ScriptedGpt()
             val ledger = BackendLedger(this, gpt)
             val call = write(STYLESHEET_PATH, FIRST_PART + SECOND_PART)
@@ -122,10 +133,13 @@ class CodeModeStreamedWriteTest {
             val answer = rig.watch(talk, script) { stream ->
                 val early = try {
                     withTimeoutOrNull(EARLY_WAIT_MS) {
-                        stream.awaitAnswer { reply ->
+                        val heading = stream.awaitAnswer { reply ->
                             reply.events.any { "Checking files" in it.data } &&
                                 reply.events.any { "content_block_stop" in it.data }
                         }
+                        // The client can read a frame before the head has timed it; moving the clock first would
+                        // date the heading after the jump.
+                        written.first { it >= heading.events.size }
                     } ?: fail("the client could not finish the status heading before output_item.done")
                     time.advanceBy(9.seconds)
                     afterSummary.complete(Unit)

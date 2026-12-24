@@ -93,13 +93,14 @@ public enum class CodeModeResultDisposition { REJECT, TOOL_OUTPUT }
 
 public enum class CodeModeResultOrigin { GENERIC, MCP }
 
-/** A tool that a search found, with what the search says about it. */
-public data class CodeModeFoundTool(val name: String, val description: String) {
+/** A tool that a search found, with what the search says about it. Scripts have it when it is [nested]. */
+public data class CodeModeFoundTool(val name: String, val description: String, val nested: Boolean = true) {
     /** The name a script calls it by. */
     public val identifier: String get() = CodeModeManual.identifier(name)
 
     /** The tool as a search's text answer tells the model of it. */
-    public val text: String get() = "[tool loaded: $name. A cell calls it as tools.$identifier.]\n$description\n"
+    public val text: String
+        get() = (if (nested) "[tool loaded: $name. A cell calls it as tools.$identifier.]\n" else "") + "$description\n"
 }
 
 public data class CodeModeResult(

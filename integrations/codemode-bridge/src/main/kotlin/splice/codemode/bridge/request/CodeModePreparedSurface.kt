@@ -6,7 +6,6 @@ import splice.codemode.bridge.CODE_MODE_TOOL_NAME
 import splice.codemode.bridge.CODE_MODE_WAIT_TOOL_NAME
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.LEGACY_CODE_MODE_TOOL_NAME
-import splice.codemode.bridge.clientscripts.CLIENT_SCRIPT_TOOL
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.ToolSurfaceRules
 import splice.core.wire.ToolDefinition
@@ -38,7 +37,7 @@ internal object CodeModePreparedSurface {
             val initial = ResponsesDynamicToolChanges.initiallyAvailable(body.typed.tools)
             val surface = manager.injectTool(
                 built.requestBody,
-                initial.map { it.name }.toSet() - CLIENT_SCRIPT_TOOL,
+                initial.map { it.name }.toSet(),
                 turn.toolPolicy,
             )
             val choice = JsonPrimitive(if (body.typed.toolChoice?.type == "any") "required" else "auto")

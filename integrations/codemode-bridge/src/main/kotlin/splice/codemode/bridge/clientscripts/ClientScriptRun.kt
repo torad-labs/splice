@@ -74,7 +74,7 @@ internal class ClientScriptRun(
     fun answered(answer: ClientScriptValue): Boolean = synchronized(monitor) {
         if (waiting.remove(answer.value.id) == null) return@synchronized false
         media += answer.images
-        loaded += answer.value.loaded.map { it.name }
+        loaded += answer.value.loaded.filter { it.nested }.map { it.name }
         answers++
         true
     }

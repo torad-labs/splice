@@ -24,8 +24,8 @@ const imagesOf = (result: any): unknown[] => {
 
 const TOOL = 'mcp__splice-scripts__run'
 
-// Claude Code skips a hook for every call made inside it. A script that runs a forked skill, such as /code-review, holds
-// its hook until the skill's agent is done, and that agent works in scripts too: each level needs a hook still free.
+// Claude Code skips a hook for every call made inside it. A script that starts an agent holds its hook until that agent
+// is done, and the agent works in scripts too: each level needs a hook still free.
 const NESTED_SCRIPTS = 16
 
 // What a terminal shows for a script: the calls it made, in order, and the diff of each file it edited.

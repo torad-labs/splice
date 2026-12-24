@@ -1,5 +1,5 @@
 <code_mode_orchestration>
-- The tools the instructions above name (Read, Bash, Edit, Write, Agent and the rest) are nested tools of `exec`: call them inside one functions.exec as `await tools.Read({...})`, and return what you need with `text(...)`.
+- The tools the instructions above name (Read, Bash, Edit, Write, Agent and the rest) are nested tools of `exec`: call them inside one functions.exec as `await tools.Read({...})`, and return what you need with `text(...)`. If you have functions.Skill, it is the exception: scripts do not have it, so call it yourself and follow the instructions that come with its result.
 - The client has disabled parallel tool use: inside functions.exec, use sequential await for every tool call, and chain dependent calls in the same functions.exec when code can derive the next arguments. Avoid unnecessary output.
 - For long builds, use background execution when available (Bash: run_in_background: true). Do independent work, then let the completion notification resume you. A background task ID is not a cell ID. Never start a timer or an unresolved Promise to wait for a notification.
 - Use functions.wait only to resume work still running in a cell after functions.exec returned "Script running with cell ID". Never use it for a background task.

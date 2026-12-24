@@ -699,7 +699,7 @@ Every head using that provider shares the setting, and it is read only when the 
 
 The script runs inside splice and never reaches Claude Code. The session shows the model's reasoning summaries and each tool call the script makes, never the program. Every real operation runs through Claude Code's permission-checked client handlers.
 
-When on, an eligible turn declares `exec`, with hosted tools other than tool search beside it, the way Codex does for a model its catalog runs code-mode-only. `exec` is splice's bundled JavaScript runner: its description lists every fully declared tool as a TypeScript declaration, with deferred tools named in `ALL_TOOLS`, called in a script as `await tools.Read({...})`. Orchestration guidance is appended to the caller's instructions.
+When on, an eligible turn declares `exec`, with Claude Code's `Skill` and hosted tools other than tool search beside it, the way Codex does for a model its catalog runs code-mode-only. Scripts do not have `Skill`: Claude Code gives a skill's instructions to the model and not to a script, so the model calls it itself. `exec` is splice's bundled JavaScript runner: its description lists every fully declared tool as a TypeScript declaration, with deferred tools named in `ALL_TOOLS`, called in a script as `await tools.Read({...})`. Orchestration guidance is appended to the caller's instructions.
 
 ### Which models
 

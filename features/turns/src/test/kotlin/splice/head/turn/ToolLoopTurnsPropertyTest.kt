@@ -12,7 +12,9 @@
 // the same user message as that tool's result (claudex's trace, 29 distinct user messages
 // carried a tool result and then a text block, 10 of them with one result and text of 20 characters or less), and it
 // files its own notes for the model as text blocks too, which are never a message (ClientNotes). So text beside a tool
-// result opens a turn and a note beside one does not. A subagent is told apart by the agent id Claude Code heads its
+// result opens a turn and a note beside one does not. A skill's instructions stand beside a result as well, and nothing
+// marks them (Claude Code 2.1.357, Dec 23): beside a skill's result, only text with one of the client's lines about the
+// person opens a turn. A subagent is told apart by the agent id Claude Code heads its
 // requests with (the same trace, on every request of all 13 subagents, on no main thread's), because two subagents of
 // one session whose first messages are identical share a conversation key by design (TurnScope.conversationKey).
 package splice.head.turn
@@ -35,6 +37,22 @@ private const val STEPS = 60
 /** More conversations than the 1,024 open turns the first cut of this rule kept, so a turn left open while they join
  *  would be the one dropped. */
 private const val CROWD = 1_200
+
+/** The tool that loads a skill. */
+private const val SKILL = "Skill"
+
+/** What Claude Code writes beside that tool's result: the skill's own words, a command's too. */
+private const val SKILL_TEXT = "Base directory for this skill: /synthetic/drill\\n\\nRead the note twice.\\n"
+private const val COMMAND_TEXT = "Say the mark.\\n"
+private val SKILL_TEXTS = listOf(listOf(SKILL_TEXT), listOf(COMMAND_TEXT), listOf(SKILL_TEXT, COMMAND_TEXT))
+
+/** How the person's words arrive there: typed while tools run, which can fall between two skills' texts, or typed after
+ *  a stop. */
+private const val TYPED_MEANWHILE = "The user sent a new message while you were working:\\nread it once\\n"
+private val TYPED_BESIDE_SKILLS = listOf(
+    listOf(SKILL_TEXT, TYPED_MEANWHILE, COMMAND_TEXT),
+    listOf(SKILL_TEXT, "[Request interrupted by user for tool use]\\n", "read it once"),
+)
 
 /** What Claude Code writes beside a tool's result: a reminder, the line after a result that loaded a tool, or both. */
 private val CLIENT_NOTES = listOf(
@@ -59,33 +77,33 @@ class ToolLoopTurnsPropertyTest {
             turnToken = null
         }
 
-        fun toolResult() {
-            messages += call()
-            messages += """{"role":"user","content":[${result()}]}"""
+        /** A result of [tool] with [beside] it what the client wrote for the model there, which is not a prompt. */
+        fun toolResult(beside: List<String> = emptyList(), tool: String = "Read") {
+            calls += 1
+            val id = "toolu_${key}_$calls"
+            messages += """{"role":"assistant","content":[{"type":"tool_use","id":"$id","name":"$tool","input":{}}]}"""
+            val texts = beside.joinToString("") { """,{"type":"text","text":${quoted(it)}}""" }
+            val result = """{"type":"tool_result","tool_use_id":"$id","content":"ok $calls"}"""
+            messages += """{"role":"user","content":[$result$texts]}"""
         }
 
-        /** The person types [text] while a tool runs: Claude Code sends it in that tool's result message. */
-        fun promptAfterToolResult(text: String) {
-            messages += call()
-            messages += """{"role":"user","content":[${result()},{"type":"text","text":${quoted(text)}}]}"""
+        /** The person typed what [beside] holds of theirs: Claude Code sends it in the message of [tool]'s result. */
+        fun promptAfterToolResult(beside: List<String>, tool: String = "Read") {
+            toolResult(beside, tool)
             turnToken = null
         }
 
-        /** A tool result with the client's own [notes] to the model beside it, which are not a prompt. */
-        fun toolResultWithNotes(notes: List<String>) {
-            messages += call()
-            val texts = notes.joinToString("") { """,{"type":"text","text":${quoted(it)}}""" }
-            messages += """{"role":"user","content":[${result()}$texts]}"""
+        /** One more message, picked at random. A tool result continues the turn, and so does one the client files a
+         *  note or a skill's text beside. A prompt, the first message, and text the person types while a tool runs each
+         *  start one. The same words may open two turns, as a person can type a thing twice. */
+        fun goOn(random: Random) = when {
+            !started || random.nextInt(3) == 0 -> prompt("prompt ${random.nextInt(3)}")
+            random.nextInt(4) == 0 -> promptAfterToolResult(listOf("prompt ${random.nextInt(3)}"))
+            random.nextInt(4) == 0 -> toolResult(CLIENT_NOTES.random(random))
+            random.nextInt(4) == 0 -> toolResult(SKILL_TEXTS.random(random), SKILL)
+            random.nextInt(4) == 0 -> promptAfterToolResult(TYPED_BESIDE_SKILLS.random(random), SKILL)
+            else -> toolResult()
         }
-
-        private fun call(): String {
-            calls += 1
-            return """{"role":"assistant","content":[{"type":"tool_use","id":"${id()}","name":"Read","input":{}}]}"""
-        }
-
-        private fun result() = """{"type":"tool_result","tool_use_id":"${id()}","content":"ok $calls"}"""
-
-        private fun id() = "toolu_${key}_$calls"
 
         private fun quoted(text: String) = "\"$text\""
     }
@@ -137,16 +155,7 @@ class ToolLoopTurnsPropertyTest {
             var issued = 0
             repeat(STEPS) { step ->
                 val conversation = conversations.random(random)
-                // A tool result continues the turn, and so does one the client files a note beside; a prompt, the
-                // first request of a conversation, and text the person types while a tool runs each start one. The
-                // same words may open two turns of one conversation, as a person can type the same thing twice.
-                when {
-                    !conversation.started || random.nextInt(3) == 0 ->
-                        conversation.prompt("prompt ${random.nextInt(3)}")
-                    random.nextInt(4) == 0 -> conversation.promptAfterToolResult("prompt ${random.nextInt(3)}")
-                    random.nextInt(4) == 0 -> conversation.toolResultWithNotes(CLIENT_NOTES.random(random))
-                    else -> conversation.toolResult()
-                }
+                conversation.goOn(random)
                 val meta = send(turns, conversation)
 
                 assertEquals(
@@ -174,12 +183,13 @@ class ToolLoopTurnsPropertyTest {
         conversation.toolResult()
         assertEquals("token-first-turn", echoed(send(turns, conversation)), "the tool result continues that turn")
         for (notes in CLIENT_NOTES) {
-            conversation.toolResultWithNotes(notes)
+            conversation.toolResult(notes)
             assertEquals("token-first-turn", echoed(send(turns, conversation)), "nobody typed $notes")
         }
 
         // The person types while the second tool runs: Claude Code sends the words in that tool's result message.
-        conversation.promptAfterToolResult("<system-reminder>a note</system-reminder> stop and summarize instead")
+        val typed = "<system-reminder>a note</system-reminder> stop and summarize instead"
+        conversation.promptAfterToolResult(listOf(typed))
         assertNull(sendAnswered(turns, conversation, "token-second-turn"), "the new prompt starts without a token")
         conversation.toolResult()
         assertEquals(
@@ -187,6 +197,25 @@ class ToolLoopTurnsPropertyTest {
             echoed(send(turns, conversation)),
             "the next result carries the new turn's token",
         )
+    }
+
+    @Test
+    fun `a skill's text beside its result continues the turn, and what the person types there starts one`() {
+        val turns = ToolLoopTurns()
+        val conversation = Conversation("session-skills", "conv-skills")
+
+        conversation.prompt("run the drill")
+        assertNull(sendAnswered(turns, conversation, "token-run"), "the prompt opens a turn with no token")
+        for (texts in SKILL_TEXTS) {
+            conversation.toolResult(texts, SKILL)
+            assertEquals("token-run", echoed(send(turns, conversation)), "nobody typed $texts")
+        }
+        for (texts in TYPED_BESIDE_SKILLS) {
+            conversation.promptAfterToolResult(texts, SKILL)
+            assertNull(sendAnswered(turns, conversation, "token-typed"), "the person typed part of $texts")
+            conversation.toolResult()
+            assertEquals("token-typed", echoed(send(turns, conversation)), "the next result continues the new turn")
+        }
     }
 
     @Test

@@ -15,7 +15,8 @@
 // one that answers a tool call and carries words beside it, which is how the client sends text a person types while a
 // tool runs (the same trace: 29 distinct user messages carried a tool result and then a text
 // block). The notes the client writes for the model ride as text blocks too and are never a message (ClientNotes), so a
-// result with one beside it continues its turn.
+// result with one beside it continues its turn. So does the answer to a call that loaded a skill, with the skill's
+// instructions beside it.
 //
 // A request with no session, no conversation key or no prompt joins nothing (a bare curl, a head whose dialect keys no
 // conversation). Nothing is dropped while it can still be continued, so the live turns grow with the conversations a
@@ -25,6 +26,7 @@ package splice.head.turn
 
 import kotlinx.serialization.json.JsonArray
 import splice.core.client.ClientNotes
+import splice.core.client.SKILL_TOOL
 import splice.core.parse.AnthropicTurnBody
 import splice.core.turn.TurnMeta
 import splice.core.turn.TurnUpstreamHeaders
@@ -67,18 +69,23 @@ internal class ToolLoopTurns {
 
     /** A digest of the person's prompt and where it sits: kept in memory only, and never the words. */
     private fun promptOf(body: AnthropicTurnBody): String? {
-        val at = body.typed.messages.indexOfLast { it.role == "user" && opensATurn(it) }
-        val prompt = (body.raw["messages"] as? JsonArray)?.getOrNull(at) ?: return null
+        val messages = body.typed.messages
+        val at = (messages.lastIndex downTo 0).firstOrNull { messages[it].role == "user" && opensATurn(messages, it) }
+        val prompt = at?.let { (body.raw["messages"] as? JsonArray)?.getOrNull(it) } ?: return null
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update("$at\u0000".toByteArray(Charsets.UTF_8))
         DigestOutputStream(OutputStream.nullOutputStream(), digest).use { JsonWire.write(prompt, it) }
         return HexFormat.of().formatHex(digest.digest())
     }
 
-    /** Whether this user message is a prompt: it answers no tool call, or it carries the person's words beside one. */
-    private fun opensATurn(message: AnthropicMessage): Boolean =
-        message.content.none { it is ContentBlock.ToolResultBlock } || message.content.any { block -> words(block) }
-
-    /** A text block the person wrote: blank text and the client's own notes are not. */
-    private fun words(block: ContentBlock): Boolean = block is ContentBlock.TextBlock && !notes.only(block.text)
+    /** Whether the user message at [at] is a prompt: it answers no tool call, or it carries the person's words beside
+     *  one. Blank text and the client's own notes are no words of theirs, and neither are a skill's instructions. */
+    private fun opensATurn(messages: List<AnthropicMessage>, at: Int): Boolean {
+        val content = messages[at].content
+        val answered = content.filterIsInstance<ContentBlock.ToolResultBlock>().map { it.toolUseId }
+        val loadsSkill = messages.getOrNull(at - 1)?.content.orEmpty()
+            .any { it is ContentBlock.ToolUseBlock && it.name == SKILL_TOOL && it.id in answered }
+        return answered.isEmpty() || content.filterIsInstance<ContentBlock.TextBlock>()
+            .any { if (loadsSkill) notes.isFromPerson(it.text) else !notes.only(it.text) }
+    }
 }

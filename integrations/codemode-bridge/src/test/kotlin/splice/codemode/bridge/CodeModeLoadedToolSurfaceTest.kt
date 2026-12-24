@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.parse.AnthropicParse
 import splice.core.turn.ToolSurfacePolicy
+import splice.core.util.JsonScalars
+import splice.dialect.responses.ResponsesFunctionNamespace
 import splice.upstream.BuiltTurn
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeRuntime
@@ -46,6 +48,20 @@ class CodeModeLoadedToolSurfaceTest : CodeModeBridgeTestSupport() {
 
         assertEquals(firstItem(before), firstItem(after))
         assertTrue("Some deferred nested tools may be omitted" in firstItem(before), firstItem(before))
+    }
+
+    /** A script cannot read what Claude Code writes beside a skill's result, so GPT calls that tool itself. */
+    @Test
+    fun `the client's skill tool keeps its own declaration beside exec and wait`() {
+        val builder = builder(ScriptedRuntime(ArrayDeque()))
+        val prepared = builder.prepare(body(loaded = false), SESSION, built(listOf(READ, SKILL, SEARCH)))
+        val first = prepared.requestBody.getValue("input").jsonArray[0].jsonObject
+        val (exec, wait, skill) = ResponsesFunctionNamespace().members(first.getValue("tools").jsonArray)
+            .also { assertEquals(3, it.size) }
+
+        assertEquals(listOf("exec", "wait"), listOf(exec, wait).map { JsonScalars.str(it.jsonObject, "name") })
+        assertEquals(Json.parseToJsonElement(SKILL), skill)
+        assertFalse("Loads a skill." in exec.toString(), exec.toString())
     }
 
     @Test
@@ -104,11 +120,14 @@ private const val SEARCH_ID = "toolu_splice_search"
 
 private const val READ =
     """{"type":"function","name":"Read","description":"Reads a file.","parameters":{"type":"object"}}"""
+private const val SKILL =
+    """{"type":"function","name":"Skill","description":"Loads a skill.","parameters":{"type":"object"}}"""
 private const val SEARCH =
     """{"type":"function","name":"ToolSearch","description":"Fetches deferred tools.","parameters":{"type":"object"}}"""
 
 private val TOOLS = listOf(
     """{"name":"Read","description":"Reads a file.","input_schema":{"type":"object"}}""",
+    """{"name":"Skill","description":"Loads a skill.","input_schema":{"type":"object"}}""",
     """{"name":"ToolSearch","description":"Fetches deferred tools.","input_schema":{"type":"object"}}""",
     """{"name":"Monitor","description":"Start a background monitor.","defer_loading":true,""" +
         """"input_schema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}""",

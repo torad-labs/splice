@@ -24,8 +24,9 @@ internal class CodeModeLoadedTools(
     /** Repeated identical references retain their own schema instead of reading the latest revision. */
     private val loaded: Map<UnknownBlock, CodeModeFoundTool> =
         IdentityHashMap<UnknownBlock, CodeModeFoundTool>().apply {
+            val unscripted = UnscriptedTools()
             availability.loadedDefinitions.forEach { (reference, tool) ->
-                put(reference, CodeModeFoundTool(tool.name, described(tool)))
+                put(reference, unscripted.found(tool.name) ?: CodeModeFoundTool(tool.name, described(tool)))
             }
         }
 

@@ -13,10 +13,8 @@ import splice.core.turn.GatewayCustomCall
 import splice.core.util.JsonScalars
 import splice.core.wire.ANTHROPIC_ASSISTANT_ROLE
 import splice.core.wire.AnthropicMessage
-import splice.core.wire.ToolDefinition
 import splice.core.wire.ToolResultBlock
 import splice.core.wire.ToolUseBlock
-import splice.dialect.responses.request.ResponsesDynamicToolChanges
 
 /** The tool the mod registers, as Claude Code names it. A client that lists it can run scripts itself. */
 internal const val CLIENT_SCRIPT_TOOL: String = "mcp__splice-scripts__run"
@@ -43,21 +41,6 @@ internal class ClientScriptCalls {
 
     private fun results(messages: List<AnthropicMessage>): List<ToolResultBlock> =
         messages.flatMap { it.content }.filterIsInstance<ToolResultBlock>()
-
-    /** The script tool carries the model's scripts; no script calls it, and the model never sees it. */
-    fun withoutTool(tools: ResponsesDynamicToolChanges.Availability): ResponsesDynamicToolChanges.Availability =
-        if (tools.knownDefinitions.none(::isScriptTool)) {
-            tools
-        } else {
-            tools.copy(
-                initiallyAvailable = tools.initiallyAvailable.filterNot(::isScriptTool),
-                currentNames = tools.currentNames - CLIENT_SCRIPT_TOOL,
-                knownDefinitions = tools.knownDefinitions.filterNot(::isScriptTool),
-                currentDefinitions = tools.currentDefinitions.filterNot(::isScriptTool),
-            )
-        }
-
-    private fun isScriptTool(tool: ToolDefinition): Boolean = tool.name == CLIENT_SCRIPT_TOOL
 
     fun blockId(callId: String): String = "$BLOCK_PREFIX$callId"
 

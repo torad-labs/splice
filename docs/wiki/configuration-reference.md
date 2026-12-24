@@ -171,6 +171,7 @@ GPT models in [Code Mode](#provider-wire-quirks) work by writing scripts that ca
 
 - The script tool itself needs no approval. Each call a script makes meets the session's permissions, hooks and prompts as a direct call does.
 - Claude Code holds back most MCP tools' schemas until its own `ToolSearch` finds them. When a script finds such tools, with `ToolSearch` or `tool_search`, the session runs one `ToolSearch` call that loads them, and the next script can call them.
+- GPT loads a skill with a call of its own, outside its scripts, because Claude Code gives a skill's instructions to the model and not to a script.
 - A terminal shows a script as its steps, each as it runs, with the lines an edit changed. The expanded view (`ctrl+o`, or `verbose`) adds the script.
 - Every model in the session sees the tool listed. Only splice fills it in, and a model that calls it is told it ran nothing.
 - Stopping the call stops the script and the command it is running. If splice restarts while a script runs, the model is told which part may have happened, and the script is not run again.
@@ -443,7 +444,7 @@ permission rules are unchanged. Background workers, alternate config roots, filt
 | `tool_name_cap` | integer | Shorten wire tool names to this length; Muse Responses default 64; no cap in the neutral profile. |
 | `forward_client_identity` | bool | Retired LAN relay field; accepted, false, not acted on. |
 
-`[providers.<id>.quirks.chat_effort_vocabulary]`: `default` (string, required; upstream value when the client sends no effort), `levels` (map of string, required; client effort to upstream effort), `model_pattern` (string, unset; a regex limiting which models it applies to). `[providers.<id>.quirks.tool_surface]`: `enabled` (bool, true), `defer_prefixes` (string array, `["mcp__"]`), `defer` (string array, empty; exact tool names also deferred), `eager` (string array, empty; tools kept eager), `min_deferred` (integer, 8; fewest deferred tools before search is offered), `search_limit` (integer, 8; most tools a search returns), `search_rounds` (integer, 3; most search rounds). The daemon-wide `toolSurface = "off"` turns deferral off whatever this table says.
+`[providers.<id>.quirks.chat_effort_vocabulary]`: `default` (string, required; upstream value when the client sends no effort), `levels` (map of string, required; client effort to upstream effort), `model_pattern` (string, unset; a regex limiting which models it applies to). `[providers.<id>.quirks.tool_surface]`: `enabled` (bool, true), `defer_prefixes` (string array, `["mcp__"]`), `defer` (string array, empty; exact tool names also deferred; leave `Skill` out with Code Mode, whose scripts cannot call it), `eager` (string array, empty; tools kept eager), `min_deferred` (integer, 8; fewest deferred tools before search is offered), `search_limit` (integer, 8; most tools a search returns), `search_rounds` (integer, 3; most search rounds). The daemon-wide `toolSurface = "off"` turns deferral off whatever this table says.
 
 ## Standing system prompts
 

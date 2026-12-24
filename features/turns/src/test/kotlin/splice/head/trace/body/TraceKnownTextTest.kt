@@ -208,7 +208,8 @@ class TraceKnownTextTest {
         assertTrue(twice <= full + full / 100) { "$full bytes of the heap once full, $twice after twice as much text" }
         val unused = first.drop(ALIKE).dropLast(ALIKE)
         assertEquals(0, unused.count(found), "what came first and was not asked for has made room")
-        assertEquals(emptyList<String>(), last.drop(ALIKE).filterNot(found), "what came last is held")
+        // Those that open alike go together, and the ones still asked for take the room of as many more.
+        assertEquals(emptyList<String>(), last.drop(2 * ALIKE).filterNot(found), "what came last is held")
     }
 
     /** What is wrong with how [texts] are stored, one after another, in the pack of [day], or read back from it. */

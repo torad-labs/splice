@@ -9,6 +9,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -49,13 +52,52 @@ class SendQueuesTest {
         assertTrue("$table reads again" in logs.last(), logs.last())
     }
 
+    // The second table is read for a connection the first does not list, so this one asks for such a connection.
     @Test
     fun `one readable table survives failure of the other without empty success`() {
         val readable = dir.resolve("tcp")
         Files.writeString(readable, HEADER + ROW)
         val queues = ProcNetTcp(log, listOf(readable, unreadable("tcp6")))
-        assertNotNull(queues.read())
+        assertNotNull(queues.readTracked(setOf(SocketKey("7f000001:1", "7f000001:2"))))
         assertEquals(1, logs.size)
+    }
+
+    @Test
+    fun `a connection's bytes are found in whichever table lists it`() = connected { socket ->
+        val empty = dir.resolve("tcp6").also { Files.writeString(it, HEADER) }
+        val listing = dir.resolve("tcp").also { Files.writeString(it, HEADER + row(socket, queued = 4096)) }
+
+        listOf(listOf(empty, listing), listOf(listing, empty)).forEach { tables ->
+            val table = ProcNetTcp(log, tables).readTracked(setOfNotNull(socket.key))
+            assertEquals(4096L, table?.unacked(socket), "read as $tables")
+        }
+    }
+
+    // A table that cannot be read matters only to a connection no other table lists: the operator hears of it then.
+    @Test
+    fun `an unreadable table nothing is waiting on is not reported`() = connected { socket ->
+        val listing = dir.resolve("tcp6").also { Files.writeString(it, HEADER + row(socket, queued = 1)) }
+        val queues = ProcNetTcp(log, listOf(listing, unreadable("tcp")))
+
+        assertEquals(1L, queues.readTracked(setOfNotNull(socket.key))?.unacked(socket))
+        assertEquals(emptyList<String>(), logs)
+    }
+
+    /** A counted socket connected over loopback, so it has the addresses a row is matched by. */
+    private fun connected(check: (CountedSocket) -> Unit) {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            CountedSocket(SocketLedger()).use { socket ->
+                socket.connect(server.localSocketAddress)
+                check(socket)
+            }
+        }
+    }
+
+    /** [socket]'s row as the kernel writes it, holding [queued] unacknowledged bytes. */
+    private fun row(socket: CountedSocket, queued: Long): String {
+        val loopback = if (ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN) "0100007F" else "7F000001"
+        return "   0: $loopback:%04X $loopback:%04X 01 %08X:00000000 00:00000000 00000000  1000        0 1\n"
+            .format(socket.localPort, socket.port, queued)
     }
 
     /** A table path that exists and reports readable, whose read fails: a directory. */

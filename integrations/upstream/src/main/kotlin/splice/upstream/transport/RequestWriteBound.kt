@@ -104,8 +104,8 @@ internal class RequestWriteBound(
 /**
  * The one ticker every client's watched requests share. Readers of the same kernel tables share one
  * tick-local sample over all watched sockets, while each client observes its own read-health logs.
- * Only watched requests cause reads. Its thread is a named virtual one; a failed tick is the next one's to
- * redo, never the end of the ticker.
+ * Only a watched request the upstream may not have taken whole causes a read ([WatchedWrite.needsTable]). Its
+ * thread is a named virtual one; a failed tick is the next one's to redo, never the end of the ticker.
  */
 internal class StallWatch(private val tickMs: Long) {
     private val watched: MutableSet<WatchedWrite> = ConcurrentHashMap.newKeySet()
@@ -129,7 +129,8 @@ internal class StallWatch(private val tickMs: Long) {
         if (watched.isEmpty()) return
         val now = System.nanoTime()
         val checked = Cancellables.runCatchingBestEffort {
-            watched.groupBy { (it.queues as? ProcNetTcp)?.source ?: it.queues }.values.forEach { writes ->
+            val asked = watched.filter { it.needsTable(now) }
+            asked.groupBy { (it.queues as? ProcNetTcp)?.source ?: it.queues }.values.forEach { writes ->
                 val table = table(writes)
                 writes.forEach { it.check(table, now) }
             }
@@ -161,6 +162,10 @@ internal class WatchedWrite(
     private var taken = Long.MIN_VALUE
     private var progressAt = System.nanoTime()
 
+    // The bytes written when this tick began, and the count of them the upstream was last seen to hold in full.
+    private var written = 0L
+    private var acknowledged = -1L
+
     /** The normalized identity shared with the tick's kernel-row matcher. */
     val socketKey: SocketKey? get() = socket.key
 
@@ -172,6 +177,18 @@ internal class WatchedWrite(
     }
 
     /**
+     * Whether only the kernel's table can say if this request is stalled. Once the upstream has acknowledged every byte
+     * written, nothing is pending and nothing can stall until the next write, which the socket counts itself, so the
+     * wait for the headers reads no table however long it runs.
+     */
+    fun needsTable(now: Long): Boolean {
+        written = socket.bytesWritten
+        if (socket.isWriting || written != acknowledged) return true
+        progressAt = now
+        return false
+    }
+
+    /**
      * One tick against [table]. The upstream has taken more when the bytes written less the bytes it has
      * not acknowledged grew. Nothing is pending when it has acknowledged everything, and then nothing can
      * stall. Where [table] does not list the socket, the kernel accepting more of a waiting write is the
@@ -179,6 +196,8 @@ internal class WatchedWrite(
      */
     fun check(table: SendQueueTable?, now: Long) {
         val queued = table?.unacked(socket)
+        // The bytes counted before the table was read were in the kernel by then, so an empty queue covers them all.
+        if (queued == 0L) acknowledged = written
         val takenNow = socket.bytesWritten - (queued ?: 0L)
         val pending = if (queued != null) queued > 0 else socket.isWriting
         if (!pending || takenNow > taken) {

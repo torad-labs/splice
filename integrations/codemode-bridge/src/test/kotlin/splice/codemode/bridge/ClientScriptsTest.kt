@@ -22,6 +22,7 @@ import splice.core.turn.RoundHandoffs
 import splice.core.turn.TurnOutcome
 import splice.core.turn.Usage
 import splice.core.util.JsonScalars
+import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.upstream.BuiltTurn
 import splice.upstream.RoundResult
 import splice.upstream.codemode.CodeModeCell
@@ -255,7 +256,7 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         val photo = Json.parseToJsonElement(
             """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"$ONE_PIXEL"}}""",
         ).jsonObject
-        client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1", images = listOf(photo)))))
+        client.scripts.step(id, ClientScriptRequest(results = listOf(ClientScriptResult("n1", media = listOf(photo)))))
         client.scripts.step(id, ClientScriptRequest())
 
         val input = client.prepare(history = history(sent, "ok")).requestBody.getValue("input").jsonArray
@@ -264,6 +265,39 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         assertEquals("halfway", JsonScalars.str(after[1].jsonObject, "output"))
         assertEquals("c1", JsonScalars.str(after[1].jsonObject, "call_id"))
         assertTrue("tool_result n1" in after[2].toString(), after.toString())
+    }
+
+    @Test
+    fun `a PDF a script reads reaches the model after the script's output, the same bytes later`() = runTest {
+        val engine = Engine(CodeModeStep.Calls(listOf(call("n1", "Read"))), CodeModeStep.Completed("ok"))
+        val client = Client(engine)
+        val sent = client.ranReading(pdfAnswer())
+
+        val first = client.prepare(history = history(sent, "ok")).requestBody
+        val input = first.getValue("input").jsonArray
+        val after = input.dropWhile { JsonScalars.str(it as? JsonObject, "type") != "custom_tool_call_output" }
+        assertTrue("[document from tool_result n1]" in after[1].toString(), after.toString())
+        assertTrue(""""file_data":"data:application/pdf;base64,$PDF"""" in after[1].toString(), after.toString())
+        val read = engine.given.single().output
+        assertTrue(read.startsWith("PDF file read[document from tool_result n1: application/pdf"), read)
+        assertTrue("delivered to the model beside this script's output" in read, read)
+        assertFalse(PDF in read, read)
+        assertEquals(first, client.prepare(history = history(sent, "ok")).requestBody)
+        assertEquals(first, Client(Engine()).prepare(history = history(sent, "ok")).requestBody)
+    }
+
+    @Test
+    fun `a PDF a script reads for a provider that takes no files is named as left out`() = runTest {
+        val engine = Engine(CodeModeStep.Calls(listOf(call("n1", "Read"))), CodeModeStep.Completed("ok"))
+        val client = Client(engine, media = mediaWithoutFiles())
+        val sent = client.ranReading(pdfAnswer())
+
+        val request = client.prepare(history = history(sent, "ok")).requestBody.toString()
+        assertTrue("omitted by" in request && "input_file unsupported by this backend" in request, request)
+        assertFalse(PDF in request, request)
+        val read = engine.given.single().output
+        assertTrue("[document omitted by splice code-mode from tool_result n1" in read, read)
+        assertTrue("input_file unsupported by this backend" in read, read)
     }
 
     @Test
@@ -300,10 +334,14 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         assertNull(client.scripts.step("0f0f0f0f-0000-0000-0000-000000000000", ClientScriptRequest()))
     }
 
-    private inner class Client(val engine: Engine, clock: Clock = MutableClock(1_000)) {
+    private inner class Client(
+        val engine: Engine,
+        clock: Clock = MutableClock(1_000),
+        media: ResponsesToolResultMedia = media(),
+    ) {
         private val bridge = bridge(engine, clock = clock)
         val scripts = bridge.clientScripts
-        private val builder = CodexCodeModeTurnBuilder(bridge, media(), codeModeOnly = backendCodeModeOnly)
+        private val builder = CodexCodeModeTurnBuilder(bridge, media, codeModeOnly = backendCodeModeOnly)
 
         fun prepare(
             scriptTool: Boolean = true,
@@ -346,6 +384,16 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             return sent
         }
 
+        /** Runs a script whose one call the client answers with [answer], and gives the call the client keeps. */
+        suspend fun ranReading(answer: ClientScriptResult): SeenTool {
+            val sent = round(exec("c1", "x")).sink.tools.single()
+            val id = run(sent.args.toString())
+            scripts.step(id, ClientScriptRequest())
+            scripts.step(id, ClientScriptRequest(results = listOf(answer)))
+            checkNotNull(scripts.step(id, ClientScriptRequest())?.done)
+            return sent
+        }
+
         /** `splice restart`: the next daemon starts here, while this one finishes the answers it is giving. */
         fun handOver() {
             bridge.onHeadRetire()
@@ -369,6 +417,16 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             ); put("call_id", sent.id); put("name", CLIENT_SCRIPT_TOOL); put("arguments", sent.args.toString())
         },
         buildJsonObject { put("type", "function_call_output"); put("call_id", sent.id); put("output", output) },
+    )
+
+    private fun pdfAnswer() = ClientScriptResult(
+        "n1",
+        "PDF file read",
+        media = listOf(
+            Json.parseToJsonElement(
+                """{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"$PDF"}}""",
+            ).jsonObject,
+        ),
     )
 
     private fun success(call: GatewayCustomCall) = TurnOutcome.Success(
@@ -440,6 +498,8 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
 }
 
 private const val CLIENT_COPY = "what the client kept"
+
+private const val PDF = "JVBERi0xLjQK"
 
 private const val ONE_PIXEL =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="

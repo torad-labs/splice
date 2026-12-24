@@ -9,15 +9,14 @@ import splice.codemode.bridge.UnscriptedTools
 import splice.codemode.bridge.callbacks.CodeModeClientResults
 import splice.core.util.HandledFailures
 import splice.core.wire.ContentBlock
-import splice.core.wire.ImageBlock
 import splice.core.wire.TextBlock
 import splice.core.wire.ToolResultBlock
 import splice.upstream.codemode.CodeModeFoundTool
 import splice.upstream.codemode.CodeModeResult
 
-/** What the script and the model get from one nested answer: the script's value, and the images as the model sees
- *  them beside the script's output, both as the ordinary path renders them. */
-internal data class ClientScriptValue(val value: CodeModeResult, val images: List<JsonElement>)
+/** What the script and the model get from one nested answer: the script's value, and the images and documents as the
+ *  model sees them beside the script's output, both as the ordinary path renders them. */
+internal data class ClientScriptValue(val value: CodeModeResult, val media: List<JsonElement>)
 
 internal class ClientScriptResults(private val json: Json, private val rendering: CodeModeClientResults) {
     private val unscripted = UnscriptedTools()
@@ -27,16 +26,16 @@ internal class ClientScriptResults(private val json: Json, private val rendering
             unscripted.found(name) ?: CodeModeFoundTool(name, turn.descriptions[name] ?: DECLARED_AFTER)
         }
         val text = if (loaded.isEmpty()) result.text else loaded.joinToString("") { it.text }
-        val content = listOf(TextBlock(text)).filter { it.text.isNotEmpty() || result.images.isEmpty() } +
-            result.images.mapNotNull(::image)
+        val content = listOf(TextBlock(text)).filter { it.text.isNotEmpty() || result.media.isEmpty() } +
+            result.media.mapNotNull(::block)
         val block = ToolResultBlock(result.id, content, result.isError)
         return ClientScriptValue(rendering.value(block).copy(loaded = loaded), rendering.media(block))
     }
 
-    private fun image(block: JsonObject): ImageBlock? = try {
-        json.decodeFromJsonElement(ContentBlock.serializer(), block) as? ImageBlock
+    private fun block(media: JsonObject): ContentBlock? = try {
+        json.decodeFromJsonElement(ContentBlock.serializer(), media)
     } catch (failure: SerializationException) {
-        HandledFailures.record("codemode.clientScripts.image", failure)
+        HandledFailures.record("codemode.clientScripts.media", failure)
         null
     }
 }

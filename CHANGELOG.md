@@ -13,6 +13,10 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Fixed
+- **GPT gets the PDF its script reads.** A PDF, or the pages of one, that a GPT script read never reached the model, and
+  with the script run by Claude Code nothing said so. It now follows the script's output, as an image a script reads
+  does. One too large for a script to carry, or one for a provider that takes no files, is named as left out. A session
+  that was already running needs a restart.
 - **GPT can call the MCP tools Claude Code holds back.** Claude Code sends most MCP tools' schemas only once its own
   search has found them. A search in one of GPT's scripts did not count, so GPT found such a tool and could not call it,
   or was told there was none. The session now loads what a script finds, and the next script can call it. A search for a

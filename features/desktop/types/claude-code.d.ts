@@ -43,7 +43,7 @@ declare module 'claude-code' {
     surface: 'terminal' | 'desktop' | 'vscode' | 'mobile'
     props: { tool: string; tool_use_id: string; input: unknown; isRunning: boolean; isErrored: boolean; isExpanded?: boolean }
   }
-  type Next = ((e: unknown) => Promise<unknown>) & { signal: AbortSignal }
+  type Next = ((e: unknown) => Promise<unknown>) & { signal: AbortSignal; origin: { plugin: string } }
   export type Register = (on: {
     (event: 'session.start', hook: ($: Engine, e: unknown, next: Next) => unknown): unknown
     (event: 'tool.run', matcher: { tool: string }, hook: ($: Engine, e: unknown, next: Next) => Promise<Answer>): unknown

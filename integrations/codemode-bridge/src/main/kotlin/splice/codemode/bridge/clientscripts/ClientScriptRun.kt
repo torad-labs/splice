@@ -73,7 +73,7 @@ internal class ClientScriptRun(
     /** Whether the call [answer] is for was still waiting; a result handed in twice reaches the script once. */
     fun answered(answer: ClientScriptValue): Boolean = synchronized(monitor) {
         if (waiting.remove(answer.value.id) == null) return@synchronized false
-        media += answer.images
+        media += answer.media
         loaded += answer.value.loaded.filter { it.nested }.map { it.name }
         answers++
         true

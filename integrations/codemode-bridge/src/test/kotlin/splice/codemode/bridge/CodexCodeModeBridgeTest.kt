@@ -445,6 +445,18 @@ class CodexCodeModeBridgeTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
+    fun `turn builder names a PDF a provider takes no files for as left out`() {
+        val runtime = ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("ok"))))
+        val builder = CodexCodeModeTurnBuilder(bridge(runtime), mediaWithoutFiles(), codeModeOnly = backendCodeModeOnly)
+        val read = builder.toolResults(documentResultBody()).single().output
+        assertTrue(read.startsWith("[document omitted by splice code-mode from tool_result toolu_splice_test"), read)
+        assertTrue("input_file unsupported by this backend" in read, read)
+        val follow = builder.toolMedia(documentResultBody()).getValue("toolu_splice_test").toString()
+        assertTrue("input_file unsupported by this backend" in follow, follow)
+        assertFalse("file_data" in follow, follow)
+    }
+
+    @Test
     fun `historical nonbridge image result passes without bridge conversion`() {
         val manager = bridge(ScriptedRuntime(ArrayDeque(listOf(CodeModeStep.Completed("ok")))))
         val built = CodexCodeModeTurnBuilder(manager, media(), codeModeOnly = backendCodeModeOnly).prepare(

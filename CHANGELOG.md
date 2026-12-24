@@ -13,6 +13,10 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Fixed
+- **A session's own peer name wins over a seat or harness above it.** An agent run inside a `seatd` seat could be named
+  `seatd-pipe-<pid>` by its `splice-peers` tools instead of the peer registered for it, and so could one started inside a
+  Claude Code or Desktop session, which answered as that outer session. Only a Desktop session's `seatd-pipe` counts as a
+  harness now.
 - **GPT gets the PDF its script reads.** A PDF, or the pages of one, that a GPT script read never reached the model, and
   with the script run by Claude Code nothing said so. It now follows the script's output, as an image a script reads
   does. One too large for a script to carry, or one for a provider that takes no files, is named as left out. A session

@@ -27,20 +27,31 @@ internal class PeerStdioOwner(
     public fun resolve(): ResolvedPeer {
         // Reopen the store so discovery can see registrations made after stdio was launched.
         val store = PeerStore(settings)
-        val agy = processes.agyHarness() ?: return claude(store)
-        val owner = agy.process
-        return inbox.find(store, agy) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
-            desktopBridge(store, agy)
-        } else {
-            standalone(store, owner)
+        val agy = processes.agyHarness()
+        val claude = if (agy == null) processes.claudeHarness() else null
+        val harness = agy?.process ?: claude
+        // A peer registered to a process below the harness is this session's own: an agent started inside a Claude Code
+        // or Desktop session never sends as that session.
+        val own = resolveExisting(store, processes.ancestors().takeWhile { it != harness })
+        return when {
+            own != null -> ResolvedPeer(own)
+            agy != null -> antigravity(store, agy)
+            claude != null -> claude(store, claude)
+            else -> ResolvedPeer(null)
         }
     }
+
+    private fun antigravity(store: PeerStore, agy: OwnedHarness): ResolvedPeer =
+        inbox.find(store, agy) ?: if (agy.program == DESKTOP_PEER_BRIDGE) {
+            desktopBridge(store, agy)
+        } else {
+            standalone(store, agy.process)
+        }
 
     /** `/launch` registers the Claude Code it starts. Claude Desktop's Code tab starts its own, so none of its sessions
      *  had a peer, and each of these tools refused them (Dec 22, 2026): one is registered here as `/launch` would, at
      *  its first call. A session looks for its own peer first, so one inside another never sends as the outer one. */
-    private fun claude(store: PeerStore): ResolvedPeer {
-        val owner = processes.claudeHarness() ?: return ResolvedPeer(resolveExisting(store, processes.ancestors()))
+    private fun claude(store: PeerStore, owner: NativeProcess): ResolvedPeer {
         val existing = resolveExisting(store, listOf(owner))
         return when {
             existing != null -> ResolvedPeer(existing)

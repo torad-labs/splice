@@ -89,11 +89,11 @@ public class PeerOwnerProcesses(
 
     /** Whether [pid], running [program], is one of [bridges] with a Desktop session speaking through it: `seatd-pipe`
      *  also holds any command in a seat, and such a seat is no session's harness. Only the flags before `--` are its
-     *  own: `--acp` (the Gemini shim) or `--program desktop` (the managed Code-tab launcher). */
+     *  own: `--agy` or `--acp` (the Gemini shim, by seatd's age) or `--program desktop` (the managed Code-tab launcher). */
     private fun isBridge(pid: Long, program: String, bridges: Collection<String>): Boolean {
         if (program !in bridges) return false
         val flags = ProcInvokedName(proc).arguments(pid).takeWhile { it != "--" }
-        return "--acp" in flags || flags.windowed(2).any { it == DESKTOP_PROGRAM_FLAG }
+        return "--agy" in flags || "--acp" in flags || flags.windowed(2).any { it == DESKTOP_PROGRAM_FLAG }
     }
 
     /** The nearest actual ancestor with a recognized executable; an unknown shell remains an unowned registration. */

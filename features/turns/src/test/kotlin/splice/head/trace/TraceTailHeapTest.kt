@@ -29,6 +29,7 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.trace.body.TraceBodyPack
 import splice.head.trace.body.TracePackIndex
 import splice.head.wire.ClientInbound
@@ -38,7 +39,6 @@ import splice.storage.ActivityDays
 import splice.storage.DayBodyBudget
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
 import java.nio.file.Path
@@ -98,12 +98,7 @@ class TraceTailHeapTest {
             trace.attempted(
                 WireAttempt(
                     attempt = 1,
-                    request = WireRequest(
-                        url = "https://chatgpt.com/backend-api/codex/responses",
-                        headers = emptyMap(),
-                        body = body,
-                        encoding = null,
-                    ),
+                    request = syntheticWireRequest("https://chatgpt.com/backend-api/codex/responses", body),
                     response = WireResponse(status = 200, headers = emptyMap(), errorText = null),
                     failure = null,
                     durationMs = 40,
@@ -213,7 +208,7 @@ class TraceTailHeapTest {
             budget = DayBodyBudget(1L shl 20, minFreeBytes = 0),
         ).use { pack ->
             invalid.mapIndexed { index, literal ->
-                val parts = literal.toByteArray().asList().chunked(3).map { pack.put(it.toByteArray()) }
+                val parts = literal.toByteArray().asList().chunked(3).map { pack.put(it.toByteArray()).json() }
                 buildJsonObject {
                     put("kind", "turn")
                     put("turn", "invalid-$index")

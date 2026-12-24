@@ -27,12 +27,12 @@ import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.trace.body.TraceBodies
 import splice.storage.ActivityDays
 import splice.storage.DayBodyBudget
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
 import java.nio.file.Path
@@ -72,11 +72,10 @@ private val inbound = ClientInbound(
 private fun attempt(n: Int, body: String, status: Int? = 200, errorText: String? = null, failure: String? = null) =
     WireAttempt(
         attempt = n,
-        request = WireRequest(
+        request = syntheticWireRequest(
             url = "https://up.example/v1",
-            headers = mapOf("x-api-key" to "[redacted]", "anthropic-version" to "2023-06-01"),
             body = body,
-            encoding = null,
+            headers = mapOf("x-api-key" to "[redacted]", "anthropic-version" to "2023-06-01"),
         ),
         response = WireResponse(
             status = status,
@@ -325,14 +324,17 @@ class TurnTraceTest {
     }
 
     @Test
-    fun `the digest is of the body's UTF-8 bytes, whole, whatever its characters and size`() {
+    fun `a WebSocket round's digest is of the body's UTF-8 bytes, whole, whatever its characters and size`() {
         // 30,000 UTF-8 bytes of 2-, 4- and 3-byte characters, shifted by one to three characters so that a surrogate
         // pair falls on every alignment a fixed-size piece of the body could end at.
         // A lone surrogate, on either side of a chunk boundary and at the very end, is the encoder's one-byte replacement.
         val lone = "y".repeat(8_191) + "\uD83D" + "z\uDE00" + "é".repeat(5_000) + "\uD83D"
         val bodies = (0..3).map { shift -> "x".repeat(shift) + "é😀世".repeat(3_000) } + lone
         val trace = store().begin(meta, inbound)
-        bodies.forEachIndexed { n, body -> trace.attempted(attempt(n + 1, body)) }
+        bodies.forEach { body ->
+            trace.wsRoundStarted()
+            trace.wsAttempt(body, emptyMap(), failure = null)
+        }
         trace.finish("ok", PerfSnapshot(emptyMap(), emptyMap()))
 
         val records = lines().take(bodies.size)

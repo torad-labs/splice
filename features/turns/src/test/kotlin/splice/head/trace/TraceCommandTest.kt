@@ -21,13 +21,13 @@ import splice.core.turn.TurnScope
 import splice.core.util.EnvReader
 import splice.core.util.SafeFailureText
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.wire.ClientInbound
 import splice.head.wire.TurnIdMint
 import splice.storage.ActivityDays
 import splice.storage.config.StatePaths
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.io.IOException
 import java.nio.file.Files
@@ -82,11 +82,10 @@ class TraceCommandTest {
             trace.attempted(
                 WireAttempt(
                     attempt = 1,
-                    request = WireRequest(
+                    request = syntheticWireRequest(
                         url = "https://openrouter.ai/api/v1/chat/completions",
-                        headers = mapOf("Authorization" to "[redacted]", "content-type" to "application/json"),
                         body = """{"upstream":$n}""",
-                        encoding = null,
+                        headers = mapOf("Authorization" to "[redacted]", "content-type" to "application/json"),
                     ),
                     response = WireResponse(status = 200, headers = mapOf("x-request-id" to "r$n"), errorText = null),
                     failure = null,

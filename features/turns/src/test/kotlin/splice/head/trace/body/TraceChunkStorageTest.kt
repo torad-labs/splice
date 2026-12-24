@@ -19,6 +19,7 @@ import splice.core.turn.TurnReasoning
 import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.trace.TraceAsk
 import splice.head.trace.TraceRows
 import splice.head.wire.ClientInbound
@@ -28,7 +29,6 @@ import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.JsonlSink
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.nio.file.Files
 import java.nio.file.Path
@@ -206,7 +206,7 @@ class TraceChunkStorageTest {
         trace.attempted(
             WireAttempt(
                 1,
-                WireRequest("http://127.0.0.1:9", emptyMap(), upstream, null),
+                syntheticWireRequest("http://127.0.0.1:9", upstream),
                 WireResponse(200, emptyMap(), null),
                 null,
                 1,

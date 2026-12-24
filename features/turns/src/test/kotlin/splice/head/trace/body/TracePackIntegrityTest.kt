@@ -93,6 +93,29 @@ class TracePackIntegrityTest {
     }
 
     @Test
+    fun `a body whose stored digest or payload is damaged at any byte is stored again by the writer that reuses it`(
+        @TempDir dir: Path,
+    ) {
+        val answer = record("synthetic answer")
+        // An entry opens with its two sizes, by which a reader walks the pack: past a damaged one it reads nothing.
+        val digest = TRACE_PACK_START_BYTES + 2 * Int.SIZE_BYTES
+        val kept = (digest until packOf(answer, dir.resolve("whole")).size).filter { at ->
+            val day = Files.createDirectory(dir.resolve("$at")).resolve("synthetic-2026-09-18.jsonl")
+            val pack = day.resolveSibling("${day.fileName}.bodies2")
+            val bodies = TraceBodies(heap = splice.head.syntheticHeapBudget())
+            bodies.encode(answer, day)
+            // Another entry after it, as a writer checks the last one of its pack on its own.
+            bodies.encode(record("later"), day)
+            val damaged = Files.readAllBytes(pack).also { it[at] = (it[at].toInt() xor 1).toByte() }
+            Files.write(pack, damaged)
+            val again = Json.parseToJsonElement(bodies.encode(answer, day).decodeToString()).jsonObject
+            assertEquals(answer, bodies.hydrate(again, day), "read back after damage at byte $at")
+            Files.size(pack) == damaged.size.toLong()
+        }
+        assertEquals(emptyList<Int>(), kept, "bytes whose damage stores nothing again")
+    }
+
+    @Test
     fun `strict hydration names missing packs while retaining inline compatibility`(@TempDir dir: Path) {
         val day = dir.resolve("synthetic-2026-09-18.jsonl")
         val bodies = TraceBodies(heap = splice.head.syntheticHeapBudget())
@@ -115,6 +138,13 @@ class TracePackIntegrityTest {
         val later = Json.parseToJsonElement(first.encode(record("gamma"), day).decodeToString()).jsonObject
         assertEquals(record("alphabet"), first.hydrate(grown, day))
         assertEquals(record("gamma"), fresh.hydrate(later, day))
+    }
+
+    /** The pack that holds [record] alone, written in [folder]. */
+    private fun packOf(record: JsonObject, folder: Path): ByteArray {
+        val day = Files.createDirectory(folder).resolve("synthetic-2026-09-18.jsonl")
+        TraceBodies(heap = splice.head.syntheticHeapBudget()).encode(record, day)
+        return Files.readAllBytes(day.resolveSibling("${day.fileName}.bodies2"))
     }
 
     private fun record(text: String): JsonObject = buildJsonObject {

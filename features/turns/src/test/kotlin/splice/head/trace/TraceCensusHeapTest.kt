@@ -19,12 +19,12 @@ import splice.core.turn.TurnRoute
 import splice.core.turn.TurnScope
 import splice.core.util.EnvReader
 import splice.core.util.WallClock
+import splice.head.syntheticWireRequest
 import splice.head.wire.ClientInbound
 import splice.head.wire.TurnIdMint
 import splice.storage.ActivityDays
 import splice.storage.io.AsyncFileIo
 import splice.upstream.sse.WireAttempt
-import splice.upstream.sse.WireRequest
 import splice.upstream.sse.WireResponse
 import java.io.BufferedOutputStream
 import java.nio.file.Files
@@ -104,7 +104,7 @@ class TraceCensusHeapTest {
             val trace = store.begin(meta(), ClientInbound("POST", "/v1/messages", emptyMap(), id))
             val url = "https://chatgpt.com/backend-api/codex/responses"
             trace.attempted(
-                WireAttempt(1, WireRequest(url, emptyMap(), id, null), WireResponse(200, emptyMap(), null), null, 40),
+                WireAttempt(1, syntheticWireRequest(url, id), WireResponse(200, emptyMap(), null), null, 40),
             )
             trace.finish("ok", PerfSnapshot(mapOf("total" to 120L), emptyMap()))
             assertTrue(AsyncFileIo.drain(), "the file lane drained")

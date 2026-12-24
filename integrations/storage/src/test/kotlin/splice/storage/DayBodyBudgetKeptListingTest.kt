@@ -81,8 +81,10 @@ class DayBodyBudgetKeptListingTest {
             }
             Since.OWN_RECORD_IN_ANOTHER_DIRECTORY -> {
                 folder.record(mine, TODAY, ADDED_BYTES)
-                val twin = Folder(Files.createDirectory(root.resolve("$written-twin")), written, NOW - age)
+                val earlier = NOW - age - AN_HOUR_AGO
+                val twin = Folder(Files.createDirectory(root.resolve("$written-twin")), written, earlier)
                 twin.record(mine, TODAY, FIRST_BYTES)
+                folder.changed(earlier)
             }
         }
         folder.record(mine, TODAY, ADDED_BYTES)
@@ -107,6 +109,8 @@ private enum class Since {
     ANOTHERS_RECORD_OF_YESTERDAY,
     ANOTHERS_NEW_FILE,
     ANOTHERS_NEW_FILE_IN_ONE_TICK,
+
+    /** In one whose names last changed at the very time this one then shows. */
     OWN_RECORD_IN_ANOTHER_DIRECTORY,
 }
 
@@ -125,9 +129,9 @@ private class Folder(private val dir: Path, private val written: Written, privat
         changed()
     }
 
-    /** Dates the last change of a name in the directory at [changedAt]. */
-    fun changed() {
-        Files.setLastModifiedTime(dir, FileTime.fromMillis(changedAt))
+    /** Dates the last change of a name in the directory at [at]. */
+    fun changed(at: Long = changedAt) {
+        Files.setLastModifiedTime(dir, FileTime.fromMillis(at))
     }
 
     /** [writer] is granted [bytes] for [head]'s [day] and writes them, as a trace record does. */

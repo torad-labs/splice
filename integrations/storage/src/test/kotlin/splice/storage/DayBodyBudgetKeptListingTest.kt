@@ -2,14 +2,16 @@
 // longer measures every file of every day kept. A kept listing must leave no bytes out, or the directory outgrows its
 // caps. Each way it could is met here on its own, for the cap on bodies and the one on index lines: a record is saved,
 // which lists the directory; then something is written that the kept listing may not show; and the next record passes
-// the cap unless those bytes are counted and the oldest day makes room. DayBodyBudgetHoldTest holds a kept listing
-// against a whole one over random calls.
+// the cap unless those bytes are counted and the oldest day makes room. Nor may it still count a day that has made
+// room, which would be removed over and over. DayBodyBudgetHoldTest holds a kept listing against a whole one over
+// random calls.
 package splice.storage
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.storage.io.JsonlForce
 import java.nio.file.Files
@@ -46,6 +48,22 @@ class DayBodyBudgetKeptListingTest {
         assertEquals(emptyList<String>(), outgrown, "the directory outgrew its cap")
     }
 
+    @Test
+    fun `a day that made room is removed once, even where the directory's time does not say so`(@TempDir root: Path) {
+        for (written in Written.entries) {
+            val folder = Folder(Files.createDirectory(root.resolve(written.name)), written, NOW - AN_HOUR_AGO)
+            val removals = ArrayList<String>()
+            val mine = writer { line ->
+                removals += line
+                check(removals.size == 1) { "$written: a day was removed again: $removals" }
+                folder.changed()
+            }
+            folder.record(mine, TODAY, FIRST_BYTES)
+            repeat(2) { folder.record(mine, TODAY, ADDED_BYTES) }
+            assertEquals(1, removals.size, "$written: no day made room")
+        }
+    }
+
     /** How much of [written] a directory holds once a record followed what happened [since] the one before it. */
     private fun bytes(root: Path, written: Written, since: Since): Long {
         val age = if (since == Since.ANOTHERS_NEW_FILE_IN_ONE_TICK) JUST_NOW else AN_HOUR_AGO
@@ -71,13 +89,14 @@ class DayBodyBudgetKeptListingTest {
         return folder.bytes()
     }
 
-    private fun writer(): DayBodyBudget = DayBodyBudget(
+    private fun writer(log: LogSink = LogSink { }): DayBodyBudget = DayBodyBudget(
         CAP,
         minFreeBytes = 0L,
         space = DayVolumeSpace { Long.MAX_VALUE / 4 },
         clock = WallClock { NOW },
         force = JsonlForce { _, _ -> },
         indexMaxBytes = CAP,
+        log = log,
     )
 }
 

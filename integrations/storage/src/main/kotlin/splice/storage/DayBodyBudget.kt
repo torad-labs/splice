@@ -336,9 +336,11 @@ public class DayBodyBudget(
             if (kept?.open?.isAfter(date) == true) kept = null
         }
 
-        /** A file this listing counts is about to be deleted. */
+        /** A file this listing counts is about to be deleted. The kept listing goes too, whatever time the directory
+         *  shows afterwards: a deleted day that still counted would be deleted again without end. */
         fun changed() {
             listed = false
+            kept = null
         }
 
         private fun list() {

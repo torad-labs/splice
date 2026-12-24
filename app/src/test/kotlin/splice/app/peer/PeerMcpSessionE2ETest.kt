@@ -12,7 +12,9 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -31,6 +33,7 @@ import splice.core.util.EnvReader
 import splice.head.awaitListening
 import splice.sessions.peer.store.PeerOwnerProcesses
 import splice.sessions.peerhost.PeerRegistrationBody
+import splice.sessions.testing.PeerHostFixture
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
 import splice.topology.TopologyLoader
@@ -40,6 +43,8 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 // why: a cold JVM on the full test classpath can take several seconds to answer its first line on a loaded machine.
 private const val REPLY_WAIT_S = 60L
@@ -54,6 +59,8 @@ class PeerMcpSessionE2ETest {
     private val controlPort = TestPorts.reserve()
     private val shim: String = requireNotNull(System.getProperty("splice.launchShim")) { "splice.launchShim unset" }
     private lateinit var delivery: Path
+    private lateinit var state: Path
+    private lateinit var peerHost: ProcessHandle
 
     @Test
     fun `each session's splice-peers server speaks as the peer its own process owns, with no JVM of its own`(
@@ -75,6 +82,7 @@ class PeerMcpSessionE2ETest {
                     Harness(env + extra, tmp.resolve("stranger")).use { stranger ->
                         register(mgmt, "alice", alice)
                         register(mgmt, "bob", bob)
+                        peerHost = startedPeerHost()
                         check(alice, bob, stranger, bridge)
                     }
                 }
@@ -129,6 +137,16 @@ class PeerMcpSessionE2ETest {
         harness.key = Files.readString(Path.of(json.parseToJsonElement(text).jsonObject.field("keyFile"))).trim()
     }
 
+    /** The peer-host process the registrations started. */
+    private suspend fun startedPeerHost(): ProcessHandle = withTimeout(REPLY_WAIT_S.seconds) {
+        var pid = PeerHostFixture.hostPid(state)
+        while (pid == null) {
+            delay(50.milliseconds)
+            pid = PeerHostFixture.hostPid(state)
+        }
+        ProcessHandle.of(pid).orElseThrow()
+    }
+
     private fun withDaemon(tmp: Path, test: suspend (String, Map<String, String>) -> Unit) {
         val home = Files.createDirectories(tmp.resolve("home"))
         val config = Files.createDirectories(tmp.resolve("config").resolve("splice"))
@@ -160,6 +178,7 @@ class PeerMcpSessionE2ETest {
                         baseOverride = home.resolve(".splice").resolve("state"),
                         envReader = EnvReader { fixture[it] },
                     )
+                    state = statePaths.stateDir
                     val mgmt = MgmtKey(statePaths).get()
                     val daemon = Daemon(
                         topology = TopologyLoader.parse(toml),
@@ -173,6 +192,9 @@ class PeerMcpSessionE2ETest {
                         test(mgmt, launcherEnv(tmp, home) + fixture)
                     } finally {
                         daemon.stop()
+                        // The peer host is detached to outlive the daemon, and writes under home until it exits.
+                        peerHost.destroy()
+                        peerHost.onExit().get(REPLY_WAIT_S, TimeUnit.SECONDS)
                     }
                 }
             }

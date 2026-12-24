@@ -194,7 +194,7 @@ listener() {
   ' /proc/net/tcp /proc/net/tcp6
 }
 # $1 pid, $2 port, $3 the listener's inode. Connections close while this scans, so the reader must walk past a
-# descriptor that is gone. `find` does; uutils' `readlink` (Ubuntu 26.04) stops at the first such argument of a glob.
+# descriptor that is gone. find does; the readlink of uutils (Ubuntu 26.04) stops at the first such argument of a glob.
 owns() {
   local held
   held=$(find "/proc/$1/fd" -lname "socket:\[$3\]" 2>/dev/null || true)

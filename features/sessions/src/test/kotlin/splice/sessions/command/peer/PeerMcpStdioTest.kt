@@ -306,6 +306,37 @@ class PeerMcpStdioTest {
         }
 
     @Test
+    fun `a peer registered below a Desktop bridge or Claude Code speaks as itself`() = runBlocking {
+        val store = PeerStore(dir)
+        val own = NativeProcess(pid = OWNER_ROTATE_PID, procStart = "100", pidDomain = "host")
+        val outer = NativeProcess(pid = OWNER_REVOKE_PID, procStart = "100", pidDomain = "host")
+        val key = registerKey(store, "inner-agent", own)
+        val underBridge = FakePeerStdioProcesses(
+            ancestors = { listOf(own, outer) },
+            live = { true },
+            agy = { OwnedHarness(DESKTOP_PEER_BRIDGE, outer) },
+        )
+        val underClaude = object : PeerStdioProcesses by FakePeerStdioProcesses({ listOf(own, outer) }, { true }) {
+            override fun claudeHarness(): NativeProcess = outer
+        }
+
+        for (processes in listOf(underBridge, underClaude)) {
+            val bearers = mutableListOf<String>()
+            val stdio = PeerMcpStdio(
+                env = env,
+                processes = processes,
+                post = { _, bearer, _, _ ->
+                    bearers += bearer
+                    PostReading.Answered(ControlReply(HttpURLConnection.HTTP_OK, OK_REPLY))
+                },
+                errors = TerminalOutput {},
+            )
+            assertEquals(OK_REPLY, stdio.answer(TOOL_CALL))
+            assertEquals(listOf(key), bearers)
+        }
+    }
+
+    @Test
     fun `already-registered seatd-pipe session peer is reused without re-registering`() = runBlocking {
         val state = Files.createDirectories(dir.resolve("state"))
         Files.writeString(state.resolve("mgmt-key"), "mgmt-secret")

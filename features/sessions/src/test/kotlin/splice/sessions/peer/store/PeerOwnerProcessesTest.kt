@@ -172,6 +172,22 @@ class PeerOwnerProcessesTest {
     }
 
     @Test
+    fun `a seatd-pipe that only holds a command in a seat is no Desktop bridge`(@TempDir proc: Path) {
+        val bridges = mapOf("agy" to "seatd-pipe")
+        fun matched(name: String, vararg flags: String): String? {
+            val dir = Files.createDirectories(proc.resolve(name))
+            val cmdline = (listOf("seatd-pipe") + flags).joinToString("\u0000", postfix = "\u0000")
+            writeProcEntry(dir, parent, "/home/someone/.local/lib/seatd/seatd-pipe", cmdline)
+            return PeerOwnerProcesses(proc = dir).harnessAncestor(enclosingOwners = bridges)?.program
+        }
+
+        assertNull(matched("seat", "--group", "checks", "--kind", "worker", "--", "opencode", "--acp"))
+        assertNull(matched("other-program", "--program", "claude", "--", "desktop"))
+        assertEquals("seatd-pipe", matched("acp", "--acp"))
+        assertEquals("seatd-pipe", matched("desktop", "--program", "desktop", "--group", "desktop", "claude"))
+    }
+
+    @Test
     fun `zombie processes and orphaned pipe helpers are not live owners`(@TempDir proc: Path) {
         val liveOwner = checkNotNull(PeerOwnerProcesses().capture(parent))
 

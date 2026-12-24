@@ -22,6 +22,8 @@ private val PLAIN_SHELL_PROGRAMS: Set<String> = setOf("sh", "bash", "zsh", "fish
 /** Short-lived pipe/helper utilities that must never hold a peer slot after their parent harness dies. */
 private val ORPHAN_HELPER_PROGRAMS: Set<String> = setOf("cat", "sleep", "tail", "tee")
 
+private val DESKTOP_PROGRAM_FLAG: List<String> = listOf("--program", "desktop")
+
 /** Linux `/proc/<pid>/stat` process state characters for dead or zombie processes. */
 private val ZOMBIE_STATES: Set<Char> = setOf('Z', 'X', 'x')
 
@@ -56,11 +58,13 @@ public class PeerOwnerProcesses(
         extra: Set<String> = emptySet(),
         enclosingOwners: Map<String, String> = emptyMap(),
     ): OwnedHarness? {
-        val programs = harnessPrograms(extra) + enclosingOwners.values
+        val programs = harnessPrograms(extra)
         return generateSequence(caller.parent().orElse(null)) { it.parent().orElse(null) }
             .take(PEER_OWNER_ANCESTORS)
             .firstNotNullOfOrNull { handle ->
-                val name = program(handle.pid())?.takeIf { it in programs } ?: return@firstNotNullOfOrNull null
+                val name = program(handle.pid())
+                    ?.takeIf { it in programs || isBridge(handle.pid(), it, enclosingOwners.values) }
+                    ?: return@firstNotNullOfOrNull null
                 val owner = capture(handle) ?: return@firstNotNullOfOrNull null
                 val nearest = OwnedHarness(name, owner)
                 enclosingOwners[name]?.let { bridge -> enclosing(handle, nearest, bridge, programs) } ?: nearest
@@ -75,11 +79,21 @@ public class PeerOwnerProcesses(
     ): OwnedHarness {
         val parent = handle.parent().orElse(null) ?: return nearest
         val launcher = capture(parent) ?: return nearest
-        return when (program(parent.pid())) {
-            bridge -> OwnedHarness(bridge, launcher)
-            in programs -> nearest
+        val above = program(parent.pid())
+        return when {
+            above == bridge && isBridge(parent.pid(), bridge, listOf(bridge)) -> OwnedHarness(bridge, launcher)
+            above in programs -> nearest
             else -> nearest.copy(launcher = launcher)
         }
+    }
+
+    /** Whether [pid], running [program], is one of [bridges] with a Desktop session speaking through it: `seatd-pipe`
+     *  also holds any command in a seat, and such a seat is no session's harness. Only the flags before `--` are its
+     *  own: `--acp` (the Gemini shim) or `--program desktop` (the managed Code-tab launcher). */
+    private fun isBridge(pid: Long, program: String, bridges: Collection<String>): Boolean {
+        if (program !in bridges) return false
+        val flags = ProcInvokedName(proc).arguments(pid).takeWhile { it != "--" }
+        return "--acp" in flags || flags.windowed(2).any { it == DESKTOP_PROGRAM_FLAG }
     }
 
     /** The nearest actual ancestor with a recognized executable; an unknown shell remains an unowned registration. */
@@ -182,25 +196,27 @@ private class ProcInvokedName(private val proc: Path) {
             ?.takeIf(String::isNotEmpty)
     }
 
-    private fun cmdlineArg0(pid: Long): String? {
-        val cmdline = proc.resolve(pid.toString()).resolve("cmdline")
-        val raw = if (Files.isRegularFile(cmdline)) {
-            try {
-                Files.readAllBytes(cmdline)
-            } catch (failure: IOException) {
-                HandledFailures.record("peer_owner_processes.read_cmdline", failure, LogSink {})
-                null
-            }
-        } else {
-            null
-        }
-        return raw?.takeIf { it.isNotEmpty() }?.let { bytes ->
-            val end = bytes.indexOf(0.toByte()).takeIf { it >= 0 } ?: bytes.size
-            bytes.decodeToString(0, end)
-                .trim()
-                .substringAfterLast('/')
-                .substringAfterLast('\\')
-                .takeIf(String::isNotEmpty)
+    /** What [pid] was started with, after its own name. */
+    fun arguments(pid: Long): List<String> = if (Files.isDirectory(proc)) {
+        cmdline(pid).drop(1)
+    } else {
+        ProcessHandle.of(pid).flatMap { it.info().arguments() }.map { it.toList() }.orElse(emptyList())
+    }
+
+    private fun cmdlineArg0(pid: Long): String? = cmdline(pid).firstOrNull()
+        ?.trim()
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('\\')
+        ?.takeIf(String::isNotEmpty)
+
+    private fun cmdline(pid: Long): List<String> {
+        val file = proc.resolve(pid.toString()).resolve("cmdline")
+        if (!Files.isRegularFile(file)) return emptyList()
+        return try {
+            Files.readAllBytes(file).decodeToString().split('\u0000')
+        } catch (failure: IOException) {
+            HandledFailures.record("peer_owner_processes.read_cmdline", failure, LogSink {})
+            emptyList()
         }
     }
 

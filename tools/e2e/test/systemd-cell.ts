@@ -193,10 +193,12 @@ listener() {
     END {if (n!=1) {printf "expected one listener on :%d, found %d\n", port, n > "/dev/stderr"; exit 1}}
   ' /proc/net/tcp /proc/net/tcp6
 }
+# $1 pid, $2 port, $3 the listener's inode. Connections close while this scans, so the reader must walk past a
+# descriptor that is gone. find does; the readlink of uutils (Ubuntu 26.04) stops at the first such argument of a glob.
 owns() {
-  local descriptors
-  descriptors=$(readlink "/proc/$1/fd/"* 2>/dev/null || true)
-  grep -Fxq "socket:[$2]" <<<"$descriptors"
+  local held
+  held=$(find "/proc/$1/fd" -lname "socket:\[$3\]" 2>/dev/null || true)
+  test -n "$held" || fail "$(ls -l "/proc/$1/fd" 2>&1)"$'\n'"pid $1 does not hold :$2 (inode $3)"
 }
 serving() {
   systemctl --user is-active --quiet splice.service
@@ -230,8 +232,8 @@ serving() {
   LISTENERS=""
   for port in 3096 3104 3105; do
     ino=$(listener "$port")
-    owns "$PID" "$ino"
-    if test "$INHERITED" = yes; then owns "$MAIN" "$ino"; fi
+    owns "$PID" "$port" "$ino"
+    if test "$INHERITED" = yes; then owns "$MAIN" "$port" "$ino"; fi
     LISTENERS="$LISTENERS $ino"
   done
   if test "$LEGACY" = yes; then test ! -e "$HOME/.splice/state/mgmt-key"; fi

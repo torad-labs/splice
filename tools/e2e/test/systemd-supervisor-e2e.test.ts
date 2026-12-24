@@ -344,7 +344,7 @@ test "$(systemctl --user show -p InvocationID --value splice-mcp-front.service)"
 pid=$(systemctl --user show -p MainPID --value splice-mcp-front.service)
 test "/proc/$pid/exe" -ef "$SHARE/splice-mcp-front"
 test "$(listener 3095)" = "$before"
-owns "$pid" "$before"
+owns "$pid" 3095 "$before"
 `, { hub }, hub ? undefined : "Requires native Linux x64 MCP front and holder");
 
 scenario("systemd.uninstall", "user override survives reinstall; uninstall retires managed units and listeners", String.raw`

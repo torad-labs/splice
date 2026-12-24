@@ -2,7 +2,7 @@
 // the packaged CLI and private systemd suites exercise the actual resolver and supervisor.
 import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { isErrno, recordHandledError } from "../../gate/src/lib/handled-error.ts";
 import { layout } from "../../gate/src/lib/repo.ts";
@@ -68,8 +68,9 @@ describe("the launch shim", () => {
   }, 60_000);
 
   // The rehearsal above reads the limit it runs under itself, often one too small for the 1.5 to 16 GiB heap. A scope of
-  // its own reaches that heap on any machine that has the memory.
-  test.skipIf(!userScopes()).concurrent("inside a 32 GiB memory limit a machine with the memory gives the daemon 1.5 to 16 GiB", async () => {
+  // its own reaches that heap. The machine needs the 32 GiB too: Java sizes a heap from its limit even where the limit
+  // is more than the machine has, and the shim takes the lower of the two.
+  test.skipIf(!userScopes() || totalmem() < 32 * 1024 ** 3).concurrent("inside a 32 GiB memory limit the daemon's heap is 1.5 to 16 GiB", async () => {
     expect(await launcherRehearsal(shipped, { arms: [HEAP_BOUNDS_ARM], memoryMax: "32G" })).toBeNull();
   }, 60_000);
 

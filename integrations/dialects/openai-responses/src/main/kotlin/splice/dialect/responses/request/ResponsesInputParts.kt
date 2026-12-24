@@ -2,7 +2,7 @@
 // follow-ups. Split from ResponsesRequestBuilder.kt (2026-08-17) so the message builder, tool-result
 // converter, and replay renderer share image/file parts without depending on one another. Profiles
 // with structured function output embed ordered media parts; text-only fallbacks and Codex code mode
-// use toolResultImageMessage to keep function and script output textual.
+// use toolResultMessage to keep function and script output textual.
 package splice.dialect.responses.request
 
 import kotlinx.serialization.json.JsonObject
@@ -28,7 +28,8 @@ internal class ResponsesInputParts(minImageEdgePx: Int? = null) {
      *  dialect cannot tell two different stories about the same event. */
     internal fun floorReason(minPx: Int): String = floor.reason(minPx)
 
-    internal fun toolResultImageMessage(toolUseId: String, imageParts: List<JsonObject>): JsonObject =
+    /** The user message that carries a tool result's [media] beside its output, headed by what [kind] it is. */
+    internal fun toolResultMessage(kind: String, toolUseId: String, media: List<JsonObject>): JsonObject =
         buildJsonObject {
             put("role", "user")
             put(
@@ -37,10 +38,10 @@ internal class ResponsesInputParts(minImageEdgePx: Int? = null) {
                     add(
                         buildJsonObject {
                             put("type", "input_text")
-                            put("text", "[images from tool_result $toolUseId]")
+                            put("text", "[$kind from tool_result $toolUseId]")
                         },
                     )
-                    imageParts.forEach { add(it) }
+                    media.forEach { add(it) }
                 },
             )
         }

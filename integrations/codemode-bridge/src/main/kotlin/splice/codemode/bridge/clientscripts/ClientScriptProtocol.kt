@@ -19,8 +19,8 @@ public data class ClientScriptResult(
     val id: String,
     val text: String = "",
     @SerialName("is_error") val isError: Boolean = false,
-    /** The answer's images, as Anthropic content blocks. */
-    val images: List<JsonObject> = emptyList(),
+    /** The answer's images and documents, as Anthropic content blocks. */
+    @SerialName("images") val media: List<JsonObject> = emptyList(),
     /** The tools a ToolSearch loaded, which Claude Code reports as names and not as text. */
     val loaded: List<String> = emptyList(),
 )

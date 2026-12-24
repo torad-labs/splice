@@ -72,6 +72,36 @@ class CodexCodeModeMediaTest : CodeModeBridgeTestSupport() {
     }
 
     @Test
+    fun `a PDF a parked script reads rides once after the custom output and stays on later requests`() = runTest {
+        val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))
+        val manager = bridge(runtime)
+        val id = start(manager, runtime)
+        val turn = turnWithBlocks(manager, id to DOCUMENT)
+
+        var live = ""
+        manager.interceptor(turn, null, disableParallel = false)
+            .intercept(history(turn, id to "doc"), RecordingSink()) {
+                live = it
+                RoundResult.Outcome(completedOutcome())
+            }
+        val scriptSaw = runtime.cell.results.last().single().output
+        assertTrue(scriptSaw.startsWith("[document from tool_result $id: application/pdf"), scriptSaw)
+        val liveItems = input(live)
+        val customOutput = liveItems.indexOfFirst { it.jsonObject["type"] == JsonPrimitive("custom_tool_call_output") }
+        val follow = liveItems[customOutput + 1].toString()
+        assertTrue(""""file_data":"data:application/pdf;base64,AAAA"""" in follow, follow)
+
+        var replay = ""
+        bridge(ScriptedRuntime(ArrayDeque())).interceptor(turn, null, disableParallel = false)
+            .intercept(history(turn, id to "doc", tail = ANSWER_AND_NEXT), RecordingSink()) {
+                replay = it
+                RoundResult.Outcome(completedOutcome())
+            }
+        assertEquals(liveItems, input(replay).take(liveItems.size), replay)
+        assertEquals(liveItems.size + ANSWER_AND_NEXT.size, input(replay).size, replay)
+    }
+
+    @Test
     fun `live continuation and reloaded replay emit one identical follow-up sequence`() = runTest {
         val runtime = ScriptedRuntime(ArrayDeque(listOf(calls("r1"), CodeModeStep.Completed("done"))))
         val manager = bridge(runtime)

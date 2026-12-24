@@ -6,7 +6,8 @@ import type { Register } from 'claude-code'
 const STEPS = '@steps@'
 const AUTH_FILE = '@auth_file@'
 
-// The most a request may carry is 4 MiB; an answer whose images would pass it goes without them, and says so.
+// The most a request may carry is 4 MiB; an answer whose images or documents would pass it goes without them, and says
+// so.
 const LARGEST_BODY = 3_500_000
 
 // A restarting Splice answers within a minute; a script that outlives it is told so instead of left hanging.
@@ -15,11 +16,25 @@ const PATIENCE_MS = 60_000
 type Call = { id: string; name: string; input: Record<string, unknown> }
 type Step = { calls?: Call[]; done?: string | null }
 
-const imagesOf = (result: any): unknown[] => {
-  if (result?.type === 'image' && result.file?.base64) {
-    return [{ type: 'image', source: { type: 'base64', media_type: result.file.type, data: result.file.base64 } }]
+type Media = { type: 'image' | 'document'; source?: unknown }
+const media = (type: Media['type'], media_type: string, data: string): Media => ({
+  type,
+  source: { type: 'base64', media_type, data },
+})
+
+// A page Claude Code could not render has no bytes; the call's text already names it and says why.
+type Page = { base64: string; mediaType: string }
+
+// What a call read besides text, as the content blocks the model would get had it made the call itself.
+const mediaOf = (result: any, pages: Map<string, Page[]>): Media[] => {
+  if (result?.type === 'image' && result.file?.base64) return [media('image', result.file.type, result.file.base64)]
+  if (result?.type === 'pdf') return [media('document', 'application/pdf', result.file.base64)]
+  if (result?.type === 'parts') {
+    const read = pages.get(result.file.outputDir)!
+    pages.delete(result.file.outputDir)
+    return read.filter(page => page.base64).map(page => media('image', page.mediaType, page.base64))
   }
-  return Array.isArray(result) ? result.filter(block => block?.type === 'image') : []
+  return Array.isArray(result) ? result.filter(block => block?.type === 'image' || block?.type === 'document') : []
 }
 
 const TOOL = 'mcp__splice-scripts__run'
@@ -61,6 +76,17 @@ const diffOf = (result: any): { diff: string; more: number } => {
 
 export const register: Register = on => {
   const scripts = new Map<string, Shown[]>()
+
+  // Claude Code holds a PDF's page images only while the Read runs: the answer a script's call gets names their folder
+  // alone. Each script's own Read hands them over here, by that folder.
+  const pages = new Map<string, Page[]>()
+  on('tool.run', { tool: 'Read' }, async (_, e, next) => {
+    const ran: any = await next(e)
+    if (next.origin.plugin === 'splice-scripts' && ran.result?.type === 'parts') {
+      pages.set(ran.result.file.outputDir, ran.result.pages)
+    }
+    return ran
+  })
 
   on('session.start', async ($, e, next) => {
     await $.tool.register({
@@ -128,7 +154,7 @@ export const register: Register = on => {
         if (refused || ran.isError) result.is_error = true
         if (ran.context) context.push(...ran.context)
         if (call.name === 'ToolSearch' && Array.isArray(ran.result?.matches)) result.loaded = ran.result.matches
-        const images = refused ? [] : imagesOf(ran.result)
+        const images = refused ? [] : mediaOf(ran.result, pages)
         if (images.length) result.images = images
         if (!result.is_error) Object.assign(seen, diffOf(ran.result))
       } catch (failure) {
@@ -139,8 +165,9 @@ export const register: Register = on => {
       $.ui.invalidate('ui.render')
       let body = JSON.stringify({ results: [result] })
       if (body.length > LARGEST_BODY && result.images) {
+        const kinds = [...new Set((result.images as Media[]).map(block => `${block.type}s`))].join(' and ')
         delete result.images
-        result.text = `${result.text}\n[images left out: too large for a script to carry]`
+        result.text = `${result.text}\n[${kinds} left out: too large for a script to carry]`
         body = JSON.stringify({ results: [result] })
       }
       try {

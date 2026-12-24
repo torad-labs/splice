@@ -15,7 +15,7 @@ import splice.core.wire.ThinkingBlock
 import splice.core.wire.ToolResultBlock
 import splice.core.wire.ToolUseBlock
 import splice.core.wire.UnknownBlock
-import splice.dialect.responses.request.ImageDisposition
+import splice.dialect.responses.request.MediaDisposition
 import splice.dialect.responses.request.ResponsesToolResultMedia
 import splice.upstream.codemode.CodeModeResult
 import splice.upstream.codemode.CodeModeResultDisposition
@@ -59,30 +59,34 @@ internal class CodeModeClientResults(private val media: ResponsesToolResultMedia
         .filterIsInstance<ToolResultBlock>()
         .filter { it.toolUseId.startsWith(CODE_MODE_CLIENT_ID_PREFIX) }
 
-    /** Text remains text. Every other part keeps an explicit marker, including the renderer's actual image verdict.
-     *  A screenshot must never refuse every future replay or silently disappear from a script's result. */
+    /** Text remains text. Every other part keeps an explicit marker, including the renderer's actual verdict on an
+     *  image or a document. A screenshot must never refuse every future replay or silently disappear from a script's result. */
     private fun resultText(
         loaded: CodeModeLoadedTools?,
         toolUseId: String,
         part: ContentBlock,
-        dispositions: Iterator<ImageDisposition>,
+        dispositions: Iterator<MediaDisposition>,
     ): String = when (part) {
         is TextBlock -> part.text
-        is ImageBlock -> imageMarker(toolUseId, part.source, dispositions.next())
-        is DocumentBlock -> omitted(toolUseId, "document", part.source, DOCUMENT_REASON)
+        is ImageBlock -> mediaMarker("image", toolUseId, part.source, dispositions.next())
+        is DocumentBlock -> mediaMarker("document", toolUseId, part.source, dispositions.next())
         is UnknownBlock -> loaded?.tool(part)?.text
-            ?: omitted(toolUseId, "non-text content", null, DOCUMENT_REASON)
+            ?: omitted(toolUseId, "non-text content", null, NON_TEXT_REASON)
         is RedactedThinkingBlock, is ThinkingBlock, is ToolResultBlock, is ToolUseBlock ->
-            omitted(toolUseId, "non-text content", null, DOCUMENT_REASON)
+            omitted(toolUseId, "non-text content", null, NON_TEXT_REASON)
     }
 
-    private fun imageMarker(toolUseId: String, source: MediaSource?, disposition: ImageDisposition): String =
-        if (disposition.delivered) {
-            "[image from tool_result $toolUseId: ${describe("image", source)}, delivered to the model " +
-                "beside this script's output; a splice_exec script itself reads tool results as text only]"
-        } else {
-            omitted(toolUseId, "image", source, disposition.reason.orEmpty())
-        }
+    private fun mediaMarker(
+        kind: String,
+        toolUseId: String,
+        source: MediaSource?,
+        disposition: MediaDisposition,
+    ): String = if (disposition.delivered) {
+        "[$kind from tool_result $toolUseId: ${describe(kind, source)}, delivered to the model " +
+            "beside this script's output; a splice_exec script itself reads tool results as text only]"
+    } else {
+        omitted(toolUseId, kind, source, disposition.reason.orEmpty())
+    }
 
     private fun omitted(toolUseId: String, kind: String, source: MediaSource?, why: String): String =
         "[$kind omitted by splice code-mode from tool_result $toolUseId: ${describe(kind, source)} ($why); " +
@@ -95,5 +99,5 @@ internal class CodeModeClientResults(private val media: ResponsesToolResultMedia
     }
 }
 
-/** The ordinary wire has no document or unknown-block shape on this path, so their markers name the omission. */
-private const val DOCUMENT_REASON = "this content type cannot ride to the model on this path"
+/** A script reads text, and nothing carries an unknown block beside its output, so the marker names the omission. */
+private const val NON_TEXT_REASON = "this content type cannot ride to the model on this path"

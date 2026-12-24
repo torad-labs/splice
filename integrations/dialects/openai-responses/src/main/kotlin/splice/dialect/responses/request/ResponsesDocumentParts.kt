@@ -10,6 +10,9 @@ import splice.core.wire.DocumentBlock
 import splice.core.wire.MediaSource
 import splice.dialect.responses.ResponsesQuirks
 
+/** One tool result's document as wire parts, and why its body is not among them, or null when it is. */
+internal data class ToolResultDocument(val parts: List<JsonObject>, val refused: String?)
+
 /**
  * Public document bodies expand in place. Literal strings are never parsed as serialized blocks.
  * Titles and context precede the body as text, never filenames or media-type guesses.
@@ -28,10 +31,15 @@ internal class ResponsesDocumentParts(private val quirks: ResponsesQuirks) {
         return metadata + (body ?: listOf(omitted(DOCUMENT_KIND, null, missing)))
     }
 
-    fun toolResult(block: DocumentBlock, toolUseId: String): List<JsonObject> {
+    fun toolResult(block: DocumentBlock, toolUseId: String): ToolResultDocument {
         val body = convert(block.source, toolUseId)
-            ?: listOf(omitted(DOCUMENT_KIND, toolUseId, fallbackReason()))
-        return metadata(block) + body
+        val refused = when {
+            block.source?.type == "file" -> FILE_REFERENCE
+            body == null -> fallbackReason()
+            else -> null
+        }
+        val parts = body ?: listOf(omitted(DOCUMENT_KIND, toolUseId, fallbackReason()))
+        return ToolResultDocument(metadata(block) + parts, refused)
     }
 
     private fun metadata(block: DocumentBlock): List<JsonObject> = buildList {
@@ -41,9 +49,7 @@ internal class ResponsesDocumentParts(private val quirks: ResponsesQuirks) {
 
     private fun convert(source: MediaSource?, toolUseId: String?): List<JsonObject>? = when (source?.type) {
         TEXT_KIND -> source.data?.let { listOf(text(it)) }
-        "file" -> listOf(
-            omitted(DOCUMENT_KIND, toolUseId, "Anthropic file references are not available on this backend"),
-        )
+        "file" -> listOf(omitted(DOCUMENT_KIND, toolUseId, FILE_REFERENCE))
         "content" -> contentParts(source.content, toolUseId)
         else -> fileParts(source, toolUseId)
     }
@@ -113,6 +119,7 @@ internal class ResponsesDocumentParts(private val quirks: ResponsesQuirks) {
         (value?.get(field) as? JsonPrimitive)?.takeIf { it.isString }?.content
 }
 
+private const val FILE_REFERENCE = "Anthropic file references are not available on this backend"
 private const val STRUCTURED_UNSUPPORTED = "structured tool output unsupported"
 private const val FILE_UNSUPPORTED = "input_file unsupported by this backend"
 private const val DOCUMENT_KIND = "document"

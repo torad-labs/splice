@@ -123,6 +123,11 @@ abstract class CodeModeBridgeTestSupport {
     /** The dialect's tool_result image renderer with codex's own quirks — the one production uses. */
     protected fun media() = ResponsesToolResultMedia(CodexQuirks().defaultQuirks())
 
+    /** The renderer of a provider whose endpoint has no input_file. */
+    protected fun mediaWithoutFiles() = CodexQuirks().defaultQuirks().let { quirks ->
+        ResponsesToolResultMedia(quirks.copy(request = quirks.request.copy(supportsInputFiles = false)))
+    }
+
     protected fun built(model: String, lite: Boolean): BuiltTurn {
         val prefix = if (lite) {
             """{"input":[{"type":"additional_tools","role":"developer",""" +
@@ -184,6 +189,13 @@ abstract class CodeModeBridgeTestSupport {
             """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
             """"tool_use_id":"toolu_splice_test","content":[{"type":"text","text":"ok"},""" +
             """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"${DARK_PNG}"}}]}]}]}""",
+    )
+
+    protected fun documentResultBody() = parseBody(
+        """{"model":"gpt-6-astra","max_tokens":100,"tools":[{"name":"Read","input_schema":{"type":"object"}}],""" +
+            """"messages":[{"role":"user","content":[{"type":"tool_result",""" +
+            """"tool_use_id":"toolu_splice_test","content":[{"type":"document",""" +
+            """"source":{"type":"base64","media_type":"application/pdf","data":"AAAA"}}]}]}]}""",
     )
 
     protected fun historicalImageResultBody() = parseBody(

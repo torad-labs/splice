@@ -22,6 +22,8 @@
 - **GPT reads the skills it loads.** GPT could load a skill only from a script, and Claude Code gives a skill's
   instructions to the model, not to a script, so GPT never got them. With `client_scripts = false` or a remote door
   they arrived but ended the script early. GPT now calls the `Skill` tool itself, outside its scripts.
+- A GPT turn keeps the routing token OpenAI's backend gives it. About one turn in eight lost it at its second request,
+  because Claude Code can write a prompt slightly differently once another message follows.
 - **Sessions share MCP servers again.** `claude` on the gateway and Claude Desktop's Code tab started a copy of every
   MCP server for each session. Both now use the shared ones. A running session changes over when you restart it.
 - Claude Desktop reaches Splice's own MCP servers through a small relay (about 18 MB) where it ran a Java program for

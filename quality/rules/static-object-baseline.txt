@@ -735,7 +735,6 @@ integrations/upstream/src/main/kotlin/splice/upstream/memory/JvmMemory.kt::JvmMe
 integrations/upstream/src/main/kotlin/splice/upstream/memory/JvmResident.kt::JvmResident
 integrations/upstream/src/main/kotlin/splice/upstream/memory/MessageFragmentContext.kt::MessageFragmentContext
 integrations/upstream/src/main/kotlin/splice/upstream/memory/MessageFragmentStore.kt::MessageFragmentStore
-integrations/upstream/src/main/kotlin/splice/upstream/observability/JvmProportionalMemory.kt::JvmProportionalMemory
 integrations/upstream/src/main/kotlin/splice/upstream/observability/UpstreamHttpRuntimeSource.kt::UpstreamHttpRuntime
 integrations/upstream/src/main/kotlin/splice/upstream/retry/GateResumptions.kt::GateResumptions
 integrations/upstream/src/main/kotlin/splice/upstream/retry/ObservedInflightGate.kt::ObservedInflightGate

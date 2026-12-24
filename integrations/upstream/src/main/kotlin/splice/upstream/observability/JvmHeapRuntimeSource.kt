@@ -11,6 +11,8 @@ import splice.upstream.memory.JvmHeap
 
 /** App composes existing owners through the core port; observability never depends on upstream. */
 public object JvmHeapRuntimeSource : PerfRuntimeSource {
+    private val proportional = JvmProportionalMemory()
+
     override fun runtime(): JsonObject = buildJsonObject {
         val memory = JvmHeap.memorySnapshot()
         val work = AsyncFileIo.workSnapshot
@@ -25,7 +27,7 @@ public object JvmHeapRuntimeSource : PerfRuntimeSource {
                 put("runtime_direct_bytes", memory.direct?.usedBytes?.let(::JsonPrimitive) ?: JsonNull)
                 put("runtime_mapped_bytes", memory.mapped?.usedBytes?.let(::JsonPrimitive) ?: JsonNull)
                 put("runtime_rss_bytes", memory.residentBytes?.let(::JsonPrimitive) ?: JsonNull)
-                put("runtime_pss_bytes", JvmProportionalMemory.bytes()?.let(::JsonPrimitive) ?: JsonNull)
+                put("runtime_pss_bytes", proportional.bytes()?.let(::JsonPrimitive) ?: JsonNull)
                 put("runtime_executor_queued", work.queued)
                 put("runtime_executor_active", work.running)
             },

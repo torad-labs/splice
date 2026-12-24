@@ -64,7 +64,7 @@ internal class NetstatListing : NetstatRun {
 }
 
 /**
- * macOS's table, read from netstat once per watch tick. A row's address is `<address>.<port>`, IPv6 with an optional
+ * macOS's table, read from netstat when a tick asks. A row's address is `<address>.<port>`, IPv6 with an optional
  * `%<interface>` scope, and is spelled here as [SocketKeys] spells a Java socket's, so the watch matches it the same
  * way it matches Linux's rows. A row it cannot read is skipped, never guessed at; a run that fails says null, as a
  * missing table does, and [log] hears once when the listing stops reading and once when it reads again.

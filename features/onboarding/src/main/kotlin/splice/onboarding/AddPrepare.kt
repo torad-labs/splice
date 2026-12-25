@@ -3,11 +3,14 @@
 // topology parsed from the operator's file plus the appended provider table. Split from AddCommand.kt
 // (concentration, 2026-09-13); the model rows live in AddModelRows (concentration, 2026-09-14). Nov 30, 2026
 // (0.7.0): heads are not supported, so the add writes a provider alone: no port, no launcher command, and a second
-// add on a provider the file holds is a second provider in its family, never a second command on the first.
+// add under another name is a second provider in its family, never a second command on the first. Dec 25, 2026: an add
+// that names a provider the file holds puts its `--model` rows on that provider, which replaced `splice add-model`.
 package splice.onboarding
 
+import splice.core.model.ModelEntry
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.AuthKindRegistry
+import splice.core.topology.DialectWires
 import splice.core.topology.ProviderConfig
 import splice.core.topology.ProviderFamilyRule
 import splice.core.topology.Topology
@@ -31,14 +34,19 @@ internal data class AddCandidate(
     /** The resolved profile the table was rendered from: its origin titles the run and its
      *  listAuthoritative decides the models check. */
     val resolved: AddProfile,
-)
+) {
+    /** The provider's rows this add writes, as the file will hold them: what the checks read, so a row the provider
+     *  held before never refuses the add. */
+    val rows: List<ModelEntry> get() = provider.models.filter { it.id in models }
+}
 
-/** The config file an add edits: its [path], the text it held when the add was prepared ([existing]) and the
- *  table the add appends to it ([appended]). */
+/** The config file an add edits: its [path], the text it held when the add was prepared ([existing]), the tables the
+ *  add appends to it ([appended]) and what those are, in the save's own line ([adds]). */
 internal data class AddFileEdit(
     val path: Path,
     val existing: String,
     val appended: String,
+    val adds: String,
 )
 
 /** What preparing an add decided, before any side effect: a candidate, or why there is none. */
@@ -73,38 +81,109 @@ internal class AddPrepare(
         val profile = asked.profile?.let(profiles::find) ?: return AddPrepared.UnknownProfile
         val key = asked.name ?: profile.head.key
         keyProblem(profile, key)?.let { return AddPrepared.Refused(it, conflict = false) }
+        val file = current(TopologyLoader.configPath(env))
+        // A key an older file's head still holds is taken too: the gateway keeps a provider's books under its key, and
+        // that head's books are kept under the same name.
+        val taken = key in file.topology.providers || key in file.topology.heads
+        return if (taken) extended(asked, profile, key, file) else added(asked, profile, key, file)
+    }
+
+    /** The operator's file as it stands, before the add. */
+    private data class CurrentFile(val path: Path, val topology: Topology, val existing: String)
+
+    private fun current(path: Path): CurrentFile {
+        val topology = TopologyLoader.loadOrMaterialize(path)
+        return CurrentFile(path, topology, Files.readString(path).trimEnd('\n') + "\n")
+    }
+
+    /** A provider the file does not hold: its own table, with its model rows. */
+    private fun added(asked: AddArgs, profile: AddProfile, key: String, file: CurrentFile): AddPrepared {
         val args = discovered(asked, profile)
-        return when (val rows = modelRows.resolve(args, profile)) {
-            is AddRows.Resolved -> assembled(args, applied(args, profile, rows.models), key, env)
-            is AddRows.Refused -> AddPrepared.Refused(AddRefusal.Models(rows.problem), conflict = false)
+        val models = when (val rows = modelRows.resolve(args, profile)) {
+            is AddRows.Resolved -> rows.models
+            is AddRows.Refused -> return AddPrepared.Refused(AddRefusal.Models(rows.problem), conflict = false)
+        }
+        val resolved = profile.copy(baseUrl = args.baseUrl ?: profile.baseUrl.orEmpty(), models = models)
+        val sibling = sibling(args, resolved, file.topology, key)
+        refused(resolved, key, sibling)?.let { return it }
+        val family = sibling?.let { ProviderFamilyRule().of(it.key, it.config) }
+        val rendered = sibling?.let { onSibling(resolved, it.config) } ?: resolved
+        val edit = AddFileEdit(file.path, file.existing, profiles.toml(rendered, key, family), "[providers.$key]")
+        return candidate(edit, key, args, rendered)
+    }
+
+    /** Why a new provider cannot be written; null when nothing stands in its way. */
+    private fun refused(resolved: AddProfile, key: String, sibling: Sibling?): AddPrepared.Refused? {
+        valueProblem(resolved)?.let { return AddPrepared.Refused(it, conflict = false) }
+        return sibling?.let { secondLogin(key, it) }?.let { AddPrepared.Refused(it, conflict = true) }
+    }
+
+    /** The provider the file holds under [key], when this add describes that same provider: the `--model` rows join it,
+     *  and nothing else about it changes. */
+    private fun extended(args: AddArgs, profile: AddProfile, key: String, file: CurrentFile): AddPrepared {
+        val held = file.topology.providers[key]?.takeIf { describes(args, profile, it) }
+            ?: return AddPrepared.Refused(AddRefusal.Held(key, AddHeldProblem.Taken), conflict = true)
+        val models = modelRows.given(args, profile)
+        // The provider keeps the key it has, even one the `local` profile would not ask for: the checks use it, and
+        // nothing is written to keys.toml.
+        val own = profile.provider.copy(requiresKey = held.auth.kind == API_KEY)
+        val resolved = profile.copy(baseUrl = held.baseUrl, provider = own, models = models)
+        heldProblem(key, held, file.topology, models)
+            ?.let { return AddPrepared.Refused(AddRefusal.Held(key, it), conflict = true) }
+        valueProblem(resolved)?.let { return AddPrepared.Refused(it, conflict = false) }
+        val adds = resolved.models.joinToString { it.id } + " in [providers.$key]"
+        val edit = AddFileEdit(file.path, file.existing, profiles.modelsToml(resolved, key), adds)
+        return candidate(edit, key, args, resolved)
+    }
+
+    /** Why [models] cannot join [held]: none is named, one is there already, or its models are not its rows. */
+    private fun heldProblem(
+        key: String,
+        held: ProviderConfig,
+        topology: Topology,
+        models: List<AddModel>,
+    ): AddHeldProblem? {
+        val declared = held.models.map { it.id }.toSet()
+        return when {
+            !servesItsRows(key, held, topology) ->
+                if (models.isEmpty()) AddHeldProblem.Taken else AddHeldProblem.ModelsNotRows
+            models.isEmpty() -> AddHeldProblem.NoNewModel
+            else -> models.firstOrNull { it.id in declared }?.let { AddHeldProblem.ModelTaken(it.id) }
         }
     }
 
-    private fun assembled(
-        args: AddArgs,
-        resolved: AddProfile,
-        key: String,
-        env: EnvReader,
-    ): AddPrepared {
-        val path = TopologyLoader.configPath(env)
-        val current = TopologyLoader.loadOrMaterialize(path)
-        val existing = Files.readString(path).trimEnd('\n') + "\n"
-        val sibling = sibling(args, resolved, current, key)
-        refused(current, resolved, key, sibling)?.let { return it }
-        val family = sibling?.let { ProviderFamilyRule().of(it.key, it.config) }
-        val rendered = sibling?.let { onSibling(resolved, it.config) } ?: resolved
-        val appended = profiles.toml(rendered, key, family)
-        return checks.parses(existing + appended).fold(
+    /** Whether [held] serves the rows it declares, so one more is one more model. A `[server.upstreams]` pool serves
+     *  what its servers list whatever its rows say, and a provider with no rows serves its published models, or the one
+     *  it or a head pins: a first row would become its default model, or replace the pinned one. */
+    private fun servesItsRows(key: String, held: ProviderConfig, topology: Topology): Boolean {
+        val pinned = held.pinnedModel != null || topology.heads.values.any { it.provider == key }
+        val servesOthers = pinned || held.discovery.enabled(held)
+        return key !in topology.server.upstreams && (held.models.isNotEmpty() || !servesOthers)
+    }
+
+    /** Whether an add of [profile] with [args] means the provider [held]: the same wire, the same kind of sign-in and
+     *  the address the add would send to, which is [held]'s own when neither the person nor the profile names one. A
+     *  profile whose client picks its own models has none to add. */
+    private fun describes(args: AddArgs, profile: AddProfile, held: ProviderConfig): Boolean =
+        !profile.ownModels && DialectWires.name(held.dialect) == profile.provider.dialect &&
+            held.auth.kind == profile.provider.authKind && sameAddress(args.baseUrl ?: profile.baseUrl, held)
+
+    /** No [address] means the provider's own. */
+    private fun sameAddress(address: String?, provider: ProviderConfig): Boolean =
+        address == null || address.trimEnd('/') == provider.baseUrl.trimEnd('/')
+
+    private fun candidate(edit: AddFileEdit, key: String, args: AddArgs, resolved: AddProfile): AddPrepared =
+        checks.parses(edit.existing + edit.appended).fold(
             onSuccess = { topology ->
                 AddPrepared.Ready(
                     AddCandidate(
-                        file = AddFileEdit(path, existing, appended),
+                        file = edit,
                         topology = topology,
                         key = key,
                         provider = topology.providers.getValue(key),
-                        models = rendered.models.map { it.id },
+                        models = resolved.models.map { it.id },
                         args = args,
-                        resolved = rendered,
+                        resolved = resolved,
                     ),
                 )
             },
@@ -112,15 +191,6 @@ internal class AddPrepare(
                 AddPrepared.Refused(AddRefusal.Unparseable(SafeFailureText.render(e)), conflict = true)
             },
         )
-    }
-
-    /** Why the add cannot go on, the file's own reasons first; null when nothing stands in its way. */
-    private fun refused(current: Topology, resolved: AddProfile, key: String, sibling: Sibling?): AddPrepared.Refused? {
-        val conflict = keyConflict(current, key)
-        val found = conflict ?: keyProblem(resolved, key) ?: valueProblem(resolved)
-            ?: sibling?.let { secondLogin(key, it) } ?: return null
-        return AddPrepared.Refused(found, conflict = conflict != null || found is AddRefusal.SecondLogin)
-    }
 
     /** A provider splice.toml already holds under the profile's own key, at the address this add sends to ([key] being
      *  another name for it): a second provider beside it. An address the operator gave that is not the provider's is
@@ -128,9 +198,7 @@ internal class AddPrepare(
     private fun sibling(args: AddArgs, profile: AddProfile, current: Topology, key: String): Sibling? {
         val own = profile.head.key.takeIf { it.isNotEmpty() && it != key } ?: return null
         val config = current.providers[own] ?: return null
-        val address = config.baseUrl.trimEnd('/')
-        val same = args.baseUrl == null || args.baseUrl.trimEnd('/') == address
-        return Sibling(own, config).takeIf { same }
+        return Sibling(own, config).takeIf { sameAddress(args.baseUrl, config) }
     }
 
     /** A provider the file holds, which a second add from the same profile stands beside. */
@@ -152,10 +220,6 @@ internal class AddPrepare(
         val rows = profile.models.filter { it.id in ids }
         return profile.copy(baseUrl = provider.baseUrl, models = rows.ifEmpty { profile.models })
     }
-
-    /** The profile with the operator's flags and model rows applied. */
-    private fun applied(args: AddArgs, profile: AddProfile, models: List<AddModel>): AddProfile =
-        profile.copy(baseUrl = args.baseUrl ?: profile.baseUrl.orEmpty(), models = models)
 
     /** A local profile with no --base-url looks for the runtime instead of asking for its address: the one that
      *  answers is used, and with none or several the add still asks for --base-url, naming what it found. */
@@ -183,14 +247,6 @@ internal class AddPrepare(
         else -> AddRefusal.NameRequired(profile.name)
     }
 
-    /** What the operator's current file already holds; checked first. A key an older file's head still holds is taken
-     *  too: the gateway keeps a provider's books under its key, and that head's books are kept under the same name. */
-    private fun keyConflict(current: Topology, key: String): AddRefusal? = when {
-        !KEY_RE.matches(key) -> null
-        key in current.providers || key in current.heads -> AddRefusal.KeyTaken(key)
-        else -> null
-    }
-
     /** [profile] here is the resolved one: base URL and models already filled in. */
     private fun valueProblem(profile: AddProfile): AddRefusal? {
         val rows = modelRows.problem(profile.models, allowEmpty = profile.policy.discoverModels)
@@ -201,16 +257,4 @@ internal class AddPrepare(
             else -> null
         }
     }
-}
-
-/** What `splice add-model` ended in. A refusal is an answer, not a failure: its sentence is the whole explanation, composed
- *  by splice, and the CLI prints it verbatim. `splice add` decides AddRefusal values instead (V4-220). */
-public sealed class AddModelsResult {
-    /** The picked rows were written to splice.toml. */
-    public data object Written : AddModelsResult()
-
-    /** The operator picked nothing, or left the prompts: the file is untouched. */
-    public data object NothingWritten : AddModelsResult()
-
-    public class Refused(public val sentence: String) : AddModelsResult()
 }

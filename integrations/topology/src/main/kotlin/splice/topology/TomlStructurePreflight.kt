@@ -167,8 +167,7 @@ internal object TomlStructurePreflight {
 }
 
 /** The file with its comments and strings masked, so the preflight and the loader read its structure without a comment
- *  or a string faking or hiding a bracket. Internal since Nov 30, 2026 (0.7.0): `splice add-model` no longer edits a
- *  head's roster by offset, so no other module reads it. Offsets are preserved byte-for-byte: every masked character
+ *  or a string faking or hiding a bracket. Offsets are preserved byte-for-byte: every masked character
  *  is replaced in place, never removed. */
 internal class TomlStructureMasker(private val text: String) {
     private val masked = StringBuilder(text)

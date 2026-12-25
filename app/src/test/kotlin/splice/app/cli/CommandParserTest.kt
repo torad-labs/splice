@@ -94,7 +94,7 @@ class CommandParserTest {
     // else, a help flag included, parses to null, so usage prints and nothing runs.
     @Test
     fun `a verb refuses a word it does not name, help flags included`() {
-        val noArg = listOf("version", "shim-version", "init", "setup", "status", "sessions", "restart", "add-model")
+        val noArg = listOf("version", "shim-version", "init", "setup", "status", "sessions", "restart")
         val refused = listOf(
             listOf("restart", "--help"),
             listOf("restart", "--now", "--help"),
@@ -130,7 +130,6 @@ class CommandParserTest {
         assertEquals(Command.Uninstall, parser.parse(arrayOf("uninstall", "--all")))
         assertNull(parser.parse(arrayOf("uninstall", "claudex")), "uninstall takes no command")
         assertEquals(Command.Status, parser.parse(arrayOf("status")))
-        assertEquals(Command.AddModel, parser.parse(arrayOf("add-model")))
         assertEquals(Command.Plugin(listOf("status")), parser.parse(arrayOf("plugin", "status")))
         assertEquals(
             Command.Plugin(listOf("show", "splice-mods")),
@@ -177,10 +176,11 @@ class CommandParserTest {
         assertEquals("usage: splice accounts [--available] [--json]", parser.help(arrayOf("accounts", "--help")))
     }
 
+    // `add-model` left on Dec 25, 2026: `splice add` puts more models on a provider the file holds.
     @Test
     fun `every verb 0_4_0 ships still parses`() {
         val shipped = listOf(
-            "setup", "add", "add-model", "models", "upgrade", "status", "sessions", "perf", "wire", "trace",
+            "setup", "add", "models", "upgrade", "status", "sessions", "perf", "wire", "trace",
             "restart", "login", "key", "logs", "install", "uninstall", "init", "doctor",
             "version", "shim-version",
         )

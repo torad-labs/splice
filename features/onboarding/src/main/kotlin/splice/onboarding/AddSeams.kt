@@ -35,10 +35,11 @@ public data class LocalRowsAnswer(
     public val unchecked: String? = null,
 )
 
-/** Asks the runtime at [baseUrl] about [rows], id to the declared window (null when none is declared), the way boot asks
- *  it (LocalRuntimeProbe), since a plain /v1/models leaves the window out on Ollama and LM Studio. */
+/** Asks the runtime behind [provider] about [rows], id to the declared window (null when none is declared), the way boot
+ *  asks it (LocalRowBootFindings): with the [bearer] a turn sends and the provider's own headers, and holding a row to
+ *  thinking where the provider asks for it. A row boot would refuse stops the daemon, so it is refused here. */
 public fun interface LocalRuntimeRows {
-    public operator fun invoke(baseUrl: String, rows: Map<String, Long?>): LocalRowsAnswer
+    public operator fun invoke(provider: ProviderConfig, bearer: String?, rows: Map<String, Long?>): LocalRowsAnswer
 }
 
 /** The result of the live turn, without the provider's raw answer. */

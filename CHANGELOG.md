@@ -8,6 +8,9 @@
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
   lines it changed. See
   [GPT scripts in Claude Code sessions](docs/wiki/configuration-reference.md#gpt-scripts-in-claude-code-sessions).
+- **`splice add` puts more models on a provider you already have.** `splice add local --name ollama --model gemma3` adds
+  the model to `ollama` and leaves the rest of it as it is; until now the name was refused as taken. The console's
+  add does the same.
 - **Move every MCP server to Splice in one step.** **Move all to Splice** under Settings → MCP servers, `splice mcp
   move`, a question in `splice setup` and one in the installer take in the servers of Claude Code, Claude Desktop,
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
@@ -17,6 +20,11 @@
   shrank, Java held the heap near 600 MB and collected it every few seconds, up to a fifth of the daemon's CPU. The
   daemon now uses up to about 1 GB more memory. A machine with less than about 22 GB keeps the old minimum, 512 MB.
   `SPLICE_JVM_OPTS` still replaces these options.
+
+### Removed
+- **`splice add-model` and `GET`/`POST /api/add-model`.** They offered only OpenRouter's models from a list splice no
+  longer ships, so there was nothing left to pick: OpenRouter's models are read live. For a provider whose models you list yourself,
+  use `splice add` with its name and `--model`.
 
 ### Fixed
 - **Accounts works when the Claude provider has no head.** With `[providers.claude]` on Claude Code's own login and no

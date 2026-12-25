@@ -85,8 +85,8 @@
 :features-configuration -> :core :integrations-http :integrations-storage :integrations-topology
 # `splice add`, which appends a provider to splice.toml after the operator signs in and the checks pass, and
 # its console routes. Split from :features-configuration so the daemon-config module never carries the CLI's
-# oauth, terminal, daemon-client and accounts edges.
-:features-onboarding -> :core :integrations-http :integrations-storage :integrations-topology :integrations-terminal :integrations-oauth :integrations-daemon-client :features-accounts
+# oauth, daemon-client and accounts edges.
+:features-onboarding -> :core :integrations-http :integrations-storage :integrations-topology :integrations-oauth :integrations-daemon-client :features-accounts
 # LAN share (docs/specs/lan-share.md): the one listener beyond loopback, which offers this machine's heads to its other
 # machines, and the launch of a command another machine serves: Claude Code pointed at that machine. Its relay keeps
 # a server's client alive through a silent head, and waits those silences out on the upstream runtime's Waiter.

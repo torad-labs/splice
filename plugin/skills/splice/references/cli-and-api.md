@@ -24,9 +24,9 @@ Authoritative quick reference for operating Splice from the shell or over its lo
 
 | Command | Effect |
 | --- | --- |
-| `splice add <profile> [--name N] [--base-url URL] [--model ID[:WIN]]... [--command CMD] [--key provider\|new] [--live] [--yes]` | Add a provider/head (`codex`, `grok`, `kimi`, `muse`, `deepseek`, `openrouter`, `claude`, `local`, `api-key`). |
+| `splice add <profile> [--name N] [--base-url URL] [--model ID[:WIN]]... [--live] [--yes]` | Add a provider/head (`codex`, `grok`, `kimi`, `muse`, `deepseek`, `openrouter`, `claude`, `local`, `api-key`). With the name of a provider already there, `--model` adds the model to it. |
 | `splice add provider <file-or-URL> [--check]` | Install or validate a custom provider definition. |
-| `splice add-model` / `splice models [provider] [--all]` | Add curated models interactively, or compare live endpoint rosters against declared rows. |
+| `splice models [provider] [--all]` | Compare live endpoint rosters against declared rows. |
 | `splice accounts [--available] [--json]` | Show live availability of logged-in providers and ready models (`--available` filters to currently ready accounts). |
 | `splice login [--no-browser \| <head> [--label <name> [--discard]] \| <server> [--key-stdin]]` | Bare opens Console Accounts; head starts provider sign-in or adds a labeled pool login. |
 | `splice key set <ENV_NAME> [--value V \| --stdin]` / `list` / `unset <ENV_NAME>` | Manage `~/.config/splice/keys.toml` (0600, re-read on every request). |

@@ -148,6 +148,10 @@ public class AddProfiles {
         return (origin + providerTable(profile, key, family)).joinToString("\n") + "\n"
     }
 
+    /** [profile]'s model rows alone, appended to the provider [key] the file already holds. */
+    internal fun modelsToml(profile: AddProfile, key: String): String =
+        (listOf("", "# Added by `${profile.origin}`.") + modelTables(profile.models, key)).joinToString("\n") + "\n"
+
     /** The model windows and tier bindings belong to the provider. */
     private fun providerTable(profile: AddProfile, key: String, family: String?): List<String> {
         val authKind = profile.provider.authKind

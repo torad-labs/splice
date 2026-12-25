@@ -74,6 +74,7 @@ import splice.storage.config.KeyStore
 import splice.storage.config.KeyStorePath
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import splice.topology.TopologyLoader
 import splice.usage.quota.HeadUsageSource
 import splice.usage.quota.RateLimitView
 import splice.usage.quota.UsageView
@@ -207,6 +208,36 @@ class AddBackendRouteTest {
         val written = Files.readString(config)
         assertTrue("[providers.boreal]" in written && "[heads." !in written, written)
         assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
+    }
+
+    @Test
+    fun `an add under a provider already there puts its model on that provider`() = runBlocking {
+        val held = """
+            [providers.boreal]
+            dialect = "openai-chat"
+            base_url = "http://127.0.0.1:${endpoint.address.port}/v1"
+            auth = { kind = "api-key", env = "BOREAL_API_KEY" }
+            [[providers.boreal.models]]
+            id = "older"
+            context_window = 1000
+        """.trimIndent() + "\n"
+        Files.writeString(config, held)
+        vars["BOREAL_API_KEY"] = "k"
+        val request = """{"profile":"local","name":"boreal","models":[{"id":"m","context_window":2000}]}"""
+        val opened = post("/api/add", request)
+        assertEquals(HttpStatusCode.OK, opened.status, opened.bodyAsText())
+        val saved = post("/api/add/${body(opened).getValue("id").jsonPrimitive.content}/save")
+        assertEquals(HttpStatusCode.OK, saved.status, saved.bodyAsText())
+        val written = Files.readString(config)
+        assertTrue(written.startsWith(held), written)
+        val models = TopologyLoader.parse(written).providers.getValue("boreal").models
+        assertEquals(listOf("older" to 1000L, "m" to 2000L), models.map { it.id to it.contextWindow })
+        assertEquals(1, drainsAfter(TIMEOUT_MS), SAVE_DRAINS)
+
+        val again = post("/api/add", request)
+        assertEquals(HttpStatusCode.Conflict, again.status)
+        assertEquals("'boreal' already has the model 'm'.", error(again))
+        assertEquals("models", body(again)["field"]?.jsonPrimitive?.content)
     }
 
     @Test

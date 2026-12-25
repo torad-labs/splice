@@ -180,14 +180,10 @@ private val verbs: Map<String, CommandRegistration> = mapOf(
         },
     ),
     "add" to CommandRegistration(
-        "<profile> [--name NAME] [--base-url URL] [--model ID[:WINDOW]]... [--command CMD] " +
-            "[--key provider|new] [--live] [--yes]",
+        "<profile> [--name NAME] [--base-url URL] [--model ID[:WINDOW]]... " +
+            "[--live] [--yes]",
         CommandFactory { a -> Command.Add(a.drop(1)) },
     ),
-    // V4-34 shipped AddModelVerb and Command.AddModel but never reached this table, so `splice
-    // add-model` did not parse and the feature was unreachable from argv — the tests construct the
-    // verb directly, which is exactly the gap a parse table can hide. Wired 2026-09-16.
-    "add-model" to CommandRegistration("", CommandFactory.Alone(Command.AddModel)),
     // 2026-09-22: `splice models [provider]` — the endpoint's own roster beside the declared one.
     "models" to CommandRegistration("[provider] [--all]", CommandFactory { a -> Command.Models(a.drop(1)) }),
     "accounts" to CommandRegistration(

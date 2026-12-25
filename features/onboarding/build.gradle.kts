@@ -5,8 +5,6 @@ plugins {
 
 dependencies {
     api(project(":core"))
-    // AddModelsVerb takes the prompt toolkit's two prompts; app builds them on its own terminal.
-    api(project(":integrations-terminal"))
     api(project(":integrations-http"))
     api(libs.ktor.server.core)
     // `splice add`: the topology loader, the stored-credential reader, the control port, and the

@@ -213,8 +213,6 @@
   "splice.app.control.api.diagnostics.McpServerRowsRouteTestKt": 0,
   "splice.app.control.api.fleet.AddBackendRouteTest": 6.542,
   "splice.app.control.api.fleet.AddBackendRouteTestKt": 0,
-  "splice.app.control.api.fleet.AddModelRouteTest": 3.2,
-  "splice.app.control.api.fleet.AddModelRouteTestKt": 0,
   "splice.app.control.api.fleet.ClaudeHeadRoutesWiringTest": 1.034,
   "splice.app.control.api.fleet.ClaudeHeadRoutesWiringTestKt": 0,
   "splice.app.control.api.fleet.CompactionRestartTest": 5.423,

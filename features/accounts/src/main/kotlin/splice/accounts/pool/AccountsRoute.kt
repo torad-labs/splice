@@ -22,6 +22,7 @@ import splice.core.auth.ACCOUNT_REF_FIELD
 import splice.core.auth.AuthDescription
 import splice.core.auth.REFUSAL_FIELD
 import splice.core.topology.API_KEY_WIRE
+import splice.core.topology.AuthKind
 import splice.core.topology.AuthKindRegistry
 import splice.core.usage.QuotaReadFailureSource
 import splice.core.usage.QuotaView
@@ -61,11 +62,13 @@ public class AccountsRoute(
         gateway: List<GatewayRoster> = emptyList(),
     ): String {
         val joined = LinkedHashMap<String, JoinedAccount>()
-        gateway.forEach { foldGateway(it, joined) }
+        val placed = native.map { it.head }.toSet()
+        gateway.forEach { foldGateway(it, placed, joined) }
         heads.values.forEach { head -> fold(head, joined) }
         val naming = AccountNaming(names)
         val poolRows = joined.values.map { row -> buildJsonObject { write(this, row, nowSeconds, providers, naming) } }
-        val nativeRows = ClaudeLoginRows(naming, readFailures).list(native, providers, carrying, heads, nowSeconds)
+        val nativeRows = ClaudeLoginRows(naming, readFailures)
+            .list(native, providers, carrying, heads, nowSeconds, gateway)
         // every row is named before any is settled: whether a ref shows depends on the whole roster
         val rows = naming.settle(poolRows + nativeRows)
         nameSnapshots.publish(rows)
@@ -93,9 +96,16 @@ public class AccountsRoute(
         foldPooled(head.key, description.kind, pool.view(null), head.accountAuth?.descriptions().orEmpty(), joined)
     }
 
-    private fun foldGateway(source: GatewayRoster, joined: MutableMap<String, JoinedAccount>) {
+    /** A login with a native place, and the caller a provider in [placed] forwards, are shown by their place rows. */
+    private fun foldGateway(
+        source: GatewayRoster,
+        placed: Set<String>,
+        joined: MutableMap<String, JoinedAccount>,
+    ) {
         source.pool.accounts.forEach { account ->
             val auth = source.descriptions[account.label] ?: return@forEach
+            if (auth.fields["native_place"] != null) return@forEach
+            if (source.provider in placed && AuthKindRegistry.from(auth.kind) == AuthKind.Client) return@forEach
             val key = credentialPath(auth) ?: "gateway:${source.provider}:${account.label}"
             val row = joined.getOrPut(key) {
                 val login = pooledAccount(auth.kind, account, auth.fields)

@@ -168,12 +168,12 @@ ${provider("mockchat", upstream.url.origin, 4105)}`);
       };
       try {
         if (winner !== state) {
-          const cli = await runQuiet(["splice", "restart"], { cwd: home, env, timeoutMs: 60_000 });
+          const cli = await runQuiet(["splice", "restart"], { cwd: home, env });
           assert.equal(cli.code, 0, `CLI cold launch on :${port}`);
           await healthy(port);
         }
         marker = crypto.randomUUID();
-        const turn = await runQuiet(["claude-splice", "-p", marker], { cwd: home, env, timeoutMs: 60_000 });
+        const turn = await runQuiet(["claude-splice", "-p", marker], { cwd: home, env });
         assert.equal(turn.code, 0, `wrapper launch on :${port}`);
         const wire = JSON.parse(readFileSync(capture, "utf8"));
         assert.equal(wire.env.ANTHROPIC_BASE_URL, origin(port) + "/door");

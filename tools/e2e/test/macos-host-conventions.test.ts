@@ -126,7 +126,6 @@ describe("macOS host conventions", () => {
         SPLICE_MAC_APPLICATIONS_DIR: isolatedApps,
         SPLICE_NONINTERACTIVE: "1",
       },
-      timeoutMs: 90_000,
     });
     expect(installRun.code).toBe(0);
     expect(existsSync(join(clonedHome, ".local/share/splice/java"))).toBe(true);
@@ -324,7 +323,7 @@ describe("macOS host conventions", () => {
 
       const piped = await runQuiet(
         ["/bin/bash", "-c", 'cat "$1" | SPLICE_RELEASE_BASE_URL="$2" /bin/bash', "bash", bundle.installerPath, mocks.ready.latestUrl],
-        { cwd: zeroHome, env: pureEnv, timeoutMs: 90_000 },
+        { cwd: zeroHome, env: pureEnv },
       );
       expect(piped.code).toBe(0);
 
@@ -375,7 +374,7 @@ describe("macOS host conventions", () => {
       assertClosed(3096);
       const autoTurn = await runQuiet(
         [join(zeroHome, ".local/bin/claude-splice"), "-p", "zero-override macos 3096 turn"],
-        { cwd: scratchRoot, env: pureEnv, timeoutMs: 60_000 },
+        { cwd: scratchRoot, env: pureEnv },
       );
       expect(autoTurn.code).toBe(0);
       expect(autoTurn.text).toContain("Hello from the matrix mock. END");

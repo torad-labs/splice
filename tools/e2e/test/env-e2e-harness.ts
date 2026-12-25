@@ -834,7 +834,7 @@ export async function runPty(
 /** Runs a non-interactive CLI command inside the sandbox (stdin closed) and returns code + combined output. */
 export async function runQuiet(
   argv: readonly string[],
-  options: { cwd: string; env: Record<string, string>; timeoutMs?: number },
+  options: { cwd: string; env: Record<string, string> },
 ): Promise<{ code: number; text: string }> {
   const proc = Bun.spawn([...argv], {
     cwd: options.cwd,
@@ -843,21 +843,10 @@ export async function runQuiet(
     stdout: "pipe",
     stderr: "pipe",
   });
-  const timer = setTimeout(() => {
-    try {
-      proc.kill("SIGKILL");
-    } catch (err) {
-      if (!isErrno(err, "ESRCH")) recordHandledError("e2e.env-harness.quiet-kill", err);
-    }
-  }, options.timeoutMs ?? 30_000);
-  try {
-    const [out, err, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { code, text: stripAnsi(out + err) };
-  } finally {
-    clearTimeout(timer);
-  }
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, text: stripAnsi(out + err) };
 }

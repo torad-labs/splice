@@ -52,6 +52,7 @@ internal object DaemonHealthReading {
             process = HealthProcess(
                 pid = JsonScalars.long(obj, "pid"),
                 launcher = (obj["launcher"] as? JsonPrimitive)?.takeIf { it.isString }?.content,
+                wantsLauncher = JsonScalars.str(obj, "wantShimVersion"),
             ),
         )
     }

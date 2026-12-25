@@ -66,6 +66,8 @@ internal data class DaemonHealth(
     val ready: Boolean,
     val pid: Long? = null,
     val launcher: String? = null,
+    /** The only launcher that daemon hands over under; one an upgrade left under an older launcher never does. */
+    val wantsLauncher: String? = launcher,
 )
 
 internal data class RestartTarget(val version: String, val build: String? = null)
@@ -210,10 +212,12 @@ internal class UpgradeDaemon(
         awaitCompactions(CompactionWaitMode.ALL_REQUESTED)
     }
 
-    /** Whether the unit's launcher can start the activated release beside the daemon [current] reports: only one of
-     *  the build beside [liveJar] can. */
-    private fun handsOver(liveJar: Path, current: DaemonHealth?): Boolean =
-        current?.pid != null && current.launcher != null && current.launcher == unit.shimVersion(liveJar)
+    /** Whether the unit's launcher can start the activated release beside the daemon [current] reports, and that daemon
+     *  gives way to it: only a launcher of both builds, the one beside [liveJar] and the daemon's own, can. */
+    private fun handsOver(liveJar: Path, current: DaemonHealth?): Boolean {
+        val launcher = current?.takeIf { it.pid != null }?.launcher ?: return false
+        return launcher == current.wantsLauncher && launcher == unit.shimVersion(liveJar)
+    }
 
     /** Why no daemon started now would serve: systemd holds the team server's socket on another address than [listen],
      *  which every boot refuses. Null when an upgrade may go on, as one always may for an install that splice.service

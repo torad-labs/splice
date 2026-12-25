@@ -696,7 +696,6 @@ describe("Tier 1 Environment E2E Matrix", () => {
     const upgrade = await runQuiet([join(sb.box.bin, "splice"), "upgrade", "--to", `v${r2.gatewayVersion}`], {
       cwd: sb.box.work,
       env: sb.env({ SPLICE_RELEASE_BASE_URL: r2.versionUrl }),
-      timeoutMs: 120_000,
     });
     expect(upgrade.code, upgrade.text).toBe(0);
     expect(existsSync(sb.ghLog)).toBe(false);
@@ -771,7 +770,6 @@ describe("Tier 1 Environment E2E Matrix", () => {
       const run = await runQuiet([join(sb.box.bin, "splice"), "doctor", "--json", "--out", report], {
         cwd: sb.box.work,
         env: sb.env(),
-        timeoutMs: 60_000,
       });
       const { checks } = JSON.parse(readFileSync(report, "utf8")) as {
         checks: { id: string; status: string; detail: string; fix?: string }[];

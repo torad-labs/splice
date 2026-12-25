@@ -2,15 +2,38 @@
 
 ## Unreleased
 
+### Highlights
+- **Sessions on your other machines appear and are messaged as if local.** With `splice share on` on each machine, over
+  Tailscale and under the same Tailscale user, `splice peer list` and Claude Code's own `ListAgents` show the sessions
+  running on all of them, Claude Desktop's Code sessions included. `splice peer send walk-b "…"` or `SendMessage`
+  reaches `walk-b` wherever it runs, and it sees your session's plain name, so it can reply. Add `@<machine>` only when
+  two sessions share a name. Other machines get a session's name, id, seat and whether it is up, never paths, processes
+  or keys. See [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
+
+### Upgrading
+- **Splice now requires `seatd`. If you don't have it, run `splice setup --update` before you upgrade.** From 0.7.3 or
+  earlier, `splice upgrade` doesn't install it, and an upgrade without it is undone. Auto-update then leaves this
+  release alone, so run `splice upgrade` yourself once `seatd` is in. The installer installs it for you, unless you once
+  answered no: then it stops and changes nothing until you run `splice setup --update`. `splice launch claude`, `splice
+  launch claude-desktop` and `splice desktop on` no longer run without it.
+- **If MCP tools fail in every session right after the upgrade, run `systemctl --user restart
+  splice-mcp-front.service`.** On Linux, 0.7.3's MCP hub turns calls away until the calls it was already running have
+  ended, and one that is never answered can hold it for good. This release's hub no longer does.
+- **Before `splice upgrade --rollback`, take settings new in this release out of `splice.toml`:** `client_scripts`,
+  `seat_group`, `system_prompt_strip`, `system_prompt_strip_file`, `responses_profile` and `sessionWake`. An older
+  Splice refuses a file with a setting it does not know.
+- After a rollback, restart the sessions you started on this release to get their peer tools back. Claude (Splice) goes
+  back to this machine's door if you had pointed it at another. A team server must keep its disk: 0.7.3 can't restore a
+  backup this release wrote.
+
 ### Added
-- **Splice can wake more of the sessions a plan limit stopped, once you let it.** Sessions already continue by
-  themselves when you add an account, when the reset their provider stated has passed, and after a Splice restart cut
-  their wait. Splice now also sees when another login has room before that reset, and limits met by sessions that send
-  their requests past Splice, Gemini's in Claude Desktop among them. As installed it only writes those down, in
+- **Splice can wake more of the sessions a plan limit stopped, once you let it.** Sessions continue by themselves, with
+  or without heads, when you add an account, when the reset their provider stated has passed, and after a Splice restart
+  cut their wait. Splice now also sees when another login has room before that reset, and limits met by sessions that
+  send their requests past Splice, Gemini's in Claude Desktop among them. As installed it only writes those down, in
   `session-wakes.jsonl` in its state folder. Pick **Wake** for **Sessions stopped by a limit** under Settings → Usage
   alerts to have them woken too, or **Off** to stop every wake. Pick it there rather than writing `sessionWake` in
-  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so
-  `splice upgrade --rollback` would stop until you take the line out.
+  `splice.toml`, which would stop a rollback (see Upgrading).
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
@@ -21,7 +44,31 @@
   add does the same.
 - **Move every MCP server to Splice in one step.** **Move all to Splice** under Settings → MCP servers, `splice mcp
   move`, a question in `splice setup` and one in the installer take in the servers of Claude Code, Claude Desktop,
-  Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
+  Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it
+  is.
+- **Mods can add tools, pages and rows, and a project can carry its own.** A TypeScript mod can now give sessions tools
+  and MCP App pages, and put rows with buttons on the Sessions page. Put a mod or a mode JAR in `~/.splice/mods/` and
+  Splice loads it without a restart. A folder you trust in Claude Code can hold the same in `.splice/mods/` and
+  `.splice/mcp-services/`, for sessions in that folder. **Its code runs as you, without a sandbox**, as the folder's
+  hooks and `.mcp.json` servers already do; withdrawing the folder's trust stops it. See [Modes and
+  extensions](docs/wiki/modes-and-extensions.md).
+- **A release that can't start no longer replaces one that works.** The installer first starts the new release on its
+  own, on spare ports with a copy of your configuration that holds no keys, and stops if it doesn't come up. It also
+  refuses a build that can't run GPT's scripts on this machine when a provider uses them. Under systemd, a release that
+  crashes three times within five minutes is replaced by the one before it, and auto-update does not install it again. A
+  mistake in `splice.toml` never causes that: the release stays, and the log says what to fix.
+- **Claude (Splice) can use another machine's door.** `splice desktop on --door devbox.lan` points it at a machine that
+  has `splice share on`; your regular Claude Desktop is left alone. `splice desktop on` without `--door` brings it back
+  to this machine.
+- **OpenAI tools can read Splice's model list.** `GET /door/v1/models` answers in Anthropic's and OpenAI's shape at
+  once, and a machine with `splice share on` now gives its list there too, so another Splice can find its models.
+- **A key for Prometheus that opens nothing else.** With the export on, Splice writes `metrics-key` beside `mgmt-key`.
+  It opens `GET /api/perf/metrics` alone, so a Prometheus job no longer needs the management key.
+- `system_prompt_strip` (or `system_prompt_strip_file`) on a provider or head removes paragraphs from Claude Code's
+  prompt while your own text, or Splice's, is still added. Until now one `system_prompt_mode` could do only one of the
+  two.
+- `[desktop] seat_group` names the `seatd` group Claude Desktop's Code sessions start in, so you can cap them together.
+  Unset, nothing changes.
 
 ### Changed
 - **Sessions that continue after a limit do so more carefully.** Two are woken a minute, those cut in the middle of work
@@ -29,34 +76,57 @@
   seconds. A session that meets the limit again right after its wake is woken a second time only once it has answered
   since, another login joined, or a reset stated for at least ten minutes after that wake has passed. While Splice sees
   that no login of the provider can serve it, it waits. One that waits for its person's answer, whose limit was over
-  more than a day ago, or where only a helper met the limit, is left alone. The note goes through the session's seatd seat where it has one.
+  more than a day ago, or where only a helper met the limit, is left alone. The note goes through the session's seatd
+  seat where it has one.
 - **A Gemini session in Claude Desktop records a spent quota as an error, not as something the model said.** The words
   are the same, and the console shows it as it shows Claude's own limits. A session that is already running does so
   after its restart.
 - **The daemon spends less CPU collecting garbage, and its heap no longer shrinks below 1.5 GB.** As its live data
-  shrank, Java held the heap near 600 MB and collected it every few seconds, up to a fifth of the daemon's CPU. The
-  daemon now uses up to about 1 GB more memory. A machine with less than about 22 GB keeps the old minimum, 512 MB.
-  `SPLICE_JVM_OPTS` still replaces these options.
-
+  shrank, Java held the heap near 600 MB and collected it every few seconds, up to a fifth of the daemon's CPU. It also
+  stopped looking for duplicate text in memory, which cost about a fifth of the CPU of each turn. The daemon now uses
+  about 1 GB more memory, and up to about 2.5 GB more at its busiest. A machine with less than about 22 GB keeps the old
+  minimum, 512 MB. `SPLICE_JVM_OPTS` still replaces these options.
 - **Splice now comes with `seatd` 0.3.0.** Splice updates its own copy and leaves one you installed yourself alone. If
   you run a `seatd` daemon from Splice's copy, back up its database before you restart it: an older `seatd` can't open
-  it afterwards. GPT on Codex CLI in Claude Desktop's Code tab now needs a running `seatd` daemon with Codex turned on in
-  its profile. A launcher of your own that runs `~/.local/lib/splice/gemini/claude` needs `seatd` 0.3.0. See
-  [Moving to seatd 0.3.0](docs/wiki/getting-started.md#moving-to-seatd-030).
+  it afterwards. GPT on Codex CLI in Claude Desktop's Code tab now needs a running `seatd` daemon with Codex turned on
+  in its profile. A launcher of your own that runs `~/.local/lib/splice/gemini/claude` needs `seatd` 0.3.0. See [Moving
+  to seatd 0.3.0](docs/wiki/getting-started.md#moving-to-seatd-030).
+- **GPT gets new standing instructions, closer to the ones OpenAI ships with Codex.** They cover when to keep working,
+  asking only when needed, and small changes. A `system_prompt` of your own with `system_prompt_mode = "replace"` still
+  replaces them. A reminder Claude Code repeats after every tool call is now sent to GPT once.
+- **`splice setup` says when it is not finished.** It exits with an error when no provider is set up or a step failed,
+  and keeps what it did save. Without a terminal it lists the sign-ins you still need and no longer starts them. If
+  Claude Code is already signed in, setup offers that login as your Claude provider, with no second sign-in.
+- **A local model that doesn't match `splice.toml` no longer stops Splice from starting.** When Ollama, LM Studio, vLLM
+  or llama.cpp doesn't list a model, serves a smaller context window than you declared, or has a model that can't call
+  tools, Splice starts and warns. It uses the smaller window.
+- **A smaller download.** The one for a single platform is about 125 MB instead of 210 MB.
+- Each Claude Code session's peer tools run in the daemon instead of a Java program of 70 to 130 MB per session. New
+  sessions get this.
+- On a team server, `GET /<command>/v1/models` of a provider that speaks Chat Completions lists the models Splice
+  serves, by your `splice.toml` and the Gateway page. It used to pass on the provider's whole list.
 
 ### Removed
 - **`splice add-model` and `GET`/`POST /api/add-model`.** They offered only OpenRouter's models from a list splice no
-  longer ships, so there was nothing left to pick: OpenRouter's models are read live. For a provider whose models you list yourself,
-  use `splice add` with its name and `--model`.
+  longer ships, so there was nothing left to pick: OpenRouter's models are read live. For a provider whose models you
+  list yourself, use `splice add` with its name and `--model`.
+- **The local-model step in `splice setup`.** On Linux with an NVIDIA card, setup offered to install a model through a
+  separate installer. Use `splice add local` for a model server you run yourself. A provider that step added keeps
+  working.
+- **`splice_export_missing_seconds_total` in the Prometheus export.** Take it out of dashboards and alerts.
+  `splice_export_omitted_series` says how many series a scrape left out to stay under 256 KiB.
+- **`--url` on `splice mcp install`, and the `TEMPLE_TOOLS_SERVER`, `TEMPLE_ROOT`, `TEMPLE_URL` and `TEMPLE_CODEX_HOME`
+  variables.** The command now registers any local MCP service under a name you choose. Services you already registered
+  keep working.
 
 ### Fixed
 - **Accounts works when the Claude provider has no head.** With `[providers.claude]` on Claude Code's own login and no
   `[heads.claude]`, reading the accounts answered an internal error. The login now shows once, under its provider, with
   the standing the gateway serves it by.
 - **A session's own peer name wins over a seat or harness above it.** An agent run inside a `seatd` seat could be named
-  `seatd-pipe-<pid>` by its `splice-peers` tools instead of the peer registered for it, and so could one started inside a
-  Claude Code or Desktop session, which answered as that outer session. Only a Desktop session's `seatd-pipe` counts as a
-  harness now.
+  `seatd-pipe-<pid>` by its `splice-peers` tools instead of the peer registered for it, and so could one started inside
+  a Claude Code or Desktop session, which answered as that outer session. Only a Desktop session's `seatd-pipe` counts
+  as a harness now.
 - **GPT gets the PDF its script reads.** A PDF, or the pages of one, that a GPT script read never reached the model, and
   with the script run by Claude Code nothing said so. It now follows the script's output, as an image a script reads
   does. One too large for a script to carry, or one for a provider that takes no files, is named as left out. A session
@@ -65,8 +135,8 @@
   search has found them. A search in one of GPT's scripts did not count, so GPT found such a tool and could not call it,
   or was told there was none. The session now loads what a script finds, and the next script can call it. A search for a
   tool's short name, such as `preview_start`, or for its server's name finds it too.
-- With `client_scripts = false` or a remote door, a GPT script that searched for a tool was stopped by the note Claude Code
-  writes beside the answer. It now runs on.
+- With `client_scripts = false` or a remote door, a GPT script that searched for a tool was stopped by the note Claude
+  Code writes beside the answer. It now runs on.
 - **GPT reads the skills it loads.** GPT could load a skill only from a script, and Claude Code gives a skill's
   instructions to the model, not to a script, so GPT never got them. With `client_scripts = false` or a remote door
   they arrived but ended the script early. GPT now calls the `Skill` tool itself, outside its scripts.
@@ -79,38 +149,30 @@
 - Claude Desktop's Code sessions can use Splice's peer tools (`send_peer_message` and the rest), which refused every one
   of them. Splice's peer skill now has sessions message each other directly: Claude Desktop's own messaging holds a
   message until the other session's turn ends, which can be hours.
-- A project's own tools no longer fail with "project tool is no longer authorized". Splice checked the session again on
-  every call and could refuse a tool it had just offered. Now only withdrawing the folder's trust in Claude Code stops
-  a call, and the message says so.
-- A session resumed after a crash or a reboot gets its project's tools back. The dead process's leftover registration
-  made Splice withhold them from that session until the file was gone.
-- What a mode's session-start hook or a first-turn capability adds to a conversation, a text or the model it chose, stays
-  for all of it. When the first message was a single text, it could be gone from the second request on.
+- What a mode's session-start hook or a first-turn capability adds to a conversation, a text or the model it chose,
+  stays for all of it. When the first message was a single text, it could be gone from the second request on.
 - A busy disk no longer holds up `splice restart`. The old daemon could wait up to 20 seconds for its performance
   records to be saved before the next one could start, or fail to hand over at all. It now waits one second at most.
-- A project's tools and mods keep working while `splice restart` waits for MCP servers to stop. They went away about
-  three seconds before the next daemon took over.
-- A project's tools work in an answer that is still going when Splice restarts. The call waits for the project's mods to
-  load again and then runs, where it failed with "no longer running"; the same goes for a call made while its mod
-  reloads. A result that was on its way when Splice restarted is no longer lost.
 - GPT keeps the full output of its earlier scripts, images included, in a session that stays busy for more than a day.
   Splice deleted the saved copies while the session still used them, so after a restart GPT got Claude Code's shortened
   text instead.
-- The result of a project's tool, a mode's or an advisor's reaches the model. When the model called one together
-  with Claude Code's own tools, the result was dropped if Claude Code sent the conversation back without its thinking,
-  as Haiku sessions do.
+- The result of a mode's tool or an advisor's reaches the model. When the model called one together with Claude Code's
+  own tools, the result was dropped if Claude Code sent the conversation back without its thinking, as Haiku sessions
+  do.
 - The MCP memory figures count Claude Desktop's Code sessions.
-- `splice restart` works from a Claude Desktop Code session. It refused there, because the session's own
-  `SPLICE_CONTROL_PORT` looked like a separate daemon even when it named the running one.
-- Splice starts even when it can't save a downloaded mod JAR for next time. The mod runs, and the log says the next start
-  downloads it again.
+- `splice restart` from a Claude Desktop Code session restarts the Splice service. Desktop sets `SPLICE_CONTROL_PORT` in
+  its sessions, so Splice took the running daemon for a separate one, stopped it and started another outside the
+  service.
+- Splice starts even when it can't save a downloaded mod JAR for next time. The mod runs, and the log says the next
+  start downloads it again.
 - On the Gateway page, a models refresh no longer takes the cursor out of the filter you are typing in.
 - Request traces are still recorded when the disk is low. Splice stops saving prompts and answers first, and stops the
   records only at an eighth of that free space.
-- Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen Desktop.
-- `splice doctor` now fails when `seatd` is missing, because Splice requires it. If you upgrade from 0.7.3 or earlier
-  without `seatd`, the upgrade is undone. Run `splice setup --update` first to install it. An older copy that Splice
-  installed is still a warning, and the upgrade refreshes it.
+- Desktop policy accepts Claude Code’s `default` permission mode as **Ask first** (`manual`). A bad key no longer drops
+  valid settings in the same patch. If a previous build rejected your update, resend it and fully quit and reopen
+  Desktop.
+- `splice doctor` now fails when `seatd` is missing. An older copy that Splice installed is still a warning, and the
+  upgrade refreshes it.
 - **Turns and providers**
   - A turn whose later request is refused, cannot connect or is cancelled now counts the tokens its earlier requests
     were billed, in its request row, cost and daily budget.
@@ -118,8 +180,6 @@
     held on a login keep being retried after one of them moves to another login.
   - A compaction turned away while its head stops no longer leaves its local model slot marked busy until the daemon
     restarts.
-  - When a disallowed tool call is answered with an error and the next request fails, the turn's cost now includes both
-    requests.
   - A retry that joins a compaction still running now receives keepalives while the provider is silent.
   - A non-streaming request whose client hung up before the answer is now counted in Requests, the budget and the trace
     when it finishes.
@@ -127,8 +187,6 @@
     complete one.
   - On gpt-5.5, gpt-5.6-luna and gpt-5.6-terra, an answer whose connection reset partway is no longer shown twice, once
     cut and once whole.
-  - With a session tool policy active, a disallowed tool call lost to a broken connection no longer adds a tool policy
-    error to the answer that replaced it.
   - When a request that outlived its client loses the provider, the client's retry is now told the connection failed
     instead of an internal splice error.
   - A provider refusal whose connection broke partway through its message is now reported as that refusal, instead of
@@ -171,16 +229,22 @@
     `mistral-large-2512`.
   - Renewing a sign-in's token no longer leaves another `request-*-models.json` file in the state folder, and a start
     with the provider unreachable finds the last model list again.
+  - Removing or renaming a login of a provider with no head takes effect at once, where Splice refused until it was
+    restarted, and an added one is picked up without a restart.
+  - `splice accounts --available` no longer lists a provider that can't answer: a local server that is down or still
+    loading, a login its provider blocked or refused, or a provider with no models switched on. The row says why.
+  - An added Claude login whose sign-in has expired for good gets no more turns, and its row gives the command that
+    signs it in again.
+  - An empty DeepSeek balance is reported as that, instead of being retried.
+  - A program that calls the door with its own tools and no session id gets an answer from GPT models instead of a 529.
+  - When Anthropic refuses a Claude login because the caller isn't Claude Code, Splice says so and no longer holds the
+    login for everyone else.
 - **GPT scripts**
   - A GPT script longer than 64 KiB, such as one that writes a large file, now runs instead of ending the turn with a
     message about lost state.
-  - The session interrupt route now also stops GPT scripts that a Claude Code session runs itself, instead of answering
-    404.
   - GPT scripts left behind by closed Claude Code sessions no longer hold script slots for up to a day, so a new script
     is not refused because of them.
   - A GPT script that asks for a near-zero yield time no longer keeps splice busy polling while its tool call runs.
-  - A GPT script in Claude Code now continues after a dropped connection, and after a splice restart it says so instead
-    of claiming splice could not be reached for a minute.
   - Stopping a running code-mode script no longer fails the request that was still reading it; that request now gets the
     script's terminated result.
   - A `code_mode_heap` and `code_mode_memory_mb` that leave no room for a single script are now refused with the
@@ -240,10 +304,6 @@
   - The Server page now says when revoking a key or offboarding a person fails, and shows what it could not read instead
     of an empty list or $0.00.
   - Accounts now shows today's requests and spend however busy the day is, instead of a dash after 2,000 requests.
-  - Parent rows from mods on the Sessions page can be collapsed and stay collapsed as the board updates, still showing
-    how many items inside are waiting or failed.
-  - Mod cards on the Sessions page keep their own height instead of stretching to match the tallest card.
-  - Finished mod rows on the Sessions page now look quieter than rows still being worked on.
   - Activity now shows whether a GPT request was served at Standard, Fast or Ultrafast, and when that differs from the
     speed you asked for.
 - **Sessions and the gateway**
@@ -253,16 +313,14 @@
     while exiting can be answered from the console instead of staying locked.
   - Starting a team member whose session has been quiet for over half an hour no longer opens a second client and drops
     the running one from the team.
-  - Repeating `splice peer send --id` to a target named by its seat, display name or plain name on another machine now
-    answers the first send instead of refusing it as another target.
+  - Repeating `splice peer send --id` to a target named by its seat or display name now answers the first send instead
+    of refusing it as another target.
   - Answering one of Claude's multiple-choice questions from the console now works when its options have descriptions.
   - An ended session that was resumed on the Splice door is now listed on the door, not on the command it had left.
-  - Messages to a session on another of your machines no longer go unanswered until a restart when its local stand-in
-    stops working; Splice replaces the stand-in within seconds.
   - Approving a permission from the console is refused when the terminal has moved on to a different prompt, even if its
     choices read the same.
-  - Sessions on the gateway now show their account, turn count, served model and why they stopped, and splice wakes them
-    when a limit resets or a new Claude login joins, with no heads configured.
+  - Sessions on the gateway now show their account, turn count, served model and why they stopped, with no heads
+    configured.
   - Shortening the history window or deleting kept turns now also removes the per-session and hourly spending totals of
     the providers the gateway serves.
 - **Usage and performance records**
@@ -274,6 +332,8 @@
   - After the computer wakes from sleep, new performance metrics are recorded at the current time instead of hours in
     the past.
   - The daemon log no longer reports older performance rows as failures when they are read correctly.
+  - A busy daemon no longer loses most of its performance history, and `GET /api/perf/metrics` no longer answers 503
+    once there is more to report than fits.
   - Renaming or removing a command no longer blocks request coverage and alerts for the whole gateway. Every command
     name that had ever written request evidence stayed required, so queries and alert rules without a `head` reported no
     complete window from then on; a name that is gone now stops counting once its evidence has expired, and holds
@@ -288,13 +348,6 @@
 - **Modes and mods**
   - With `gather` on, a slow `git status` no longer holds up a session's first turn: it is stopped after 800 ms, and the
     changed-file counts are complete instead of stopping at 64.
-  - A project's MCP mode JARs are now listed only for launches inside that repository, no longer for launches in
-    unrelated ones.
-  - Requests in a trusted project whose `.splice/mods` has no TypeScript mod no longer wait up to 750 ms each for a
-    folder scan.
-  - A mode JAR refused because another mode or mod held its name now loads as soon as that name is free, without
-    touching the file or restarting.
-  - Private copies of folder mods left behind when the daemon was killed are now deleted at its next start.
   - `gather` no longer logs a failure for each workspace link whose target is missing.
   - A mode's built-in hook that runs past its `timeout_s` no longer holds the turn: the turn goes on, or is refused, at
     the limit.
@@ -309,8 +362,6 @@
   - Text that capabilities and mode hooks kept for a session is now removed from disk thirty days after the session last
     used it, and leaves memory after an idle hour.
 - **Claude Desktop and Antigravity**
-  - Claude (Splice) on another machine's door now counts each session against the window of the model it runs, so
-    sessions on a smaller model no longer compact far too early.
   - The "reopen Claude Desktop" notice now stays until Desktop has really been reopened, instead of clearing at the next
     message from the Desktop that was already open.
   - A Desktop policy change that could not be written to Claude Desktop's configuration is now reported with the reason
@@ -357,9 +408,6 @@
     remove`.
   - Scheduled team server backups are taken as soon as the last one is due, so frequent restarts no longer put them off.
 - **Start, restart, upgrade and setup**
-  - A mistake in `splice.toml` no longer downgrades splice. A daemon that refused its configuration or systemd's sockets
-    three times in five minutes was taken for a crashing release and rolled back to the previous one; the installed
-    release now stays, and the log says what to fix.
   - Launching works behind a proxy. With `http_proxy` or `ALL_PROXY` set, a launch failed with `daemon failed version
     handshake`; the launcher and `splice peer mcp` now always talk to the daemon directly.
   - Changing the team server's listen address no longer takes every command down at the next restart, console save or
@@ -368,7 +416,6 @@
     PATH is missing or too old.
   - `splice upgrade` now waits for running compactions whenever it has to restart the service whole, instead of cutting
     them.
-  - Auto-update no longer reinstalls a release that crashed at startup and was rolled back while it was being installed.
   - The console's Restart now brings back a daemon that was started from a Linux desktop terminal, instead of leaving it
     stopped.
   - `splice restart` now waits for running compactions whenever it has to stop the daemon whole: after a command's port
@@ -397,28 +444,6 @@
     names the setting that turned it off.
   - An interrupted install or `splice upgrade` download now continues where it stopped instead of starting the whole
     file again.
-
-### Highlights
-- **Message a session on another machine over Tailscale.** `splice peer send walk-a@build-box "…"` reaches the session
-  `walk-a` on `build-box`, another machine of the same Tailscale user with `splice share on`, which sees it as from
-  `gary@laptop` (or `shell@laptop` from a shell). The share listener gains `POST /peers/send` and `GET /peers`, answered
-  only to an untagged tailnet node `tailscale whois` names as this machine's own user; `splice peer list --machine
-  build-box` lists the sessions there by name, seat and transport alone. A peer's `sendTo` may name `<peer>@<machine>`.
-  See [Message a session on another machine](docs/peers.md#message-a-session-on-another-machine).
-- **Sessions on your other machines appear and are messaged as if local.** With `splice share on`, `splice peer
-  list`, `GET /api/peers` and `list_peers` list the live sessions on your other Tailscale machines under their plain
-  names, and `splice peer send walk-b "…"` reaches `walk-b` on whichever machine runs it when nothing here has that
-  name (two machines with it is a 409 listing `walk-b@<machine>` for each). The recipient sees the sender's plain name,
-  and Claude Code's own `ListAgents` and `SendMessage` reach those sessions through stand-ins the daemon keeps in the
-  session registry. `@<machine>` is needed only when two sessions share a name. See
-  [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
-- **Plain Claude Code sessions show and send under their names on your other machines.** A share listener's `GET
-  /peers` now also lists each live plain Claude Code session (Claude Desktop's Code-tab sessions included) under its
-  session name, spaces and all, with its session id, so `splice peer list`, `list_peers` and Claude Code's own
-  `ListAgents` on your other machines show it, and `splice peer send "can we please check the storage" "…"` or a
-  `SendMessage` to its stand-in reaches it by that id. A message such a session writes to a stand-in arrives under its
-  session name rather than `shell@<machine>`, so the other side can reply. Paths, pids and sockets stay on the machine.
-  See [Sessions on your other machines](docs/peers.md#sessions-on-your-other-machines).
 
 ## splice v0.7.3: live cloud model discovery, non-freezing gateway policy, and `seatd` 0.1.2 - 2026-12-11
 

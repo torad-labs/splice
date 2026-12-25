@@ -303,6 +303,8 @@
   - A Gemini chat in Claude Desktop goes on with its history when Antigravity's process has ended between messages,
     instead of failing on every retry.
 - **Team server**
+  - A server at a cap on turns in flight no longer refuses a client's next request with a 429 right after it refused the
+    one before, such as for a body that was too large.
   - Commands linked from a team server no longer print a JSON error as their status line, and those laptops are no
     longer logged as refused callers.
   - Restarting the team server from the console now applies a changed or removed `inflight_per_upstream` to upstreams

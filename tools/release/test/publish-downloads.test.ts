@@ -4,8 +4,11 @@
 //   - after a publish, splice.torad.ai serves every file of the release byte for byte from /download/v<version>/,
 //     cached for good, lists the release in /download/releases.json (a beta as a prerelease), never cached, and
 //     /download/latest follows only a stable release;
-//   - a release whose files do not match its sha256sums.txt, or a version already published, is refused with
+//   - a release whose files do not match its sha256sums.txt, or other files under a published version, is refused with
 //     nothing uploaded and the list unchanged;
+//   - publishing the release that is already up succeeds and writes nothing, so a run that failed after the upload
+//     can be run again;
+//   - two publishes at once both end up in the list;
 //   - no client is ever pointed at a version before all of its files are there: the list is written last.
 //
 // The store is in memory; the site in front of it is the real worker.
@@ -24,11 +27,11 @@ afterAll(() => {
 const sha = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
 
 /** A built release: its files and the sums that bind them. */
-function dist(version: string, tamper?: string): string {
+function dist(version: string, tamper?: string, jar = `jar ${version}`): string {
   const dir = mkdtempSync(join(tmpdir(), "publish-downloads-"));
   dirs.push(dir);
   const files: Record<string, string> = {
-    "splice.jar": `jar ${version}`,
+    "splice.jar": jar,
     "splice-launch": `launcher ${version}`,
     "install.sh": `installer ${version}`,
     "LICENSE": "MIT",
@@ -44,6 +47,8 @@ type Kept = { bytes: Uint8Array; contentType: string };
 /** The website in front of nothing: these tests read only /download. */
 const noSite = { fetch: async () => new Response("site: not found", { status: 404 }) };
 
+const etagOf = (bytes: Uint8Array) => `"${createHash("md5").update(bytes).digest("hex")}"`;
+
 /** The bucket in memory: what publish writes, and the R2 view the worker reads. */
 function memory() {
   const kept = new Map<string, Kept>();
@@ -51,7 +56,14 @@ function memory() {
   let incompleteAtList: string[] | null = null;
   const store: Store = {
     async get(key) {
-      return kept.get(key)?.bytes ?? null;
+      const bytes = kept.get(key)?.bytes;
+      return bytes ? { bytes, etag: etagOf(bytes) } : null;
+    },
+    async replace(key, bytes, meta, etag) {
+      const current = kept.get(key)?.bytes;
+      if ((current ? etagOf(current) : null) !== etag) return false;
+      await store.put(key, bytes, meta);
+      return true;
     },
     async put(key, bytes, meta) {
       if (key === "releases.json") {
@@ -112,14 +124,50 @@ describe("release publish to splice.torad.ai", () => {
     expect(site.incomplete()).toEqual([]);
   });
 
-  test("a version already published is refused and nothing is written", async () => {
+  test("other files under a published version are refused and nothing is written", async () => {
     const site = memory();
     await publish(site.store, { version: "0.4.0", dist: dist("0.4.0"), now });
     const before = [...site.writes];
-    const again = await publish(site.store, { version: "0.4.0", dist: dist("0.4.0"), now });
+    const again = await publish(site.store, { version: "0.4.0", dist: dist("0.4.0", undefined, "another jar"), now });
     expect(again).toBeInstanceOf(Error);
     expect(String(again)).toContain("v0.4.0 is already published");
     expect(site.writes).toEqual(before);
+  });
+
+  test("publishing the release that is already up succeeds and writes nothing", async () => {
+    const site = memory();
+    await publish(site.store, { version: "0.4.0", dist: dist("0.4.0"), now });
+    const before = [...site.writes];
+    expect(await publish(site.store, { version: "0.4.0", dist: dist("0.4.0"), now })).toBeUndefined();
+    expect(site.writes).toEqual(before);
+  });
+
+  test("a release published during another's upload, or between its read and write of the list, stays listed", async () => {
+    const tags = async (site: ReturnType<typeof memory>) =>
+      (JSON.parse(await (await site.get("/download/releases.json")).text()) as { tag_name: string }[]).map((r) => r.tag_name);
+    for (const step of ["put", "replace"] as const) {
+      const site = memory();
+      await publish(site.store, { version: "0.3.0", dist: dist("0.3.0"), now });
+      let raced = false;
+      const beaten = async () => {
+        if (raced) return;
+        raced = true;
+        expect(await publish(site.store, { version: "0.4.1-beta.1", dist: dist("0.4.1-beta.1"), now })).toBeUndefined();
+      };
+      const slow: Store = {
+        ...site.store,
+        async put(...args) {
+          if (step === "put") await beaten();
+          await site.store.put(...args);
+        },
+        async replace(...args) {
+          if (step === "replace") await beaten();
+          return site.store.replace(...args);
+        },
+      };
+      expect(await publish(slow, { version: "0.4.0", dist: dist("0.4.0"), now })).toBeUndefined();
+      expect(await tags(site), step).toEqual(["v0.4.0", "v0.4.1-beta.1", "v0.3.0"]);
+    }
   });
 
   test("a file that does not match sha256sums.txt, or one the sums name that is missing, refuses before any upload", async () => {

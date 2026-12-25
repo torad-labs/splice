@@ -152,14 +152,18 @@ function names(text: string, fqn: string): boolean {
   return false;
 }
 
+/** The repository path a build script's [literal] spells, or undefined when it spells none. */
+export function pathNamed(literal: string): string | undefined {
+  const named = literal.replace(/^(\.{0,2}\/)+/, "").replace(/\/+$/, "");
+  return named.length < 2 || !/[\p{L}]/u.test(named) ? undefined : named;
+}
+
 /** Whether one of [strings], a build script's literals, names [path] or a directory above it. */
-function namesPath(strings: readonly string[], path: string): boolean {
-  for (const literal of strings) {
-    const named = literal.replace(/^(\.{0,2}\/)+/, "").replace(/\/+$/, "");
-    if (named.length < 2 || !/[\p{L}]/u.test(named)) continue;
-    if (path === named || path.startsWith(`${named}/`)) return true;
-  }
-  return false;
+export function namesPath(strings: readonly string[], path: string): boolean {
+  return strings.some((literal) => {
+    const named = pathNamed(literal);
+    return named !== undefined && (path === named || path.startsWith(`${named}/`));
+  });
 }
 
 export function testImpact(input: ImpactInput): TestImpact {

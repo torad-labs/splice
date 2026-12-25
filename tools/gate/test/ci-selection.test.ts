@@ -41,6 +41,30 @@ test('all declared modules participate in a full-scope change',()=>{
  const scope=ciSelection(root,['settings.gradle.kts']);
  for(const module of gradleModules(root))expect(scope.gradle).toContain(`${module.path}:check`);
 });
+test('a file a module reads from outside its folder selects that module',()=>{
+ // :app packages the plugin, and SplicePluginTest asserts on it
+ expect(ciSelection(root,['plugin/skills/splice/SKILL.md']).gradle).toContain(':app:check');
+ // both halves of the hub contract are tested against the one file the hub's module holds
+ const contract=ciSelection(root,['integrations/mcp-hub/contract/mcp-hub-contract.json']);
+ expect(contract.gradle).toContain(':integrations-mcp:check');
+ expect(contract.gradle).toContain(':integrations-mcp-hub:check');
+ // ReleaseReadinessLawTest grades the workflows
+ expect(ciSelection(root,['.github/workflows/stale.yml']).gradle).toContain(':quality-architecture:check');
+});
+test('a file only a law reads selects the law suites, not the module that holds the law',()=>{
+ // StateDirAgreementTest, a law of :features-diagnostics, sources the scripts under tools/
+ const scope=ciSelection(root,['tools/e2e/docker/lib.sh']);
+ expect(scope.gradle).toContain('lawSuites');
+ expect(scope.gradle.filter(task=>task.endsWith(':check'))).toEqual([]);
+});
+test('a tracked file no script names selects the law suites, whose tree laws read every tracked file',()=>{
+ // ReleaseReadinessLawTest refuses a tracked .claude/skills file, and ConventionalTypeLawTest reads AGENTS.md
+ for(const path of ['.claude/skills/x.md','AGENTS.md']){
+  const scope=ciSelection(root,[path]);
+  expect(scope.gradle,path).toContain('lawSuites');
+  expect(scope.gradle.filter(task=>task.endsWith(':check')),path).toEqual([]);
+ }
+});
 test('unread prose does not acquire JVM work',()=>{
  expect(ciSelection(root,['docs/notes/a-new-note.md']).gradle).toEqual([]);
 });

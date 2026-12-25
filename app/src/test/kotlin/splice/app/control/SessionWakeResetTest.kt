@@ -53,13 +53,13 @@ class SessionWakeResetTest {
     }
 
     @Test
-    fun `a restarted transient hold wakes after its probe time without announcing a quota reset`() = runTest {
+    fun `a restarted transient hold wakes at its probe time without announcing a quota reset`() = runTest {
         val recovery = SessionEndingRecovery(resumeAtMs = 122_000)
         val ending = SessionEnding(OutcomeTag.RESTARTED.wire, "one", null, 1_000, HEAD, recovery = recovery)
         val rig = rig("waiting", ending)
         val wake = rig.wake(backgroundScope)
         wake.start()
-        advanceTimeBy(120_000 + RESET_MARGIN_MS)
+        advanceTimeBy(120_000)
         assertEquals(emptyList<String>(), notes(rig))
         runCurrent()
         assertEquals(listOf("[splice] test can be tried again. Continue where you left off."), notes(rig))

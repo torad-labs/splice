@@ -34,6 +34,13 @@ private const val TOO_OLD_MS = 86_400_000L
 // first request after a reset away, and the session that made it has used up its wake.
 internal const val RESET_MARGIN_MS = 60_000L
 
+/** When a session can be told to go on by what its ending says. */
+internal object WakeTime {
+    /** [RESET_MARGIN_MS] after a reset the provider stated; splice's own time for its next try stands as it is. */
+    fun of(ending: SessionEnding): Long? =
+        ending.resetMs?.let { (ending.resumeAtMs ?: it) + RESET_MARGIN_MS } ?: ending.resumeAtMs
+}
+
 /** The endings of a request row that say a plan limit ended the turn. */
 private val LIMIT_ENDINGS = setOf(OutcomeTag.PLAN_LIMIT.wire, OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire)
 
@@ -74,14 +81,11 @@ internal class SessionWakePolicy(
     }
 
     /** A new login ends the wait at once. A head that serves again may do so long before the stated reset, by another
-     *  login; everything else waits until that reset is [RESET_MARGIN_MS] old. */
-    private fun over(session: StoppedSession, note: SessionNote): Boolean {
-        val sinceReset = session.until?.let { clock() - it }
-        return when (note) {
-            SessionNote.NEW_LOGIN -> true
-            SessionNote.FREED -> sinceReset == null || sinceReset !in 0 until RESET_MARGIN_MS
-            SessionNote.RESET, SessionNote.RETRY -> sinceReset != null && sinceReset >= RESET_MARGIN_MS
-        }
+     *  login, but right after that reset it is no better proof than the reset itself. */
+    private fun over(session: StoppedSession, note: SessionNote): Boolean = when (note) {
+        SessionNote.NEW_LOGIN -> true
+        SessionNote.FREED -> session.until?.let { clock() - it in 0 until RESET_MARGIN_MS } != true
+        SessionNote.RESET, SessionNote.RETRY -> WakeTime.of(session.ending)?.let { it <= clock() } == true
     }
 
     fun held(session: StoppedSession, note: SessionNote, head: String): String? = when {

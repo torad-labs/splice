@@ -34,7 +34,7 @@ private val POLICIES = setOf(
     "toolSurface", "quotaPoll",
     "budgetDefaultAction", "historyRetentionDays", "telemetryOtlpProtocol",
     "telemetryOtlpSignals", "activityStoreHeads",
-    "supervisorUnit", "mcpSlice",
+    "supervisorUnit", "mcpSlice", "sessionWake",
 )
 private val EXCLUDED = setOf(
     "codexAuthPath",

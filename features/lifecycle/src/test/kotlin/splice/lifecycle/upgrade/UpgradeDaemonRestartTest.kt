@@ -278,5 +278,13 @@ class UpgradeDaemonRestartTest {
         restarts = 0
         assertEquals(DaemonRestarted.Serving, supervised.restart(jar, RestartTarget(VERSION), now = true))
         assertEquals(1 to 1, hups to restarts, "unanswered SIGHUP must fall back to full unit restart")
+
+        // rolled back: the launcher matches the release put back, but the daemon under it only gives way to its own
+        serving = DaemonHealth("0.8.0", ready = true, pid = 606L, launcher = "shim-35", wantsLauncher = "shim-43")
+        rollWorks = true
+        hups = 0
+        restarts = 0
+        assertEquals(DaemonRestarted.Serving, supervised.restart(jar, RestartTarget(VERSION), now = true))
+        assertEquals(0 to 1, hups to restarts, "a daemon that cannot hand over is replaced by a full unit restart")
     }
 }

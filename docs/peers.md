@@ -165,9 +165,9 @@ splice peer send walk-a@build-box "is the build green?"               # from a s
 splice peer list --machine build-box                                  # the sessions build-box takes messages for
 ```
 
-The session on build-box sees the message as from `gary@laptop`, or `shell@laptop` when the send came from a shell
-with no peer bound and no `--as`. It replies the same way: `splice peer send gary@laptop "green"`. A target with no
-`@`, or one naming this machine, is an ordinary local send.
+The session on build-box sees the message as from `gary`, or as from `gary@laptop` when a session on build-box has that
+name too. A send from a shell with no peer bound and no `--as` arrives as `shell@laptop`. It replies the same way:
+`splice peer send gary "green"`. A target naming this machine is an ordinary local send.
 
 - **The sending side.** A bound peer's send goes through this machine's daemon, which checks the peer's `sendTo` (it
   must hold `*` or the whole address, `walk-a@build-box`) and its send rate, then posts to build-box's share listener

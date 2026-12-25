@@ -23,8 +23,13 @@ public data class HealthView(
 }
 
 /** #523: which process answered, and the marker of the launcher supervising it, which can start a next daemon
- *  beside it; null under no such launcher. [pid] is null from a daemon that does not say. */
-public data class HealthProcess(public val pid: Long? = null, public val launcher: String? = null)
+ *  beside it; null under no such launcher. [pid] is null from a daemon that does not say. [wantsLauncher] marks the
+ *  only launcher this daemon hands over under. */
+public data class HealthProcess(
+    public val pid: Long? = null,
+    public val launcher: String? = null,
+    public val wantsLauncher: String? = null,
+)
 
 /** Per-head current turn health: stalled paths, quota readings, retained holds, and (2026-11-09 audit) each head
  *  refusing every request, keyed to the reason it last refused one (`refusingHeads`). */

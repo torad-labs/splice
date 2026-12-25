@@ -445,6 +445,8 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/storage/src/main/kotlin/splice/storage/config/RetiredKeys.kt" to mapOf("writeAtomic0600(" to 1),
     // The metrics key a Prometheus job reads, in the metrics-key disk page row.
     "app/src/main/kotlin/splice/app/control/perf/MetricsKey.kt" to mapOf("writeAtomic0600(" to 1),
+    // Dec 24, 2026: the stops of a plan limit splice acted on, in the session-wakes.jsonl disk page row.
+    "app/src/main/kotlin/splice/app/control/wake/WakeLedger.kt" to mapOf("JsonlSink.appendLine(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/config/TurnKey.kt" to mapOf("writeAtomic0600(" to 1),
     "integrations/storage/src/main/kotlin/splice/storage/model/ClientWindows.kt" to mapOf(
         "Files.move(" to 1,

@@ -11,6 +11,7 @@ import splice.app.control.SessionWakeOut
 import splice.app.control.SessionWakeSetting
 import splice.core.config.KnobWords
 import splice.core.perf.OutcomeTag
+import splice.core.topology.LaunchDoor
 import splice.core.util.WallClock
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingOf
@@ -26,6 +27,9 @@ import java.nio.file.Path
 
 internal const val HEAD = "test"
 internal const val STOPPED = 1_000L
+
+/** How a Claude Desktop session is registered: on a door, with no head of its own. */
+private val DOOR = SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:1/desktop", null))
 
 internal class FakeSeatd : WakeSender {
     val sent = mutableListOf<Pair<String, String>>()
@@ -97,7 +101,7 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
     }
 
     companion object {
-        fun session(id: String, state: String = "idle", route: SessionRoute = SessionRoute.Door) = SessionRecord(
+        fun session(id: String, state: String = "idle", route: SessionRoute = DOOR) = SessionRecord(
             sessionId = id,
             name = null,
             status = SessionStatus(state),

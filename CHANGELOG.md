@@ -3,20 +3,14 @@
 ## Unreleased
 
 ### Added
-- **Splice wakes the sessions a plan limit stopped.** A minute after the limit is over, or once another login can take
-  over, each stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work
-  first, and once per stop. The minute is for providers that go on refusing for some seconds after the reset they
-  stated. A session whose own reset is eleven minutes away or less waits for that one, even when another login has room
-  before it. One that meets the limit again right after its wake is woken a second time only once it has answered since,
-  another login joined, or a later reset that the provider stated has passed. A session that went on, was stopped by its
-  person or waits for its person's answer is left alone, and so is one whose limit was over more than a day ago. When
-  the limit is back before a session's turn comes, it waits for the next time; where splice has no login to ask, a
-  session that was refused again holds the others on its model back for about half an hour. As installed, splice only
-  writes down whom it would wake, in `session-wakes.jsonl` in its state folder; pick **Wake** for **Sessions stopped by
-  a limit** under Settings → Usage alerts to send the wakes. Pick it there rather than writing `sessionWake` in
-  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so `splice upgrade --rollback`
-  would stop until you take the line out. This also works for Claude Desktop sessions, which the note at a new login
-  never reached.
+- **Splice can wake more of the sessions a plan limit stopped, once you let it.** Sessions already continue by
+  themselves when you add an account, when the reset their provider stated has passed, and after a Splice restart cut
+  their wait. Splice now also sees when another login has room before that reset, and limits met by sessions that send
+  their requests past Splice, Gemini's in Claude Desktop among them. As installed it only writes those down, in
+  `session-wakes.jsonl` in its state folder. Pick **Wake** for **Sessions stopped by a limit** under Settings → Usage
+  alerts to have them woken too, or **Off** to stop every wake. Pick it there rather than writing `sessionWake` in
+  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so
+  `splice upgrade --rollback` would stop until you take the line out.
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
@@ -30,10 +24,11 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Changed
-- **The note that told waiting sessions to continue now follows `sessionWake`, and is off until you pick Wake.**
-  Since 0.4.0 the sessions a plan limit stopped continued by themselves when you added an account, and so did the ones
-  waiting across a splice restart. As installed, neither is told anything now. With **Wake** the note goes through seatd,
-  so a session in a terminal outside a seatd seat is only listed as one that could not be woken.
+- **Sessions that continue after a limit do so more carefully.** Two are woken a minute, those cut in the middle of work
+  first, and once per stop, from a minute after the stated reset, because some providers go on refusing for some
+  seconds. A session that meets the limit again right after its wake is woken a second time only once it has answered
+  since, another login joined, or a later stated reset has passed. One that waits for its person's answer, or whose
+  limit was over more than a day ago, is left alone. The note goes through the session's seatd seat where it has one.
 - **A Gemini session in Claude Desktop records a spent quota as an error, not as something the model said.** The words
   are the same, and the console shows it as it shows Claude's own limits. A session that is already running does so
   after its restart.

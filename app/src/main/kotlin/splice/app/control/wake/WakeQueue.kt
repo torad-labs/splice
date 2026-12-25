@@ -10,16 +10,30 @@ internal const val WAKE_GAP_MS = 30_000L
 
 /** A session whose limit is over, waiting for its turn to be woken. */
 internal data class WakeAsk(
-    val session: String,
-    val head: String,
+    val stopped: StoppedSession,
     val note: SessionNote,
-    val stoppedAtMs: Long,
-    val midWork: Boolean,
     /** Why it is written down and not woken, when its limit has been over for too long. */
     val tooOld: String? = null,
     /** Tried before without getting through. */
     val again: Boolean = false,
-)
+) {
+    val session: String get() = stopped.id
+    val head: String get() = stopped.ending.head.orEmpty()
+    val stoppedAtMs: Long get() = stopped.ending.atMs
+    val midWork: Boolean get() = stopped.stop?.midWork == true
+
+    /** Whether it is sent on `sessionWake = "list"` too. */
+    val standing: Boolean get() = stopped.standingWake(note)
+
+    /** A wake that is only listed never takes the place of one for the same stop that is sent. */
+    fun insteadOf(waiting: WakeAsk): WakeAsk {
+        val sameStop = waiting.stoppedAtMs == stoppedAtMs
+        return if (sameStop && waiting.standing) waiting.takeUnless { standing } ?: this else this
+    }
+
+    /** A wake that was only listed used nothing up for one that is sent. */
+    fun unspentBy(last: WakeLine): Boolean = standing && last.action == WakeAction.WOULD_WAKE
+}
 
 /** Checks the session again and acts on it; false when it no longer needs a wake, which costs no slot. */
 internal fun interface WakeNow {
@@ -40,7 +54,7 @@ internal class WakeQueue(
     /** Every session whose limit ended together is offered together, so the order holds among them. */
     fun offer(asks: List<WakeAsk>) {
         synchronized(waiting) {
-            asks.forEach { waiting[it.session] = it }
+            asks.forEach { ask -> waiting.merge(ask.session, ask) { held, next -> next.insteadOf(held) } }
             if (draining || waiting.isEmpty()) return
             draining = true
         }

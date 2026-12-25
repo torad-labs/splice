@@ -7,7 +7,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -127,6 +126,6 @@ class SessionWakeWiringTest {
     fun `as installed it writes the same session down and sends nothing`() {
         val written = ledgerAfter(KnobWords.WAKE_LIST, lines = 1)
         assertTrue("\"action\":\"would-wake\"" in written.single(), written.toString())
-        assertFalse(Files.readAllLines(calls).any { "inbox" in it })
+        assertTrue(Files.notExists(calls))
     }
 }

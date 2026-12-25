@@ -44,6 +44,7 @@ import splice.sessions.http.TranscriptRoots
 import splice.sessions.http.moves.MoveLedger
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.http.teams.TerminalSource
+import splice.sessions.note.PeerNoteSocket
 import splice.sessions.peercontrol.ProcessSeatdCommandRunner
 import splice.sessions.registry.FeedbackDrafts
 import splice.sessions.registry.RecordedSessions
@@ -116,6 +117,7 @@ internal class SessionsWiring(
             ),
             SessionWakeOut(
                 SeatdWakeSender(ProcessSeatdCommandRunner(config.statePaths.envReader, io)),
+                PeerNoteSocket(io),
                 WakeLedger(config.statePaths.stateDir.resolve(SESSION_WAKES_FILE)),
                 SessionWakeSetting { config.getConfig().sessionWake },
             ),

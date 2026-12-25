@@ -357,7 +357,7 @@ window.SETTINGS_LIVE = (() => {
         { id: 'planPoll', kind: 'combo', label: 'Plan usage refresh', keys: ['quotaPoll', 'quotaPollIntervalMs'], stops: [{ v: 'off', label: 'Off' }, ...steps([MIN, 2 * MIN, 5 * MIN, 10 * MIN, 15 * MIN], v => `Every ${dur(v)}`)] },
         { id: 'usageWarnPct', kind: 'steps', key: 'usageWarnPct', label: 'Alert threshold', stops: steps([50, 70, 80, 90, 95], v => `${v}%`) },
         { id: 'budgetDefaultAction', kind: 'pick', key: 'budgetDefaultAction', label: 'When a budget runs out', options: [{ v: 'warn', label: 'Alert only' }, { v: 'block', label: 'Block requests' }] },
-        { id: 'sessionWake', kind: 'pick', key: 'sessionWake', label: 'Sessions stopped by a limit', hint: 'When the limit is over or another login can take over', options: [{ v: 'list', label: 'Only list' }, { v: 'on', label: 'Wake' }, { v: 'off', label: 'Off' }] },
+        { id: 'sessionWake', kind: 'pick', key: 'sessionWake', label: 'Sessions stopped by a limit', hint: 'They go on at a new login or their stated reset. Wake adds: another login has room', options: [{ v: 'list', label: 'Only list the rest' }, { v: 'on', label: 'Wake' }, { v: 'off', label: 'Off' }] },
         { id: 'alerts', kind: 'outlets', label: 'Send alerts to', outlets: [
           { id: 'command', label: 'Command', value: S.alerts.command ? 'On' : 'Not set', source: 'splice.toml', readOnly: true },
           { id: 'desktop', label: 'Desktop', kind: 'toggle' },

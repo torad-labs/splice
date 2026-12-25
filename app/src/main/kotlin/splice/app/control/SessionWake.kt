@@ -27,6 +27,7 @@ import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import splice.core.util.SafeFailureText
 import splice.sessions.http.SessionEnding
+import splice.sessions.note.SessionNoteSender
 import splice.sessions.registry.SessionRecord
 import splice.upstream.LifecycleScope
 import splice.upstream.Waiter
@@ -61,7 +62,13 @@ internal fun interface SessionWakeSetting {
 }
 
 /** The way out of [SessionWake]: how a wake reaches a session, where it is written down, and whether it may be sent. */
-internal data class SessionWakeOut(val sender: WakeSender, val ledger: WakeLedger, val setting: SessionWakeSetting)
+internal data class SessionWakeOut(
+    val sender: WakeSender,
+    /** The session's own inbox, for one that no seat holds. */
+    val notes: SessionNoteSender,
+    val ledger: WakeLedger,
+    val setting: SessionWakeSetting,
+)
 
 /** Wakes a live, untouched session once its recorded reset passes, a usable login joins, or its head serves again:
  *  one session at a time (WakeQueue), once per stop (WakeLedger), and checked again right before sending. */
@@ -136,8 +143,9 @@ internal class SessionWake(
 
     private fun due(stop: StoppedNow): WakeAsk? {
         val (session, standing) = stop
-        val freed = session.limited && standing == HeadStanding.SERVES
-        val ask = ask(session, if (freed) SessionNote.FREED else passed(session.ending))
+        val passed = passed(session.ending)
+        val freed = session.limited && standing == HeadStanding.SERVES && !policy.over(session, passed)
+        val ask = ask(session, if (freed) SessionNote.FREED else passed)
         return ask.takeIf { over(it, session, standing) && policy.held(session, it.note, it.head) == null }
     }
 
@@ -154,21 +162,15 @@ internal class SessionWake(
         }
     }
 
-    private fun ask(session: StoppedSession, note: SessionNote) = WakeAsk(
-        session = session.id,
-        head = session.ending.head.orEmpty(),
-        note = note,
-        stoppedAtMs = session.ending.atMs,
-        midWork = session.stop?.midWork == true,
-        tooOld = policy.tooOld(session, heldAt[session.id]),
-    )
+    private fun ask(session: StoppedSession, note: SessionNote) =
+        WakeAsk(session, note, tooOld = policy.tooOld(session, note, heldAt[session.id]))
 
     /** Whether the limit [ask] is about is over for [session], and this stop has not been acted on yet. */
     private fun over(ask: WakeAsk, session: StoppedSession, standing: HeadStanding): Boolean =
         policy.ready(ask.head, session, ask.note, acted[ask.session] ?: 0L) &&
             policy.serves(ask.note, standing) &&
             (ask.note == SessionNote.NEW_LOGIN || !justHeld(ask.session)) &&
-            policy.unhandled(ask, session, out.ledger.last(ask.session))
+            policy.unhandled(ask, session, out.ledger.last(ask.session)?.takeUnless(ask::unspentBy))
 
     /** Whether the plan may have begun to serve [session] less than [RESET_MARGIN_MS] ago: a pool reads its login as
      *  free in the moment its window resets, and that can be right before the look that first sees it. */

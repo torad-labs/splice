@@ -23,7 +23,8 @@ public object KnobWords {
     public const val WAKE_ON: String = "on"
     public const val WAKE_OFF: String = "off"
 
-    /** Sessions stopped by a plan limit: only written down, woken, or left alone. */
+    /** Sessions stopped by a plan limit whose end splice worked out itself: only written down, or woken. "off" leaves
+     *  every stopped session alone. */
     public val SESSION_WAKE: List<String> = listOf(WAKE_LIST, WAKE_ON, WAKE_OFF)
 
     /** Where a model's reasoning shows: in the reply, in Claude Code's thinking block, or nowhere. */

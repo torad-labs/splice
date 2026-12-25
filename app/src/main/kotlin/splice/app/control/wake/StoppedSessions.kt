@@ -99,7 +99,7 @@ internal class StoppedSessions(
         val stop = read.end?.stop?.takeIf { it.unknown == null || waits && closes(it, row) }
         val said = stop?.takeIf { row == null || !tells(row, waits, it) }
         return (said?.let { ending(it, read.record) } ?: row)
-            ?.let { StoppedSession(read.record, it, read.end?.copy(stop = stop)) }
+            ?.let { StoppedSession(read.record, it, read.end?.copy(stop = stop), rowed = said == null) }
     }
 
     /** splice's own row says why the turn ended, so the error the client wrote for it counts in any words. */

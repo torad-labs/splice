@@ -176,7 +176,7 @@ renews the cap, and a live connection is held to the session's client timeout.
 | `activityRetentionDays` | `90` | yes | days of message edges kept, at least 2 |
 | `messageEdges` | `true` | yes | keep SendMessage edges |
 | `activityStoreHeads` | `*` | no | heads that store activity labels: `*`, empty, or `a,b` |
-| `sessionWake` | `list` | yes | sessions a plan limit stopped, once it is over: `list` writes down whom it would wake, `on` wakes them, `off` does nothing. Set it in the console, not here: an older release refuses a file that names it |
+| `sessionWake` | `list` | yes | sessions a plan limit stopped go on by themselves at a new login and at their stated reset. `on` also wakes them once another login has room or other sessions are answered again, `list` only writes those down, `off` wakes nobody. Set it in the console, not here: an older release refuses a file that names it |
 | `transcriptView` | `true` | yes | read Claude Code's written conversation for the console |
 | `keepTranscriptCopies` / `transcriptCopyDays` | `true` / `30` | yes | copy a transcript before a move rewrites it, and how long |
 | `keepCompactionSummaries` | `true` | yes | park a finished compaction answer for a retry |

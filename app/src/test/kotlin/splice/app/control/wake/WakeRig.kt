@@ -2,6 +2,7 @@
 // what it was asked. No text here comes from a real conversation.
 package splice.app.control.wake
 
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -17,6 +18,8 @@ import splice.core.topology.LaunchDoor
 import splice.core.util.WallClock
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingOf
+import splice.sessions.note.NoteOutcome
+import splice.sessions.note.SessionNoteSender
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionListing
@@ -68,6 +71,18 @@ internal class FakeSeatd : WakeSender {
     }
 }
 
+/** The sessions' own inboxes; one with no answer given has none. */
+internal class FakeInboxes : SessionNoteSender {
+    val sent = mutableListOf<Pair<String, String>>()
+    val answers = mutableMapOf<String, NoteOutcome>()
+
+    override suspend fun send(target: SessionRecord, text: String): NoteOutcome {
+        val id = target.sessionId.orEmpty()
+        return (answers[id] ?: NoteOutcome.Refused(HttpStatusCode.Conflict, "no inbox"))
+            .also { if (it == NoteOutcome.Submitted) sent += id to text }
+    }
+}
+
 internal class FakeConversations : ConversationEnds {
     val ends = mutableMapOf<String, ConversationEnd>()
 
@@ -82,6 +97,7 @@ internal class FakeConversations : ConversationEnds {
 internal class WakeRig(dir: Path, private val clock: WallClock) {
     val ledger: Path = Files.createDirectories(dir).resolve(SESSION_WAKES_FILE)
     val seatd = FakeSeatd()
+    val inboxes = FakeInboxes()
     val conversations = FakeConversations()
 
     /** Where the ends of conversations are read: the made-up ones, unless a test reads real files. */
@@ -129,7 +145,7 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
             },
             clock,
         ),
-        SessionWakeOut(seatd, WakeLedger(ledger), SessionWakeSetting { setting }),
+        SessionWakeOut(seatd, inboxes, WakeLedger(ledger), SessionWakeSetting { setting }),
         scope,
         { logged += it },
         SessionWakePolicy({ record, at -> untouched.untouched(record, at) }, clock, { pooled.pooled(it) }),

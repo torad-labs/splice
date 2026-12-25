@@ -328,13 +328,14 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         val facts = bare().copy(
             seatd = SeatdOnMachine.Found(theirs, theirs.resolveSibling("seatd-pipe"), ours = false, version = null),
             seatdReady = true,
-            seatdSaid = SeatdAnswer("0.3.0", "d5b0c90", 1, null, daemonVersion = "0.3.0"),
+            seatdSaid = SeatdAnswer("0.2.0", "c44d00b", 1, NEW_SEATD, daemonCapabilities = NEW_SEATD),
         )
 
         assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade().filter { "seatd" in it.text })
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
         assertEquals(ToolLevel.OK, row.level)
-        assertEquals("installed (0.3.0, installed outside splice, at $theirs)", row.said)
+        // A build of seatd's main branch, which can do all of it, still carries the last release's number.
+        assertEquals("installed (0.2.0, installed outside splice, at $theirs)", row.said)
     }
 
     @Test
@@ -344,7 +345,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
             harness = HarnessFacts(AGY, codex = null, geminiShim = true, synced = setOf(McpHarness.AGY)),
             seatd = SeatdOnMachine.Found(theirs, theirs.resolveSibling("seatd-pipe"), ours = false, version = null),
             seatdReady = true,
-            seatdSaid = SeatdAnswer("0.2.0", null, 1, null, daemonVersion = "0.2.0"),
+            seatdSaid = SeatdAnswer("0.2.0", null, 1, OLD_SEATD, daemonCapabilities = OLD_SEATD),
         )
 
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
@@ -363,12 +364,12 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         val facts = bare().copy(
             seatd = SeatdOnMachine.Found(ours, ours.resolveSibling("seatd-pipe"), ours = true, version = "0.3.0"),
             seatdReady = true,
-            seatdSaid = SeatdAnswer("0.3.0", null, 1, null, daemonVersion = "0.2.0"),
+            seatdSaid = SeatdAnswer("0.3.0", null, 1, NEW_SEATD, daemonCapabilities = OLD_SEATD),
         )
 
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
         assertEquals(ToolLevel.WARN, row.level)
-        assertTrue("running daemon is still 0.2.0" in row.said, row.said)
+        assertTrue("daemon still running is older than 0.3.0" in row.said, row.said)
         assertTrue("back up its database" in row.fix.orEmpty(), row.fix)
     }
 
@@ -440,3 +441,5 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
 private val DESKTOP = Path.of("/usr/bin/claude-desktop")
 private val AGY = Path.of("/usr/local/bin/agy")
 private val CODEX = Path.of("/usr/local/bin/codex")
+private val OLD_SEATD = setOf("seat-lifecycle", "seat-status", "pipe-seats", "pipe-control")
+private val NEW_SEATD = OLD_SEATD + "managed-launch-restore-v1"

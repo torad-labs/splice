@@ -16,22 +16,26 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /** [version] and [commit] name the build and [protocol] the wire it speaks. [capabilities] is null when neither the
- *  build nor a running daemon listed any. [daemonVersion] is the running daemon's build, null when none answered. */
+ *  build nor a running daemon listed any. [daemonCapabilities] is what the running daemon offers, null
+ *  when none answered. */
 public data class SeatdAnswer(
     val version: String,
     val commit: String?,
     val protocol: Int?,
     val capabilities: Set<String>?,
-    val daemonVersion: String? = null,
+    val daemonCapabilities: Set<String>? = null,
 ) {
     /** What splice uses that this seatd did not list; empty when it has it all, and when it listed nothing. */
     public fun lacking(): List<String> = capabilities?.let { has -> SEATD_USED.filterNot(has::contains) }.orEmpty()
 
-    /** This seatd is from before the oldest splice works with. */
-    public val outdated: Boolean get() = SeatdOldest().isBefore(version)
+    /** This seatd is from before the oldest splice works with ([SEATD_OLDEST]). Read from what it can do, never from
+     *  its version: a build of seatd's main branch keeps the last release's number. */
+    public val outdated: Boolean get() = predates(capabilities)
 
     /** The daemon still runs a build from before it, whatever the program on disk is. */
-    public val daemonOutdated: Boolean get() = daemonVersion?.let(SeatdOldest()::isBefore) == true
+    public val daemonOutdated: Boolean get() = predates(daemonCapabilities)
+
+    private fun predates(has: Set<String>?): Boolean = has != null && SEATD_OLDEST_MARK !in has
 }
 
 /** Asks one seatd program about itself. */
@@ -68,13 +72,13 @@ public class SeatdAsk : SeatdAsking {
     private fun read(said: String): SeatdAnswer? {
         val result = JsonScalars.objectOrNull(Json, said)?.get("result") as? JsonObject
         val version = JsonScalars.str(result, "version") ?: return null
-        val daemon = result?.get("daemon") as? JsonObject
+        val daemon = names(result?.get("daemon") as? JsonObject, "capabilities")
         return SeatdAnswer(
             version = version,
             commit = JsonScalars.str(result, "commit"),
             protocol = JsonScalars.int(result, "protocol"),
-            capabilities = names(result, "capabilities") ?: names(daemon, "capabilities"),
-            daemonVersion = JsonScalars.str(daemon, "version"),
+            capabilities = names(result, "capabilities") ?: daemon,
+            daemonCapabilities = daemon,
         )
     }
 
@@ -86,6 +90,9 @@ public class SeatdAsk : SeatdAsking {
 // (`splice session`, `splice launch claude`), reading their state, and the Code tab's sessions with their live model
 // switch (`seatd-pipe`).
 private val SEATD_USED = listOf("seat-lifecycle", "seat-status", "pipe-seats", "pipe-control")
+
+// The last capability seatd gained before `seatd-pipe --agy`, which has none of its own. 0.2.0 does not list it.
+private const val SEATD_OLDEST_MARK = "managed-launch-restore-v1"
 
 // A seatd answers in well under a second; one that has not by now is not going to.
 private const val ANSWER_WAIT_SECONDS = 5L

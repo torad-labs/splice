@@ -54,7 +54,7 @@ public class CapabilityTools(private val facts: Capabilities) {
             said?.daemonOutdated == true -> ToolReading(
                 SEATD_ROW,
                 ToolLevel.WARN,
-                "installed ($what), but the running daemon is still ${said.daemonVersion}",
+                "installed ($what), but the daemon still running is older than $SEATD_OLDEST",
                 SeatdAdvice.restart,
             )
             else -> ToolReading(SEATD_ROW, ToolLevel.OK, "installed ($what)")

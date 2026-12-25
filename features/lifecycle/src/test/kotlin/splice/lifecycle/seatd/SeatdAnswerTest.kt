@@ -16,7 +16,7 @@ class SeatdAnswerTest(@param:TempDir private val tmp: Path) {
                 """"daemon":{"reachable":false,"reason":"no socket","version":null,"protocol":null}}}""",
         )
 
-        assertNull(answer?.daemonVersion)
+        assertNull(answer?.daemonCapabilities)
         assertEquals("0.1.1", answer?.version)
         assertEquals("abc1234", answer?.commit)
         assertEquals(1, answer?.protocol)
@@ -35,13 +35,18 @@ class SeatdAnswerTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a new seatd beside a daemon that was never restarted is told apart from one that is old itself`() {
-        val beside = ask(
-            """{"ok":true,"result":{"version":"0.3.0","daemon":{"reachable":true,"version":"0.2.0"}}}""",
-        )
-        assertEquals(false to true, beside?.outdated to beside?.daemonOutdated)
-        val old = ask("""{"ok":true,"result":{"version":"0.2.0","daemon":{"reachable":false,"version":null}}}""")
-        assertEquals(true to false, old?.outdated to old?.daemonOutdated)
+    fun `an old seatd and an old daemon are told by what they can do, whatever version they give`() {
+        val old = """["seat-lifecycle","seat-status","pipe-seats","pipe-control"]"""
+        val new = old.replace("]", ""","managed-launch-restore-v1"]""")
+
+        // A 0.2.0 daemon names no version, and a build of seatd's main branch keeps the last release's.
+        fun said(has: String, daemon: String) = ask(
+            """{"ok":true,"result":{"version":"0.2.0","capabilities":$has,"daemon":$daemon}}""",
+        ).let { it?.outdated to it?.daemonOutdated }
+
+        assertEquals(true to false, said(old, """{"reachable":false,"version":null}"""))
+        assertEquals(false to true, said(new, """{"reachable":true,"version":null,"capabilities":$old}"""))
+        assertEquals(false to false, said(new, """{"reachable":true,"version":"0.2.0","capabilities":$new}"""))
     }
 
     @Test

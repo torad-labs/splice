@@ -105,7 +105,7 @@ class LimitTailTest {
         assertTrue(stop.gemini && stop.midWork)
         assertEquals("made-up", stop.model)
         assertEquals(2_000L + 3_723_000L, stop.words.resetMs)
-        assertNull(end?.answered)
+        assertNull(end.answered)
     }
 
     @Test

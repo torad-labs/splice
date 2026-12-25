@@ -8,7 +8,6 @@ import splice.sessions.peercontrol.SeatdExecResult
 
 // why: both calls are answered by the local seatd in milliseconds; a busy disk has been seen to take several seconds.
 private const val SEATD_TIMEOUT_MS = 20_000L
-private const val JSON_FLAG = "--json"
 
 /** seatd's two definite answers that it cannot write to a session: no seat holds it, or its seat has no inbox. */
 private val NO_WAY_IN = setOf("session-not-held", "no-inbox")
@@ -36,7 +35,7 @@ internal interface WakeSender {
  *  it otherwise. `--program` says no person wrote it; the key makes a repeated send the same message. */
 internal class SeatdWakeSender(private val runner: SeatdCommandRunner) : WakeSender {
     override suspend fun seat(session: String): Seat {
-        val exec = runner.run(listOf(JSON_FLAG, "resolve", "--session", session), SEATD_TIMEOUT_MS)
+        val exec = runner.run(listOf("--json", "resolve", "--session", session), SEATD_TIMEOUT_MS)
         val answer = answer(exec) ?: return Seat.Unknown(reason(exec, null))
         val name = JsonScalars.str(answer["result"] as? JsonObject, "seat")
         val refused = JsonScalars.str(answer["result"] as? JsonObject, "refused")
@@ -48,7 +47,7 @@ internal class SeatdWakeSender(private val runner: SeatdCommandRunner) : WakeSen
     }
 
     override suspend fun send(seat: String, key: String, text: String): String? {
-        val args = listOf(JSON_FLAG, "inbox", "send", seat, "--id", key, "--from", "splice", "--program", text)
+        val args = listOf("--json", "inbox", "send", seat, "--id", key, "--from", "splice", "--program", text)
         val exec = runner.run(args, SEATD_TIMEOUT_MS)
         return if (exec.exitCode == 0) null else reason(exec, answer(exec))
     }

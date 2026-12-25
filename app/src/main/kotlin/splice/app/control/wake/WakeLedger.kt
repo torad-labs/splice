@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 internal const val SESSION_WAKES_FILE = "session-wakes.jsonl"
 
 // why: one line is about 300 bytes, so the tail read at start holds several thousand stops, months of them.
-private const val TAIL_BYTES = 2 shl 20
+private const val WAKES_READ_BYTES = 2 shl 20
 
 /** What became of one stop. */
 internal enum class WakeAction(val wire: String) {
@@ -40,7 +40,7 @@ internal class WakeLedger(private val file: Path) {
     private val newest = ConcurrentHashMap<String, WakeLine>()
 
     init {
-        if (Files.isRegularFile(file)) JsonlSink.readTail(file, TAIL_BYTES).forEach { read(it)?.let(::hold) }
+        if (Files.isRegularFile(file)) JsonlSink.readTail(file, WAKES_READ_BYTES).forEach { read(it)?.let(::hold) }
     }
 
     fun last(session: String): WakeLine? = newest[session]

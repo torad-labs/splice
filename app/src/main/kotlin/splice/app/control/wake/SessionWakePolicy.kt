@@ -20,7 +20,7 @@ private val SERVES_AGAIN = setOf(SessionNote.NEW_LOGIN, SessionNote.FREED)
 private val LIMIT_ENDINGS = setOf(OutcomeTag.PLAN_LIMIT.wire, OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire)
 
 /** Claude Code's word for a session that shows its person a question or a permission prompt. */
-private const val WAITING = "waiting"
+private const val AT_A_DIALOG = "waiting"
 
 /** One stopped session as it reads now: its registration, how its last request ended, and how its conversation does. */
 internal data class StoppedSession(
@@ -76,7 +76,7 @@ internal class SessionWakePolicy(
 
     private fun asksPerson(session: StoppedSession): Boolean {
         val status = session.record.status
-        return status.waitingFor != null || status.state == WAITING || session.stop?.asksPerson == true
+        return status.waitingFor != null || status.state == AT_A_DIALOG || session.stop?.asksPerson == true
     }
 
     private fun retryOwns(record: SessionRecord, note: SessionNote, head: String): Boolean =

@@ -1,5 +1,6 @@
 package splice.app.control.wake
 
+import splice.app.control.LIMIT_ERROR
 import splice.core.session.transcript.SessionTranscripts
 import splice.core.session.transcript.TranscriptLookup
 import splice.core.session.transcript.TranscriptMessage
@@ -11,9 +12,6 @@ import java.util.concurrent.ConcurrentHashMap
 
 // why: a limited session that others keep writing to gains two messages a try; this many reach the work before them.
 private const val TAIL = 40
-
-// why: the reader pages the client's own error records as system messages opening with these words.
-private const val ERROR = "API error"
 
 /** Punctuation a question can close with after its mark. */
 private val AFTER_QUESTION = setOf('*', '_', '`', ')', '"', '\'', ' ', '\n')
@@ -101,10 +99,12 @@ internal class LimitTail(
 
     private fun words(message: TranscriptMessage): LimitWords? = when (message.role) {
         TranscriptRole.SYSTEM ->
-            message.takeIf { it.text.startsWith(ERROR, ignoreCase = true) }?.let { text.error(it.text, it.ts ?: 0) }
+            message.takeIf(::isError)?.let { text.error(it.text, it.ts ?: 0) }
         TranscriptRole.ASSISTANT -> text.reply(message.text, message.ts ?: 0)
         TranscriptRole.USER, TranscriptRole.TOOL, TranscriptRole.PEER -> null
     }
+
+    private fun isError(message: TranscriptMessage): Boolean = message.text.startsWith(LIMIT_ERROR, ignoreCase = true)
 
     private fun ordinary(message: TranscriptMessage): Boolean =
         message.role == TranscriptRole.ASSISTANT && words(message) == null
@@ -112,7 +112,7 @@ internal class LimitTail(
     /** The client writes a stopped prompt back after the error but stamps it before, so "after" is by time. A stop by
      *  the person and another error are system messages; the client's own notes are not a next step. */
     private fun movedOn(message: TranscriptMessage, limitMs: Long): Boolean = when (message.role) {
-        TranscriptRole.SYSTEM -> message.source.kind != null || message.text.startsWith(ERROR, ignoreCase = true)
+        TranscriptRole.SYSTEM -> message.source.kind != null || isError(message)
         TranscriptRole.USER, TranscriptRole.ASSISTANT, TranscriptRole.TOOL, TranscriptRole.PEER ->
             message.ts?.let { it > limitMs } ?: true
     }

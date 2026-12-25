@@ -4,6 +4,7 @@ package splice.app.control.wake
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import splice.app.control.SessionHeadPooled
 import splice.app.control.SessionTurnEnded
 import splice.app.control.SessionWake
@@ -43,6 +44,9 @@ internal class FakeSeatd : WakeSender {
     val whileAsked = mutableMapOf<String, Runnable>()
     var answer: WakeAnswer = WakeAnswer.Taken
 
+    /** How long it takes to answer a send. */
+    var takesMs = 0L
+
     /** What it answers for one seat, where that differs. */
     val answers = mutableMapOf<String, WakeAnswer>()
 
@@ -57,6 +61,7 @@ internal class FakeSeatd : WakeSender {
     override suspend fun send(seat: String, key: String, text: String): WakeAnswer {
         keys += key
         texts += seat to text
+        delay(takesMs)
         val said = answers[seat] ?: answer
         if (said == WakeAnswer.Taken) sent += seat to text
         return said
@@ -78,6 +83,9 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
     val ledger: Path = Files.createDirectories(dir).resolve(SESSION_WAKES_FILE)
     val seatd = FakeSeatd()
     val conversations = FakeConversations()
+
+    /** Where the ends of conversations are read: the made-up ones, unless a test reads real files. */
+    var reads: ConversationEnds = conversations
     val logged = mutableListOf<String>()
     val endings = mutableMapOf<String, SessionEnding>()
     val listed = mutableListOf<SessionRecord>()
@@ -111,7 +119,7 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
                 override fun list() = SessionListing(listed)
             },
             SessionEndingOf { endings[it] },
-            conversations,
+            reads,
             HeadServes { session ->
                 when (session.id) {
                     in serving -> HeadStanding.SERVES

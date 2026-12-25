@@ -38,7 +38,7 @@ internal data class LimitStop(
     val midWork: Boolean,
     /** The last thing the session said asked something, and only programs wrote to it since. */
     val asksPerson: Boolean,
-    /** Its newest ordinary answer before the error; null when none is near enough to see. */
+    /** Its newest ordinary answer before the error; null when none is near enough to see or its time is wrong. */
     val answeredAtMs: Long?,
     /** The error's text when it does not read as a plan limit: only splice's own request row can say that it is one. */
     val unknown: String? = null,
@@ -138,9 +138,17 @@ internal class LimitTail(
             model = model(messages, at),
             midWork = cut(before, since),
             asksPerson = waits(before, since),
-            answeredAtMs = messages.subList(0, at).lastOrNull(::ordinary)?.ts,
+            answeredAtMs = answeredAt(messages.subList(0, at + 1)),
             unknown = last.text.takeIf { words == null },
         )
+    }
+
+    /** An error that follows the newest answer and is stamped before it says that the clock was set back between them.
+     *  That answer would read as newer than a wake that came after it, so its time counts for nothing. */
+    private fun answeredAt(messages: List<TranscriptMessage>): Long? {
+        val answer = messages.indexOfLast(::ordinary)
+        val atMs = messages.getOrNull(answer)?.ts ?: return null
+        return atMs.takeIf { messages.drop(answer + 1).none { closes(it) && (it.ts ?: atMs) < atMs } }
     }
 
     /** An ordinary answer ends a turn, and the reader does not show a job's notice that began the next one. Only a

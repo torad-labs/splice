@@ -86,6 +86,16 @@ class LimitTailTranscriptTest {
     }
 
     @Test
+    fun `an answer stamped later than an error after it has no time, one in the same moment has`() {
+        val setBack = arrayOf(prompt(6, "Build it"), said(7, "On it."), error(2, LIMITED))
+        assertNull(requireNotNull(end(*setBack).stop).answeredAtMs)
+        assertNull(requireNotNull(end(*setBack, prompt(8, "go on"), error(9, LIMITED)).stop).answeredAtMs)
+        val answer = said(2, "On it.").replace("msg_2", "msg_1")
+        val stop = requireNotNull(end(prompt(1, "Build it"), answer, error(2, LIMITED)).stop)
+        assertEquals(stop.atMs, stop.answeredAtMs)
+    }
+
+    @Test
     fun `a limit marked as an error names the model it was met on, in a session that never answered`() {
         val quota = "⚠ Individual quota reached. Please upgrade your subscription. Resets in 1h2m3s."
         val end = end(prompt(1, "Build it"), error(2, quota, model = "other"))

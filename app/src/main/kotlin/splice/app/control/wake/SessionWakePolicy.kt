@@ -34,6 +34,9 @@ private const val TOO_OLD_MS = 86_400_000L
 // first request after a reset away, and the session that made it has used up its wake.
 internal const val RESET_MARGIN_MS = 60_000L
 
+// why: a wake is written down only once seatd has answered, some seconds after it was found due.
+private const val NEAR_RESET_MS = NEXT_WINDOW_MS + RESET_MARGIN_MS
+
 /** The endings of a request row that say a plan limit ended the turn. */
 private val LIMIT_ENDINGS = setOf(OutcomeTag.PLAN_LIMIT.wire, OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire)
 
@@ -74,10 +77,11 @@ internal class SessionWakePolicy(
     }
 
     /** A new login ends the wait at once. A head that serves again may do so long before the stated reset, by another
-     *  login, but right after that reset it is no better proof than the reset itself. */
+     *  login, but right after that reset it is no better proof than the reset itself. Shortly before it the session
+     *  waits too: a wake refused then would use up that reset as well, for want of [NEXT_WINDOW_MS] between them. */
     private fun over(session: StoppedSession, note: SessionNote): Boolean = when (note) {
         SessionNote.NEW_LOGIN -> true
-        SessionNote.FREED -> session.until?.let { clock() - it in 0 until RESET_MARGIN_MS } != true
+        SessionNote.FREED -> session.until?.let { clock() - it in -NEAR_RESET_MS until RESET_MARGIN_MS } != true
         SessionNote.RESET, SessionNote.RETRY -> session.ending.wakeAtMs(RESET_MARGIN_MS)?.let { it <= clock() } == true
     }
 

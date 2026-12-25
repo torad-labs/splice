@@ -6,7 +6,8 @@
 - **Splice wakes the sessions a plan limit stopped.** A minute after the limit is over, or once another login can take
   over, each stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work
   first, and once per stop. The minute is for providers that go on refusing for some seconds after the reset they
-  stated. One that meets the limit again right after its wake is woken a second time only once it has answered since,
+  stated. A session whose own reset is eleven minutes away or less waits for that one, even when another login has room
+  before it. One that meets the limit again right after its wake is woken a second time only once it has answered since,
   another login joined, or a later reset that the provider stated has passed. A session that went on, was stopped by its
   person or waits for its person's answer is left alone, and so is one whose limit was over more than a day ago. When
   the limit is back before a session's turn comes, it waits for the next time; where splice has no login to ask, a

@@ -220,6 +220,40 @@ class SessionWakeProofTest {
     }
 
     @Test
+    fun `a session with a reset of its own goes on after it, however near it is when others show the model serves`() =
+        runTest {
+            // the minutes to the reset at which it is left standing, without a login pool and with one
+            val standing = listOf(false, true).associateWith { pool -> (4..30).filterNot { goesOn(pool, it) } }
+            assertEquals(mapOf(false to emptyList<Int>(), true to emptyList()), standing)
+        }
+
+    /** Others on the same model are answered all along, and the login of this session only from its reset on. */
+    private fun TestScope.goesOn(pool: Boolean, minutes: Int): Boolean {
+        val rig = WakeRig(dir.resolve("$pool $minutes")) { now() }
+        // a look comes some seconds before each full minute to the reset, and seatd takes longer than that
+        val resetMs = now() + minutes * MINUTE + 10 * SECOND
+        rig.seatd.takesMs = 15 * SECOND
+        rig.limited("a", now(), resetMs)
+        if (pool) rig.serving += "a"
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        var met = 0
+        var wentOn = false
+        repeat(40 * 6) {
+            rig.answered("other", now())
+            pass(10 * SECOND)
+            if (rig.woken.size > met) {
+                met = rig.woken.size
+                pass(5 * SECOND)
+                wentOn = now() > resetMs
+                if (wentOn) rig.answered("a", now()) else rig.limited("a", now(), resetMs)
+            }
+        }
+        wake.stop()
+        return wentOn
+    }
+
+    @Test
     fun `a session refused on another login holds the others back for half an hour, however often it is tried`() =
         runTest {
             val rig = rig()

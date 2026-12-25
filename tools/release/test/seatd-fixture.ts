@@ -11,6 +11,7 @@ const SYMLINKS = [
   "seatd-attach",
   "seatd-send",
   "seatd-web",
+  "seatd-workflows",
 ] as const;
 
 const LINUX_FILES = [
@@ -19,6 +20,7 @@ const LINUX_FILES = [
   "seatd-holder.service",
   "seatd-web.service",
   "seatd-agy-mirror.service",
+  "seatd-workflows.service",
 ] as const;
 
 const DARWIN_FILES = [
@@ -26,6 +28,7 @@ const DARWIN_FILES = [
   "ai.torad.seatd.plist",
   "ai.torad.seatd-holder.plist",
   "ai.torad.seatd-web.plist",
+  "ai.torad.seatd-workflows.plist",
 ] as const;
 
 /**

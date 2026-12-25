@@ -103,7 +103,7 @@ Required keys:
   splice desktop wrapper --print      # print wanted JSON and exact admin instructions
   splice desktop wrapper --install    # atomically merge both keys (preserves other admin keys + writes timestamped backup)
   ```
-- **How `agy` ACP bridge works via `seatd`:** With `seatd` installed and `processWrapper` active, Desktop's Code tab routes `agy` models through `desktop-launch` -> `splice desktop acp` backed by `seatd` seats (so `agy` sessions also appear in `splice sessions` and `list_peers`). After installing `seatd` or running `splice desktop wrapper --install`, **fully quit and reopen Claude Desktop**.
+- **How Gemini runs through `seatd`:** With `seatd` installed and `processWrapper` active, Desktop's Code tab routes `agy` models through `desktop-launch` -> `seatd-pipe --program desktop` -> `seatd-pipe --agy` -> `agy`, backed by `seatd` seats (so `agy` sessions also appear in `splice sessions` and `list_peers`). After installing `seatd` or running `splice desktop wrapper --install`, **fully quit and reopen Claude Desktop**.
 
 ---
 

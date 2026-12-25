@@ -16,15 +16,23 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /** [version] and [commit] name the build and [protocol] the wire it speaks. [capabilities] is null when neither the
- *  build nor a running daemon listed any. */
+ *  build nor a running daemon listed any. [daemonCapabilities] is what the running daemon offers, null
+ *  when none answered. */
 public data class SeatdAnswer(
     val version: String,
     val commit: String?,
     val protocol: Int?,
     val capabilities: Set<String>?,
+    val daemonCapabilities: Set<String>? = null,
 ) {
     /** What splice uses that this seatd did not list; empty when it has it all, and when it listed nothing. */
     public fun lacking(): List<String> = capabilities?.let { has -> SEATD_USED.filterNot(has::contains) }.orEmpty()
+
+    /** The daemon still running is from before seatd 0.3.0 while the program is not, so its sessions start Gemini with a
+     *  flag the program refuses. Read from what each can do, never from a version: a build of seatd's main branch keeps
+     *  the last release's number, and a 0.2.0 daemon names none. */
+    public val daemonBehind: Boolean
+        get() = capabilities.orEmpty().contains(SEATD_030_MARK) && daemonCapabilities?.contains(SEATD_030_MARK) == false
 }
 
 /** Asks one seatd program about itself. */
@@ -61,11 +69,13 @@ public class SeatdAsk : SeatdAsking {
     private fun read(said: String): SeatdAnswer? {
         val result = JsonScalars.objectOrNull(Json, said)?.get("result") as? JsonObject
         val version = JsonScalars.str(result, "version") ?: return null
+        val daemon = names(result?.get("daemon") as? JsonObject, "capabilities")
         return SeatdAnswer(
             version = version,
             commit = JsonScalars.str(result, "commit"),
             protocol = JsonScalars.int(result, "protocol"),
-            capabilities = names(result, "capabilities") ?: names(result?.get("daemon") as? JsonObject, "capabilities"),
+            capabilities = names(result, "capabilities") ?: daemon,
+            daemonCapabilities = daemon,
         )
     }
 
@@ -77,6 +87,9 @@ public class SeatdAsk : SeatdAsking {
 // (`splice session`, `splice launch claude`), reading their state, and the Code tab's sessions with their live model
 // switch (`seatd-pipe`).
 private val SEATD_USED = listOf("seat-lifecycle", "seat-status", "pipe-seats", "pipe-control")
+
+// seatd 0.3.0 lists this and 0.2.0 does not.
+private const val SEATD_030_MARK = "managed-launch-restore-v1"
 
 // A seatd answers in well under a second; one that has not by now is not going to.
 private const val ANSWER_WAIT_SECONDS = 5L

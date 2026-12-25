@@ -27,12 +27,14 @@ private val LINUX_REGULAR_FILES = setOf(
     "seatd-holder.service",
     "seatd-web.service",
     "seatd-agy-mirror.service",
+    "seatd-workflows.service",
 )
 private val DARWIN_REGULAR_FILES = setOf(
     "libseatd_screen.dylib",
     "ai.torad.seatd.plist",
     "ai.torad.seatd-holder.plist",
     "ai.torad.seatd-web.plist",
+    "ai.torad.seatd-workflows.plist",
 )
 private val ALLOWED_SYMLINKS = setOf(
     SEAT_BINARY,
@@ -42,6 +44,7 @@ private val ALLOWED_SYMLINKS = setOf(
     "seatd-attach",
     "seatd-send",
     "seatd-web",
+    "seatd-workflows",
 )
 private val REQUIRED_ENTRIES = COMMON_REGULAR_FILES + SEATD_PIPE_BINARY
 

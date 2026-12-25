@@ -32,6 +32,16 @@ internal class UpgradeAftercareTest : UpgradeRig() {
     }
 
     @Test
+    fun `what installing the runtime said reaches the person, who may have to act on it`(@TempDir home: Path) {
+        flatInstall(home)
+        pristine(home)
+        runtimeCheck = UpgradeExit(0, "Installed seatd 0.3.0.\nback up its database\n")
+        val (ok, out) = captured { command(home, release(home)).upgrade(listOf("--auto", "--to", "v9.9.9")) }
+        assertTrue(ok, out)
+        assertTrue("back up its database" in out, out)
+    }
+
+    @Test
     fun `a release that passed runs its own aftercare, on the new jar`(@TempDir home: Path) {
         flatInstall(home)
         pristine(home)

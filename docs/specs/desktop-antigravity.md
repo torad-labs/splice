@@ -7,7 +7,8 @@ translator and the Desktop Chat HTTP door path).
 
 Antigravity's Gemini models show in Claude Desktop's picker, each with its reasoning levels, like any other
 login provider's models. Pick one in the Code tab and the session runs on the user's Google AI subscription through
-Google's own `agy acp` (via `seatd-pipe --acp` in the managed launcher). It has streaming replies, tool cards, permission prompts,
+Google's own `agy` (via `seatd-pipe --agy` in the managed launcher, which drives it over its stream-JSON pipe and hooks
+since seatd 0.3.0). It has streaming replies, tool cards, permission prompts,
 Stop and history, keeps the running-session record any tool that lists Claude sessions reads, and takes turns from
 Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through Splice's HTTP door
 (`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
@@ -15,10 +16,10 @@ Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through S
 
 ## The rules it keeps (Google's terms)
 
-Two distinct paths run unmodified `agy acp`, and both uphold the same core boundary:
+Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
 
 - **agy is never in a Claude Code loop.**
-  - **Code-tab ACP translator:** for a Gemini row, the managed launcher runs `seatd-pipe --acp` *instead of*
+  - **Code-tab translator:** for a Gemini row, the managed launcher runs `seatd-pipe --agy` *instead of*
     `claude`. The separate `splice desktop launch` command uses `splice desktop acp` for this role.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt` via `DesktopDoor.desktopOnlyRoute`):**
     accepts only Claude Desktop Chat HTTP turns authenticated with Desktop's key (`DesktopCaller`), and refuses every
@@ -55,15 +56,15 @@ Gemini session may also orchestrate other models.
 ## Wiring
 
 ```
-Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop --> seatd-pipe --acp --> agy acp
+Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop --> seatd-pipe --agy --> agy
 ```
 
 The managed `processWrapper` names `<state>/desktop-launch` and `parentSettingsBehavior` is `"merge"`
 (`splice desktop wrapper` shows both). [The wrapper](../../features/desktop/src/main/resources/desktop-launch.sh)
 passes the harness map to the installed companion. For an enabled Antigravity family, the
-[pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/feature-daemon/src/features/harnesses/default-profiles.json#L173-L184)
-and [local plan](https://github.com/torad-labs/seatd/blob/v0.1.2/packages/pipe-plan/src/pipe-local-defaults.json)
-route `claude-antigravity--` to its own ACP translator. Without the companion the wrapper runs the original
+[pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/feature-daemon/src/features/harnesses/default-profiles.json#L189-L200)
+and [local plan](https://github.com/torad-labs/seatd/blob/v0.3.0/packages/pipe-plan/src/pipe-local-defaults.json)
+route `claude-antigravity--` to its own `--agy` translator. Without the companion the wrapper runs the original
 command; it does **not** call `splice desktop launch` or switch to Splice's translator.
 
 ### 1. The catalog: Antigravity is one more login provider
@@ -113,7 +114,7 @@ relaying TERM, INT and HUP (and QUIT where the Java runtime gives it up) to it (
 The translator plays the role of `claude` for Desktop. It reads and writes the same stream-json and writes the same
 transcript and session files, so a tool that knows Claude sessions finds a Gemini one the same way. The separate
 [Gemini shim](../../features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt) for launchers that swap
-`claude` by name also runs `seatd-pipe --acp` when installed, otherwise Claude Code.
+`claude` by name also runs `seatd-pipe --agy` when installed, otherwise Claude Code.
 
 When a session opens, `splice desktop acp` binds an owner-only peer Unix domain socket (`DesktopPeerSocketFactory`,
 matching Splice's `PeerWire` / `PeerNoteSocket` contract: 0700 socket folder, 0600 socket, 0600
@@ -269,13 +270,13 @@ For a refused project link, Desktop's menu shows the target. Typing the local `/
 arguments and a refusal, not the outside path, base directory or document. Links contained in the checkout and
 skills installed in personal folders still work normally.
 
-The managed launcher uses [seatd's implementation](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-session-skill-outside.service.integration.test.ts).
+The managed launcher uses [seatd's implementation](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-session-skill-outside.service.integration.test.ts).
 The [pin](../../tools/release/seatd.json) supports stream-json over stdio, but is not a drop-in replacement for
-the explicit Splice commands. It [reads metadata even on outside links](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-scan.adapter.ts#L198-L218),
-so [frontmatter can still rename or hide an entry or add a description and hint](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skills.policy.ts#L211-L266).
-It [uses the body captured at discovery](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-invocation.policy.ts#L6-L17),
+the explicit Splice commands. It [reads metadata even on outside links](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-scan.adapter.ts),
+so [frontmatter can still rename or hide an entry or add a description and hint](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skills.policy.ts).
+It [uses the body captured at discovery](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-invocation.policy.ts),
 not the latest edit at invocation. And after removing duplicate installations it [checks project links against
-the project alone](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-roots.policy.ts#L189-L207),
+the project alone](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-roots.policy.ts#L189-L207),
 so a project alias into a personal toolkit's subfolder can be refused. The rules below describe
 `splice desktop acp`, including local `--harness` sessions, which can run without the companion.
 

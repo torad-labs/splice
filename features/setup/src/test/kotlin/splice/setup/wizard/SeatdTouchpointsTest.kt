@@ -178,6 +178,21 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
     }
 
     @Test
+    fun `moving splice's copy past the database change says to back it up, even in an automatic upgrade`() = inHome {
+        seedToml()
+        val fixture = SeatdRehearsal(env)
+        assertTrue(update(fixture.installer("0.2.0"), answer = true))
+        assertFalse("database" in said, said.toString())
+        said.clear()
+        assertTrue(aftercare(fixture.installer("0.3.0"), auto = true))
+        assertTrue("0.2.0 can no longer open it" in said && "back up its database" in said, said.toString())
+        said.clear()
+        assertTrue(aftercare(fixture.installer("0.3.1"), auto = true))
+        assertFalse("database" in said, said.toString())
+        assertTrue(Files.isExecutable(share.resolve("seatd/0.3.0/seatd-pipe")), "the version before stays runnable")
+    }
+
+    @Test
     fun `an automatic upgrade surfaces a seatd cleanup notice while omitting routine install output`() = inHome {
         seedToml()
         val fixture = SeatdRehearsal(env)

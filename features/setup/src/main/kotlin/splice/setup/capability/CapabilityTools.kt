@@ -25,11 +25,11 @@ public class CapabilityTools(private val facts: Capabilities) {
         val level = if (found == null) ToolLevel.FAIL else ToolLevel.WARN
         val state = found?.let { "an older copy of splice's (${it.version ?: it.seatd}) is here, not this release's. " }
             ?: "required, but not installed. "
-        return ToolReading("seatd", level, state + SeatdAdvice.about, SeatdAdvice.how)
+        return ToolReading(SEATD_ROW, level, state + SeatdAdvice.about, SeatdAdvice.how)
     }
 
     /** What the seatd said of itself. One that lacks something splice uses is a warning that names it, and whose it
-     *  is to update. */
+     *  is to update. So is a running daemon older than the program (SeatdAnswer.daemonBehind). */
     private fun seatdHere(found: SeatdOnMachine.Found): ToolReading {
         val said = facts.seatdSaid
         val what = listOfNotNull(
@@ -37,13 +37,21 @@ public class CapabilityTools(private val facts: Capabilities) {
             "installed outside splice, at ${found.seatd}".takeUnless { found.ours },
         ).joinToString(", ").ifEmpty { "at ${found.seatd}" }
         val lacking = said?.lacking().orEmpty()
-        if (lacking.isEmpty()) return ToolReading("seatd", ToolLevel.OK, "installed ($what)")
-        return ToolReading(
-            "seatd",
-            ToolLevel.WARN,
-            "installed ($what), but it cannot do what splice uses it for: it lacks ${lacking.joinToString(", ")}",
-            if (found.ours) SeatdAdvice.how else "update the seatd at ${found.seatd}",
-        )
+        return when {
+            lacking.isNotEmpty() -> ToolReading(
+                SEATD_ROW,
+                ToolLevel.WARN,
+                "installed ($what), but it cannot do what splice uses it for: it lacks ${lacking.joinToString(", ")}",
+                if (found.ours) SeatdAdvice.how else "update the seatd at ${found.seatd}",
+            )
+            said?.daemonBehind == true -> ToolReading(
+                SEATD_ROW,
+                ToolLevel.WARN,
+                "installed ($what), but the seatd daemon still running is an older build",
+                SeatdAdvice.restart,
+            )
+            else -> ToolReading(SEATD_ROW, ToolLevel.OK, "installed ($what)")
+        }
     }
 
     /** Claude Desktop, said when splice has it on, or its Claude (Splice) app launcher is installed, or when it is
@@ -168,6 +176,7 @@ public class CapabilityTools(private val facts: Capabilities) {
 
 private const val DESKTOP_ROW = "claude-desktop"
 private const val MANAGED_ROW = "managed settings"
+private const val SEATD_ROW = "seatd"
 private const val AGY_ROW = "agy"
 private const val SHIM_ROW = "antigravity shim"
 private const val CODEX_ROW = "codex"

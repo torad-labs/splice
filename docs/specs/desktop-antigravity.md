@@ -62,9 +62,9 @@ Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop
 The managed `processWrapper` names `<state>/desktop-launch` and `parentSettingsBehavior` is `"merge"`
 (`splice desktop wrapper` shows both). [The wrapper](../../features/desktop/src/main/resources/desktop-launch.sh)
 passes the harness map to the installed companion. For an enabled Antigravity family, the
-[pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/feature-daemon/src/features/harnesses/default-profiles.json#L173-L184)
-and [local plan](https://github.com/torad-labs/seatd/blob/v0.1.2/packages/pipe-plan/src/pipe-local-defaults.json)
-route `claude-antigravity--` to its own ACP translator. Without the companion the wrapper runs the original
+[pinned companion's default profile](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/feature-daemon/src/features/harnesses/default-profiles.json#L189-L200)
+and [local plan](https://github.com/torad-labs/seatd/blob/v0.3.0/packages/pipe-plan/src/pipe-local-defaults.json)
+route `claude-antigravity--` to its own `--agy` translator. Without the companion the wrapper runs the original
 command; it does **not** call `splice desktop launch` or switch to Splice's translator.
 
 ### 1. The catalog: Antigravity is one more login provider
@@ -270,13 +270,13 @@ For a refused project link, Desktop's menu shows the target. Typing the local `/
 arguments and a refusal, not the outside path, base directory or document. Links contained in the checkout and
 skills installed in personal folders still work normally.
 
-The managed launcher uses [seatd's implementation](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-session-skill-outside.service.integration.test.ts).
+The managed launcher uses [seatd's implementation](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-session-skill-outside.service.integration.test.ts).
 The [pin](../../tools/release/seatd.json) supports stream-json over stdio, but is not a drop-in replacement for
-the explicit Splice commands. It [reads metadata even on outside links](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-scan.adapter.ts#L198-L218),
-so [frontmatter can still rename or hide an entry or add a description and hint](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skills.policy.ts#L211-L266).
-It [uses the body captured at discovery](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-invocation.policy.ts#L6-L17),
+the explicit Splice commands. It [reads metadata even on outside links](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-scan.adapter.ts),
+so [frontmatter can still rename or hide an entry or add a description and hint](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skills.policy.ts).
+It [uses the body captured at discovery](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-invocation.policy.ts),
 not the latest edit at invocation. And after removing duplicate installations it [checks project links against
-the project alone](https://github.com/torad-labs/seatd/blob/v0.1.2/apps/pipe/src/acp/acp-skill-roots.policy.ts#L189-L207),
+the project alone](https://github.com/torad-labs/seatd/blob/v0.3.0/apps/pipe/src/acp/acp-skill-roots.policy.ts#L189-L207),
 so a project alias into a personal toolkit's subfolder can be refused. The rules below describe
 `splice desktop acp`, including local `--harness` sessions, which can run without the companion.
 

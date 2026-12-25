@@ -28,14 +28,11 @@ public data class SeatdAnswer(
     /** What splice uses that this seatd did not list; empty when it has it all, and when it listed nothing. */
     public fun lacking(): List<String> = capabilities?.let { has -> SEATD_USED.filterNot(has::contains) }.orEmpty()
 
-    /** This seatd is from before the oldest splice works with ([SEATD_OLDEST]). Read from what it can do, never from
-     *  its version: a build of seatd's main branch keeps the last release's number. */
-    public val outdated: Boolean get() = predates(capabilities)
-
-    /** The daemon still runs a build from before it, whatever the program on disk is. */
-    public val daemonOutdated: Boolean get() = predates(daemonCapabilities)
-
-    private fun predates(has: Set<String>?): Boolean = has != null && SEATD_OLDEST_MARK !in has
+    /** The daemon still running is from before seatd 0.3.0 while the program is not, so its sessions start Gemini with a
+     *  flag the program refuses. Read from what each can do, never from a version: a build of seatd's main branch keeps
+     *  the last release's number, and a 0.2.0 daemon names none. */
+    public val daemonBehind: Boolean
+        get() = capabilities.orEmpty().contains(SEATD_030_MARK) && daemonCapabilities?.contains(SEATD_030_MARK) == false
 }
 
 /** Asks one seatd program about itself. */
@@ -91,8 +88,8 @@ public class SeatdAsk : SeatdAsking {
 // switch (`seatd-pipe`).
 private val SEATD_USED = listOf("seat-lifecycle", "seat-status", "pipe-seats", "pipe-control")
 
-// The last capability seatd gained before `seatd-pipe --agy`, which has none of its own. 0.2.0 does not list it.
-private const val SEATD_OLDEST_MARK = "managed-launch-restore-v1"
+// seatd 0.3.0 lists this and 0.2.0 does not.
+private const val SEATD_030_MARK = "managed-launch-restore-v1"
 
 // A seatd answers in well under a second; one that has not by now is not going to.
 private const val ANSWER_WAIT_SECONDS = 5L

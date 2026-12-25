@@ -339,7 +339,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `a seatd of the person's own from before the Gemini launcher's flag is said by the doctor and the upgrade`() {
+    fun `a seatd of the person's own that is older as a whole still runs Gemini, and is not warned about`() {
         val theirs = tmp.resolve("bin/seatd")
         val facts = bare().copy(
             harness = HarnessFacts(AGY, codex = null, geminiShim = true, synced = setOf(McpHarness.AGY)),
@@ -348,14 +348,8 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
             seatdSaid = SeatdAnswer("0.2.0", null, 1, OLD_SEATD, daemonCapabilities = OLD_SEATD),
         )
 
-        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
-        assertEquals(ToolLevel.WARN, row.level)
-        assertTrue("0.2.0" in row.said && "Gemini" in row.said && "0.3.0 or newer" in row.said, row.said)
-        assertTrue("back up its database" in row.fix.orEmpty() && "$theirs" in row.fix.orEmpty(), row.fix)
-        val gap = CapabilityGaps(facts, false).afterUpgrade().single()
-        assertTrue("$theirs" in gap.text && "back up its database" in gap.text, gap.text)
-        val withoutAgy = facts.copy(harness = bare().harness)
-        assertEquals(emptyList<Gap>(), CapabilityGaps(withoutAgy, false).afterUpgrade())
+        assertEquals(ToolLevel.OK, CapabilityTools(facts).readings().single { it.name == "seatd" }.level)
+        assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade())
     }
 
     @Test
@@ -369,7 +363,7 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
 
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
         assertEquals(ToolLevel.WARN, row.level)
-        assertTrue("daemon still running is older than 0.3.0" in row.said, row.said)
+        assertTrue("daemon still running is an older build" in row.said, row.said)
         assertTrue("back up its database" in row.fix.orEmpty(), row.fix)
     }
 

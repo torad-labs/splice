@@ -131,6 +131,19 @@ class SeatdRecutTest(@TempDir scratch: Path) {
     }
 
     @Test
+    fun `a rebuilt version does not ask again for the backup its first install asked for`() = inHome {
+        val old = Files.createDirectories(share.resolve("seatd/0.2.0")).resolve("seatd")
+        Files.writeString(old, "#!/bin/sh\necho old\n").toFile().setExecutable(true)
+        Files.createSymbolicLink(old.resolveSibling("seatd-pipe"), Path.of("seatd"))
+
+        val first = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("first")))
+        assertTrue("0.2.0 can no longer open it" in first.daemonNotice.orEmpty(), first.daemonNotice)
+        val second = assertInstanceOf(SeatdInstaller.Result.Installed::class.java, installFrom(build("second")))
+        assertNull(second.daemonNotice)
+        assertEquals("old", launch(old))
+    }
+
+    @Test
     fun `a companion whose executable is hidden keeps even the older rollback runnable`() = inHome {
         assumeTrue(platform.linux)
         val root = share.resolve("seatd")

@@ -35,18 +35,19 @@ class SeatdAnswerTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
-    fun `an old seatd and an old daemon are told by what they can do, whatever version they give`() {
+    fun `a daemon older than its program is told by what each can do, whatever version they give`() {
         val old = """["seat-lifecycle","seat-status","pipe-seats","pipe-control"]"""
         val new = old.replace("]", ""","managed-launch-restore-v1"]""")
 
         // A 0.2.0 daemon names no version, and a build of seatd's main branch keeps the last release's.
         fun said(has: String, daemon: String) = ask(
             """{"ok":true,"result":{"version":"0.2.0","capabilities":$has,"daemon":$daemon}}""",
-        ).let { it?.outdated to it?.daemonOutdated }
+        )?.daemonBehind
 
-        assertEquals(true to false, said(old, """{"reachable":false,"version":null}"""))
-        assertEquals(false to true, said(new, """{"reachable":true,"version":null,"capabilities":$old}"""))
-        assertEquals(false to false, said(new, """{"reachable":true,"version":"0.2.0","capabilities":$new}"""))
+        assertEquals(false, said(old, """{"reachable":true,"version":null,"capabilities":$old}"""))
+        assertEquals(false, said(new, """{"reachable":false,"version":null}"""))
+        assertEquals(true, said(new, """{"reachable":true,"version":null,"capabilities":$old}"""))
+        assertEquals(false, said(new, """{"reachable":true,"version":"0.2.0","capabilities":$new}"""))
     }
 
     @Test

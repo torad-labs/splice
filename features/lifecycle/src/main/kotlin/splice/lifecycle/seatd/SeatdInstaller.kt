@@ -53,7 +53,7 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
         public data class Installed(
             public val location: Location,
             public val cleanupNotice: String?,
-            /** What the person has to do for a daemon that runs this copy (SeatdOldest.moved). */
+            /** What the person has to do for a daemon that runs this copy (SeatdDatabaseMove). */
             public val daemonNotice: String? = null,
         ) : Result()
         public data class AlreadyInstalled(public val location: Location) : Result()

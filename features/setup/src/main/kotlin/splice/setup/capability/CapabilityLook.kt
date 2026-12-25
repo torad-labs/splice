@@ -4,7 +4,7 @@
 // It only reads: the PATH, Claude Desktop's program and splice's record of its mode, the side-by-side launchers,
 // Claude Code's managed settings (for the Code tab), the Antigravity shim, the MCP hub's programs and each
 // harness's MCP file. Nothing here writes or opens a socket, and the one program it runs is the seatd it found, asked
-// what it is (`seatd version --json`) for the doctor and the after-upgrade list, which say the answer.
+// what it is (`seatd version --json`), and only for the doctor, which says the answer.
 package splice.setup.capability
 
 import splice.core.config.UserHome

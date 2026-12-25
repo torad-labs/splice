@@ -82,11 +82,13 @@ internal class SeatdStage(
         // seatd's own updater reads this and leaves the folder alone. Two updaters on one copy end with the older
         // of their two builds over a database the newer one already changed.
         Files.writeString(payload.resolve(SEATD_MANAGED_FILE), SEATD_MANAGED_TEXT)
-        val moved = versions.previous(location)?.let { SeatdOldest().moved(it, location.version) }
+        val previous = versions.previous(location).takeUnless { versions.installed(location.path) }
         val rollback = publishDirectory(payload, location.path.parent, work, leftovers)
         SeatdBinLinks(versions.root, binDir).link(location.path.parent)
-        return Result.Installed(location, versions.prune(location, rollback), moved)
+        return Result.Installed(location, versions.prune(location, rollback), previous?.let(::daemonNotice))
     }
+
+    private fun daemonNotice(previous: String): String? = SeatdDatabaseMove().notice(previous, location.version)
 
     private fun publishDirectory(payload: Path, targetDir: Path, work: Path, leftovers: Leftovers): Path? {
         if (!Files.exists(targetDir, LinkOption.NOFOLLOW_LINKS)) {

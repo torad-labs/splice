@@ -51,7 +51,7 @@ public class CapabilityAftercare(
 
     /** The gaps of this machine as it is now. */
     private fun gaps(): CapabilityGaps =
-        CapabilityGaps(CapabilityLook(env, osName = osName, seatd = seatd).read(askSeatd = true), claudeWrapped())
+        CapabilityGaps(CapabilityLook(env, osName = osName, seatd = seatd).read(), claudeWrapped())
 
     /** This runs in the activated jar, where the installer resolves that release's own pin and URL. */
     private fun refreshSeatd(auto: Boolean): List<String> {

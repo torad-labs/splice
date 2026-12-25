@@ -87,9 +87,15 @@ public interface BlockEnding {
 
     public suspend fun closeAll()
 
-    /** Drop output this sink holds but has not yet shown the client: a round whose answer is replaced by another
-     *  round's (a websocket round re-served over SSE) must leave nothing of its own behind. Default no-op: a sink
-     *  that holds nothing has nothing to drop. */
+    /** An upstream round begins: what this sink holds so far is settled, and [discard] drops only what came after.
+     *  Several rounds can write one answer onto one sink. Default no-op: a sink that holds nothing has nothing to
+     *  settle. */
+    public fun roundBegins() {}
+
+    /** Drop output this sink holds but has not yet shown the client, back to where the round began ([roundBegins]):
+     *  an attempt whose answer is replaced by another's (a websocket round re-served over SSE, a stream torn before
+     *  the client saw it) must leave nothing of its own behind. Default no-op: a sink that holds nothing has nothing
+     *  to drop. */
     public fun discard() {}
 }
 

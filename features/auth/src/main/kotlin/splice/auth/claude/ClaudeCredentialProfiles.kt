@@ -24,12 +24,15 @@ import splice.core.util.LogSink
 import splice.core.util.LoopbackOverride
 import splice.oauth.AuthHttpClientFactory
 import splice.storage.io.SecureFile
+import splice.upstream.Waiter
 import splice.upstream.codemode.ProcessElapsedNow
+import splice.upstream.codemode.ProcessWaiter
 import splice.usage.quota.ClientUserAgent
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 // why: Claude Code resolves the account authenticated by an OAuth token at this endpoint.
 internal const val CLAUDE_PROFILE_URL: String = "https://api.anthropic.com/api/oauth/profile"
@@ -42,6 +45,9 @@ private const val PROFILE_FAILED_KEYS = 256
 
 // why: transient profile failures are suppressed across page reads, but may retry after fifteen minutes.
 private val PROFILE_TRANSIENT_BACKOFF_MS = 15.minutes.inWholeMilliseconds
+
+// why: a finished sign-in is asked about again after these pauses, the same two a token renewal is retried at.
+private val PROFILE_SIGN_IN_RETRY_MS = listOf(2.seconds, 4.seconds).map { it.inWholeMilliseconds }
 
 @Serializable
 @JsonIgnoreUnknownKeys
@@ -157,6 +163,7 @@ public class ClaudeIdentityRefresh(
     private val probe: ClaudeProfileCall,
     private val log: LogSink,
     private val clock: ElapsedClock = ProcessElapsedNow(),
+    private val waiter: Waiter = ProcessWaiter(),
 ) {
     private val active = ConcurrentHashMap<String, Deferred<ClaudeAccountIdentity?>>()
     private val failures = LinkedHashMap<String, Long?>()
@@ -181,6 +188,21 @@ public class ClaudeIdentityRefresh(
         if (until == null) profiles.failed(key)
     }
 
+    /** Whether the last read for [key] got no answer: a timeout, a 429 or a server error, which says nothing about
+     *  whose credential it is. */
+    public fun unanswered(key: String): Boolean = synchronized(failures) { failures[key] != null }
+
+    /** [request], asked again after each of [PROFILE_SIGN_IN_RETRY_MS] while the provider gives no answer: for a
+     *  sign-in a person just finished, which is thrown away unless its account is proved now. */
+    public suspend fun prove(key: String, token: String) {
+        request(key, token).await()
+        for (pause in PROFILE_SIGN_IN_RETRY_MS) {
+            if (!unanswered(key)) return
+            waiter.wait(pause)
+            reprove(key, token).await()
+        }
+    }
+
     public fun request(key: String, token: String): Deferred<ClaudeAccountIdentity?> = active[key]
         ?: if (remembered(key)) CompletableDeferred(profiles.read(key)) else start(key, token)
 
@@ -197,7 +219,10 @@ public class ClaudeIdentityRefresh(
                 ClaudeProfileResult.Transient
             }
             when (result) {
-                is ClaudeProfileResult.Verified -> profiles.observed(key, result.account)
+                is ClaudeProfileResult.Verified -> {
+                    profiles.observed(key, result.account)
+                    synchronized(failures) { failures.remove(key) }
+                }
                 ClaudeProfileResult.Refused -> rememberFailure(key, null)
                 ClaudeProfileResult.Transient -> rememberFailure(key, clock() + PROFILE_TRANSIENT_BACKOFF_MS)
             }

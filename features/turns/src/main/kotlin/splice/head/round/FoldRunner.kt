@@ -28,7 +28,8 @@ internal class FoldRunner(
 ) {
     suspend fun run(initialBody: JsonObject, fold: FoldPolicy): UpstreamEnding? = run(initialBody, fold, null)
 
-    /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes. */
+    /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes, with
+     *  the absorbed rounds' health and bill settled as [ReanchorRunner.run] says. */
     suspend fun run(initialBody: JsonObject, fold: FoldPolicy, perf: TurnPerf?): UpstreamEnding? {
         var body = initialBody
         var acc = RoundUsage()
@@ -82,7 +83,7 @@ internal class FoldRunner(
                 salvaged.add(p.copy(text = p.text.copy(bodyText = "", emittedText = false)))
                 acc = acc.plusRound(p.usage)
             }
-            buffer.discard()
+            buffer.dropAll()
             foldRounds.noteReanchor(reanchorAttempt, failure)
             TurnPerfTiming.timedOr(perf, PerfKeys.BACKOFF_MS) { foldRounds.take(retry) }
             body = retry.body

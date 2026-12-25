@@ -1,9 +1,10 @@
 // NEW: a mode's handler that throws (modes/README.md, "The contract"): the model, or the route's caller, reads
 // "mode <name> failed: <exception class>", with no message text, since a message can quote anything the mode held.
-// Whatever it throws: a mode is code splice did not write, so every exception is the mode's own failure, and only a
-// cancellation or an Error goes on up. (Nov 21, 2026: this caught I/O, serialization and illegal-argument failures
-// alone, so a handler that threw an IllegalStateException or a NullPointerException was not answered for, and the
-// turn or the route failed with it.)
+// Whatever it throws: a mode is code splice did not write, so every exception is the mode's own failure, and so are the
+// two Errors its own code causes: a LinkageError (a mode built against another API) and a NotImplementedError (Kotlin's
+// TODO()). Only a cancellation or any other Error goes on up. (Nov 21, 2026: this caught I/O, serialization and
+// illegal-argument failures alone, so a handler that threw an IllegalStateException or a NullPointerException was not
+// answered for, and the turn or the route failed with it.)
 package splice.modeshost
 
 import splice.core.util.Cancellables
@@ -26,12 +27,23 @@ internal fun interface ModeSuspendWork<T> {
 }
 
 internal object ModeFailure {
-    public fun <T> run(mode: String, work: ModeWork<T>): ModeRun<T> = Cancellables.runCatchingBestEffort { work.run() }
-        .fold({ ModeRun.Done(it) }, { ModeRun.Threw("mode $mode failed: ${named(it)}") })
+    public fun <T> run(mode: String, work: ModeWork<T>): ModeRun<T> = try {
+        Cancellables.runCatchingBestEffort { work.run() }.fold({ ModeRun.Done(it) }, { threw(mode, it) })
+    } catch (unlinked: LinkageError) {
+        threw(mode, unlinked)
+    } catch (unwritten: NotImplementedError) {
+        threw(mode, unwritten)
+    }
 
-    public suspend fun <T> suspend(mode: String, work: ModeSuspendWork<T>): ModeRun<T> =
-        Cancellables.runCatchingBestEffort { work.run() }
-            .fold({ ModeRun.Done(it) }, { ModeRun.Threw("mode $mode failed: ${named(it)}") })
+    public suspend fun <T> suspend(mode: String, work: ModeSuspendWork<T>): ModeRun<T> = try {
+        Cancellables.runCatchingBestEffort { work.run() }.fold({ ModeRun.Done(it) }, { threw(mode, it) })
+    } catch (unlinked: LinkageError) {
+        threw(mode, unlinked)
+    } catch (unwritten: NotImplementedError) {
+        threw(mode, unwritten)
+    }
+
+    private fun threw(mode: String, failure: Throwable) = ModeRun.Threw("mode $mode failed: ${named(failure)}")
 
     // ast-grep-ignore: kt-no-reflection-in-production
     private fun named(failure: Throwable): String = failure.javaClass.simpleName.ifEmpty { "an exception" }

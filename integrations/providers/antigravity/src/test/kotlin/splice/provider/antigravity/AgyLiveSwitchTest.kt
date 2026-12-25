@@ -79,6 +79,24 @@ pending="${'$'}id""""
         )
     }
 
+    @Test
+    fun `a model agy does not offer is said in the first turn, and the session names the one that answers`() {
+        val rig = AgyRig(tmp)
+        val seen = rig.run(ScriptedAgy(), extra = listOf("--model=claude-antigravity--gem-9-gone")) {
+            control("init-1", """{"subtype":"initialize"}""")
+            answer("init-1")
+            send(userMsg("hi"))
+            result()
+            send(userMsg("again"))
+            result()
+        }
+        assertEquals(setOf(GEMINI), seen.lines.filter { it.str("subtype") == "init" }.map { it.str("model") }.toSet())
+        val said = seen.lines.filter { it.str("type") == "assistant" }.single().obj("message")
+        assertEquals(GEMINI, said.str("model"))
+        val text = said.array("content").single().jsonObject.str("text").orEmpty()
+        assertTrue("agy offers no model gem-9-gone" in text && GEMINI in text, text)
+    }
+
     private fun promptTexts(rig: AgyRig): List<String> =
         rig.asked("session/prompt").single().array("prompt").map { it.jsonObject.str("text").orEmpty() }
 

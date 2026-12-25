@@ -20,7 +20,32 @@ public data class ExpectedEndpoint(
     val port: Int,
     val host: String = ADOPTED_LOOPBACK,
     val allowNonLoopback: Boolean = false,
-)
+) {
+    /** Whether a socket bound on [actualHost], an IP literal, is one this listener serves on. */
+    public fun accepts(actualHost: String): Boolean {
+        if (!allowNonLoopback) return actualHost == ADOPTED_LOOPBACK
+        val actual = IpLiterals.parse(actualHost) ?: return false
+        val expected = IpLiterals.parse(host)
+        return when {
+            expected != null -> actual == expected || isDualStackWildcard(expected, actual)
+            host.equals("localhost", ignoreCase = true) -> actual.isLoopbackAddress
+            else -> resolvedAddresses().any { it == actual }
+        }
+    }
+
+    /** Dual-stack wildcard: systemd `ListenStream=PORT` or `[::]:PORT` binds an AF_INET6 wildcard socket that accepts
+     *  both IPv4 and IPv6 traffic, matching `[server] listen = "0.0.0.0:PORT"`. */
+    private fun isDualStackWildcard(expected: InetAddress, actual: InetAddress): Boolean =
+        expected is Inet4Address && expected.isAnyLocalAddress &&
+            actual is Inet6Address && actual.isAnyLocalAddress
+
+    private fun resolvedAddresses(): List<InetAddress> = try {
+        InetAddress.getAllByName(host).toList()
+    } catch (failure: UnknownHostException) {
+        HandledFailures.record("http.endpointValidation.resolveHost", failure)
+        emptyList()
+    }
+}
 
 /** Outcome of validating inherited descriptors against their expected endpoints. */
 internal data class EndpointValidationResult(
@@ -39,7 +64,7 @@ internal class EndpointValidation(private val inspector: DescriptorInspector) {
                 facts == null -> reasons += "malformed: descriptor $fd for '$name' is not a TCP socket"
                 spec == null ->
                     left[name] = "wrong_endpoint: '$name' is not configured, so it stays with the manager"
-                !matchesHost(facts.address, spec) ->
+                !spec.accepts(facts.address) ->
                     reasons += "wrong_endpoint: '$name' is ${formatEndpoint(facts.address, facts.port)}, " +
                         "expected ${formatEndpoint(spec.host, spec.port)}"
                 // A port splice.toml moved since `splice restart` last laid the sockets: the old socket stays with
@@ -51,30 +76,6 @@ internal class EndpointValidation(private val inspector: DescriptorInspector) {
             }
         }
         return EndpointValidationResult(reasons, left)
-    }
-
-    private fun matchesHost(actualHost: String, spec: ExpectedEndpoint): Boolean {
-        if (!spec.allowNonLoopback) return actualHost == ADOPTED_LOOPBACK
-        val actual = IpLiterals.parse(actualHost) ?: return false
-        val expected = IpLiterals.parse(spec.host)
-        return when {
-            expected != null -> actual == expected || isDualStackWildcard(expected, actual)
-            spec.host.equals("localhost", ignoreCase = true) -> actual.isLoopbackAddress
-            else -> resolvedAddresses(spec.host).any { it == actual }
-        }
-    }
-
-    /** Dual-stack wildcard: systemd `ListenStream=PORT` or `[::]:PORT` binds an AF_INET6 wildcard socket that accepts
-     *  both IPv4 and IPv6 traffic, matching `[server] listen = "0.0.0.0:PORT"`. */
-    private fun isDualStackWildcard(expected: InetAddress, actual: InetAddress): Boolean =
-        expected is Inet4Address && expected.isAnyLocalAddress &&
-            actual is Inet6Address && actual.isAnyLocalAddress
-
-    private fun resolvedAddresses(host: String): List<InetAddress> = try {
-        InetAddress.getAllByName(host).toList()
-    } catch (failure: UnknownHostException) {
-        HandledFailures.record("http.endpointValidation.resolveHost", failure)
-        emptyList()
     }
 
     private fun formatEndpoint(host: String, port: Int): String =

@@ -9,12 +9,17 @@ internal data class NativeGrpcSession(val localId: String, val id: String, val r
 internal interface NativeGrpcSessionSink {
     fun event(session: NativeGrpcSession, message: DynamicMessage)
     fun call(session: NativeGrpcSession, message: DynamicMessage)
+
+    /** The registry has let go of a session it did not mean to close. */
     fun failed(session: NativeGrpcSession, error: Throwable)
 }
 
 internal interface NativeGrpcRunSink {
     fun emit(frame: JsonObject)
     fun invalidate(session: NativeGrpcSession, error: Throwable)
+
+    /** The session was closed on purpose. */
+    fun closed(session: NativeGrpcSession)
     suspend fun settle(session: NativeGrpcSession, cell: String, terminated: Boolean)
 }
 

@@ -8,42 +8,44 @@ import splice.core.model.ModelTierSuffix
 
 /** Selects the newest version/generation per model family from a provider's discovered model IDs. */
 internal class LatestModelSelector {
-    /** Returns the canonical stripped model IDs chosen as latest, one per detected model family. */
-    fun select(modelIds: List<String>): Set<String> {
-        if (modelIds.isEmpty()) return emptySet()
+    /** Returns the canonical stripped model IDs chosen as latest, one per detected model family. [created] is when
+     *  the provider says a model came out, in Unix seconds, for each ID it dates. */
+    fun select(modelIds: List<String>, created: Map<String, Long> = emptyMap()): Set<String> {
+        val createdAt = created.mapKeys { (id, _) -> canonical(id) }
         return modelIds
-            .map { ModelTierSuffix.strip(it).trim() }
+            .map(::canonical)
             .filter { it.isNotEmpty() }
             .distinct()
-            .mapIndexed(::parse)
+            .map { id -> parse(id, createdAt[id]) }
             .groupBy { it.familyKey }
             .values
-            .map { group -> group.reduce(::pickNewer).rawId }
+            .map { family -> newest(family).rawId }
             .toSet()
     }
 
-    private fun parse(order: Int, rawId: String): ParsedModel {
+    private fun canonical(id: String): String = ModelTierSuffix.strip(id).trim()
+
+    private fun parse(rawId: String, created: Long?): ParsedModel {
         val lower = rawId.lowercase()
         val slash = lower.indexOf('/')
         val namespace = if (slash >= 0) lower.substring(0, slash) else ""
-        val name = if (slash >= 0) lower.substring(slash + 1) else lower
+        val bare = if (slash >= 0) lower.substring(slash + 1) else lower
+        val name = SPLIT_DATES.fold(bare) { text, (written, joined) -> text.replace(written, joined) }
         val acc = ParseState()
         name.split(TOKEN_SPLIT).filter { it.isNotEmpty() }.forEach { classifyToken(it, acc) }
         val familyBody = acc.familyTokens.joinToString("-").ifEmpty { name }
         val familyKey = if (namespace.isNotEmpty()) "$namespace/$familyBody" else familyBody
-        return ParsedModel(rawId, familyKey, acc.version, acc.dates, acc.explicitLatest, acc.prerelease, order)
+        return ParsedModel(rawId, familyKey, acc.version, acc.dates, acc.explicitLatest, acc.prerelease, created)
     }
 
     private fun classifyToken(token: String, acc: ParseState) {
         when {
             token == LATEST_TAG -> acc.explicitLatest = true
             token in PRERELEASE_TAGS -> acc.prerelease = true
-            EIGHT_DIGIT_DATE.matches(token) -> acc.dates += token.toInt()
-            acc.seenVersion && FOUR_DIGIT_DATE.matches(token) -> acc.dates += token.toInt()
-            PURE_VERSION.matches(token) -> {
-                acc.seenVersion = true
-                appendVersion(acc.version, token)
-            }
+            FULL_DATE.matches(token) || MONTH_DAY.matches(token) -> acc.dates += token.toInt()
+            // Mistral's 2512 is December 2025: a day of 00 places it in its year beside the full dates.
+            YEAR_MONTH.matches(token) -> acc.dates += "20${token}00".toInt()
+            PURE_VERSION.matches(token) -> appendVersion(acc.version, token)
             else -> parsePrefixedOrWord(token, acc)
         }
     }
@@ -55,7 +57,6 @@ internal class LatestModelSelector {
         } else {
             acc.familyTokens += match.groupValues[1]
             appendVersion(acc.version, match.groupValues[2])
-            acc.seenVersion = true
         }
     }
 
@@ -63,14 +64,26 @@ internal class LatestModelSelector {
         text.split('.').forEach { part -> part.toIntOrNull()?.let(into::add) }
     }
 
-    private fun pickNewer(current: ParsedModel, candidate: ParsedModel): ParsedModel =
-        if (compareModels(candidate, current) > 0) candidate else current
+    /** The preferred ID of [family]'s newest version; an ID with a version is newer than one without. The provider's
+     *  own dates order the versions when it dates every one of them, each by its first ID to come out: the numbers
+     *  alone cannot say that xAI's 4.20 came before its 4.7. */
+    private fun newest(family: List<ParsedModel>): ParsedModel {
+        val versions = family.filter { it.version.isNotEmpty() }.ifEmpty { family }
+            .groupBy { model -> model.version.dropLastWhile { it == 0 } }
+            .map { (number, models) -> FamilyVersion(number, models, models.mapNotNull { it.created }.minOrNull()) }
+        val byNumber = Comparator<FamilyVersion> { a, b -> compareIntLists(a.number, b.number) }
+        val dated = versions.all { it.released != null }
+        val order = if (dated) compareBy<FamilyVersion> { it.released }.then(byNumber) else byNumber
+        return versions.maxWith(order).models.reduce(::pickPreferred)
+    }
 
-    private fun compareModels(a: ParsedModel, b: ParsedModel): Int {
-        val byVersion = compareVersions(a.version, b.version)
+    /** Two IDs nothing tells apart keep the provider's own order, the first listed. */
+    private fun pickPreferred(current: ParsedModel, candidate: ParsedModel): ParsedModel =
+        if (compareWithinVersion(candidate, current) > 0) candidate else current
+
+    private fun compareWithinVersion(a: ParsedModel, b: ParsedModel): Int {
         val unversioned = a.version.isEmpty() && b.version.isEmpty()
         return when {
-            byVersion != 0 -> byVersion
             unversioned && a.explicitLatest != b.explicitLatest -> boolOrder(a.explicitLatest)
             a.prerelease != b.prerelease -> boolOrder(!a.prerelease)
             else -> compareTieBreakers(a, b)
@@ -82,15 +95,8 @@ internal class LatestModelSelector {
         return when {
             byDate != 0 -> byDate
             a.explicitLatest != b.explicitLatest -> boolOrder(a.explicitLatest)
-            else -> b.order.compareTo(a.order)
+            else -> 0
         }
-    }
-
-    private fun compareVersions(a: List<Int>, b: List<Int>): Int = when {
-        a.isEmpty() && b.isEmpty() -> 0
-        a.isEmpty() -> -1
-        b.isEmpty() -> 1
-        else -> compareIntLists(a, b)
     }
 
     private fun compareDates(a: List<Int>, b: List<Int>): Int = when {
@@ -117,7 +123,6 @@ private class ParseState {
     val dates = mutableListOf<Int>()
     var explicitLatest = false
     var prerelease = false
-    var seenVersion = false
 }
 
 private data class ParsedModel(
@@ -127,13 +132,33 @@ private data class ParsedModel(
     val dates: List<Int>,
     val explicitLatest: Boolean,
     val prerelease: Boolean,
-    val order: Int,
+    val created: Long?,
 )
+
+/** The [models] of one family that share a version [number], and when the first of them came out ([released]). */
+private data class FamilyVersion(val number: List<Int>, val models: List<ParsedModel>, val released: Long?)
 
 private val TOKEN_SPLIT = Regex("[-_]+")
 private val PURE_VERSION = Regex("^\\d+(?:\\.\\d+)*$")
 private val PREFIXED_VERSION = Regex("^([a-z]{1,2})(\\d+(?:\\.\\d+)*)$")
-private val EIGHT_DIGIT_DATE = Regex("^20\\d{6}$")
-private val FOUR_DIGIT_DATE = Regex("^(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\\d|3[01])$")
+
+private const val MONTH_PATTERN = "(0[1-9]|1[0-2])"
+private const val DAY_PATTERN = "(0[1-9]|[12]\\d|3[01])"
+
+// A date is a whole word of the ID, or a run of them: 20251101, 2512 (YYMM), 0309 (MMDD).
+private val FULL_DATE = Regex("20\\d{2}$MONTH_PATTERN$DAY_PATTERN")
+private val YEAR_MONTH = Regex("2\\d$MONTH_PATTERN")
+private val MONTH_DAY = Regex("$MONTH_PATTERN$DAY_PATTERN")
+
+/** The dates an ID writes across several words, each with the one-word date it is read as. The longer forms come first,
+ *  so a year is never left behind by a month and day. */
+private val SPLIT_DATES = listOf(
+    // 2024-11-20
+    Regex("(?<![^-_])(20\\d{2})[-_]$MONTH_PATTERN[-_]$DAY_PATTERN(?![^-_])") to "$1$2$3",
+    // 08-2024
+    Regex("(?<![^-_])$MONTH_PATTERN[-_]20(2\\d)(?![^-_])") to "$2$1",
+    // 02-15
+    Regex("(?<![^-_])$MONTH_PATTERN[-_]$DAY_PATTERN(?![^-_])") to "$1$2",
+)
 private const val LATEST_TAG = "latest"
 private val PRERELEASE_TAGS = setOf("preview", "beta", "alpha", "exp", "experimental")

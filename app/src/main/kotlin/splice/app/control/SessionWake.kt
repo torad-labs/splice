@@ -32,7 +32,7 @@ internal fun interface SessionHeadPooled {
     fun pooled(head: String): Boolean
 }
 
-/** The app joins a head's ending stream with its head name without making sessions depend on turns. */
+/** The app joins an ending stream with the key its turns are booked under without making sessions depend on turns. */
 internal fun interface SessionWakeEvent {
     fun ended(session: String, ending: SessionEnding)
 }
@@ -80,7 +80,7 @@ internal class SessionWake(
     /** A single-login client's long sleep cannot notice a login until this note wakes it. */
     fun joined(head: String) {
         work.launch {
-            live().filter { it.head == head }.forEach { record ->
+            live().forEach { record ->
                 safely(record, head) { release(head, record, SessionNote.NEW_LOGIN) }
             }
         }

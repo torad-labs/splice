@@ -27,6 +27,7 @@ import splice.core.server.OutwardHeaders
 import splice.core.server.OutwardServer
 import splice.core.server.OutwardWay
 import splice.core.topology.SHARE_NODE_TOKEN
+import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.record.DesktopRecords
 import splice.http.CappedBodies
 import splice.http.relay.HttpTurnRelay
@@ -49,7 +50,7 @@ public class RemoteDoorRelay(
         if (!caller.presents(presented)) return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, NO_DOOR_KEY)
         caller.closed()?.let { return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, it) }
         val remote = records.get().remoteDoor ?: return caller.voice.refuse(call, DOOR_REFUSAL_STATUS, NOT_REMOTE)
-        if (app.app(headers[APP_MODE_HEADER])) caller.appSeen()
+        if (app.app(headers[APP_MODE_HEADER])) caller.appSeen(headers[CONFIG_REVISION_HEADER])
         val body = if (call.request.httpMethod == HttpMethod.Post) {
             // Knob defaults, as a provider reads a body under them: the other machine applies its own limits too.
             val cap = Knob.MAX_REQUEST_BYTES.count().toInt()

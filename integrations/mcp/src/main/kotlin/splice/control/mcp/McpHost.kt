@@ -71,6 +71,7 @@ public class McpHost(
     private val inProcess: InProcessMcp? = null,
 ) {
     internal val policyResolver: McpPolicyLookup? get() = config.runtime.policyResolver
+    internal val requestTimeout: McpRequestBudget get() = config.requestTimeout
     private val codec = JsonRpcCodec()
 
     // V4-147: the default launcher is built HERE because containment reports in words, and the log
@@ -170,7 +171,7 @@ public class McpHost(
     /** DELETE: the client is done with this session. */
     public fun endSession(name: String, sessionId: String?): Boolean {
         val session = sessions.end(name, sessionId) ?: return false
-        servers.get(name)?.failPending("session ended", session.id)
+        servers.get(name)?.endSession(session.id)
         return true
     }
 

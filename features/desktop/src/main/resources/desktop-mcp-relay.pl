@@ -41,7 +41,7 @@ sub request {
     return unless defined $key;
     $key =~ s/\s+\z//;
     my @head = ("$method /mcp/$path HTTP/1.1", "Host: 127.0.0.1:$port", "Authorization: Bearer $key",
-        'X-Splice-Caller: desktop', 'Accept: application/json, text/event-stream', 'Connection: close');
+        'X-Splice-Caller: desktop', 'Accept: application/json', 'Connection: close');
     push @head, "Mcp-Session-Id: $session" if defined $session;
     push @head, "MCP-Protocol-Version: $version" if defined $version;
     push @head, 'Content-Type: application/json', 'Content-Length: ' . length $body if defined $body;

@@ -204,7 +204,7 @@ internal class HostedServer(
             }
         },
     )
-    private val childPump = HostedServerSpawn.ChildPump(codec, dispatcher, transportFailures)
+    private val childPump = HostedServerSpawn.ChildPump(spec.name, codec, dispatcher, transportFailures, log)
     private val childLaunch = HostedServerSpawn.ChildLauncher(
         spec,
         runtime,
@@ -300,7 +300,9 @@ internal class HostedServer(
     ): HostedServerLifecycle.Initialization? =
         lifecycle.publish(p, result, budget)
 
-    /** Fails what is in flight — everything, or only [sessionId]'s requests (its session ended). */
-    fun failPending(message: String, sessionId: String? = null) =
-        lifecycle.failPending(message, sessionId)
+    /** Ends [sessionId]'s requests in flight, here and at the child: its client is done with them. */
+    fun endSession(sessionId: String) = clientCalls.endSession(sessionId)
+
+    /** Fails everything in flight: the child that would have answered is gone. */
+    private fun failPending(message: String) = lifecycle.failPending(message)
 }

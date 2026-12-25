@@ -1,5 +1,7 @@
 package splice.usage.sources.observability
 
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -15,11 +17,14 @@ import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
 import splice.head.perf.RequestEvidenceFormat
+import splice.head.perf.RequestEvidenceProofFormat
+import splice.head.perf.RequestEvidenceRetention
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.history.PerfEvidenceQuery
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 class PerfEvidenceCoverageTest {
     @Test
@@ -151,6 +156,121 @@ class PerfEvidenceCoverageTest {
             assertTrue(read.complete, read.coverage.issues.toString())
             assertEquals(1_000L, read.coverage.observedMs)
             assertTrue(read.observations.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a head that is gone holds back neither the settled horizon nor fleet-wide coverage`(@TempDir root: Path) {
+        var now = 1_000L
+        val directory = root.resolve("evidence")
+        val wall = WallClock { now }
+        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
+            assertTrue(files.startCoverage("test", "boot"))
+            assertTrue(files.startCoverage("unused", "boot"))
+            assertTrue(files.forHead("test").record(event("served", PerfEventKind.REQUEST_ARRIVED, now)))
+            now = 2_000L
+            listOf("test", "unused").forEach { head ->
+                assertTrue(files.stopCoverage(head))
+                assertTrue(AsyncFileIo.awaitDirectory(directory))
+            }
+        }
+        now = 3_000L
+        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
+            assertTrue(files.startCoverage("renamed", "next-boot"))
+            listOf(4_000L, 5_000L).forEach { at ->
+                now = at
+                assertTrue(files.checkpointCoverage())
+                assertTrue(AsyncFileIo.awaitDirectory(directory))
+            }
+        }
+        val proof = RequestEvidenceProofFormat.decode(
+            Files.readAllBytes(directory.resolve(RequestEvidenceProofFormat.COVERAGE_FILE)),
+        )
+        assertEquals(listOf("renamed", "test"), proof.heads, "only a gone head with retained evidence stays in scope")
+        val source = PerfEvidenceFileSource(directory, wall)
+        assertEquals(5_000L, source.settledUntilMs())
+        source.read(PerfEvidenceQuery(4_000L, 5_000L)).use { read ->
+            assertTrue(read.complete, read.coverage.issues.toString())
+            assertEquals(1_000L, read.coverage.observedMs)
+        }
+        source.read(PerfEvidenceQuery(1_000L, 5_000L)).use { read ->
+            assertFalse(read.complete, "the restart between the two names is still a gap")
+            assertEquals(listOf("served"), read.observations.map { it.stamp.observationId })
+        }
+    }
+
+    @Test
+    fun `an old segment neither slows a later window nor refuses an earlier one once it expires`(@TempDir root: Path) {
+        var now = 1_000L
+        val directory = root.resolve("evidence")
+        val wall = WallClock { now }
+        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
+            assertTrue(files.startCoverage("test", "boot"))
+            assertTrue(files.forHead("test").record(event("early", PerfEventKind.REQUEST_ARRIVED, now)))
+            now = 2_000L
+            assertTrue(files.stopCoverage("test"))
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
+        }
+        val old = segment(directory)
+        now = 3_000L
+        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
+            assertTrue(files.startCoverage("test", "next-boot"))
+            assertTrue(files.forHead("test").record(event("late", PerfEventKind.REQUEST_FINISHED, now)))
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
+            now = 5_000L
+            assertTrue(files.checkpointCoverage())
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
+        }
+        val source = PerfEvidenceFileSource(directory, wall)
+        // Unreadable bytes show whether the later window opens the file at all.
+        Files.writeString(old, "changed")
+        Files.setLastModifiedTime(old, FileTime.fromMillis(500L))
+        laterWindow(source)
+        // What the writer does when it expires a segment after the last checkpoint.
+        Files.writeString(
+            directory.resolve(RequestEvidenceFormat.RETENTION_FILE),
+            Json.encodeToString(RequestEvidenceRetention(expiredSegments = 1L, expiredBeforeWriteMs = 500L)),
+        )
+        Files.delete(old)
+        laterWindow(source)
+        val delivered = ArrayList<String>()
+        source.consume(PerfEvidenceQuery(1_000L, 5_000L, "test")) { observation ->
+            delivered += observation.stamp.observationId
+            true
+        }.use { receipt ->
+            assertEquals(listOf("late"), delivered)
+            assertFalse(receipt.complete)
+            assertEquals(2_500L, receipt.coverage.observedMs)
+            assertTrue(receipt.coverage.issues.any { it.code == "evidence_proof_segment_missing" })
+        }
+    }
+
+    @Test
+    fun `a segment deleted by hand is not taken for one that an earlier expiry removed`(@TempDir root: Path) {
+        var now = 3_000L
+        val directory = root.resolve("evidence")
+        val wall = WallClock { now }
+        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
+            assertTrue(files.startCoverage("test", "boot"))
+            assertTrue(files.forHead("test").record(event("deleted", PerfEventKind.REQUEST_ARRIVED, now)))
+            now = 5_000L
+            assertTrue(files.checkpointCoverage())
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
+        }
+        // An expiry from before this segment was started.
+        Files.writeString(
+            directory.resolve(RequestEvidenceFormat.RETENTION_FILE),
+            Json.encodeToString(RequestEvidenceRetention(expiredSegments = 1L, expiredBeforeWriteMs = 500L)),
+        )
+        Files.delete(segment(directory))
+        missingCoverage(PerfEvidenceFileSource(directory, wall), "evidence_proof_segment_missing")
+    }
+
+    private fun laterWindow(source: PerfEvidenceFileSource) {
+        source.read(PerfEvidenceQuery(3_000L, 5_000L, "test")).use { read ->
+            assertTrue(read.complete, read.coverage.issues.toString())
+            assertEquals(2_000L, read.coverage.observedMs)
+            assertEquals(listOf("late"), read.observations.map { it.stamp.observationId })
         }
     }
 

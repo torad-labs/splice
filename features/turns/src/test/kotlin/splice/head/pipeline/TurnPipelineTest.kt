@@ -7,6 +7,7 @@ package splice.head.pipeline
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -445,6 +446,25 @@ class TurnPipelineTest {
         )
         assertEquals("terminal", rec.ending)
         assertTrue(rec.texts.isEmpty(), "the reasoning must not be sent as the answer: ${rec.texts}")
+    }
+
+    /** Reasoning, then a call the output cap cut: the client holds half a call, so the reasoning is not sent as the
+     *  answer, and the turn is neither empty nor an error. */
+    @Test
+    fun `a turn the output cap cut inside a call ends at max_tokens, not on the reasoning or an error`() = runTest {
+        val terminal = CollectingTerminal(
+            model = "claude-codex--gpt-5.6-sol",
+            usagePayload = { buildJsonObject { } },
+            voice = testVoice,
+        )
+        terminal.inputJsonDelta(terminal.openTool("toolu_1", "Write"), "{\"path\":\"a")
+        val cut = outcome("x".repeat(PROMOTED_CHARS)).copy(incomplete = true, shape = ResponseShape(callCut = true))
+        val tag = pipeline().finishStream(terminal, cut, meta("text"), elapsedMs = 1)
+        assertEquals("ok", tag)
+        assertEquals(200, terminal.httpStatus())
+        val body = terminal.responseBody()
+        assertEquals("max_tokens", body["stop_reason"]?.jsonPrimitive?.content)
+        assertEquals(JsonArray(emptyList()), body["content"], "no reasoning text and no half call")
     }
 
     // THE COMPACT HALF OF THE HONESTY GATE. Every case above builds `compact = false`, so only the

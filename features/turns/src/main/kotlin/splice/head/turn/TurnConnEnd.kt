@@ -41,10 +41,12 @@ internal class TurnConnEnd(
      *  its closed socket throws the JDK's bare IOException("Stream closed"), and in codex code mode that write
      *  happens outside the translator (the held writes drained into a new step's sink), so the raw IOException
      *  reaches here with ClientChannel's clientGone already set. It is sealed as CancellationSeal seals one:
-     *  nothing on the wire, a client_abort row, and no conn-reset count against the head. */
+     *  nothing on the wire, a client_abort row, and no conn-reset count against the head. A detached turn writes to
+     *  no socket and still has a reader, its hold or its recording ([splice.head.wire.ClientChannel.readerGone]), so
+     *  its socket failure is the upstream's, and the client's waiting re-send is told so. */
     suspend fun tryEmit(drive: TurnDrive, e: Throwable): Boolean {
         if (e !is IOException) return false
-        if (drive.channel.clientGone.get()) {
+        if (drive.channel.readerGone) {
             drive.emitter.abandon()
             // The line a finished abandonment writes, so this ending is in the log and not only in its row.
             log(telemetry.turnLine(drive, TurnOutcome.ClientAbandoned()))

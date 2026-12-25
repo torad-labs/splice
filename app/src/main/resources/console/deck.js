@@ -38,14 +38,9 @@ const DECK_PAGES = [
   let last = after[after.length - 1];
   for (const rail of document.querySelectorAll('aside.rail')) { last.after(rail); last = rail; }
   if (!body.classList.contains('no-comp')) {
-    at('<div class="comp-wrap" id="compWrap"><section class="glass comp" data-lens aria-label="Composer"><div class="chips" hidden></div>'
+    at('<div class="comp-wrap" id="compWrap"><section class="glass comp" data-lens aria-label="Composer">'
       + '<textarea rows="1" aria-label="Message"></textarea><div class="comp-foot">'
-      + '<button class="cbtn icon press" data-comp="attach" type="button" aria-label="Attach files"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>'
-      + '<input type="file" multiple hidden><div class="comp-ctrls">'
-      + '<button class="cbtn press" data-comp="model" type="button" aria-haspopup="dialog" aria-expanded="false"></button>'
-      + '<button class="cbtn press" data-comp="mode" type="button" aria-haspopup="menu" aria-expanded="false"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/></svg><span class="label"></span></button>'
-      + '</div><button class="cbtn icon press" data-comp="mic" type="button" aria-label="Dictate" aria-pressed="false"><svg class="ico" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>'
-      + '<button class="send press" type="button" aria-label="Send" disabled></button></div><div class="drop-hint" aria-hidden="true">Drop to attach</div></section>'
+      + '<button class="send press" type="button" aria-label="Send" disabled></button></div></section>'
       + '<div class="comp-context"></div></div>', 'after', last);
   }
   // every glass on the page is registered once the page's own script has drawn it
@@ -56,6 +51,8 @@ window.Deck = (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const h = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  /** what the daemon answered, in the kit's words: the refusal's own reason, or that splice did not answer */
+  const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   const fmt = n => Math.round(n).toLocaleString('en-US');
   const money = n => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const pct = u => Math.round(u * 100) + '%';
@@ -134,7 +131,7 @@ window.Deck = (() => {
     el.classList.add('is-entering');
     return DeckLens.materialise(el, false, px('--dur-mat') * 0.7).then(() => { if (el._shown !== shown) return; el.hidden = true; el.classList.remove('is-entering'); });
   }
-  /** a new glass surface (class names from shell.css: menu, lens, picker, suggest, or the page's own) */
+  /** a new glass surface (class names from shell.css: menu, lens, suggest, or the page's own) */
   function glass(cls, parent = document.body) { const g = h('div', 'glass ' + cls); g.hidden = true; g.setAttribute('data-lens', ''); parent.append(g); return g; }
 
   /* ---------- the layer stack: Escape closes the newest, a press outside closes it too ---------- */
@@ -259,17 +256,19 @@ window.Deck = (() => {
   addEventListener('resize', fitNeed);
 
   /* ---------- answering: a question and its options as a numbered list, the way Claude Code asks ----------
-     ask: { kind: 'dialog'|'input', tool?, what?, question, choices: [label, ...] }
+     ask: { kind: 'dialog'|'input', question, what?, partial?, choices: [label, ...] }, as askOf reads one: what is the rest of the
+       prompt, and partial says splice could not read that rest
      opts: { onAnswer(index, label, typed), waited?: 'text', compact?: bool }
      Keys 1 to 9 pick an option while the block has focus; the last option of a dialog, and "Something else",
      open a line to type what to do instead. */
   function answer(ask, opts = {}) {
     const box = h('div', 'ask' + (opts.compact ? ' compact' : '')); box.tabIndex = -1;
     const head = h('div', 'ask-head');
-    head.append(h('span', 'eyebrow', ask.kind === 'dialog' ? 'Permission' + (ask.tool ? ' · ' + ask.tool : '') : 'Question'));
+    head.append(h('span', 'eyebrow', ask.kind === 'dialog' ? 'Permission' : 'Question'));
     if (opts.waited) head.append(h('span', 'ask-wait', opts.waited));
     box.append(head, h('div', 'ask-q', ask.question));
     if (ask.what) box.append(h('pre', 'ask-cmd', ask.what));
+    if (ask.partial) box.append(h('p', 'faint small', 'Splice could not read the whole prompt. Check it in the terminal before you answer.'));
     const list = h('ol', 'opts');
     const typed = i => /something else|tell claude|differently/i.test(ask.choices[i]);
     let done = false;
@@ -286,7 +285,8 @@ window.Deck = (() => {
     };
     const finish = (i, text) => {
       done = true;
-      [...list.querySelectorAll('.opt')].forEach((b, j) => { b.disabled = true; b.classList.toggle('is-picked', j === i); });
+      list.querySelectorAll('button, input').forEach(b => { b.disabled = true; });
+      [...list.querySelectorAll('.opt')].forEach((b, j) => b.classList.toggle('is-picked', j === i));
       box.classList.add('is-answered');
       setTimeout(() => opts.onAnswer && opts.onAnswer(i, ask.choices[i], text), px('--dur') * 2);
     };
@@ -304,6 +304,39 @@ window.Deck = (() => {
       if (n >= 1 && n <= ask.choices.length) { e.preventDefault(); pick(n - 1); }
     });
     return box;
+  }
+
+  /** the question [row]'s transcript carries, when its call asks that one alone: a call that asks several shows them one
+   *  after another, and only the screen tells which one is up */
+  function askedOf(row) {
+    const asks = (row && row.last && row.last.asks) || [];
+    return asks.length === 1 && asks[0].options.length ? asks[0] : null;
+  }
+  /** what a session waits on, as answer() draws it: the question its transcript row carries, else the prompt on its
+   *  [screen] (GET .../screen) with all its client drew above the choices, so nothing is approved unseen. seen is that
+   *  prompt as it was read; sendAnswer returns it, and splice presses nothing once the screen shows another. */
+  function askOf(row, screen) {
+    const waiting = (row && row.waiting_for) || 'Needs you';
+    const asked = askedOf(row);
+    if (asked) {
+      return { kind: 'input', question: asked.question, choices: asked.options.slice(), picks: asked.options.map((_, i) => i + 1) };
+    }
+    if (!screen || !screen.choices || !screen.choices.length) return { kind: 'dialog', question: waiting, choices: [], picks: [] };
+    const panel = screen.panel || [];
+    const at = panel.findLastIndex(l => !l.framed && l.text.includes('?'));
+    const question = at < 0 ? screen.asked || waiting : panel[at].text.slice(0, panel[at].text.lastIndexOf('?') + 1);
+    return {
+      kind: row && row.last && row.last.asks ? 'input' : 'dialog', question, what: panel.map(l => l.text).filter((t, i) => i !== at || t !== question).join('\n'), partial: !panel.length,
+      choices: screen.choices.map(c => c.label), picks: screen.choices.map(c => c.choice), seen: { asked: screen.asked, panel: screen.panel },
+    };
+  }
+  /** Presses the [i]th choice of [ask] through [path], the answer route of the session [id] or of the team slot it sits
+   *  in, then sends the words typed for it. Answers whether all of it was taken, and that in words. */
+  async function sendAnswer(path, id, ask, i, typed) {
+    const res = await API.post(path, Object.assign({ choice: ask.picks[i], label: ask.choices[i] }, ask.seen));
+    if (!res.ok) return { ok: false, said: 'Not answered: ' + why(res) };
+    const told = typed ? await API.post('/api/sessions/' + encodeURIComponent(id) + '/say', { text: typed }) : res;
+    return told.ok ? { ok: true, said: 'Answered' } : { ok: false, said: 'Answered, but your words were not sent: ' + why(told) };
   }
 
   /* ---------- instruments: show, don't tell ---------- */
@@ -597,6 +630,6 @@ window.Deck = (() => {
   }
 
   const PAGES = DECK_PAGES.map(([file, name]) => ({ file: file + '.html', name }));
-  const api = { PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, answer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
+  const api = { PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
   return api;
 })();

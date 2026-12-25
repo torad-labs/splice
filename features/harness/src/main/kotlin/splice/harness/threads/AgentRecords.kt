@@ -3,8 +3,10 @@
 // provider produced, keyed by the content of the client's copy, on disk before the answer reaches the client, so every
 // later request of the session, after a restart too, puts it back byte for byte. Two daemons write here while one hands
 // over to the next, so a write adds to what the file holds then, under a lock, and a read follows the other's writes.
+// The calls of a session no request has used for a month are removed (RecordUpkeep).
 package splice.harness.threads
 
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
@@ -51,35 +53,62 @@ internal data class SessionCalls(val calls: List<KeptCall> = emptyList()) {
     fun with(call: KeptCall): SessionCalls = SessionCalls(calls.filter { it.key != call.key } + call)
 }
 
-/** Each session's kept calls, in memory and written under [dir] (one file a session) when the daemon has one. */
-internal class AgentRecords(private val dir: Path?, private val log: LogSink) {
+/** Each session's kept calls, in memory and written under [dir] (one file a session) when the daemon has one, as long
+ *  as [upkeep] says. */
+internal class AgentRecords(private val dir: Path?, private val log: LogSink, private val upkeep: RecordUpkeep) {
     private val sessions = ConcurrentHashMap<String, Held>()
 
     /** Session [session]'s calls, by key. */
-    fun of(session: String): Map<String, KeptCall> = current(session).calls.associateBy { it.key }
+    fun of(session: String): Map<String, KeptCall> {
+        val calls = current(session).calls
+        if (upkeep.due()) upkeep.scope.launch { clean() }
+        return calls.associateBy { it.key }
+    }
 
     /** Keeps [call] for [session], in place of one of the same key: on disk before it returns. */
     fun put(session: String, call: KeptCall) {
         val path = file(session)
         if (path == null) {
-            sessions.compute(session) { _, prior -> Held((prior?.calls ?: SessionCalls()).with(call), null) }
+            sessions.compute(session) { _, prior ->
+                Held((prior?.calls ?: SessionCalls()).with(call), null, upkeep.nowMs())
+            }
             return
         }
         Files.createDirectories(path.parent)
         TopologyFileLock.held(path.resolveSibling(LOCKED)) {
             val next = current(session).with(call)
             SecureFile.writeAtomic0600(path, lenientJson.encodeToString(SessionCalls.serializer(), next))
-            sessions[session] = Held(next, stamp(path))
+            sessions[session] = Held(next, stamp(path), upkeep.nowMs())
         }
+    }
+
+    /** Lets go of the sessions gone quiet, dates the files of the rest, which memory answers for, and removes the files
+     *  of the ones unused for a month. */
+    private fun clean() {
+        val folder = dir ?: return
+        sessions.values.removeIf { upkeep.idle(it.usedMs) }
+        if (!Files.isDirectory(folder)) return
+        val cleaned = Cancellables.runCatchingCancellable {
+            TopologyFileLock.held(folder.resolve(LOCKED)) {
+                sessions.keys.mapNotNull(::file).forEach(upkeep::used)
+                upkeep.unused(folder).forEach { Files.deleteIfExists(it) }
+            }
+        }
+        HandledFailures.recordResult(cleaned, "harness.agent_records.clean", log)
     }
 
     /** What the session keeps now: as this daemon last read or wrote it, unless the file has changed since. */
     private fun current(session: String): SessionCalls {
-        val path = file(session) ?: return sessions[session]?.calls ?: SessionCalls()
+        val held = sessions[session]
+        val path = file(session) ?: return held?.calls ?: SessionCalls()
+        if (held == null) upkeep.used(path)
         val stamp = stamp(path)
-        sessions[session]?.takeIf { it.stamp == stamp }?.let { return it.calls }
-        val calls = if (stamp == null) SessionCalls() else read(path) ?: SessionCalls()
-        sessions[session] = Held(calls, stamp)
+        val calls = when {
+            held != null && held.stamp == stamp -> held.calls
+            stamp == null -> SessionCalls()
+            else -> read(path) ?: SessionCalls()
+        }
+        sessions[session] = Held(calls, stamp, upkeep.nowMs())
         return calls
     }
 
@@ -105,8 +134,8 @@ internal class AgentRecords(private val dir: Path?, private val log: LogSink) {
     private fun digest(text: String): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
 
-    /** One session's calls as last read or written, and the file they were then. */
-    private data class Held(val calls: SessionCalls, val stamp: String?)
+    /** One session's calls as last read or written, the file they were then, and when they were last used. */
+    private data class Held(val calls: SessionCalls, val stamp: String?, val usedMs: Long)
 }
 
 /** why: one lock for the folder, beside its files: a write takes milliseconds, and a lock a session would double them. */

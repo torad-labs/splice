@@ -1,7 +1,8 @@
 // Calls in flight between sessions and holders. Every request a session sends gets a front-wide id, so many sessions
 // can share one server, and its answer goes back under the session's own id; a server's own request goes to the
-// session whose call is newest. A shared server's roots request is the one exception: it is answered with no roots
-// and reported to the daemon, never sent to one session, whose folder every other session on the copy would get.
+// session whose call is newest, and progress goes to the call it reports on. A shared server's roots request is the one
+// exception: it is answered with no roots and reported to the daemon, never sent to one session, whose folder every
+// other session on the copy would get.
 package splice.hub.relay
 
 import kotlinx.serialization.json.JsonArray
@@ -42,6 +43,12 @@ data class WireOutstanding(
     var backendSettled = false
     var recorded = false
     internal var toolResult: McpResultIdentity? = null
+
+    /** The client's own progress token, which the server never sees; null when it asked for no progress. */
+    internal var progressToken: JsonElement? = null
+
+    /** Whether the client asked for the tool list from its start, which is the part the daemon keeps. */
+    internal var listsTools = false
 }
 
 private class ForwardAdmission(
@@ -164,7 +171,7 @@ class Relay(
             conn.reply(UNAVAILABLE, Rpc.error(id, "the durable wire-key sequence is exhausted"))
             return
         }
-        val text = Rpc.with(msg, Rpc.ID, JsonPrimitive(key))
+        val text = Rpc.with(ProgressTokens.outgoing(msg, key), Rpc.ID, JsonPrimitive(key))
         val forward = ForwardAdmission(
             holder.generation,
             holder.link,
@@ -189,6 +196,8 @@ class Relay(
         )
         call.recorded = forward.link?.recorded == true
         call.toolResult = McpResultIdentities.fromCall(session.route.server, msg)
+        call.progressToken = ProgressTokens.of(msg)
+        call.listsTools = Rpc.listsTools(msg)
         wireOutstanding[key] = call
         resume.remember(holder)
         if (checkpoint()) {
@@ -405,8 +414,11 @@ internal class RelayInbound(
         }
     }
 
+    /** Hands the daemon the start of a server's tool list once, with its nextCursor when the server pages the list.
+     *  That replaces an older kept list, and a client asks the server itself for the pages after it. */
     private fun listed(holder: Holder, call: WireOutstanding, msg: JsonObject) {
-        val tools = msg[Rpc.RESULT]?.takeIf { call.method == Rpc.TOOLS_LIST && !holder.listed } ?: return
+        if (!call.listsTools || holder.listed) return
+        val tools = msg[Rpc.RESULT] as? JsonObject ?: return
         val route = call.session?.route ?: return
         holder.listed = true
         routes.keepListing(route, holder.init ?: JsonObject(emptyMap()), tools)
@@ -414,12 +426,26 @@ internal class RelayInbound(
 
     private fun told(holder: Holder, msg: JsonObject, method: String) {
         if (method == "notifications/tools/list_changed") holder.listed = false
-        if (method == CANCELLED) {
-            cancelled(holder, msg)
-        } else {
-            val text = Rpc.encode(msg)
-            sessions.values.filter { it.route.socket == holder.socket }.forEach { it.stream?.message(text) }
+        when (method) {
+            CANCELLED -> cancelled(holder, msg)
+            PROGRESS -> progressed(holder, msg)
+            else -> {
+                val text = Rpc.encode(msg)
+                sessions.values.filter { it.route.socket == holder.socket }.forEach { it.stream?.message(text) }
+            }
         }
+    }
+
+    /** Progress goes into the answer of the call it reports on, or to its session's stream when that client takes its
+     *  answer whole. Progress of a call nobody waits for any more is dropped. */
+    private fun progressed(holder: Holder, msg: JsonObject) {
+        val call = ProgressTokens.wireKey(msg)?.let(calls::get)
+            ?.takeIf { it.holder === holder && it.generation == holder.generation }
+            ?: return
+        val conn = call.conn ?: return
+        val token = call.progressToken ?: return
+        val text = Rpc.encode(ProgressTokens.incoming(msg, token))
+        if (conn.answering) conn.message(text) else call.session?.stream?.message(text)
     }
 
     private fun cancelled(holder: Holder, msg: JsonObject) {
@@ -445,6 +471,7 @@ private const val CALL_AT = "at"
 private const val CALL_RECORDED = "recorded"
 private const val CALL_TOOL_RESULT = "tool_result"
 internal const val CANCELLED = "notifications/cancelled"
+private const val PROGRESS = "notifications/progress"
 private const val REQUEST_ID = "requestId"
 private const val ROOTS_LIST = "roots/list"
 private const val MAX_RETAINED_FORWARD = 256

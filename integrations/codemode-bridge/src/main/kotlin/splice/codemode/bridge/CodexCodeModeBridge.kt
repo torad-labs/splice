@@ -115,7 +115,6 @@ public class CodexCodeModeBridge(
         require(config.retention.bytes > 0) { "code-mode retention.bytes must be positive" }
         require(config.retention.ttl.isPositive()) { "code-mode ttl must be positive" }
         require(sweepInterval.isPositive()) { "code-mode sweepInterval must be positive" }
-        require(config.bounds.maxSourceChars > 0) { "code-mode maxSourceChars must be positive" }
         require(config.bounds.maxOutputChars > 0) { "code-mode maxOutputChars must be positive" }
         require(config.bounds.maxCalls?.let { it > 0 } != false) { "code-mode maxCalls must be positive" }
         require(config.bounds.maxRounds?.let { it > 0 } != false) { "code-mode maxRounds must be positive" }
@@ -160,6 +159,7 @@ public class CodexCodeModeBridge(
     public suspend fun interruptActiveCells(sessionId: String, conversationKey: String): CodeModeInterruptOutcome =
         splice.codemode.bridge.stream.interrupt.CodeModeConversationInterrupts(
             registry,
+            clientScripts,
         ).interrupt(sessionId, conversationKey)
 
     /** #525 (2026-11-12): the head retires and finishes the turns it is answering beside the next daemon. The

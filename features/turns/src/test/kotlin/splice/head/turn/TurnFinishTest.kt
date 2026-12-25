@@ -853,8 +853,8 @@ class TurnFinishTest {
                 ),
             )
 
-            rig.usageStamp.stampKnownOnCancellation(drive)
-            rig.usageStamp.stampKnownOnCancellation(drive)
+            rig.usageStamp.stampKnown(drive)
+            rig.usageStamp.stampKnown(drive)
 
             val counters = drive.perf.snapshot().counters
             assertEquals(200L, counters["in_tokens"], "input is the latest completed raw round")
@@ -898,7 +898,7 @@ class TurnFinishTest {
         val emitter = CollectingTerminal("gpt-5.6-sol", UsagePayloadBuilder { buildJsonObject { } }, voice = testVoice)
         val drive = rig.drive(emitter)
         try {
-            rig.usageStamp.stampKnownOnCancellation(drive)
+            rig.usageStamp.stampKnown(drive)
 
             val counters = drive.perf.snapshot().counters
             assertTrue("in_tokens" !in counters)

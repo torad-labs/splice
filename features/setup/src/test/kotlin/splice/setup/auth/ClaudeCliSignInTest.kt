@@ -300,6 +300,68 @@ class ClaudeCliSignInTest {
         assertTrue(polls >= 2, "expected poll retry after rejected paste-back, got $polls")
     }
 
+    @Test
+    fun `a poll that gets no answer is asked again, and the sign-in still lands`() = runBlocking {
+        val lines = mutableListOf<String>()
+        val signedIn = buildJsonObject {
+            put("id", "login-1")
+            put("state", "signed_in")
+            put("label", "work")
+        }
+
+        val ok = following(lines, null, null, signedIn).login("claude", Topology())
+
+        assertTrue(ok, lines.toString())
+        assertEquals("splice: signed in as work", lines.last())
+        assertFalse(lines.any { "timed out" in it }, lines.toString())
+    }
+
+    /** The daemon answers no further than "restarting", so waiting for another state would never end. */
+    @Test
+    fun `a sign-in the daemon restarts to hold has landed`() = runBlocking {
+        val lines = mutableListOf<String>()
+        val restarting = buildJsonObject {
+            put("id", "login-1")
+            put("state", "restarting")
+            put("label", "work")
+        }
+
+        assertTrue(following(lines, restarting).login("claude", Topology()), lines.toString())
+        assertEquals("splice: signed in as work", lines.last())
+    }
+
+    @Test
+    fun `a daemon that no longer holds the sign-in ends it with its own words`() = runBlocking {
+        val lines = mutableListOf<String>()
+        val unknown = buildJsonObject { put("error", "unknown login id") }
+
+        assertFalse(following(lines, null, unknown).login("claude", Topology()), lines.toString())
+        assertEquals("splice: unknown login id", lines.last())
+    }
+
+    /** A sign-in the daemon started, which then answers each poll with the next of [polls]; null is no answer. */
+    private fun following(lines: MutableList<String>, vararg polls: JsonObject?): ClaudeCliSignIn {
+        val answers = polls.iterator()
+        val waiting = buildJsonObject {
+            put("id", "login-1")
+            put("state", "waiting")
+            put("browser_url", "https://claude.com/cai/oauth/authorize?fixture=poll")
+        }
+        val daemon = object : ClaudeCliSignInClient {
+            override fun mgmtKey(file: Path): String = "mgmt-key"
+            override fun getJson(url: String, key: String): JsonObject? = answers.next()
+            override fun postJson(url: String, key: String, body: String): JsonObject = waiting
+            override fun post(url: String, key: String, body: String) = CliHttpResponse(HttpStatus.OK, waiting)
+        }
+        return ClaudeCliSignIn(
+            output = TerminalOutput { lines += it },
+            browser = noBrowser,
+            stdin = BufferedReader(StringReader("")),
+            ticker = immediateTicker,
+            client = daemon,
+        )
+    }
+
     private fun offlineClient(): ClaudeCliSignInClient = object : ClaudeCliSignInClient {
         override fun mgmtKey(file: Path): String? = null
         override fun getJson(url: String, key: String): JsonObject? = null

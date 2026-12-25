@@ -38,8 +38,13 @@ public class PerfAccumulator(identity: PerfIdentity) :
             return PerfCoverage(
                 from,
                 until,
-                minOf(timeline.observed, (observedUntil - observedFrom).coerceAtLeast(0L)),
-                issues(view),
+                minOf(
+                    timeline.observed,
+                    observedUntil - observedFrom - timeline.skippedWithin(observedFrom, observedUntil),
+                ).coerceAtLeast(0L),
+                // The page outlives this process, so it carries only what bears on its own minute. Its minute is held
+                // whole, whatever the recorder has let go of, so retention has no part in it.
+                issues(view).filter { it.overlaps(from, until) },
                 listOf(status()),
             )
         }
@@ -50,12 +55,25 @@ public class PerfAccumulator(identity: PerfIdentity) :
     private var accepted = 0L
     private var mismatched = 0L
     private var recordingDrops = 0L
+    private val troubles = PerfMinuteIssues()
+    private val tallies = listOf(
+        PerfTally("cardinality_overflow") { scopes.exceeded },
+        PerfTally("gauge_overflow") { gauges.dropped },
+        PerfTally("active_handle_overflow") { lifecycle.dropped },
+        PerfTally("terminal_without_start") { lifecycle.orphanTerminals },
+        PerfTally("memory_budget_exhausted") { memory.rejected },
+        PerfTally("observation_dropped") { recordingDrops },
+    )
 
     override fun record(observation: PerfObservation): Boolean = synchronized(lock) {
         observed++
         when {
             closed -> false
-            observation.stamp.identity != identity -> { mismatched++; false }
+            observation.stamp.identity != identity -> {
+                mismatched++
+                troubles.mark("identity_mismatch", observation.stamp.wallMs)
+                false
+            }
             else -> accumulate(observation)
         }
     }
@@ -76,12 +94,20 @@ public class PerfAccumulator(identity: PerfIdentity) :
         if (!PerfMemoryBudget.beginSnapshot()) return unavailableSnapshot("snapshot_busy")
         try {
             val until = if (accepted == 0L) 0L else timeline.last + 1
+            // A series past the cap is missing from the totals for good, and from no minute.
+            val overflow = running.dropped.takeIf { it > 0 }?.let { PerfIssue("series_overflow", ACCUMULATOR, it) }
             PerfAggregateSnapshot(
                 identity,
                 timeline.first,
                 until,
                 running.points(timeline.first, until) + gauges.latest(until),
-                PerfCoverage(timeline.first, until, timeline.observed, issues(cells), listOf(status())),
+                PerfCoverage(
+                    timeline.first,
+                    timeline.last,
+                    timeline.observed,
+                    listOfNotNull(overflow) + issues(cells) + retention(cells),
+                    listOf(status()),
+                ),
             )
         } finally {
             PerfMemoryBudget.endSnapshot()
@@ -120,16 +146,18 @@ public class PerfAccumulator(identity: PerfIdentity) :
         val until = if (accepted == 0L) 0L else timeline.last + 1
         val points = copy.points(until)
         val from = points.minOfOrNull { it.fromMs } ?: timeline.first
+        val observedFrom = maxOf(from, timeline.first)
         return PerfAggregateSnapshot(
             identity,
             from,
             until,
             points,
+            // From the first observation to the last: a window of whole minutes between them is observed in full.
             PerfCoverage(
-                from,
-                until,
-                minOf(timeline.observed, (timeline.last - from).coerceAtLeast(0)),
-                issues(copy),
+                observedFrom,
+                timeline.last,
+                timeline.last - observedFrom - timeline.skippedWithin(observedFrom, timeline.last),
+                issues(copy) + retention(copy),
                 listOf(status()),
             ),
         )
@@ -148,10 +176,19 @@ public class PerfAccumulator(identity: PerfIdentity) :
         val at = if (event.kind == PerfEventKind.USAGE_RECORDED) {
             timeline.attributed(event.stamp)
         } else {
+            // An arrival brings two clock reads of its caller, the wall clock last, so a pause between them would read
+            // as a sleep. Every other stamp reads the wall clock first.
+            if (event.kind != PerfEventKind.REQUEST_ARRIVED) timeline.resume(event.stamp)?.let(::skip)
             timeline.advance(event.stamp)
         }
         cells.expire(timeline.last)
         gaugePreview.advance(cells, gauges, accepted, timeline.last)
+        val recorded = recordAt(event, at)
+        tallies.forEach { it.place(at, troubles) }
+        return recorded
+    }
+
+    private fun recordAt(event: PerfObservation, at: Long): Boolean {
         if (!lifecycle.record(event, at)) return false
         accepted++
         val recordUsage = acceptUsage(event)
@@ -162,6 +199,13 @@ public class PerfAccumulator(identity: PerfIdentity) :
             }
         }
         return recorded
+    }
+
+    /** Gauges held their readings up to the gap and take them up again after it; nothing was read in between. */
+    private fun skip(gap: PerfClockSpan) {
+        gaugePreview.advance(cells, gauges, accepted, gap.fromMs)
+        gauges.skip(gap)
+        gaugePreview.skip(gap)
     }
 
     private fun acceptUsage(event: PerfObservation): Boolean =
@@ -184,43 +228,26 @@ public class PerfAccumulator(identity: PerfIdentity) :
         }
     }
 
+    /** Each names the time it bears on, but for a recorder that has observed nothing at all. */
     private fun issues(view: PerfCells): List<PerfIssue> {
-        val counts = linkedMapOf(
-            "identity_mismatch" to mismatched,
-            "aggregate_overflow" to view.dropped,
-            "series_overflow" to running.dropped,
-            "cardinality_overflow" to scopes.exceeded,
-            "gauge_overflow" to gauges.dropped,
-            "active_handle_overflow" to lifecycle.dropped,
-            "terminal_without_start" to lifecycle.orphanTerminals,
-            "clock_discontinuity" to timeline.clockChanges,
-            "late_observation" to timeline.lateObservations,
-            "late_observation_expired" to view.expiredInputs,
-            "checkpoint_page_expired" to view.expiredDirtyPages,
-            "checkpoint_page_empty" to view.emptyPages,
-            "memory_budget_exhausted" to memory.rejected,
-            "observation_dropped" to recordingDrops,
-        )
-        val issues = counts.filterValues { it > 0 }.map { (code, count) -> PerfIssue(code, ACCUMULATOR, count) }
-        val retention = view.expiredBefore?.let {
-            listOf(
-                PerfIssue(
-                    "retention_expired",
-                    ACCUMULATOR,
-                    detail = "Intervals before $it expired",
-                    fromMs = Long.MIN_VALUE,
-                    untilMs = it,
-                ),
-            )
-        } ?: emptyList()
-        return issues + retention + if (accepted == 0L) {
-            listOf(
-                PerfIssue("no_observations", ACCUMULATOR),
-            )
-        } else {
-            emptyList()
-        }
+        val clock = timeline.gaps.map { it.issue(PERF_CLOCK_GAP) } +
+            timeline.disagreements.map { it.issue("clock_discontinuity") }
+        val none = if (accepted == 0L) listOf(PerfIssue("no_observations", ACCUMULATOR)) else emptyList()
+        return view.issues.list() + troubles.list() + clock + none
     }
+
+    /** The minutes the recorder no longer holds. Unlike a loss, their files can still answer for them. */
+    private fun retention(view: PerfCells): List<PerfIssue> = listOfNotNull(
+        view.expiredBefore?.let {
+            PerfIssue(
+                PERF_RETENTION_EXPIRED,
+                ACCUMULATOR,
+                detail = "Intervals before $it expired",
+                fromMs = Long.MIN_VALUE,
+                untilMs = it,
+            )
+        },
+    )
 
     public fun status(): PerfSinkStatus = synchronized(lock) {
         PerfSinkStatus(
@@ -234,4 +261,7 @@ public class PerfAccumulator(identity: PerfIdentity) :
         get() = synchronized(lock) { cells.dirtyPages.count() }
 }
 
-private const val ACCUMULATOR = "accumulator"
+/** The issue code of the minutes the recorder let go of. */
+public const val PERF_RETENTION_EXPIRED: String = "retention_expired"
+
+internal const val ACCUMULATOR = "accumulator"

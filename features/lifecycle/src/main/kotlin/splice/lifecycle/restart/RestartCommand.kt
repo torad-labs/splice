@@ -8,6 +8,7 @@ package splice.lifecycle.restart
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
@@ -25,6 +26,7 @@ import splice.lifecycle.upgrade.CompactionWait
 import splice.lifecycle.upgrade.CompactionWaitMode
 import splice.lifecycle.upgrade.InflightRead
 import splice.lifecycle.upgrade.JdkUpgradeInflight
+import splice.lifecycle.upgrade.RetiredDaemonWait
 import splice.storage.config.RunningJar
 import splice.storage.config.StatePaths
 import splice.topology.BootSettings
@@ -59,7 +61,7 @@ public class RestartCommand(
     public fun restart(
         expectedVersion: String = GATEWAY_VERSION,
         waitForCompactions: Boolean = true,
-        sockets: RestartSockets = RestartSockets { _, _ -> },
+        sockets: RestartSockets? = null,
         now: Boolean = false,
         waitAll: Boolean = false,
     ): Boolean {
@@ -139,6 +141,7 @@ public class RestartCommand(
 
     private fun targets(topology: Topology, location: LaunchTarget): RestartTargets = RestartTargets(
         listeners = topologyRead.listenerTargets(topology, location.controlPort),
+        server = topology.server.address,
         controlPort = location.controlPort,
         state = location.state,
         headPorts = topology.heads.values.map { it.port },
@@ -149,6 +152,7 @@ public class RestartCommand(
 
     private data class RestartTargets(
         val listeners: Map<String, ListenerSocketTarget>,
+        val server: ServerAddress?,
         val controlPort: Int,
         val state: StatePaths,
         val headPorts: List<Int>,
@@ -161,20 +165,34 @@ public class RestartCommand(
         targets: RestartTargets,
         expectedVersion: String,
         policy: WaitPolicy,
-        sockets: RestartSockets,
+        sockets: RestartSockets?,
     ): Boolean {
+        sockets?.refusal(unit, targets.server)?.let { why ->
+            output.line("splice: not restarting $unit: $why")
+            return false
+        }
         val port = targets.controlPort
+        val compactions = CompactionWait(output, JdkUpgradeInflight(env, port, keyFile = targets.state.mgmtKeyFile))
         val view = DaemonProbe.healthView(port)
         if (policy != WaitPolicy.NONE && view != null) {
-            val mode = if (policy == WaitPolicy.ALL || view.process.launcher != SHIM_VERSION) {
+            // An older launcher, or ports systemd does not hold as splice.toml names them, stops the daemon whole.
+            val handsOver = view.process.launcher == SHIM_VERSION &&
+                sockets?.stopsDaemon(unit, targets.listeners) != true
+            val mode = if (policy == WaitPolicy.ALL || !handsOver) {
                 CompactionWaitMode.ALL_REQUESTED
             } else {
                 CompactionWaitMode.STOPS_WHOLE_ONLY
             }
-            CompactionWait(output, JdkUpgradeInflight(env, port, keyFile = targets.state.mgmtKeyFile)).await(mode)
+            compactions.await(mode)
         }
-        sockets.prepare(unit, targets.listeners)
-        val restarted = coldStart.restartUnit(unit, port, expectedVersion)
+        sockets?.prepare(unit, targets.listeners)
+        val restarted = coldStart.restartUnit(unit, port, expectedVersion) { from ->
+            // The wait above left out what a hand-over keeps, and the unit's restart cuts it.
+            if (policy != WaitPolicy.NONE) {
+                RetiredDaemonWait(output).await(from, DaemonProbe.healthView(port)?.process?.pid)
+                compactions.await(CompactionWaitMode.ALL_REQUESTED)
+            }
+        }
         if (restarted) output.line("splice: daemon restarted")
         return restarted
     }

@@ -8,7 +8,6 @@
 package splice.server.pool
 
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.auth.AuthProvider
 import splice.core.auth.CredentialKey
 import splice.core.topology.ProviderConfig
@@ -57,17 +56,11 @@ internal sealed class PoolCheck {
     /** Asks [upstream] once. */
     abstract suspend fun ask(upstream: UpstreamConfig): ReadinessReading
 
-    /** [client]'s answer to [method] [url] if the whole of it, headers and body, came back within [timeout]; null if
-     *  none did. Java 21's request timeout ends at the headers. Interrupting the send cancels the exchange while its
-     *  body handler is still reading, so even an unfinished response cannot freeze this member's reading or keep it
-     *  advertised as ready. */
-    protected suspend fun within(
-        timeout: Duration,
-        client: LocalHttp,
-        method: String,
-        url: String,
-        body: String?,
-    ): LocalHttpReply? = withTimeoutOrNull(timeout.toMillis()) { runInterruptible { client(method, url, body) } }
+    /** [client]'s answer to [method] [url]; null if none came back whole, headers and body, within the time [CheckHttp]
+     *  gave the client. An unfinished response therefore cannot freeze this member's reading or keep it advertised as
+     *  ready, and a check cancelled with its pool interrupts the send. */
+    protected suspend fun answer(client: LocalHttp, method: String, url: String, body: String?): LocalHttpReply? =
+        runInterruptible { client(method, url, body) }
 
     /** `kind = "health"`: `GET /health` beside the server's API root with the headers a turn carries, up on any 2xx
      *  that comes back whole within [timeout]. */
@@ -80,7 +73,7 @@ internal sealed class PoolCheck {
         override val startHealthy: Boolean = true
 
         override suspend fun ask(upstream: UpstreamConfig): ReadinessReading {
-            val reply = within(timeout, http.with(headers.now()), "GET", upstream.healthUrl, null)
+            val reply = answer(http.with(headers.now()), "GET", upstream.healthUrl, null)
                 ?: return ReadinessReading(false, "no answer within ${timeout.seconds} s")
             return ReadinessReading(reply.status in OK_FROM until OK_BELOW, "HTTP ${reply.status}")
         }
@@ -98,7 +91,7 @@ internal sealed class PoolCheck {
     ) : PoolCheck() {
         override suspend fun ask(upstream: UpstreamConfig): ReadinessReading {
             val request = ready.readiness.request(upstream.base, model)
-            val reply = within(timeout, http.with(ready.headers()), "POST", request.url, request.body)
+            val reply = answer(http.with(ready.headers()), "POST", request.url, request.body)
                 ?: return ReadinessReading(false, "no answer within ${timeout.seconds} s")
             return ready.readiness.read(reply.status, reply.body)
         }

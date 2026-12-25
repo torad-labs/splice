@@ -55,7 +55,8 @@ internal class MuseCredentialStore(
     fun describe(holds: MuseMintHolds, poll: MusePollBackoff, invalidAccountLatch: InvalidGrantLatch): AuthDescription {
         val snapshot = read()
         return AuthDescription(
-            present = snapshot?.apiKey != null,
+            // An account token alone is a login too: the next lookup mints its key.
+            present = snapshot != null && (snapshot.apiKey != null || snapshot.accessToken != null),
             kind = "muse-oauth",
             fields = buildMap {
                 put("login", "device")

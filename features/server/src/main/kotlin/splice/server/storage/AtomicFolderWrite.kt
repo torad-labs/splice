@@ -17,7 +17,7 @@ internal class AtomicFolderWrite(
         val file = dir.resolve(key)
         try {
             Files.createDirectories(file.parent)
-            SecureFile.writeAtomic0600(file, String(bytes, Charsets.UTF_8))
+            SecureFile.writeAtomic0600(file, bytes)
             null
         } catch (e: IOException) {
             "could not write $file: ${SafeFailureText.render(e)}"

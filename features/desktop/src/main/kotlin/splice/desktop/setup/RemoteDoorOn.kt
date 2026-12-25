@@ -64,7 +64,7 @@ internal class RemoteDoorOn(
         unlisted(machine, models, model)?.let { return it }
         val first = projection.first(models).orEmpty()
         val relay = app.relay(door)
-        app.putInIsolated(relay)
+        val open = app.putInIsolated(relay)
         records.update { it.copy(on = true, replaced = null, remoteDoor = DesktopRemoteDoor(remote, machine)) }
         app.publishModels(relay, models)
         val why = when {
@@ -73,9 +73,8 @@ internal class RemoteDoorOn(
             else -> "the first model $machine lists"
         }
         return DesktopAct.Done(
-            "Claude (Splice) gateway mode is on $machine's door at $remote. Open Claude (Splice) in Applications " +
-                "(or `splice launch claude-desktop`; quit it first if it is open); your regular Claude Desktop stays " +
-                "untouched",
+            "Claude (Splice) gateway mode is on $machine's door at $remote. $open; quit it first if it is open. Your " +
+                "regular Claude Desktop stays untouched",
             "$first ($why)",
         )
     }

@@ -6,8 +6,6 @@ CatalogMetadata	build-logic/src/main/kotlin/splice/hygiene/CatalogMetadata.kt
 CatalogMetadata	features/models/src/main/kotlin/splice/models/catalog/CatalogBuild.kt
 ChannelReads	integrations/storage/src/main/kotlin/splice/storage/BackwardLines.kt
 ChannelReads	integrations/upstream/src/main/kotlin/splice/upstream/transport/ChannelReads.kt
-CodeModeHeap	integrations/codemode-bridge/src/main/kotlin/splice/codemode/bridge/state/CodeModeHeap.kt
-CodeModeHeap	integrations/codemode/src/main/kotlin/splice/codemode/CodeModeHeap.kt
 DaemonHealth	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeDaemon.kt
 DaemonHealth	integrations/daemon-client/src/main/kotlin/splice/daemonclient/DaemonHealth.kt
 Door	app/src/main/kotlin/splice/app/control/mount/ControlGuard.kt
@@ -20,8 +18,6 @@ FileStamp	integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/
 FileStamp	integrations/storage/src/main/kotlin/splice/storage/io/AgedFiles.kt
 GatewayRead	features/turns/src/main/kotlin/splice/head/GatewayTurn.kt
 GatewayRead	integrations/daemon-client/src/main/kotlin/splice/daemonclient/gateway/GatewayLineup.kt
-HeadLogin	integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt
-HeadLogin	integrations/claude-code/src/main/kotlin/splice/client/login/HeadLogin.kt
 HeadModels	core/src/main/kotlin/splice/core/topology/HeadModels.kt
 HeadModels	features/turns/src/main/kotlin/splice/head/HeadModels.kt
 HeadResolver	app/src/main/kotlin/splice/app/control/api/HeadResolver.kt
@@ -70,16 +66,12 @@ RecordChange	core/src/main/kotlin/splice/core/storage/StateRecords.kt
 RecordChange	features/harness/src/main/kotlin/splice/harness/threads/ThreadRecords.kt
 Refusal	features/server/src/main/kotlin/splice/server/relay/TurnAdmission.kt
 Refusal	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt
-Refusals	features/sessions/src/main/kotlin/splice/sessions/http/Refusal.kt
-Refusals	integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt
 ResolvedReasoning	features/models/src/main/kotlin/splice/models/catalog/CatalogBuild.kt
 ResolvedReasoning	integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/reasoning/ResponsesReasoningKnobs.kt
 RunningHelper	features/sessions/src/main/kotlin/splice/sessions/peer/helper/PeerHelper.kt
 RunningHelper	features/sessions/src/main/kotlin/splice/sessions/peercontrol/PeerPorts.kt
 RuntimeReading	features/accounts/src/main/kotlin/splice/accounts/availability/RuntimeHealth.kt
 RuntimeReading	integrations/observability/src/main/kotlin/splice/observability/runtime/RuntimeReading.kt
-Said	core/src/main/kotlin/splice/core/failure/SpliceLines.kt
-Said	integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt
 Sent	features/lifecycle/src/main/kotlin/splice/lifecycle/upgrade/UpgradeTransfer.kt
 Sent	features/share/src/main/kotlin/splice/share/server/HeadAnswers.kt
 SessionEnding	features/sessions/src/main/kotlin/splice/sessions/http/SessionEndingOf.kt

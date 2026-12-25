@@ -23,9 +23,10 @@ import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.sessions.command.hook.StreamDevice
 import splice.sessions.command.hook.StreamTerminal
-import splice.setup.DaemonUp
+import splice.setup.SetupHost
 import splice.setup.acp.DesktopAcpCommand
 import splice.setup.wizard.ManagedPolicyOutcome
+import splice.setup.wizard.SetupRecovery
 import splice.share.client.ShareAddress
 import splice.topology.TopologyStatePaths
 
@@ -40,23 +41,23 @@ internal fun interface DesktopConfirm {
 
 internal class DesktopCommand(
     private val env: EnvReader,
-    private val out: TerminalOutput,
-    private val err: TerminalOutput,
-    daemon: DaemonUp,
+    private val host: SetupHost,
     private val stdin: StreamTerminal = StreamDevice(),
     private val confirm: DesktopConfirm = DesktopConfirm(DefaultDesktopHooks::confirmAnswer),
     private val seatd: SeatdCompanion = SeatdInstaller(env),
-    private val hooks: DesktopCommandHooks = DefaultDesktopHooks.create(env, out, stdin, seatd),
+    private val hooks: DesktopCommandHooks =
+        DefaultDesktopHooks.create(env, host.out, SetupRecovery(host.out, stdin), seatd, host.restart),
     /** How another machine's door is asked before `on --door` changes anything (desktop-remote-door). */
     private val remoteDoors: RemoteDoorAsk = SharedRemoteDoors(),
 ) {
+    private val out = host.out
     private val said = DesktopSaid(out)
     private var lastError: String? = null
     private val trackingErr = TerminalOutput { line ->
         lastError = line
-        err.line(line)
+        host.err.line(line)
     }
-    private val client = DoorClient("desktop", env, trackingErr, daemon)
+    private val client = DoorClient("desktop", env, trackingErr, host.daemon)
     private val verbs = DoorVerbs(
         client,
         out,
@@ -67,11 +68,11 @@ internal class DesktopCommand(
     )
 
     suspend fun run(args: List<String>): Int = when {
-        args.firstOrNull() == "acp" -> DesktopAcpCommand(env, err).run(args.drop(1))
+        args.firstOrNull() == "acp" -> DesktopAcpCommand(env, host.err).run(args.drop(1))
         args == listOf("credential") ->
-            DesktopCredential(out, err).run(TopologyStatePaths(env).current().desktopKeyFile)
-        args.firstOrNull() == "launch" -> DesktopLaunch(env, err).run(args.drop(1))
-        args.firstOrNull() == "wrapper" -> DesktopWrapper(env, out, err).run(args.drop(1))
+            DesktopCredential(out, host.err).run(TopologyStatePaths(env).current().desktopKeyFile)
+        args.firstOrNull() == "launch" -> DesktopLaunch(env, host.err).run(args.drop(1))
+        args.firstOrNull() == "wrapper" -> DesktopWrapper(env, out, host.err).run(args.drop(1))
         args.firstOrNull() == "on" -> on(args)
         args == listOf("off") -> off(args)
         else -> verbs.run(args)
@@ -131,7 +132,7 @@ internal class DesktopCommand(
         out.line(SeatdAdvice.WITHOUT)
         val accepted = confirm.yes("${SeatdAdvice.SEATD_INSTALL_QUESTION} [y/N] ")
         val choice = if (accepted) SeatdChoice.OPTED_IN else SeatdChoice.DECLINED
-        SeatdConsent(env).save(choice)?.let(err::line)
+        SeatdConsent(env).save(choice)?.let(host.err::line)
         return accepted
     }
 

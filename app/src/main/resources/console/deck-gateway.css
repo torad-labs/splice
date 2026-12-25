@@ -118,6 +118,9 @@
 .gw-switch::after { content: ""; position: absolute; top: var(--gw-toggle-pad); left: var(--gw-toggle-pad); width: var(--gw-toggle-knob); height: var(--gw-toggle-knob); border-radius: 50%; background: var(--ink); transition: transform var(--dur) var(--ease); }
 .gw-switch[aria-checked="true"]::after { transform: translateX(var(--gw-toggle-shift)); }
 
+/* while a save is out every control that saves waits for its answer */
+.gw :is(.btn, .gw-switch, .gw-select, .gw-seg button):disabled { opacity: var(--gw-dim-opacity); cursor: wait; }
+
 /* Defaults & Links */
 .gw-defaults-grid { display: grid; grid-template-columns: repeat(var(--gw-cols-2), minmax(0, 1fr)); gap: var(--gw-gap); align-items: start; }
 @media (max-width: 64rem) {

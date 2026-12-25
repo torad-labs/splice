@@ -53,6 +53,8 @@ public data class SentRecord(
     public val bytes: Int,
     public val outcome: SendOutcome,
     public val digest: String? = null,
+    /** The target as the caller named it, which a repeat of the send names again; [to] is what it resolved to. */
+    public val asked: String? = null,
 )
 
 /** C's journal, outbox log and webhook client, per peer, as the routes use them. */

@@ -5,6 +5,7 @@ package splice.models.list
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.topology.AuthConfig
@@ -248,6 +249,29 @@ class ModelsProbeTest {
     }
 
     private val forwarding = provider(Dialect.ANTHROPIC_PASSTHROUGH, TEST_BASE, kind = "client")
+
+    /** Where the list [provider] publishes is kept when [credentials] sign the ask. The key an offline start looks
+     *  under is the same one, or the list would never be found again. */
+    private fun keptUnder(provider: ProviderConfig, credentials: ModelCredentialSource): String {
+        val probe = ModelsProbe(http = { _, _ -> ok(EMPTY_LIST) }, credentials = credentials)
+        val kept = checkNotNull(probe.probe("test", provider, env).cacheKey)
+        assertEquals(kept, probe.cacheKey("test", provider, env), "an offline start reads the list this ask kept")
+        return kept
+    }
+
+    // Kimi's token renews several times an hour, and each renewal used to leave another list on disk for good.
+    @Test
+    fun `a renewed token keeps the same list, while another login or another API key keeps its own`() {
+        fun signedWith(token: String) = ModelCredentialSource { _, _, _ -> token }
+        val oauth = provider(kind = "kimi-oauth")
+        val first = keptUnder(oauth, signedWith("token-1"))
+        assertEquals(first, keptUnder(oauth, signedWith("token-2")), "a renewal is the same login")
+        val otherLogin = oauth.copy(auth = oauth.auth.copy(file = "/synthetic/other-login.json"))
+        assertNotEquals(first, keptUnder(otherLogin, signedWith("token-1")))
+        assertEquals(keptUnder(forwarding, added("token-1")), keptUnder(forwarding, added("token-2")))
+        assertNotEquals(keptUnder(provider(), signedWith("key-1")), keptUnder(provider(), signedWith("key-2")))
+        assertFalse("token-1" in first, first)
+    }
 
     @Test
     fun `an added Claude account the endpoint refuses passes the ask to the next, whose list the head gets`() {

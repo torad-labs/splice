@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.lifecycle.seatd.SeatdCompanion
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
@@ -270,9 +271,12 @@ class SeatdTouchpointsTest(@param:TempDir private val home: Path) {
         val output = TerminalOutput { said.appendLine(it) }
         return DesktopCommand(
             env,
-            output,
-            output,
-            daemon = DaemonUp { false },
+            TestHost.host.copy(
+                out = output,
+                err = output,
+                daemon = DaemonUp { false },
+                restart = DaemonRestart { error("this test restarts no daemon") },
+            ),
             stdin = StreamTerminal { answer != null },
             confirm = DesktopConfirm { question ->
                 said.appendLine(question)

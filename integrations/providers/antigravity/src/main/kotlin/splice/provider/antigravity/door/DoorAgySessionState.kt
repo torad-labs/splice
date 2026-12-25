@@ -19,7 +19,7 @@ internal data class SessionSnapshot(
     val session: AgySession?,
     val mcpApplied: Boolean,
     val activePrompt: ActivePrompt?,
-    val processedMessages: Int,
+    val heard: List<String>,
 )
 
 private class PendingTeardown(
@@ -56,26 +56,30 @@ internal class DoorAgySessionState(
     private var session: AgySession? = null
     private var mcpApplied: Boolean = false
     private var activePrompt: ActivePrompt? = null
-    private var processedMessages: Int = 0
+
+    /** What agy's session holds: the conversation of the last turn it completed, with its own answer; empty before
+     *  the first. */
+    private var heard: List<String> = emptyList()
+    private val digests = DoorDigests()
     private var turnRunning: Boolean = false
     private var closed: Boolean = false
+    private var unusable: Boolean = false
 
-    @Volatile
-    var dead: Boolean = false
-        private set
+    /** True once no further turn can run here: a turn left agy unusable, or agy ended by itself, even between turns. */
+    val dead: Boolean get() = synchronized(lock) { unusable || session?.ended == true }
 
     fun isClosed(): Boolean = synchronized(lock) { closed }
 
     fun snapshot(): SessionSnapshot = synchronized(lock) {
-        SessionSnapshot(closed, dead, session, mcpApplied, activePrompt, processedMessages)
+        SessionSnapshot(closed, dead, session, mcpApplied, activePrompt, heard)
     }
 
     fun markDead() {
-        synchronized(lock) { dead = true }
+        synchronized(lock) { unusable = true }
     }
 
     fun enterTurn(): Boolean = synchronized(lock) {
-        if (closed || dead) return@synchronized false
+        if (closed || unusable) return@synchronized false
         turnRunning = true
         true
     }
@@ -91,7 +95,7 @@ internal class DoorAgySessionState(
     fun close() {
         val teardown = synchronized(lock) {
             closed = true
-            dead = true
+            unusable = true
             takeTeardownLocked(removeScratch = !turnRunning)
         }
         teardown.run(bridge, log)
@@ -145,13 +149,19 @@ internal class DoorAgySessionState(
     fun endPrompt(mailbox: PromptMailbox?, reason: String, markDead: Boolean) {
         synchronized(lock) {
             if (mailbox == null || activePrompt?.mailbox === mailbox) activePrompt = null
-            if (markDead) dead = true
+            if (markDead) unusable = true
         }
         if (mailbox != null) bridge.endPrompt(mailbox, reason)
     }
 
-    fun settle(outcome: DoorAgyTurnResult, ask: DoorAgyAsk, prompt: ActivePrompt): DoorAgyTurnResult = when (outcome) {
-        is DoorAgyTurnResult.Completed -> settleCompleted(outcome, ask, prompt)
+    /** Records how the turn [ask] on [prompt] came out, having said [answer]. */
+    fun settle(
+        outcome: DoorAgyTurnResult,
+        ask: DoorAgyAsk,
+        prompt: ActivePrompt,
+        answer: String,
+    ): DoorAgyTurnResult = when (outcome) {
+        is DoorAgyTurnResult.Completed -> settleCompleted(outcome, ask, prompt, answer)
         is DoorAgyTurnResult.Failed -> {
             endPrompt(prompt.mailbox, outcome.message, markDead = true)
             outcome
@@ -162,6 +172,7 @@ internal class DoorAgySessionState(
         outcome: DoorAgyTurnResult.Completed,
         ask: DoorAgyAsk,
         prompt: ActivePrompt,
+        answer: String,
     ): DoorAgyTurnResult {
         if (outcome.hasToolUse) {
             if (!isClosed()) return outcome
@@ -170,7 +181,7 @@ internal class DoorAgySessionState(
         }
         synchronized(lock) {
             if (activePrompt === prompt) activePrompt = null
-            if (!closed) processedMessages = ask.transcript.messageCount + 1
+            if (!closed) heard = ask.transcript.said + digests.answer(answer)
         }
         bridge.endPrompt(prompt.mailbox, "prompt completed")
         return outcome

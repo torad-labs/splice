@@ -59,7 +59,7 @@ class DaemonLaunchTest {
         val java = Files.writeString(
             bin.resolve("java"),
             "#!/bin/sh\nprintf 'argv:%s\\n' \"\$@\"\n" +
-                "echo supervision:\$SPLICE_GENERATIONS:\$SPLICE_SUCCEEDS\necho argv-end\n",
+                "echo supervision:\$SPLICE_GENERATIONS:\$SPLICE_SUCCEEDS:\$INVOCATION_ID\necho argv-end\n",
         )
         assertTrue(java.toFile().setExecutable(true), "the java stub must be executable")
         val logs = tmp.resolve("logs")
@@ -73,6 +73,8 @@ class DaemonLaunchTest {
             remove("SPLICE_JVM_OPTS")
             put("SPLICE_GENERATIONS", "parent-shim")
             put("SPLICE_SUCCEEDS", "123")
+            // A desktop terminal inherits this from the unit above it; a console Restart of the daemon reads it.
+            put("INVOCATION_ID", "the-terminal's-unit")
         }
         assertEquals(0, script.start().waitFor(), "the launch script itself exits 0")
 
@@ -81,7 +83,7 @@ class DaemonLaunchTest {
         val deadline = System.nanoTime() + STUB_WAIT_NANOS
         while (!Files.readString(bootLog).contains("argv-end") && System.nanoTime() < deadline) Thread.onSpinWait()
         val lines = Files.readAllLines(bootLog)
-        assertTrue("supervision::" in lines, "a standalone daemon inherited a different daemon's supervisor: $lines")
+        assertTrue("supervision:::" in lines, "a standalone daemon inherited a different daemon's supervisor: $lines")
         val argv = lines.filter { it.startsWith("argv:") }.map { it.removePrefix("argv:") }
         assertEquals(listOf("daemon", BOOT_LOG_FLAG), argv.dropWhile { it != "daemon" }, "the daemon's argv: $argv")
     }

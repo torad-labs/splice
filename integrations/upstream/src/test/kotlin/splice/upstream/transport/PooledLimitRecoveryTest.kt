@@ -58,7 +58,7 @@ class PooledLimitRecoveryTest {
         var now = 0L
         val cooldown = RateLimitCooldown(ElapsedClock { now })
         val cause = FailureCause.Provider.Limited(Lift.Unstated, LimitWindow.BILLING_CYCLE)
-        cooldown.limitLeft(LimitLeft(cause.lift, null, null, null, true, cause), RetryNotice {})
+        cooldown.limitLeft(LimitLeft(cause.lift, null, null, true, cause), RetryNotice {})
         now = 19_000L
         HttpClient(MockEngine { error("a known exhausted credential must not be posted again") }).use { http ->
             val client = UpstreamClient(totalTimeoutMs = 60_000L, client = http, clock = ElapsedClock { now })

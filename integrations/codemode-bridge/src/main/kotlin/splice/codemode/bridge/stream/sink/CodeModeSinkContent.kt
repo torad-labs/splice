@@ -90,6 +90,11 @@ internal class CodeModeSinkContent(private val core: CodeModeSinkCore) : BlockDe
         core.write { core.blocks.closeAll(it) }
     }
 
+    /** The client step's sink may hold an earlier source round's output, which this round's [discard] must leave. */
+    override fun roundBegins() {
+        core.target?.roundBegins()
+    }
+
     /** A websocket round re-served over SSE answers on this same sink, so its draft is dropped whole and at once:
      *  what the client step holds, the block mappings that name the dropped blocks (a later closeAll would close
      *  them on a buffer that no longer opens them), the writes still waiting for a step, and the continuity the

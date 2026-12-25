@@ -1,5 +1,5 @@
 // The mod that runs GPT's scripts inside a Claude Code session, driven by a stand-in for Claude Code and for Splice.
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Register } from "claude-code";
 import { register } from "../src/main/resources/splice-scripts/register.ts";
@@ -23,6 +23,11 @@ class Session {
   /** What the script's own calls handed Splice. */
   readonly sent: unknown[] = [];
 
+  /** Runs before each request reaches Splice; one that throws never gets there. */
+  reaches: (requests: number) => void = () => undefined;
+  requests = 0;
+  sleptMs = 0;
+
   constructor(readonly levels: number, readonly read: { text: string; result?: unknown } = { text: "beta" }) {
     const on = (event: string, matcher: unknown, hook?: Hook) => {
       if (event !== "tool.run" || !hook) return;
@@ -44,9 +49,14 @@ class Session {
   readonly #engine = {
     fs: { read: async () => "authorization: Bearer test" },
     ui: { invalidate: () => undefined },
-    clock: { sleep: async () => undefined },
+    clock: { sleep: async (ms: number) => void (this.sleptMs += ms) },
     agent: { call: async ({ tool, input }: Call) => tool === "Agent" ? { text: await this.script(Number(input.prompt)) } : this.#read() },
-    http: { fetch: async (url: string, init: { body: string }) => ({ ok: true, status: 200, text: await this.#step(url, init.body) }) },
+    http: {
+      fetch: async (url: string, init: { body: string }) => {
+        this.reaches(++this.requests);
+        return { ok: true, status: 200, text: await this.#step(url, init.body) };
+      },
+    },
   };
 
   /** As Claude Code answers a plugin's Read: a hook around the call sees a PDF's page images, the answer does not. */
@@ -126,4 +136,29 @@ test("images too large for a script to carry are named as left out", async () =>
     id: "a",
     text: "PDF file read: a.pdf\n[images left out: too large for a script to carry]",
   });
+});
+
+test("a long wait for the next step that is cut off is asked again", async () => {
+  const session = new Session(1);
+  const began = Date.now();
+  session.reaches = requests => {
+    if (requests !== 2) return;
+    setSystemTime(began + 3 * 60_000);
+    throw new Error("the connection dropped");
+  };
+  try {
+    expect(await session.script(1)).toBe("script(beta)");
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("a script whose Splice stays away for a minute says so", async () => {
+  const session = new Session(1);
+  session.reaches = () => {
+    throw new Error("connection refused");
+  };
+  expect(await session.script(1)).toStartWith("Script failed\nSplice could not be reached for a minute.");
+  expect(session.sleptMs).toBeGreaterThanOrEqual(60_000);
+  expect(session.sleptMs).toBeLessThan(63_000);
 });

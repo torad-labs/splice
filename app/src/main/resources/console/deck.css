@@ -309,7 +309,6 @@
   --r-card: 1.7rem;
   --card-pad: 0.6rem;
   --r-ctl: calc(var(--r-card) - var(--card-pad));
-  --cbtn-h: 2.6rem;
   --send-d: 2.6rem;
   --send-hover: 1.05;
   --send-ico: 1rem;
@@ -319,21 +318,7 @@
   --comp-text-max: 14rem;
   --pdot: 0.55rem;
   --chev: 0.85rem;
-  --chev-op: 0.6;
-  --glyph-w: 0.85rem;
-  --glyph-h: 1rem;
-  --glyph-off: 0.22;
-  --chip-h: 2.2rem;
-  --chip-max: 16rem;
-  --chip-x: 1.6rem;
-  --chip-ico: 0.8rem;
   --ctx-h: 1.6rem;
-  --picker-w: 46rem;
-  --picker-h: 24rem;
-  --pk-rail-w: 4rem;
-  --pk-effort-w: 13rem;
-  --pk-prov-s: 2.8rem;
-  --pk-dot: 0.8rem;
   --suggest-w: 26rem;
   --suggest-h: 22rem;
   --comp-stack-h: 10.5rem;
@@ -527,7 +512,7 @@ a.btn { text-decoration: none; }
 .glass::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; box-shadow: 0 var(--glass-shadow-y) var(--glass-shadow-blur) rgb(from var(--glass-shadow) r g b / calc(alpha * var(--mat))); }
 .glass::after { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; box-shadow: inset 0 var(--vol-top-y) var(--vol-blur) var(--vol-spread) var(--vol-top), inset 0 calc(-1 * var(--vol-bot-y)) var(--vol-blur) var(--vol-spread) var(--vol-bot); background: radial-gradient(circle var(--glass-glow-r) at var(--lx, var(--light-x0)) var(--ly, 0), var(--glass-glow), transparent var(--fade-stop)); }
 /* a panel that opens over the page stands one tone above the panels that hold it */
-.lens, .menu, .picker, .suggest, .find, .comp { --glass-bg: var(--raised-glass); --rim: var(--raised-rim); }
+.lens, .menu, .suggest, .find, .comp { --glass-bg: var(--raised-glass); --rim: var(--raised-rim); }
 /* top: two separate glasses, both capsules. Wordmark is a title: it sits on the field, not on glass. */
 .brand { flex: none; display: flex; align-items: center; gap: var(--sp-3); padding: 0 var(--sp-2) 0 var(--sp-4); color: var(--ink); text-decoration: none; }
 .brand b { font-weight: var(--w-med); font-size: var(--fs-brand); letter-spacing: var(--track-brand); }
@@ -631,71 +616,35 @@ a.btn { text-decoration: none; }
 .menu button .sub { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); }
 .menu button.danger { color: var(--vermilion); }
 .menu hr { border: 0; height: var(--hair); background: var(--hairline); margin: var(--sp-1) var(--sp-3); }
-/* composer, after T3 Code's: always open, one control for model and effort, permissions, and a round send */
+/* composer: always open, a text box and a round send */
 .comp-wrap { position: fixed; z-index: var(--z-comp); left: 50%; bottom: var(--edge); width: min(var(--comp-w), calc(100% - var(--side-clear) - var(--side-clear))); transform: translateX(calc(-1 * 50%)); display: grid; gap: var(--sp-2); }
 .comp { position: relative; border-radius: var(--r-card); padding: var(--card-pad); display: grid; gap: var(--sp-1);
   --lens-bezel: var(--comp-bezel); --lens-depth: var(--comp-depth); --lens-frost: var(--comp-frost); --core-a: var(--comp-core-a);
   transition: --mat var(--dur) var(--ease); }
-.comp:focus-within, .comp.is-drop { --core-a: var(--comp-open-a); }
+.comp:focus-within { --core-a: var(--comp-open-a); }
 .comp textarea { width: 100%; min-height: var(--comp-line); max-height: var(--comp-text-max); resize: none; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-comp); line-height: var(--lh); padding: var(--sp-3) var(--sp-3) var(--sp-1); overflow-y: auto; scrollbar-width: none; }
 .comp textarea::placeholder { color: var(--ink-faint); }
-.comp-foot { display: flex; align-items: center; gap: var(--sp-1); }
-.comp-ctrls { margin-left: auto; display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
-.cbtn { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: var(--sp-2); height: var(--cbtn-h); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--ink-quiet); font-size: var(--fs-small); font-weight: var(--w-med); white-space: nowrap; cursor: pointer; transition: background var(--dur-fast), color var(--dur-fast); }
-.cbtn:hover, .cbtn[aria-expanded="true"], .cbtn[aria-pressed="true"] { background: var(--fill); color: var(--ink); }
-.cbtn.icon { width: var(--cbtn-h); padding: 0; justify-content: center; }
-.cbtn .pdot { width: var(--pdot); height: var(--pdot); border-radius: 50%; background: var(--pc); flex: none; }
-.cbtn .chev { width: var(--chev); height: var(--chev); fill: none; stroke: currentColor; stroke-width: var(--ico-stroke); opacity: var(--chev-op); }
-[data-comp="mic"][aria-pressed="true"] { color: var(--vermilion); }
-[data-comp="mic"][aria-pressed="true"] .ico { animation: pulse var(--pulse) ease-in-out infinite; }
-.glyph { width: var(--glyph-w); height: var(--glyph-h); flex: none; fill: currentColor; }
-.glyph .off { opacity: var(--glyph-off); }
-.send { flex: none; position: relative; overflow: hidden; display: grid; place-items: center; width: var(--send-d); height: var(--send-d); margin-left: var(--sp-1); border: 0; border-radius: 50%; background: var(--primary-bg); color: var(--primary-ink); cursor: pointer; transition: transform var(--dur-fast) var(--ease), background var(--dur-fast); }
+.comp-foot { display: flex; justify-content: flex-end; }
+.send { flex: none; position: relative; overflow: hidden; display: grid; place-items: center; width: var(--send-d); height: var(--send-d); border: 0; border-radius: 50%; background: var(--primary-bg); color: var(--primary-ink); cursor: pointer; transition: transform var(--dur-fast) var(--ease), background var(--dur-fast); }
 .send:hover:not(:disabled) { transform: scale(var(--send-hover)); }
 .send:disabled { background: var(--fill); color: var(--ink-faint); cursor: default; }
 .send.is-running { background: var(--fill-on); color: var(--ink); }
 .send svg { width: var(--send-ico); height: var(--send-ico); fill: none; stroke: currentColor; stroke-width: var(--send-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .send.is-running svg { fill: currentColor; stroke: none; }
-.chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-1) 0; }
-.chip { display: inline-flex; align-items: center; gap: var(--sp-2); height: var(--chip-h); padding: 0 var(--sp-1) 0 var(--sp-3); border-radius: var(--r-ctl); background: var(--fill); font-size: var(--fs-small); max-width: var(--chip-max); }
-.chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip .size { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); }
-.chip button { display: grid; place-items: center; width: var(--chip-x); height: var(--chip-x); border: 0; border-radius: 50%; background: transparent; color: var(--ink-faint); cursor: pointer; }
-.chip button:hover { background: var(--fill-hover); color: var(--ink); }
-.chip button .ico { width: var(--chip-ico); height: var(--chip-ico); }
-.drop-hint { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: var(--fill); color: var(--ink); font-weight: var(--w-med); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast); }
-.comp.is-drop .drop-hint { opacity: 1; }
 /* the context strip sits on the field under the card: where the prompt runs, and how to send */
 .comp-context { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: 0 var(--sp-4); font-size: var(--fs-small); color: var(--ink-faint); min-height: var(--ctx-h); }
 .comp-context .where { display: flex; align-items: center; gap: var(--sp-2); color: var(--ink-quiet); min-width: 0; }
 .comp-context .where span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .comp-context kbd { font-family: var(--font-data); font-size: var(--fs-micro); }
 .comp-context .keys { white-space: nowrap; }
-/* model and effort picker: providers, models, effort, side by side; grows out of its button */
-.picker { z-index: var(--z-menu); width: var(--picker-w); height: var(--picker-h); border-radius: var(--r-menu); display: grid; grid-template-columns: var(--pk-rail-w) 1fr var(--pk-effort-w); overflow: hidden;
-  --lens-bezel: var(--menu-bezel); --lens-depth: var(--menu-depth); --lens-frost: var(--menu-frost); --core-a: var(--menu-core-a);
-  transform-origin: var(--ox, 0) var(--oy, 100%); transition: transform var(--dur) var(--ease), --mat var(--dur) var(--ease); }
-.picker.is-entering, .suggest.is-entering { transform: scale(var(--morph-from)); }
-.picker > *, .suggest > * { transition: opacity var(--dur-fast); }
-.picker.is-entering > *, .suggest.is-entering > * { opacity: 0; }
-.pk-rail { display: grid; align-content: start; justify-items: center; gap: var(--sp-1); padding: var(--sp-2) 0; background: var(--fill); overflow-y: auto; scrollbar-width: none; }
-.pk-prov { position: relative; display: grid; place-items: center; width: var(--pk-prov-s); height: var(--pk-prov-s); border: 0; border-radius: var(--r-item); background: transparent; cursor: pointer; }
-.pk-prov:hover { background: var(--fill-hover); }
-.pk-prov[aria-pressed="true"] { background: var(--fill-on); }
-.pk-prov .lamp { --c: var(--pc); width: var(--pk-dot); height: var(--pk-dot); }
-.pk-models { display: grid; grid-template-rows: auto 1fr; min-height: 0; border-right: var(--hair) solid var(--hairline); }
-.pk-search { border: 0; border-bottom: var(--hair) solid var(--hairline); background: transparent; color: var(--ink); font: inherit; font-size: var(--fs-body); padding: var(--sp-3) var(--sp-4); outline: none; }
-.pk-search::placeholder { color: var(--ink-faint); }
-.pk-list, .pk-effort { min-height: 0; overflow-y: auto; scrollbar-width: none; padding: var(--sp-2); display: grid; align-content: start; }
-.pk-effort .eyebrow { padding: var(--sp-2) var(--sp-3) var(--sp-1); }
-.pk-group { padding: var(--sp-2) var(--sp-3) var(--sp-1); }
+.suggest.is-entering { transform: scale(var(--morph-from)); }
+.suggest > * { transition: opacity var(--dur-fast); }
+.suggest.is-entering > * { opacity: 0; }
 .pk-row, .sg-row { position: relative; overflow: hidden; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--sp-2); min-height: var(--btn-h); padding: var(--sp-1) var(--sp-3); border: 0; border-radius: var(--r-item); background: transparent; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
 .pk-row:hover, .pk-row:focus-visible, .sg-row:hover, .sg-row.is-active { background: var(--fill-hover); outline: none; }
 .pk-row .nm, .sg-row .nm { font-size: var(--fs-body); line-height: var(--lh-tight); }
 .pk-row .sub, .sg-row .sub { display: block; font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-faint); }
-.pk-row .lead { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .pk-row .ico, .sg-row .ico { width: var(--chev); height: var(--chev); }
-.pk-empty { padding: var(--sp-3); color: var(--ink-faint); font-size: var(--fs-small); }
 /* @ and / suggestions */
 .suggest { z-index: var(--z-menu); width: var(--suggest-w); max-height: var(--suggest-h); overflow-y: auto; scrollbar-width: none; border-radius: var(--r-menu); padding: var(--menu-pad); display: grid; align-content: start;
   --lens-bezel: var(--menu-bezel); --lens-depth: var(--menu-depth); --lens-frost: var(--menu-frost); --core-a: var(--menu-core-a);
@@ -729,10 +678,8 @@ a.btn { text-decoration: none; }
   .need-float { top: auto; right: auto; left: var(--edge); bottom: calc(var(--edge) + var(--comp-stack-h) + var(--gap)); }
   .figs, .scale span.zone-label { display: none; }
   .lens { width: calc(100% - var(--side-clear) - var(--side-clear)); }
-  /* a phone: the composer keeps what it needs to send — the mode is its shield alone, dictation and the key hints go */
-  [data-comp="mode"] .label, [data-comp="mic"], .comp-context .keys { display: none; }
-  .picker { width: calc(100% - var(--edge) - var(--edge)); grid-template-columns: var(--pk-rail-w) 1fr; }
-  .pk-effort { display: none; }
+  /* a phone has no Enter to hint at */
+  .comp-context .keys { display: none; }
 }
 .no-t, .no-t > * { transition: none !important; }
 /* pages without a rail give its column back to the field */
@@ -763,6 +710,7 @@ body.no-rail-l .nav { left: var(--edge); }
 .opt-say input:focus { background: var(--fill-hover); }
 .ask.compact { gap: var(--sp-2); }
 .ask.compact .ask-q { font-size: var(--fs-body); }
+.ask.compact .ask-cmd { max-height: var(--comp-text-max); overflow-y: auto; }
 .ask.compact .opt { min-height: var(--btn-h); font-size: var(--fs-small); }
 
 /* instruments: a sparkline, a strip of states, numbers that roll */

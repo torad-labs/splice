@@ -52,6 +52,8 @@ internal class EmptyAnswerRetry(
     /** Failure-handling slice 2: where the re-send is told, as an empty answer the turn asks again for. */
     private val recovering: Recovering = Recovering {},
 ) {
+    private val rounds = RoundSplice()
+
     /** [body] posted, then posted again for as long as its round comes back empty and the engine asks again. Every
      *  empty round before the last is billed to the round the turn ends on. */
     suspend fun post(body: RoundBody, direct: PostRound): RoundResult {
@@ -106,19 +108,11 @@ internal class EmptyAnswerRetry(
     }
 
     /** Each empty round was a request of its own and cost its input: [spent] folds in as absorbed rounds, the way the
-     *  rollup already meters a superseded round, so the row and the hour count every request. */
+     *  rollup already meters a superseded round, so the row and the hour count every request. A round that ended with
+     *  no outcome has nothing to carry [spent] on; RoundStrategy bills the turn's earlier rounds then. */
     private fun billed(spent: Usage?, result: RoundResult): RoundResult {
-        if (spent == null) return result
         val outcome = (result as? RoundResult.Outcome)?.outcome ?: return result
-        return RoundResult.Outcome(
-            when (outcome) {
-                is TurnOutcome.Success -> outcome.copy(usage = spent.followedBy(outcome.usage))
-                is TurnOutcome.Failure -> outcome.partial?.let { part ->
-                    outcome.copy(partial = part.copy(usage = spent.followedBy(part.usage)))
-                } ?: outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
-                is TurnOutcome.ClientAbandoned -> outcome.copy(salvagedUsage = spent.followedBy(outcome.salvagedUsage))
-            },
-        )
+        return RoundResult.Outcome(rounds.billedAfter(spent, outcome))
     }
 
     private fun contentFrames(): Long = perf?.count(PerfKeys.CONTENT_FRAMES_OUT) ?: 0L

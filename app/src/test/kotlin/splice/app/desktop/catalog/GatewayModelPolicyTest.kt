@@ -1,9 +1,11 @@
 package splice.app.desktop.catalog
 
 import io.ktor.server.application.ApplicationCall
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -168,12 +170,25 @@ internal class GatewayModelPolicyTest {
         assertEquals(setOf("coder-1"), advertised(provider, rows, custom))
     }
 
+    /** xAI's 4.20 came out before its 4.7, which the numbers alone say the other way round. */
+    @Test
+    fun `latest mode lists the version the provider dates newest, not the one with the larger number`() {
+        val released = mapOf("grok-4.20" to 1_774_979_019L, "grok-4.7" to 1_790_007_541L)
+        val provider = policyProvider(key = "openrouter", ids = released.keys.toList(), usesLogin = false)
+        val rows = released.keys.map { DoorModel("openrouter--$it", it, "openrouter", it, discovered = true) }
+        assertEquals(setOf("grok-4.7"), advertised(provider, rows, released = released))
+    }
+
     private fun advertised(
         provider: ServedProvider,
         rows: List<DoorModel>,
         policy: GatewayModelPolicy = GatewayModelPolicy(),
+        released: Map<String, Long> = emptyMap(),
     ): Set<String> {
-        val facts = rows.map { CatalogModel(provider.key, it.upstream, it.label) }
+        val facts = rows.map { row ->
+            val source = released[row.upstream]?.let { buildJsonObject { put("created", it) } }
+            CatalogModel(provider.key, row.upstream, row.label, source = source)
+        }
         val lineup = DesktopLineup(
             providers = listOf(provider),
             models = rows,

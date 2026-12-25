@@ -19,7 +19,6 @@ import splice.core.perf.TurnPerf
 import splice.core.usage.PlanLimit
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.RetryNotice
 import splice.upstream.RoundBody
 import splice.upstream.StreamRead
@@ -49,7 +48,7 @@ class RateLimitCooldownTest {
 
     /** The login a turn left on a limit: [pushbackMs] is what its Retry-After asked for, [lift] what the reader read. */
     private fun left(pushbackMs: Long?, pooled: Boolean, lift: Lift = Lift.Unstated): LimitLeft =
-        LimitLeft(lift, pushbackMs, planLimit = null, native = null, pooled = pooled)
+        LimitLeft(lift, pushbackMs, planLimit = null, pooled = pooled)
 
     @Test
     fun `a limit with no time stated marks its login limited for the default cooldown`() {
@@ -385,7 +384,7 @@ class RateLimitCooldownBudgetTest {
 class RateLimitCooldownOuterTurnTest {
     @Test
     fun `every refusal writer protects its state from an earlier posting receipt`() {
-        for (writer in 0..4) {
+        for (writer in 0..3) {
             val cooldown = RateLimitCooldown(ElapsedClock { 0L }, WallClock { 1_000L })
             val accepted = cooldown.acceptance()
             when (writer) {
@@ -393,13 +392,11 @@ class RateLimitCooldownOuterTurnTest {
                 1 -> cooldown.markUnavailable(60_000L)
                 2 -> cooldown.captureProviderReset(Lift.At(Instant.ofEpochMilli(61_000L), true, LiftSource.BODY))
                 3 -> cooldown.planHold.hold(PlanLimit("seven_day", 61L), RetryNotice { })
-                4 -> cooldown.rateLimitReply = NativeReply("synthetic refusal", emptyMap())
             }
             val horizon = cooldown.remainingMs()
             val selection = cooldown.unavailableForMs()
             val reset = cooldown.providerUnavailableForMs()
             val plan = cooldown.planHold.live()
-            val reply = cooldown.rateLimitReply
 
             accepted()
 
@@ -407,7 +404,6 @@ class RateLimitCooldownOuterTurnTest {
             assertEquals(selection, cooldown.unavailableForMs(), "writer $writer retains account exclusion")
             assertEquals(reset, cooldown.providerUnavailableForMs(), "writer $writer retains its reset")
             assertEquals(plan, cooldown.planHold.live(), "writer $writer retains its plan")
-            assertEquals(reply, cooldown.rateLimitReply, "writer $writer retains its provider reply")
         }
     }
 
@@ -418,7 +414,6 @@ class RateLimitCooldownOuterTurnTest {
         cooldown.markUnavailable(60_000L)
         cooldown.captureProviderReset(Lift.At(Instant.ofEpochMilli(61_000L), true, LiftSource.BODY))
         cooldown.planHold.hold(PlanLimit("seven_day", 61L), RetryNotice { })
-        cooldown.rateLimitReply = NativeReply("synthetic refusal", emptyMap())
         val accepted = cooldown.acceptance()
 
         accepted()
@@ -427,7 +422,6 @@ class RateLimitCooldownOuterTurnTest {
         assertEquals(0L, cooldown.unavailableForMs())
         assertEquals(0L, cooldown.providerUnavailableForMs())
         assertEquals(null, cooldown.planHold.live())
-        assertEquals(null, cooldown.rateLimitReply)
     }
 
     @Test

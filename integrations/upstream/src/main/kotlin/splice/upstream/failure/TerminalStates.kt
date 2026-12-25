@@ -134,12 +134,11 @@ public object StreamFailures {
     /** The protocol-specific terminal that did not arrive. */
     public data class MissingTerminal(val provider: String, val event: String)
 
-    /** Chat buffers arguments until close, so an unparsable buffer can identify a tear even after the flush. */
+    /** The ending of a stream that stopped before its terminal: its partial says whether a tool call was left open. */
     public inline fun unfinished(
         clientGone: ClientGone,
         missing: MissingTerminal,
         unexpected: RuntimeException?,
-        tornArguments: () -> Boolean = { false },
         partialRound: () -> TurnOutcome.PartialRound,
     ): TurnOutcome {
         if (clientGone()) return TurnOutcome.ClientAbandoned()
@@ -148,7 +147,7 @@ public object StreamFailures {
             cause = if (unexpected != null) {
                 FailureCause.Splice.Internal()
             } else {
-                FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = partial.toolTearOpen || tornArguments())
+                FailureCause.Path.Torn(Tear.NO_TERMINAL, toolOpen = partial.toolTearOpen)
             },
             at = Position(Moment.MID_CONTENT, streamBegan = true),
             evidence = FailureEvidence(

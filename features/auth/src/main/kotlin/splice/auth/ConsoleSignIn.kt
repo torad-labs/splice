@@ -13,7 +13,6 @@ import splice.oauth.LoginObserver
 import splice.storage.process.ProcessRunner
 import splice.upstream.codemode.ProcessDispatchers
 import java.io.File
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
@@ -62,14 +61,16 @@ internal class ConsoleSignIn(
             input = ProcessBuilder.Redirect.from(File(NO_INPUT)),
         )
         val heard = Heard(observer)
-        val out = CompletableFuture.runAsync { process.inputReader().forEachLine(heard::line) }
-        val err = CompletableFuture.runAsync { process.errorReader().forEachLine(heard::line) }
+        val pipes = CommandPipes(
+            { process.inputReader().forEachLine(heard::line) },
+            { process.errorReader().forEachLine(heard::line) },
+        )
         try {
             if (!process.waitFor(LOGIN_TIMEOUT_MIN, TimeUnit.MINUTES)) {
                 ProcessTree(process).kill()
                 return LOGIN_TIMED_OUT
             }
-            CompletableFuture.allOf(out, err).get(READ_DRAIN_S, TimeUnit.SECONDS)
+            pipes.drain()
             return process.exitValue()
         } finally {
             // A cancelled sign-in (DELETE, or a newer one) stops its command too.
@@ -98,6 +99,3 @@ private const val LOGIN_TIMEOUT_MIN = 10L
 
 // why: no command exits with it, so it tells a run that was ended at the bound from every exit the command chose.
 private const val LOGIN_TIMED_OUT = -1
-
-// why: once the command exits its pipes close; this only bounds a child that kept them open.
-private const val READ_DRAIN_S = 5L

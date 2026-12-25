@@ -4,10 +4,12 @@
 package splice.harness.workers
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.JsonObject
 import splice.core.parse.lenientJson
+import splice.core.util.Cancellables
 import splice.core.util.HandledFailures
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
@@ -53,16 +55,22 @@ internal class McpStdioWire(
         }
     }
 
-    override suspend fun post(message: JsonObject) {
-        try {
-            withContext(io) {
+    /** The write blocks while the server reads nothing, and only the server's end frees it: a call stopped meanwhile
+     *  ends the server here. */
+    override suspend fun post(message: JsonObject): Unit = coroutineScope {
+        val writing = async(io) {
+            Cancellables.runCatchingCancellable {
                 stdin.write(JsonWire.bytes(message))
                 stdin.write(LINE_END)
                 stdin.flush()
             }
-        } catch (failure: IOException) {
-            throw McpWireFailure("it stopped listening", failure)
         }
+        val written = try {
+            writing.await()
+        } finally {
+            if (!writing.isCompleted) end(graceMs = 0)
+        }
+        written.getOrElse { throw McpWireFailure("it stopped listening", it) }
     }
 
     override suspend fun ask(request: JsonObject, heard: McpHeard): JsonObject? {
@@ -75,8 +83,8 @@ internal class McpStdioWire(
         }
     }
 
-    /** Closes the server's input, then stops it and everything it started: the server is often a launcher (`npx`,
-     *  `uvx`) over the program. */
+    /** Closes the server's input, then stops it: one that ends on its input closing, as most do, has been told it is
+     *  cancelled and gets to end by itself. */
     override fun close() {
         incoming.close()
         try {
@@ -85,9 +93,17 @@ internal class McpStdioWire(
             // already closed by the server's exit
             HandledFailures.record("mcp_stdio_wire.close_stdin", failure)
         }
+        end(SERVER_EXIT_GRACE_MS)
+    }
+
+    /** Ends the server once it has had [graceMs] to leave, and everything it started: it is often a launcher (`npx`,
+     *  `uvx`) over the program.
+     *
+     *  It is killed through its handle, which only signals. [Process.destroyForcibly] also closes its input, which
+     *  waits for a write under way, and a program that inherited the input keeps that write stuck until it dies too. */
+    private fun end(graceMs: Long) {
         val started = process.descendants().toList()
-        // a server that ends on its input closing, as most do, has been told it is cancelled and gets to end by itself
-        if (!process.waitFor(SERVER_EXIT_GRACE_MS, TimeUnit.MILLISECONDS)) process.destroyForcibly()
+        if (!process.waitFor(graceMs, TimeUnit.MILLISECONDS)) process.toHandle().destroyForcibly()
         started.forEach { it.destroyForcibly() }
     }
 }

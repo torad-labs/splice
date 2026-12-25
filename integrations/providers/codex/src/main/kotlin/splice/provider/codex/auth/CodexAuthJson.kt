@@ -132,8 +132,6 @@ internal class CodexAuthJson(
         }
     }
 
-    internal fun cachedAccess(): String? = cache?.snapshot?.access
-
     internal fun clearCache() {
         cache = null
     }

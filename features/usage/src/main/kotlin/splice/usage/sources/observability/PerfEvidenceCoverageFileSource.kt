@@ -6,10 +6,12 @@ import splice.core.util.HandledFailures
 import splice.head.perf.RequestEvidenceFormat
 import splice.head.perf.RequestEvidenceProof
 import splice.head.perf.RequestEvidenceProofFormat
+import splice.usage.perf.history.PerfCoveredSpan
 import splice.usage.perf.history.PerfEvidenceCoverageProof
 import splice.usage.perf.history.PerfEvidenceCoverageSource
 import splice.usage.perf.history.PerfEvidencePrefix
 import splice.usage.perf.history.PerfEvidenceQuery
+import splice.usage.sources.observability.cursor.PerfReadIssue
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -19,11 +21,10 @@ import java.nio.file.Path
 internal class PerfEvidenceCoverageFileSource(private val directory: Path) : PerfEvidenceCoverageSource {
     override fun proof(query: PerfEvidenceQuery): PerfEvidenceCoverageProof? {
         val proof = load() ?: return null
-        val coverage = PerfEvidenceIntervals.coverage(query, proof)
         val prefixes = proof.prefixes.filter {
             query.head == null || RequestEvidenceFormat.headOf(it.fileName) == query.head
         }.map { PerfEvidencePrefix(it.fileName, it.end, it.digest) }
-        return PerfEvidenceCoverageProof(coverage, proof.asOfMs, prefixes)
+        return PerfEvidenceIntervals.certify(query, proof, prefixes)
     }
 
     override fun horizon(head: String?): Long? {
@@ -85,23 +86,45 @@ internal class PerfEvidenceCoverageFileSource(private val directory: Path) : Per
 }
 
 internal object PerfEvidenceIntervals {
-    fun coverage(query: PerfEvidenceQuery, proof: RequestEvidenceProof): PerfCoverage {
+    fun certify(
+        query: PerfEvidenceQuery,
+        proof: RequestEvidenceProof,
+        prefixes: List<PerfEvidencePrefix>,
+    ): PerfEvidenceCoverageProof {
         val heads = query.head?.let(::listOf) ?: proof.heads
-        var collected = listOf(ProofInterval(query.fromMs, minOf(query.untilMs, proof.asOfMs)))
+        var collected = listOf(PerfCoveredSpan(query.fromMs, minOf(query.untilMs, proof.asOfMs)))
         for (head in heads) {
             val intervals = proof.intervals.filter { it.head == head }
-                .map { ProofInterval(it.fromMs, it.untilMs) }.sortedBy { it.from }
+                .map { PerfCoveredSpan(it.fromMs, it.untilMs) }.sortedBy { it.fromMs }
             collected = intersect(collected, union(intervals))
         }
         val scopeKnown = query.head != null || proof.scopeComplete
-        val observed = if (scopeKnown) collected.sumOf { (it.until - it.from).coerceAtLeast(0L) } else 0L
+        val covered = if (scopeKnown) collected else emptyList()
+        val observed = observedMs(covered)
         val issues = if (observed < query.untilMs - query.fromMs) {
             gapIssues(query, proof, heads, scopeKnown)
         } else {
             emptyList()
         }
-        return PerfCoverage(query.fromMs, query.untilMs, observed, issues)
+        val coverage = PerfCoverage(query.fromMs, query.untilMs, observed, issues)
+        return PerfEvidenceCoverageProof(coverage, proof.asOfMs, prefixes, covered)
     }
+
+    /**
+     * [proof] once segments it names are gone. Expiry deleted no event from [beforeMs] on, so what is covered after it
+     * still is. Null means that no recorded expiry accounts for them: files were deleted by hand, and nothing is
+     * known to be whole.
+     */
+    fun expired(proof: PerfEvidenceCoverageProof, beforeMs: Long?): PerfEvidenceCoverageProof {
+        val kept = PerfCoveredSpan(beforeMs ?: Long.MAX_VALUE, Long.MAX_VALUE)
+        val covered = intersect(proof.covered, listOf(kept))
+        if (covered == proof.covered) return proof
+        val missing = PerfIssue(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_MISSING.code, EVIDENCE_SOURCE)
+        val coverage = proof.coverage.copy(observedMs = observedMs(covered), issues = proof.coverage.issues + missing)
+        return proof.copy(coverage = coverage, covered = covered)
+    }
+
+    private fun observedMs(spans: List<PerfCoveredSpan>): Long = spans.sumOf { it.untilMs - it.fromMs }
 
     private fun gapIssues(
         query: PerfEvidenceQuery,
@@ -125,12 +148,12 @@ internal object PerfEvidenceIntervals {
             if (query.untilMs > proof.asOfMs) add(PerfIssue("evidence_pending_checkpoint", EVIDENCE_SOURCE))
         }
 
-    private fun union(values: List<ProofInterval>): List<ProofInterval> {
-        val result = ArrayList<ProofInterval>()
+    private fun union(values: List<PerfCoveredSpan>): List<PerfCoveredSpan> {
+        val result = ArrayList<PerfCoveredSpan>()
         for (value in values) {
             val previous = result.lastOrNull()
-            if (previous != null && value.from <= previous.until) {
-                result[result.lastIndex] = ProofInterval(previous.from, maxOf(previous.until, value.until))
+            if (previous != null && value.fromMs <= previous.untilMs) {
+                result[result.lastIndex] = PerfCoveredSpan(previous.fromMs, maxOf(previous.untilMs, value.untilMs))
             } else {
                 result += value
             }
@@ -138,20 +161,20 @@ internal object PerfEvidenceIntervals {
         return result
     }
 
-    private fun intersect(left: List<ProofInterval>, right: List<ProofInterval>): List<ProofInterval> {
-        val result = ArrayList<ProofInterval>()
+    /** Only stretches of positive length come out. */
+    private fun intersect(left: List<PerfCoveredSpan>, right: List<PerfCoveredSpan>): List<PerfCoveredSpan> {
+        val result = ArrayList<PerfCoveredSpan>()
         for (a in left) {
             for (b in right) {
-                val from = maxOf(a.from, b.from)
-                val until = minOf(a.until, b.until)
-                if (until > from) result += ProofInterval(from, until)
+                val from = maxOf(a.fromMs, b.fromMs)
+                val until = minOf(a.untilMs, b.untilMs)
+                if (until > from) result += PerfCoveredSpan(from, until)
             }
         }
         return result
     }
 }
 
-private data class ProofInterval(val from: Long, val until: Long)
 private val digestPattern = Regex("[0-9a-f]{64}")
 
 // Reject proof prefixes whose combined extents exceed the producer's 64 MiB retained-evidence contract.

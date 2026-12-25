@@ -2,6 +2,7 @@ package splice.server
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,13 +31,13 @@ import splice.server.metrics.MetricPeople
 import splice.server.metrics.ServerMetrics
 import splice.server.profile.KeyRequest
 import splice.server.profile.PersonLimits
-import splice.server.profile.PersonSettings
 import splice.server.profile.ServerKeys
 import splice.server.profile.ServerPeople
 import splice.server.relay.HeadUpstreams
 import splice.server.relay.ProviderCommand
 import splice.server.relay.UpstreamApi
 import splice.server.routes.ServerAnswer
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 
@@ -47,7 +48,7 @@ internal class DelegatedLedgerTest {
     private val io = Dispatchers.IO
 
     @Test
-    fun `effective owner keeps the real tokens and spend while actor attribution stays in the admin audit`(): Unit =
+    fun `effective owner keeps the real tokens and spend while actor attribution stays beside the audit`(): Unit =
         runBlocking {
             val keys = ServerKeys(folder.resolve("keys.json"), io, clock)
             keys.mint(KeyRequest("alice"))
@@ -55,7 +56,7 @@ internal class DelegatedLedgerTest {
             val read = keys.delegation(service.reveal(), listOf("alice"))
             val principal = assertInstanceOf(DelegationVerdict.Granted::class.java, read).principal
             val parts = books(keys)
-            parts.people.set("alice", PersonSettings(team = "docs"))
+            parts.people.set("alice") { it.copy(team = "docs") }
             val audit = ServerAudit(folder.resolve("audit.jsonl"), io, clock)
             val turns = TurnLedger(parts, io, {}, audit)
             try {
@@ -71,9 +72,15 @@ internal class DelegatedLedgerTest {
                 assertEquals(0.25, restored.costUsd)
                 assertFalse(service.row.prefix in restored.toString())
 
-                val listed = ServerAudit(folder.resolve("audit.jsonl"), io, clock).list()
-                val entry = assertInstanceOf(ServerAnswer.Done::class.java, listed).body.getValue("entries")
-                    .jsonArray.single().jsonObject
+                audit.record("control", "key.revoke", "alice")
+                val listed = assertInstanceOf(ServerAnswer.Done::class.java, audit.list()).body.getValue("entries")
+                assertEquals(
+                    listOf("key.revoke"),
+                    listed.jsonArray.map { it.jsonObject.getValue("action").jsonPrimitive.content },
+                    "a delegated turn took a place among the admin actions",
+                )
+                val delegated = Files.readAllLines(folder.resolve("delegated-turns.jsonl"))
+                val entry = Json.parseToJsonElement(delegated.single()).jsonObject
                 assertEquals("fixture-service", entry.getValue("actor").jsonPrimitive.content)
                 assertEquals("service", entry.getValue("actor_kind").jsonPrimitive.content)
                 assertEquals("alice", entry.getValue("target").jsonPrimitive.content)

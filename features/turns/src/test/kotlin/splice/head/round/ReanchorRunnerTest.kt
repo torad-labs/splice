@@ -37,6 +37,8 @@ import splice.upstream.RoundResult
 import splice.upstream.ToolSearchPolicy
 import splice.upstream.TurnWaits
 import splice.upstream.sse.WireSink
+import splice.upstream.transport.StreamTornBeforeClient
+import java.io.IOException
 
 private fun continuationBody() = buildJsonObject { }
 
@@ -988,6 +990,113 @@ class RoundStrategyUsageObservationTest {
 
         assertTrue(observed.isEmpty(), "ordinary turns must retain their existing accounting path")
         assertTrue(h.finished is TurnOutcome.Success, "the direct path still finishes normally")
+    }
+
+    /** The provider billed the round before the refusal, and a turn that ends with no outcome hands finishTurn nothing
+     *  to stamp: its tokens reached neither the row, the budget nor the usage store. */
+    @Test
+    fun `a turn refused after a billed round observes the round before the refusal`() = runTest {
+        val h = Harness()
+        val observed = mutableListOf<TurnOutcome>()
+        val refusal = StreamTornBeforeClient(IOException("refused"))
+        val torn = retryableFailure(outputTokens = 7)
+        var posts = 0
+        val ending = RoundStrategy(
+            emitter = h.emitter,
+            runners = RoundRunners(
+                steps = testRoundSteps(),
+                key = "t",
+                log = { },
+                signals = h.signals(),
+                finish = { h.finish(it) },
+            ),
+            postRoundToSink = { _, _ -> error("the direct path must not buffer") },
+            postRound = { if (++posts == 1) RoundResult.Outcome(torn) else RoundResult.Ended(refusal) },
+            interception = RoundInterception(rawRoundObserved = { observed += it }),
+        ).run(continuationBody(), fold = null, reanchor = ReanchorPolicy { continuationBody() })
+
+        assertEquals(2, posts, "the torn round was carried on, and that request was refused")
+        assertSame(refusal, ending)
+        assertEquals(listOf(7L), observed.map(::rawOutput), "the billed round reaches the turn's accounting")
+        assertNull(h.finished, "a turn with no outcome is ended by its boundary, not finished here")
+    }
+
+    /** A request that never connects, and a cancelled one, throw where a refused one returns an ending. */
+    @Test
+    fun `a turn whose later request throws observes the round before it and still throws`() = runTest {
+        for (thrown in listOf(IOException("refused"), kotlinx.coroutines.CancellationException("stopped"))) {
+            val h = Harness()
+            val observed = mutableListOf<TurnOutcome>()
+            var posts = 0
+            val seen = runCatching {
+                RoundStrategy(
+                    emitter = h.emitter,
+                    runners = RoundRunners(
+                        steps = testRoundSteps(),
+                        key = "t",
+                        log = { },
+                        signals = h.signals(),
+                        finish = { h.finish(it) },
+                    ),
+                    postRoundToSink = { _, _ -> error("the direct path must not buffer") },
+                    postRound = {
+                        if (++posts == 1) RoundResult.Outcome(retryableFailure(outputTokens = 7)) else throw thrown
+                    },
+                    interception = RoundInterception(rawRoundObserved = { observed += it }),
+                ).run(continuationBody(), fold = null, reanchor = ReanchorPolicy { continuationBody() })
+            }.exceptionOrNull()
+
+            assertSame(thrown, seen, "the boundary still gets the failure itself")
+            assertEquals(listOf(7L), observed.map(::rawOutput), "the billed round reaches the turn's accounting")
+            assertNull(h.finished)
+        }
+    }
+
+    /** The chat dialect puts one usage on both halves of a failure it asks to send again. */
+    @Test
+    fun `a failed round that reports its usage twice is observed once`() = runTest {
+        val usage = Usage(inputTokens = 100, outputTokens = 7, cachedTokens = 40)
+        val twice = retryableFailure().let {
+            it.copy(partial = it.partial?.copy(usage = usage), salvagedUsage = usage)
+        }
+        val interceptors = listOf(null, RoundInterceptor { body, _, post -> post(body) })
+        for (interceptor in interceptors) {
+            val h = Harness()
+            val observed = mutableListOf<TurnOutcome>()
+            var posts = 0
+            RoundStrategy(
+                emitter = h.emitter,
+                runners = RoundRunners(
+                    steps = testRoundSteps(),
+                    key = "t",
+                    log = { },
+                    signals = h.signals(),
+                    finish = { h.finish(it) },
+                ),
+                postRoundToSink = { _, _ -> error("the direct path must not buffer") },
+                postRound = {
+                    if (++posts == 1) {
+                        RoundResult.Outcome(twice)
+                    } else {
+                        RoundResult.Ended(StreamTornBeforeClient(IOException("refused")))
+                    }
+                },
+                interception = RoundInterception(interceptor = interceptor, rawRoundObserved = { observed += it }),
+            ).run(continuationBody(), fold = null, reanchor = ReanchorPolicy { continuationBody() })
+
+            val raw = rawUsage(observed.single())
+            assertEquals(100L, raw.inputTokens)
+            assertEquals(40L, raw.cachedTokens)
+            assertEquals(7L, raw.outputTokens)
+        }
+    }
+
+    private fun rawOutput(outcome: TurnOutcome): Long = rawUsage(outcome).outputTokens
+
+    /** A failed round's usage as the turn's drive adds it up. */
+    private fun rawUsage(outcome: TurnOutcome): Usage {
+        val failure = outcome as TurnOutcome.Failure
+        return checkNotNull(failure.partial).usage + failure.salvagedUsage
     }
 }
 

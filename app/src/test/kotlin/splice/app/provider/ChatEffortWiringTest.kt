@@ -181,6 +181,18 @@ class ChatEffortWiringTest {
         assertEquals("low", built.meta.reasoning.effort)
     }
 
+    // Goal: a Chat vendor that refuses temperature and top_p can be served. Only passthrough heads read the setting.
+    @Test
+    fun `strip_sampling_params keeps temperature and top_p off the wire of the head that sets it`() {
+        val sampled = body("\"temperature\":0,\"top_p\":0.8")
+        val sampling = listOf("temperature", "top_p")
+        val kept = providerFromToml(baseToml).buildTurn(sampled, false, null).requestBody
+        assertEquals(sampling, sampling.filter(kept::containsKey))
+        val strip = "[providers.glml53.quirks]\nstrip_sampling_params = true\n"
+        val stripped = providerFromToml(baseToml + strip).buildTurn(sampled, false, null).requestBody
+        assertEquals(emptyList<String>(), sampling.filter(stripped::containsKey))
+    }
+
     private fun assertEffort(
         provider: OpenAiChatProvider,
         fields: String,

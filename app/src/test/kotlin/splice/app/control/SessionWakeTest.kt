@@ -13,6 +13,7 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
 import splice.core.perf.OutcomeTag
+import splice.core.topology.LaunchDoor
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingOf
 import splice.sessions.note.NoteOutcome
@@ -38,11 +39,14 @@ class SessionWakeTest {
     /** What two logins joining the claude head sent, and what was logged, for the sessions and endings given. */
     private data class Joined(val sent: List<Pair<String?, String>>, val logged: List<String>)
 
-    private fun session(id: String, head: String, state: String = "idle") = SessionRecord(
+    private fun session(id: String, head: String, state: String = "idle"): SessionRecord =
+        session(id, SessionRoute.Head(head), state)
+
+    private fun session(id: String, route: SessionRoute, state: String = "idle"): SessionRecord = SessionRecord(
         sessionId = id,
         name = null,
         status = SessionStatus(state),
-        route = SessionRoute.Head(head),
+        route = route,
         availability = SessionAvailability.LIVE,
         process = SessionProcess(pid = 1, cwd = null, startedAt = null, updatedAt = 1, messagingSocketPath = "/s/$id"),
         client = SessionClient(kind = null, version = "2.1.285"),
@@ -129,6 +133,23 @@ class SessionWakeTest {
             ),
             joined.logged,
         )
+    }
+
+    /** A door session names no head, so its record alone never says whose limit it waits on: its newest ending does. */
+    @Test
+    fun `a new login releases the door session its provider stopped, and not one another provider stopped`(
+        @TempDir dir: Path,
+    ) {
+        val door = SessionRoute.Door(LaunchDoor("claude", "http://127.0.0.1:3096/door", machine = null))
+        val endings = mapOf(
+            "a" to ending(OutcomeTag.PLAN_LIMIT, "claude"),
+            "elsewhere" to ending(OutcomeTag.PLAN_LIMIT, "codex"),
+        )
+
+        val joined = join(dir, listOf(session("a", door), session("elsewhere", door)), endings)
+
+        assertEquals(listOf<String?>("a"), joined.sent.map { it.first })
+        assertEquals(listOf("[session-wake] released a on claude"), joined.logged)
     }
 
     private fun ending(outcome: OutcomeTag, head: String) = SessionEnding(outcome.wire, "one", null, ENDED, head)

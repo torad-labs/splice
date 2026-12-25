@@ -63,7 +63,7 @@ import kotlin.concurrent.AtomicInt
 /** Set by SIGTERM: stop accepting, finish the calls in flight, save, exit. */
 val stopAsked = AtomicInt(0)
 
-/** Set by SIGUSR2: finish the calls in flight, then exec the binary at this path with every descriptor kept. */
+/** Set by SIGUSR2: once no call is in flight, exec the binary at this path with every descriptor kept. */
 val upgradeAsked = AtomicInt(0)
 
 class Front(
@@ -88,26 +88,16 @@ class Front(
         hub.restore()
         val control = HolderDrainControl(hub)
         val upgrade = Upgrade(sys, files, args)
-        val admission = UpgradeAdmission()
         val listen = { fd: Int ->
             HttpListener(sys.nonblocking(fd), sys, loop, clock, files::admits) { conn, request ->
-                when {
-                    upgradeAsked.value == 1 && !admission.permits(request) ->
-                        conn.reply(
-                            UNAVAILABLE,
-                            Rpc.error(JsonNull, "the MCP front is draining for an in-place upgrade"),
-                        )
-                    control.handles(request.path) -> control.handle(conn, request)
-                    else -> hub.http.handle(conn, request)
-                }
+                if (control.handles(request.path)) control.handle(conn, request) else hub.http.handle(conn, request)
             }.also(loop::add)
         }
         val listener = resume?.let { upgrade.resume(it, listen, hub) } ?: fresh(sys, files, listen) ?: return NO_SOCKET
         hub.reconcile()
         hub.keepAlive()
         loop.run(Lifecycle(clock, loop, files, hub, upgrade, listener)::done)
-        hub.stopping = true
-        hub.save()
+        hub.stop(loop)
         files.say("stopped")
         return 0
     }
@@ -210,8 +200,9 @@ class HolderDrainControl(private val hub: Hub) {
     private data class HolderDrainTarget(val server: String, val launch: String)
 }
 
-/** The front's two ways out of the loop: an in-place upgrade asked by SIGUSR2, and a stop asked by SIGTERM. Both
- *  wait for every wire call the front admitted. */
+/** The front's two ways out of the loop: an in-place upgrade asked by SIGUSR2, and a stop asked by SIGTERM. The upgrade
+ *  waits for a moment with nothing in flight and refuses no request meanwhile, so a long call delays only the upgrade.
+ *  A stop waits up to [DRAIN], and replaces an upgrade still waiting. */
 class Lifecycle(
     private val clock: Clock,
     private val loop: Loop,
@@ -221,39 +212,28 @@ class Lifecycle(
     private val listener: HttpListener,
 ) {
     private var stopAt = 0L
-    private var upgradeBy = 0L
-    private var upgradeBlocked = false
+    private var upgradeAnnounced = false
 
     /** One loop turn's check; true once the front may exit. */
     fun done(): Boolean {
-        if (upgradeAsked.value == 1 && upgradeBy == 0L) beginUpgrade()
-        if (upgradeDue()) finishUpgrade()
         if (stopAsked.value == 1 && stopAt == 0L) beginStop()
+        if (upgradeAsked.value == 1 && stopAt == 0L) upgradeOnceQuiet()
         return stopAt != 0L && (hub.inFlight() == 0 || clock.now() > stopAt)
     }
 
-    private fun beginUpgrade() {
-        upgradeBy = clock.now() + DRAIN
-        upgradeBlocked = false
-        files.say("upgrade asked: ${hub.inFlight()} calls in flight")
-    }
-
-    private fun upgradeDue(): Boolean {
-        if (upgradeBy == 0L) return false
-        if (upgrade.settled(loop, hub.inFlight())) return true
-        if (clock.now() > upgradeBy && !upgradeBlocked) {
-            upgradeBlocked = true
-            files.say("upgrade blocked: ${hub.inFlight()} wire calls remain; old front retained")
+    private fun upgradeOnceQuiet() {
+        if (!upgradeAnnounced) {
+            upgradeAnnounced = true
+            files.say("upgrade asked: ${hub.inFlight()} calls in flight; it happens once none is")
         }
-        return false
+        if (upgrade.settled(loop, hub.inFlight())) finishUpgrade()
     }
 
     /** Execs the new code; returns only when the exec failed, and then the running code carries on. */
     private fun finishUpgrade() {
         upgrade.exec(loop, listener, hub, upgrade.ownPath())
         upgradeAsked.value = 0
-        upgradeBy = 0L
-        upgradeBlocked = false
+        upgradeAnnounced = false
         hub.stopping = false
         loop.all().filterIsInstance<HttpConn>().forEach(HttpConn::parse)
     }
@@ -386,6 +366,7 @@ class HubFiles(private val dir: String) {
     private val mgmtKeyReader = HubSafeFileReader(maxBytes = MAX_MGMT_KEY_BYTES, requirePrivate = true)
     private val fileReader = HubSafeFileReader(maxBytes = MAX_HUB_FILE_BYTES, requirePrivate = false)
     private val stateWriter = HubStateWriter(::say)
+    private var committedState: String? = null
 
     val accessKey: String? get() = access.key()
     val toolResultsDir: String get() = "${dir.substringBeforeLast('/')}/mcp-tool-results"
@@ -419,10 +400,17 @@ class HubFiles(private val dir: String) {
 
     fun loadState(): JsonObject? = HubStateReader().load("$dir/front.json")
 
-    internal fun writeState(text: String): CheckpointOutcome = when (stateWriter.write("$dir/front.json", text)) {
-        StateWriteOutcome.COMMITTED -> CheckpointOutcome.COMMITTED
-        StateWriteOutcome.FAILED -> CheckpointOutcome.NOT_COMMITTED
-        StateWriteOutcome.AMBIGUOUS -> CheckpointOutcome.UNKNOWN
+    /** Makes [text] the durable front state. State already committed is not written again: every write syncs the disk
+     *  on the front's only thread. */
+    internal fun writeState(text: String): CheckpointOutcome {
+        if (text == committedState) return CheckpointOutcome.COMMITTED
+        val outcome = when (stateWriter.write("$dir/front.json", text)) {
+            StateWriteOutcome.COMMITTED -> CheckpointOutcome.COMMITTED
+            StateWriteOutcome.FAILED -> CheckpointOutcome.NOT_COMMITTED
+            StateWriteOutcome.AMBIGUOUS -> CheckpointOutcome.UNKNOWN
+        }
+        committedState = text.takeIf { outcome == CheckpointOutcome.COMMITTED }
+        return outcome
     }
 
     /** The kept tools/list answer, or null when there is none. */

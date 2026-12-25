@@ -35,16 +35,11 @@ public data class PersonSettings(
 
     /** The team the operator put this person on, or null when they put them on none. */
     val ownTeam: String? get() = team?.takeIf(String::isNotEmpty)
+}
 
-    /** These settings with every one [change] names taken from it. */
-    public fun with(change: PersonSettings): PersonSettings = PersonSettings(
-        change.inflight ?: inflight,
-        change.rpm ?: rpm,
-        change.tpm ?: tpm,
-        change.upstream ?: upstream,
-        change.team ?: team,
-        change.commands ?: commands,
-    )
+/** What one change makes of the settings a person had: a setting it takes back is null again, the server's to say. */
+public fun interface PersonChange {
+    public fun to(had: PersonSettings): PersonSettings
 }
 
 /** One team's settings: the commands its people may use, or null when the operator set none for it. */
@@ -80,9 +75,9 @@ public class ServerPeople(
     /** The team [person] is on now: the one the operator set, else the one [teams] puts their domain on. */
     public fun team(person: String, teams: ServerTeams): String? = of(person).ownTeam ?: teams.ofDomain(person)
 
-    /** Sets what [change] names for [person], or returns null when this worker has retired. */
-    public suspend fun set(person: String, change: PersonSettings): PersonSettings? = mutation.withLock {
-        val now = of(person).with(change)
+    /** Makes [change] of [person]'s settings, or returns null when this worker has retired. */
+    public suspend fun set(person: String, change: PersonChange): PersonSettings? = mutation.withLock {
+        val now = change.to(of(person))
         now.takeIf { write(settings.copy(people = settings.people + (person to now))) }
     }
 

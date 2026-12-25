@@ -11,13 +11,15 @@ public data class DoorAdmission(public val window: Long?, public val project: Pr
 
 /** What a door turn asks: its body, the model it names, the session it is a turn of, whether it is an auto-mode
  *  security review ([autoModeReview]), and, for a request of Claude Desktop's app mode, what the request reveals
- *  about the Code tab's window ([appWindow]). */
+ *  about the Code tab's window ([appWindow]) and which revision of splice's configuration that Desktop loaded
+ *  ([appRevision]). */
 public data class DoorAsk(
     public val request: JsonObject,
     public val model: String,
     public val session: String?,
     public val appWindow: ClientWindow? = null,
     public val appMode: Boolean = false,
+    public val appRevision: String? = null,
     public val autoModeReview: Boolean = false,
     public val admission: DoorAdmission? = null,
 ) {

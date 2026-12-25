@@ -125,12 +125,13 @@ public class PeerMailbox(
                 outcome = word,
                 detail = detail,
                 digest = sent.digest,
+                asked = sent.asked,
             ),
         )
     }
 
     override fun prior(name: String, msgId: String): PriorSend? = PeerOutboxLog(dir(name)).find(msgId)?.let {
-        PriorSend(it.outcome, it.digest, it.to.sessionId, it.to.name, it.to.address)
+        PriorSend(it.outcome, it.digest, it.to.sessionId, it.to.name, it.to.address, it.asked)
     }
 
     override fun lastWebhookOutcome(name: String): String? = journal(name).lastWebhookOutcome()

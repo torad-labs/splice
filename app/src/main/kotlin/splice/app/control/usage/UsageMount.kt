@@ -11,6 +11,7 @@ import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
 import splice.accounts.claude.ClaudeLoginPlacesSource
 import splice.app.ConsoleWiring
+import splice.app.control.LiveBooks
 import splice.app.control.ManagedHead
 import splice.app.control.UsageHeadAdapter
 import splice.app.control.UsageMountPorts
@@ -95,7 +96,7 @@ internal class UsageMount(
     )
 
     // Settings > Your data's one window, with its own wiring: see HistoryWiring.
-    private val history = HistoryWiring(ports, config, guard, fileIo, heads)
+    private val history = HistoryWiring(ports, config, guard, fileIo, LiveBooks(heads, ports))
 
     private val budgetRoutes = BudgetRoutes(BudgetSource { ports.budgets }, config, usageLookup, usageHeads)
     private val alertRoutes = AlertRoutes(AlertSource { ports.alerts }, webhooks)

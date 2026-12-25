@@ -25,7 +25,7 @@ internal class PerfHistoryReader(private val files: PerfHistoryFiles, private va
         }
         val started = MonoClock.nowMs()
         costs.begin(true)
-        val retainedFrom = (now - HISTORY_RETENTION_MS).coerceAtLeast(0L)
+        val retainedFrom = (now - PERF_HISTORY_RETENTION_MS).coerceAtLeast(0L)
         val scan = PerfHistoryScan(from, until, resolution, evidence, retainedFrom)
         if (from < retainedFrom) scan.error("retention_expired")
         var retained = false
@@ -70,4 +70,3 @@ internal class PerfHistoryReader(private val files: PerfHistoryFiles, private va
 
 // Charge 4 KiB for result lists and ownership beyond retained snapshot and coverage charges.
 private const val HISTORY_RESULT_OVERHEAD = 4_096L
-private const val HISTORY_RETENTION_MS = 35L * PERF_DAY_MS

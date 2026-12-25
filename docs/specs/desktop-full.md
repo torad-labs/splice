@@ -51,8 +51,11 @@ not be read, or nothing at its path; each key text, not text, or absent), names 
 settings from without reading them, says what Desktop does only as that condition, lists an upgrade item for any file that
 does not hold both keys, and still never writes the managed file. Each turn's perf row names its subagent and parent agent (df-turn-headers). The policy
 also raises Desktop's Claude Code import prompt (`bannerBehavior: "show"`, `bannerMaxDismissals: 10`), so gateway mode
-can bring the sessions Claude Code has on the computer into its Code-tab list. Not built: the gateway answer fields of
-df-wire-answers.
+can bring the sessions Claude Code has on the computer into its Code-tab list. The gateway answer fields of outcome 5
+(df-wire-answers) are built: usage carries the `cache_creation` 5m/1h split (UsageHud), `retry-after` is whole seconds
+(WholeSeconds), and answers carry the account's `anthropic-ratelimit-unified-*` windows (QuotaTracker). `x-should-retry`
+follows the failure's family (ClientWire) rather than riding every refusal: it is left off where Claude Code should act on
+the status itself, such as the 401 that lets a rotated splice key recover.
 
 Outcome 9 (desktop-policy) is built: the configuration is generated, the build's default policy
 (`claude-code-desktop-policy/ccd-policy.json`, DesktopPolicyDefaults) with what the person set up in Claude Code laid
@@ -198,12 +201,14 @@ building on it.
    paging with `has_more`/`last_id`), so the picker follows the lineup at each launch. Rows must pass Desktop's ID
    filter. Use `inferenceModels` where discovery can't carry a field. Whichever is chosen, a sign-in or an added head
    reaches the picker at Desktop's next launch, and `splice desktop` says when a relaunch is needed.
-3. **Claude picks run on Claude.** In both modes, a Claude model picked in Desktop runs on the Claude accounts added
+3. **Claude picks run on Claude.** A Claude model picked in Desktop runs on the Claude accounts added
    to splice (the `claude` head) when it serves that model, as the terminal does since Nov 18. The saved default
    stands in only when no head serves it. Tier aliases (`opus`, `sonnet`, `haiku`, `fable`) and side calls follow
    the session's head.
-4. **Standard mode stays and gets its gaps closed.** The existing Code-tab-only door (the Mantle env store) remains
-   for people who keep Chat and Cowork on claude.ai. Its window, tiers and recorded turns keep working.
+4. **Standard mode is removed** (see [Built](#built-nov-21-2026)). splice no longer opens the Code-tab-only door (the
+   Mantle env store). One an older splice opened keeps its window, tiers and recorded turns until `splice desktop on` or
+   `off` replaces it. Someone who keeps Chat and Cowork on claude.ai uses the side-by-side Claude (Splice) profile, which
+   is what `splice desktop on` sets up unless told `--replace-default`.
 5. **Wire parity with what Desktop expects of a gateway:**
    - The desktop key is accepted as `x-api-key` as well as Bearer.
    - `GET /` (Desktop's reachability probe) answers.
@@ -251,9 +256,7 @@ building on it.
      - Chat and Cowork turns.
      - `/api/perf/turns` rows for each.
      - `off` returning the sandbox Desktop to its login screen.
-   - **Standard mode** (the Code tab with Chat on claude.ai) needs a claude.ai sign-in inside the sandbox. The seat
-     covers what runs without one. Where only a sign-in unblocks the rest, it opens the sandbox on a visible
-     `Xephyr` window and asks once, through the lead.
+   - **Standard mode** is not part of the live test: splice no longer opens it (outcome 4).
    - **The record:** findings, including every Unknown above that the run settles, go into this spec. The screenshots
      judged are attached to the PR, after checking that none shows a key, an account name or a private path.
 9. **Desktop starts out matching the person's Claude Code (desktop-policy, added Nov 21, 2026, at the founder's
@@ -289,7 +292,9 @@ building on it.
    - **Filled, never overruled.** `on` writes splice's configuration whole. At each daemon start and catalog change,
      every applied configuration that points at the door (splice's own, or one a person made, in their own library or
      in one beside it) is given what it leaves unset, the marketplaces its list lacks and the app-mode header among its
-     own headers. A key it sets stays as the person set it, `false` included.
+     own headers. A write that needs a reopen also puts a revision there (`x-splice-desktop-config`), and Desktop
+     counts as reopened only once a request carries the revision recorded in `<state>/desktop.json`. A key it sets
+     stays as the person set it, `false` included.
    - **Sessions.** The Code tab runs Claude Code over the same `~/.claude` as the terminal, so its sessions write
      their transcripts where the terminal's are and see every other session on the computer as a peer. Desktop's own
      list holds the sessions it started. Desktop 6.28899.2 brings Claude Code's sessions into that list only through

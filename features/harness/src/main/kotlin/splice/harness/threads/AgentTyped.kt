@@ -62,6 +62,16 @@ internal class AgentTyped(private val round: WireSink, private val message: Mess
         round.addRedactedThinking(data)
     }
 
+    override fun roundBegins() {
+        message.roundBegins()
+        round.roundBegins()
+    }
+
+    override fun discard() {
+        message.discard()
+        round.discard()
+    }
+
     private fun text(value: String): JsonPrimitive = JsonPrimitive(value)
 
     private fun block(type: String, fields: Map<String, JsonElement>): JsonObject =

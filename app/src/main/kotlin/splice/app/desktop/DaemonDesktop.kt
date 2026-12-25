@@ -15,6 +15,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import splice.app.models.PoolCatalogRosters
 import splice.app.provider.ModelRosters
 import splice.app.provider.ServingProviders
@@ -79,7 +81,9 @@ import splice.storage.config.TurnKey
 import splice.storage.speed.SessionSpeeds
 import splice.upstream.codemode.ProcessDispatchers
 import splice.upstream.codemode.ProcessWaiter
+import java.nio.file.FileSystemException
 import java.time.Instant
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal class DaemonDesktop(
@@ -287,12 +291,11 @@ internal class DaemonDesktop(
     }
 
     /** Re-writes the current model list and policy into every Desktop library pointing at the door, including newly
-     *  created side-by-side (`library.beside()`) folders, without re-fetching upstream providers. */
-    suspend fun publishAgain() {
-        publishing.withLock {
-            val active = publication ?: return
-            publish(active.door, active.lineups.lineup())
-        }
+     *  created side-by-side (`library.beside()`) folders, without re-fetching upstream providers. Answers each library
+     *  that could not be written, with why. */
+    suspend fun publishAgain(): List<String> = publishing.withLock {
+        val active = publication ?: return@withLock emptyList()
+        publish(active.door, active.lineups.lineup())
     }
 
     /** Re-queries every provider's live model endpoint (plus Antigravity when wired) and republishes the catalog. */
@@ -306,32 +309,76 @@ internal class DaemonDesktop(
         publication?.desktopOnly?.invoke()?.any { it.key == ANTIGRAVITY_KEY }
 
     /** splice's policy for Desktop, the console's values among it (DesktopPolicyLayers). */
-    override val policyLayers: DesktopPolicyLayers get() = library.layers
+    override val policyLayers: DesktopPolicyLayers
+        get() = library.layers.beside(publication?.door?.let(::appliedOn))
+
+    /** The configuration a Claude Desktop applies on [door] now: the person's own Desktop's, or that of one run beside
+     *  it; null when none does. */
+    private fun appliedOn(door: String): JsonObject? =
+        (listOf(library) + library.beside()).firstNotNullOfOrNull { desktop ->
+            Cancellables.runCatchingCancellable { (desktop.onDoor(door) ?: desktop.onDoor(app.relay(door)))?.second }
+                .onFailure { log("[desktop] ${desktop.config.library} was not read: ${SafeFailureText.render(it)}\n") }
+                .getOrNull()
+        }
 
     /** The console's Desktop policy given to every Claude Desktop on the door, each key of [reset] put back to splice's
      *  policy, its model list as it stands; how many configurations changed, or null before [open]. A change is kept
-     *  as a write of splice's configuration, so [restartPending] says Desktop has yet to read it. */
+     *  as a write of splice's configuration under a revision of its own, so [restartPending] says Desktop has yet to
+     *  read it. */
     override suspend fun publishPolicy(reset: Set<String>): Int? = publishing.withLock {
         val at = publication?.door ?: return@withLock null
         withContext(io) {
-            val written = (listOf(library) + library.beside()).count { desktop ->
-                // Claude (Splice) on another machine's door names the relay beside this door (desktop-remote-door).
-                val doors = listOf(at, app.relay(at))
-                val wrote = Cancellables.runCatchingCancellable {
-                    doors.map { desktop.publish(it, reset = reset) }.any { it }
-                }
-                wrote.fold(
-                    onSuccess = { it },
-                    onFailure = {
-                        log("[desktop] the policy was not written: ${SafeFailureText.render(it)}\n")
-                        false
-                    },
-                )
-            }
-            if (written > 0) records.update { it.copy(configWrittenAt = Instant.now().toString()) }
-            written
+            val written = write(at, models = null, reset)
+            if (written.refused.isNotEmpty()) throw FileSystemException(written.refused.joinToString("; "))
+            written.changed
         }
     }
+
+    /** The door's [models], where they are given, and splice's policy written into every Claude Desktop's applied
+     *  configuration on [door], or on the relay beside it (Claude (Splice) on another machine's door,
+     *  desktop-remote-door). One that can't be written is said, and the rest are still written. Each key of [reset],
+     *  and each one an earlier publication could not give everywhere, goes back to splice's policy, and they are kept
+     *  for the next publication while a configuration can't be written: unlike a value set in the console, a reset is
+     *  held nowhere else. A policy change, now ([models] null) or owed since one was refused, is written under a new
+     *  revision, recorded only once a configuration carries it: Desktop could never send one that none does. */
+    private fun write(door: String, models: JsonArray?, reset: Set<String> = emptySet()): Written {
+        val before = records.get()
+        val policyChange = models == null || before.policyOwed
+        val revision = if (policyChange) UUID.randomUUID().toString() else before.configRevision
+        val due = before.policyResets + reset
+        val refused = mutableListOf<String>()
+        val changed = (listOf(library) + library.beside()).count { desktop ->
+            Cancellables.runCatchingCancellable {
+                desktop.publish(door, models, due, revision) ||
+                    desktop.publish(app.relay(door), reset = due, revision = revision)
+            }.onFailure {
+                val why = "${desktop.config.library} was not written: ${SafeFailureText.render(it)}"
+                refused += why
+                log("[desktop] $why\n")
+            }.getOrDefault(false)
+        }
+        if (policyChange) {
+            val owed = refused.isNotEmpty()
+            Cancellables.runCatchingCancellable {
+                records.update {
+                    it.copy(
+                        policyOwed = owed,
+                        policyResets = if (owed) due else emptySet(),
+                        configWrittenAt = if (changed > 0) Instant.now().toString() else it.configWrittenAt,
+                        configRevision = if (changed > 0) revision else it.configRevision,
+                    )
+                }
+            }.onFailure {
+                val why = "the policy change was not recorded: ${SafeFailureText.render(it)}"
+                refused += why
+                log("[desktop] $why\n")
+            }
+        }
+        return Written(changed, refused)
+    }
+
+    /** What one publication came to: how many configurations [changed], and each file it could not write, with why. */
+    private data class Written(val changed: Int, val refused: List<String>)
 
     /** Whether Claude Desktop, on splice's configuration, has not been reopened since splice last changed it, which it
      *  reads only at launch. A Desktop run beside the person's own (Claude (Splice)) counts as on splice's
@@ -359,18 +406,16 @@ internal class DaemonDesktop(
     }
 
     /** The model list and splice's policy given to every Claude Desktop whose applied configuration points at [door]:
-     *  the person's own, and each one run beside it on a config folder of its own. */
-    private suspend fun publish(door: String, lineup: DesktopLineup) {
+     *  the person's own, and each one run beside it on a config folder of its own. Answers each library that could not
+     *  be written, with why. */
+    private suspend fun publish(door: String, lineup: DesktopLineup): List<String> {
         val catalog = DoorCatalog(lineup, topology.desktop)
         val models = catalog.inferenceModels(records.get().defaultModel)
-        withContext(io) {
+        return withContext(io) {
             Cancellables.runCatchingCancellable {
                 DesktopCodeWindows(statePaths.stateDir).publish(catalog)
             }.onFailure { log("[desktop] the window catalog was not written: ${SafeFailureText.render(it)}\n") }
-            (listOf(library) + library.beside()).forEach { desktop ->
-                Cancellables.runCatchingCancellable { desktop.publish(door, models) }
-                    .onFailure { log("[desktop] the configuration was not written: ${SafeFailureText.render(it)}\n") }
-            }
+            write(door, models).refused
         }
     }
 }

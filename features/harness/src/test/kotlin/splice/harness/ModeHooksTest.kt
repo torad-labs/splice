@@ -157,6 +157,29 @@ class ModeHooksTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a first turn a request hook refused leaves the first turn to the next prompt`() = runBlocking {
+        val context = HookWorker.InProcess(HookRun { HookAnswer.AddContext("from the demo mode") })
+        val guard = HookWorker.InProcess(
+            HookRun { call ->
+                if ("a customer" in call.body.toString()) HookAnswer.Refuse("it names a customer") else HookAnswer.Pass
+            },
+        )
+        val hooks = ModeHookPort { _ ->
+            listOf(
+                HookSpec("demo", HookMoment.SESSION_START, 0, TIMEOUT_MS, false, context),
+                HookSpec("guard", HookMoment.REQUEST, 0, TIMEOUT_MS, false, guard),
+            )
+        }
+        val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))
+
+        val refused = rig.send(head, Turn("s1", opening("Fix the bug a customer saw")))
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+
+        assertTrue("mode guard refused this turn: it names a customer" in refused, refused)
+        assertEquals(listOf("Fix the bug", "from the demo mode"), firstUserTexts(rig.provider.single()))
+    }
+
+    @Test
     fun `a hook that throws fails open, and the turn goes on`() = runBlocking {
         val hooks = port(HookMoment.SESSION_START) { error("the hook broke") }
         val head = rig.head(emptyList(), workers = RigWorkers(hooks = hooks))

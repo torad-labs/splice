@@ -87,11 +87,13 @@ internal class SideBySideDesktop(
         val alreadyOnDoor = applied != null &&
             DesktopConfigId.valid(applied) &&
             library.doorOf(applied)?.trimEnd('/') == door.trimEnd('/')
+        // Under the revision already recorded, so a profile laid again while a reopen notice is pending can clear it.
+        val revision = records.get().configRevision
         if (alreadyOnDoor) {
             repair.clearHybridPointer(config)
-            library.publish(door)
+            library.publish(door, revision = revision)
         } else {
-            library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, helper, held = null)
+            library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, helper, held = null, revision = revision)
         }
         // Retire unread legacy `splice-side-by-side.json` only AFTER the valid UUID configuration is live.
         repair.retire(config)

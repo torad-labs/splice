@@ -97,10 +97,9 @@ internal class TurnKnownEnd(
     }
 
     /** V4-419: the tag an upstream failure ends the turn on. One caused by a spent plan window ends
-     *  [OutcomeTag.PLAN_LIMIT], whose line names the reset its cause carries; the provider's own 429 relayed to the
-     *  client is [OutcomeTag.RATE_LIMIT_RELAYED], a rate limit and not a give-up; any other 429, a burst with no reply
-     *  to relay or the hold armed behind one, is [OutcomeTag.RATE_LIMITED], the tag admission writes for the same hold;
-     *  every other one is [OutcomeTag.UPSTREAM_FAILED].
+     *  [OutcomeTag.PLAN_LIMIT], whose line names the reset its cause carries; any other limit, a burst or a payment
+     *  the provider wants, is [OutcomeTag.RATE_LIMITED], the tag admission writes for the hold armed behind one; every
+     *  other one is [OutcomeTag.UPSTREAM_FAILED].
      *
      *  V4-444: the reset instant is also COUNTED on the row, so a surface reading the perf file alone (the console's
      *  Requests list) can say when the window comes back instead of only that it was spent. Before this it was
@@ -108,7 +107,6 @@ internal class TurnKnownEnd(
      *  ([splice.head.admission.ExhaustedAccountAdmission]). */
     private fun endingTag(drive: TurnDrive, failed: UpstreamFailed): OutcomeTag {
         val plan = failed.planLimit ?: return when {
-            failed.native != null -> OutcomeTag.RATE_LIMIT_RELAYED
             // Failure-handling slice 3: by what the provider's reader read, not the status it came under. A payment
             // the provider wants is held as a limit is (V4-73), and it keeps the status it was sent with.
             failed.cause is FailureCause.Provider.Limited || failed.cause is FailureCause.Provider.NeedsPayment ->

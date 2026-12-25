@@ -19,6 +19,7 @@ import splice.core.util.WallClock
 import splice.storage.io.AsyncFileIo
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 
 class RequestEvidenceStoreTest {
     @Test
@@ -147,6 +148,48 @@ class RequestEvidenceStoreTest {
         )
     }
 
+    @Test
+    fun `an expired segment takes only its own stretch of its head out of coverage`(@TempDir directory: Path) {
+        var now = 1_000L
+        val maxBytes = METADATA_BYTES + RequestEvidenceProofFormat.MAX_BYTES + ONE_WRITER_BYTES
+        val wall = WallClock { now }
+        val elapsed = ElapsedClock { now }
+        RequestEvidenceFiles(directory, clock = wall, maxBytes = maxBytes, elapsed = elapsed).use { files ->
+            assertTrue(files.startCoverage("test", "before"))
+            record(directory, files, "test", (1..10).map { "before-$it" })
+            // Expiry goes by when the file was last written, which knows nothing of this clock.
+            Files.setLastModifiedTime(segments(directory).single(), FileTime.fromMillis(500L))
+            now = 2_000L
+            assertTrue(files.stopCoverage("test"))
+            assertTrue(AsyncFileIo.awaitDirectory(directory, timeoutMs = EVIDENCE_WRITE_SETTLE_TIMEOUT_MS))
+        }
+        now = 3_000L
+        RequestEvidenceFiles(directory, clock = wall, maxBytes = maxBytes, elapsed = elapsed).use { files ->
+            assertTrue(files.startCoverage("test", "after"))
+            now = 4_000L
+            assertTrue(
+                (1..40).any { index ->
+                    record(directory, files, "test", listOf("after-$index"))
+                    retention(directory).expiredSegments > 0
+                },
+            )
+            now = 5_000L
+            assertTrue(files.checkpointCoverage())
+            assertTrue(AsyncFileIo.awaitDirectory(directory, timeoutMs = EVIDENCE_WRITE_SETTLE_TIMEOUT_MS))
+        }
+        val coverage = directory.resolve(RequestEvidenceProofFormat.COVERAGE_FILE)
+        val proof = RequestEvidenceProofFormat.decode(Files.readAllBytes(coverage))
+        assertEquals(
+            listOf(
+                RequestEvidenceInterval("test", "before", 1_500L, 2_000L),
+                RequestEvidenceInterval("test", "after", 3_000L, 5_000L),
+            ),
+            proof.intervals,
+        )
+        assertEquals(mapOf("test" to 1L), proof.retentionEpochs)
+        assertEquals(emptyMap<String, Long>(), proof.lossEpochs)
+    }
+
     private fun record(directory: Path, files: RequestEvidenceFiles, head: String, ids: List<String>) {
         val store = files.forHead(head)
         ids.forEach { id ->
@@ -177,9 +220,11 @@ class RequestEvidenceStoreTest {
         }
     }
 
-    private fun observations(directory: Path): List<PerfObservation> = Files.list(directory).use { paths ->
+    private fun observations(directory: Path): List<PerfObservation> = segments(directory)
+        .flatMap { file -> Files.readAllLines(file).map { Json.decodeFromString<PerfObservation>(it) } }
+
+    private fun segments(directory: Path): List<Path> = Files.list(directory).use { paths ->
         paths.filter { RequestEvidenceFormat.isSegment(it.fileName.toString()) }.toList()
-            .flatMap { file -> Files.readAllLines(file).map { Json.decodeFromString<PerfObservation>(it) } }
     }
 
     private companion object {

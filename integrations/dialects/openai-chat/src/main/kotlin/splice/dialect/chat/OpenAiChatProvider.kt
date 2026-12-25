@@ -17,6 +17,7 @@ import splice.upstream.ProviderIdentity
 import splice.upstream.ProviderTuning
 import splice.upstream.ReanchorPolicy
 import splice.upstream.RequestPlacements
+import splice.upstream.RequestRefusal
 import splice.upstream.StreamTranslator
 import splice.upstream.TurnEnd
 import splice.upstream.TurnSignals
@@ -47,11 +48,15 @@ public class OpenAiChatProvider(
     override val showReasoning: ReasoningDisplay get() = display()
 
     private val builder = ChatRequestBuilder(quirks, display, affinity)
+    private val outputFormat = ChatOutputFormat()
 
     /** #525: a chat turn keeps nothing on disk, so a head finishes the answers it is giving beside the next daemon.
      *  Not where it pins conversations to a local runtime's slots ([SlotAffinity]): the next daemon starts with every
      *  slot free, and would give this turn's slot to another conversation while the turn still streams from it. */
     override val finishesTurnsWhenRetired: Boolean = affinity == null
+
+    /** An output format this dialect cannot carry is declined, as the Responses heads decline it, never dropped. */
+    override fun requestRefusal(body: AnthropicTurnBody): RequestRefusal? = outputFormat.refusal(body.raw)
 
     override fun buildTurn(body: AnthropicTurnBody, compact: Boolean, sessionId: String?): BuiltTurn {
         val upstreamModel = catalog.stripSuffixes(body.typed.model)

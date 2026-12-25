@@ -6,6 +6,12 @@
 // has all of it, and only the second makes a retry a possible duplicate. The refusal itself does not say
 // which; the request's body does, and this interceptor is where both are seen. Its own file: the client
 // construction installs it with one line, and the verdict reads only the type it throws.
+//
+// The body it marks is also the one place that says how often a request may be written: once. OkHttp by itself sends a
+// POST again on a new connection when a pooled one breaks before the response headers, and once more after a 408 or a
+// 503 with `Retry-After: 0`. The provider may hold and bill the first request, and that second one was in no ledger,
+// counter or trace. A one-shot body is OkHttp's own word for a request it must not repeat, so every re-send is
+// RetryEngine's. Connecting is untouched: a host's further addresses are still tried before any body is written.
 package splice.upstream.transport
 
 import okhttp3.Interceptor
@@ -49,14 +55,14 @@ internal class RequestSendState : Interceptor {
         }
     }
 
-    /** [body], noting in [written] that it was written whole. Once written it stays so for the call, even
-     *  if OkHttp writes it again on another connection: the upstream has had it whole once. */
+    /** [body], noting in [written] that it was written whole, and one-shot, so OkHttp writes it on one connection only
+     *  (see the file header). */
     private class WrittenMark(private val body: RequestBody, private val written: AtomicBoolean) : RequestBody() {
         override fun contentType(): MediaType? = body.contentType()
 
         override fun contentLength(): Long = body.contentLength()
 
-        override fun isOneShot(): Boolean = body.isOneShot()
+        override fun isOneShot(): Boolean = true
 
         override fun isDuplex(): Boolean = body.isDuplex()
 

@@ -103,7 +103,7 @@ internal class ServerDelegatedRoutesTest {
         assertEquals(0.5, billed.costUsd)
         assertEquals(11L, billed.promptTokens)
         assertEquals(3L, billed.completionTokens)
-        val audits = audit().filter { it.getValue("action").jsonPrimitive.content == "turn.delegate" }
+        val audits = delegations()
         assertEquals(3, audits.size)
         audits.forEach {
             assertEquals(ACTOR, it.getValue("actor").jsonPrimitive.content)
@@ -152,7 +152,7 @@ internal class ServerDelegatedRoutesTest {
         assertTrue(box.asked.isEmpty())
         assertTrue(door.said.isEmpty())
         assertTrue(ledger().all { it.promptTokens == 0L && it.completionTokens == 0L && it.costUsd == null })
-        assertFalse(audit().any { it.getValue("action").jsonPrimitive.content == "turn.delegate" })
+        assertTrue(delegations().isEmpty())
     }
 
     @Test
@@ -223,7 +223,8 @@ internal class ServerDelegatedRoutesTest {
 
     private fun ledger(): List<LedgerRow> = recorded("ledger.jsonl").map { Json.decodeFromString(it) }
 
-    private fun audit(): List<JsonObject> = recorded("audit.jsonl").map { Json.parseToJsonElement(it).jsonObject }
+    private fun delegations(): List<JsonObject> =
+        recorded("delegated-turns.jsonl").map { Json.parseToJsonElement(it).jsonObject }
 
     private fun recorded(file: String): List<String> =
         state.resolve("server").resolve(file).let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }

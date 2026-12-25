@@ -41,7 +41,17 @@ public data class DesktopRecord(
     @SerialName("app_library") val appLibrary: DesktopAppRecord? = null,
     /** When splice last wrote or removed its configuration in Desktop's library: Desktop reads it only at launch. */
     @SerialName("config_written_at") val configWrittenAt: String? = null,
-    /** The last time a request of Desktop's app mode reached the door: a turn, a count or a discovery. */
+    /** The revision of that configuration, which every request of a Desktop that loaded it carries
+     *  ([CONFIG_REVISION_HEADER]); null while the configuration in place names none. */
+    @SerialName("config_revision") val configRevision: String? = null,
+    /** The policy keys put back to splice's default that some Desktop's configuration could not be given yet, tried
+     *  again at every publication until each one has them. */
+    @SerialName("policy_resets") val policyResets: Set<String> = emptySet(),
+    /** Whether some Desktop's configuration could not be given a policy change yet: the publication that gives it that
+     *  one writes a new [configRevision], for Desktop to be reopened on. */
+    @SerialName("policy_owed") val policyOwed: Boolean = false,
+    /** The last time a request came from a Desktop that had loaded [configRevision] and had not been seen since it was
+     *  written: a turn, a count or a discovery. */
     @SerialName("app_seen_at") val appSeenAt: String? = null,
     /** The rows the door answered Desktop's last app-mode discovery with, kept across daemon restarts. */
     @SerialName("picker_read") val pickerRead: DesktopPickerRead? = null,
@@ -54,14 +64,18 @@ public data class DesktopRecord(
      *  (Claude (Splice)) or an older splice's environment-store door, and never through the regular app's own. */
     public fun onBeside(): Boolean = on && appLibrary == null
 
-    /** Whether an app-mode request of Desktop's reached the door after splice last changed its configuration: Desktop
-     *  reads its configuration only at launch, so it has been reopened since. */
+    /** Whether Desktop has been reopened since splice last changed its configuration, which it reads only at launch: a
+     *  request came from one that had loaded that change (DesktopCaller.appSeen). */
     public fun seenSinceWritten(): Boolean {
         val seen = appSeenAt ?: return false
         val written = configWrittenAt ?: return true
         return !Instant.parse(seen).isBefore(Instant.parse(written))
     }
 }
+
+/** The header every request of Desktop's carries beside the app-mode one, naming the revision of splice's configuration
+ *  that Desktop loaded at its launch. */
+internal const val CONFIG_REVISION_HEADER: String = "x-splice-desktop-config"
 
 /** Another machine's door: its address (`http://devbox.lan:3097/door`) and the name that machine gives itself. */
 @Serializable

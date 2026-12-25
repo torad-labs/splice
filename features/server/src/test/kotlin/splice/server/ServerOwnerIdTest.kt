@@ -75,7 +75,8 @@ internal class ServerOwnerIdTest {
         rig.close()
         val afterOffboarding = rig.open(state, emptyList(), config)
         assertEquals(401, send("/", IMPORTED_KEY).statusCode())
-        val usage = afterOffboarding.books.usageApi.rows(Parameters.build { append("person", "DOCS-BOT") })
+        val asked = Parameters.build { append("person", "DOCS-BOT") }
+        val usage = runBlocking { afterOffboarding.books.usageApi.rows(asked) }
         val rows = assertInstanceOf(ServerAnswer.Done::class.java, usage).body.getValue("rows").jsonArray
         val row = rows.single().jsonObject
         assertEquals("docs-bot", row.getValue("person").jsonPrimitive.content)

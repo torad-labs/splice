@@ -14,7 +14,7 @@ Present the service key in `Authorization: Bearer` or `x-api-key` and send one `
 
 A missing or invalid bearer on a model turn returns 401. An ordinary key attempting delegation, an out-of-grant target, or a target without a live ordinary inference key returns 403. A service key with a malformed or duplicate target header returns 400. The listener checks the service credential and target against the same committed key snapshot.
 
-The target's access, upstream preference, client notice settings, caps, budget and team apply. The usage ledger shows the target and a generic `delegated` device. Before model work starts, the restricted audit records the actor and target under `turn.delegate`; if the audit cannot be written, the turn is refused. New audit rows retain the existing `actor` ID and identify its source as `actor_kind`: `control`, `user`, or `service`. Older rows are returned unchanged. The delegation header and actor credential stay at the listener even if the provider allowlists their headers.
+The target's access, upstream preference, client notice settings, caps, budget and team apply. The usage ledger shows the target and a generic `delegated` device. Before model work starts, the restricted audit records the actor and target under `turn.delegate` in `<state>/server/delegated-turns.jsonl`, beside `audit.jsonl` so these rows never bury an administrative action; if the audit cannot be written, the turn is refused. New audit rows retain the existing `actor` ID and identify its source as `actor_kind`: `control`, `user`, or `service`. Older rows are returned unchanged. The delegation header and actor credential stay at the listener even if the provider allowlists their headers.
 
 ## Key status and live revocation events
 

@@ -20,8 +20,7 @@ import java.io.IOException
 
 /** Opens the engine cell a run observes: a new one for an exec, the held one for a wait. */
 internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private val registry: CodexCodeModeRegistry) {
-    /** Scripts still running with nobody reading them, oldest first: the next `wait` on one takes it. */
-    private val held = LinkedHashMap<Pair<String, String>, ClientScriptCell>()
+    val unread: ClientScriptCells = registry.clientCells
 
     /** The model's exec or wait read as the engine's own options; one written wrong fails with its own diagnostic. */
     fun read(run: ClientScriptRun): CodeModeNativeInvocation {
@@ -37,7 +36,7 @@ internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private 
     /** The cell [run] reads, or null when it waits on one this process does not hold. */
     suspend fun open(run: ClientScriptRun, invocation: CodeModeNativeInvocation): ClientScriptCell? {
         val id = invocation.cellId ?: return started(run, invocation)
-        return take(run.owner to id)?.also { cell ->
+        return unread.take(run.owner, id)?.also { cell ->
             cell.reader = run
             cell.update(run.turn)
         }
@@ -45,27 +44,12 @@ internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private 
 
     fun hold(run: ClientScriptRun, cell: ClientScriptCell) {
         cell.reader = null
-        val engine = cell.engine ?: return
-        synchronized(held) { held[run.owner to engine.cellId] = cell }
+        unread.hold(run.owner, cell)
     }
 
     fun closeSession(owner: String) {
-        synchronized(held) { held.keys.filter { it.first == owner } }.forEach { key -> take(key)?.engine?.close() }
+        unread.closeSession(owner)
         host.closeSession(owner)
-    }
-
-    fun clear() {
-        synchronized(held) { held.clear() }
-    }
-
-    private fun take(key: Pair<String, String>): ClientScriptCell? = synchronized(held) { held.remove(key) }
-
-    /** Gives a full pool a slot back: an idle script of the parked path, else this path's longest unread one. */
-    private suspend fun freed(pool: String): Boolean {
-        if (registry.evictIdleCell(pool) != null) return true
-        val oldest = synchronized(held) { held.keys.firstOrNull() }?.let(::take) ?: return false
-        oldest.engine?.close()
-        return true
     }
 
     private suspend fun started(run: ClientScriptRun, invocation: CodeModeNativeInvocation): ClientScriptCell {
@@ -77,7 +61,7 @@ internal class ClientScriptEngine(private val host: CodeModeRuntimeRun, private 
                 return cell
             } catch (error: CodeModeCapacityException) {
                 // Nothing ran, so the same source may start once a slot is free.
-                if (!freed(error.message.orEmpty())) throw error
+                if (!registry.freeSlot(error.message.orEmpty())) throw error
             }
         }
     }

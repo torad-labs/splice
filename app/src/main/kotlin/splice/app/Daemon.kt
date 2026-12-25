@@ -56,7 +56,6 @@ import splice.auth.claude.ClaudeAccountMigration
 import splice.auth.claude.ClaudeLoginLocations
 import splice.client.desktop.DesktopAppConfig
 import splice.client.resume.originals.TranscriptOriginals
-import splice.codemode.WorkerArtifacts
 import splice.core.config.PROVIDER_LAYER_PREFIX
 import splice.core.mcp.McpShareChoice
 import splice.core.model.DesktopRosterRefresh
@@ -120,10 +119,6 @@ public class Daemon internal constructor(
     private val topologyPath: Path? = null,
     private val startup: DaemonStartup = DaemonStartup(),
 ) {
-    init {
-        WorkerArtifacts.pinAtBoot()
-    }
-
     internal val adopted get() = startup.adopted
 
     private fun modesFor(stores: ControlStores): DaemonModes? = startup.modeBoot?.let { boot ->

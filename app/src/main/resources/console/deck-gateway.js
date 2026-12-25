@@ -22,6 +22,9 @@
 
   let state = { data: null, readOk: null, error: '', readAt: 0 };
   let search = '', filterMode = 'all', previewOpen = false, copyFeedback = '', refreshing = false;
+  // A model save carries its provider's whole filter and every save answers with the whole page, so one runs at a time:
+  // its controls are disabled until it answers. saves counts their starts and answers, so a read can tell it is older.
+  let saving = false, saves = 0;
   let banner = { tone: '', text: '' }, drawnDigest = '';
   const expanded = new Map();
 
@@ -74,7 +77,8 @@
   }
 
   async function read() {
-    const res = await API.get('/api/gateway');
+    const before = saves, res = await API.get('/api/gateway');
+    if (saves !== before) return;
     state.readOk = res.ok;
     if (res.ok && res.body && typeof res.body === 'object' && 'providers' in res.body) {
       state.data = res.body;
@@ -94,15 +98,8 @@
     drawIfChanged();
     try {
       const res = await API.post('/api/gateway/refresh', {});
-      if (res.ok && res.body && 'providers' in res.body) {
-        state.data = res.body;
-        state.readOk = true;
-        state.error = '';
-        state.readAt = Date.now();
-        banner = { tone: 'is-ok', text: 'Refreshed live models from provider APIs' };
-      } else {
-        banner = { tone: 'is-err', text: why(res) };
-      }
+      banner = res.ok ? { tone: 'is-ok', text: 'Refreshed live models from provider APIs' } : { tone: 'is-err', text: why(res) };
+      if (res.ok) await read();
     } finally {
       refreshing = false;
       paintHead();
@@ -110,42 +107,29 @@
     }
   }
 
-  async function patchModels(payload, okText) {
-    banner = { tone: '', text: 'Saving model filter…' };
+  /** Saves [payload] and draws the page its answer carries, with the banner [done] makes of that answer. */
+  async function save(path, payload, text, done) {
+    saving = true;
+    saves++;
+    banner = { tone: '', text };
     drawIfChanged();
-    const res = await API.patch('/api/gateway/models', payload);
-    if (res.ok && res.body && 'providers' in res.body) {
+    const res = await API.patch(path, payload);
+    saving = false;
+    saves++;
+    if (res.ok) {
       state.data = res.body;
       state.readOk = true;
       state.error = '';
       state.readAt = Date.now();
-      banner = { tone: 'is-ok', text: okText || 'Applied live to /door/v1/models' };
-    } else {
-      banner = { tone: 'is-err', text: why(res) };
     }
+    banner = res.ok ? done(res.body) : { tone: 'is-err', text: why(res) };
     paintHead();
     drawIfChanged();
   }
-
-  async function patchDefaults(payload, label) {
-    banner = { tone: '', text: `Saving ${label}…` };
-    drawIfChanged();
-    const res = await API.patch('/api/gateway/defaults', payload);
-    if (res.ok && res.body && 'providers' in res.body) {
-      state.data = res.body;
-      state.readOk = true;
-      state.error = '';
-      state.readAt = Date.now();
-      const restart = Array.isArray(res.body.restart_required) && res.body.restart_required.length > 0;
-      banner = restart
-        ? { tone: 'is-warn', text: `${label} saved — takes effect after splice restarts` }
-        : { tone: 'is-ok', text: `${label} applied live` };
-    } else {
-      banner = { tone: 'is-err', text: why(res) };
-    }
-    paintHead();
-    drawIfChanged();
-  }
+  const patchModels = (payload, okText) => save('/api/gateway/models', payload, 'Saving model filter…', () => ({ tone: 'is-ok', text: okText }));
+  const patchDefaults = (payload, label) => save('/api/gateway/defaults', payload, `Saving ${label}…`, body => ((body.restart_required || []).length
+    ? { tone: 'is-warn', text: `${label} saved — takes effect after splice restarts` }
+    : { tone: 'is-ok', text: `${label} applied live` }));
 
   function paintHead() {
     const ey = $('#gwEyebrow'), st = $('#gwStatus'), d = state.data;
@@ -169,7 +153,7 @@
   function drawIfChanged() {
     const digest = JSON.stringify({
       data: state.data, readOk: state.readOk, error: state.error,
-      search, filterMode, previewOpen, copyFeedback, banner,
+      search, filterMode, previewOpen, copyFeedback, banner, saving, refreshing,
       expanded: [...expanded.entries()],
     });
     if (digest === drawnDigest) return;
@@ -314,10 +298,12 @@
 
     const latestAll = h('button', 'btn quiet press', 'Reset all to Latest');
     latestAll.type = 'button';
+    latestAll.disabled = saving;
     latestAll.addEventListener('click', () => patchModels({ preset: 'latest' }, 'Reset all providers to Latest only (default)'));
 
     const serveAll = h('button', 'btn quiet press', 'Serve all models');
     serveAll.type = 'button';
+    serveAll.disabled = saving;
     serveAll.addEventListener('click', () => patchModels({ preset: 'all' }, 'Switched all providers to serve every discovered model'));
 
     const prevBtn = h('button', 'btn quiet press', previewOpen ? 'Hide /door/v1/models' : 'Preview /door/v1/models');
@@ -444,7 +430,7 @@
       ], currentMode, `${p.label || p.key} serving mode`, nextMode => {
         const label = nextMode === 'latest' ? 'Latest only' : nextMode === 'all' ? 'All models' : 'Off';
         patchModels({ provider: p.key, mode: nextMode }, `${p.label || p.key} set to ${label}`);
-      });
+      }, saving);
       ctrls.append(modeSwitch);
 
       const open = isExpanded(p);
@@ -496,6 +482,7 @@
 
     const sw = h('button', 'gw-switch press');
     sw.type = 'button';
+    sw.disabled = saving;
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(!!model.served));
     sw.setAttribute('aria-label', `${model.served ? 'Hide' : 'Serve'} ${model.label || model.id}`);
@@ -574,6 +561,7 @@
     nm.append(h('b', '', title), h('span', '', sub));
 
     const sel = h('select', 'gw-select');
+    sel.disabled = saving;
     sel.setAttribute('aria-label', ariaLabel);
     const autoOpt = h('option', '', 'Auto (gateway default)');
     autoOpt.value = '';
@@ -611,6 +599,7 @@
     const effNm = h('div', 'gw-row-nm');
     effNm.append(h('b', '', 'Default effort'), h('span', '', def.effort_restart_required ? 'Applies after restart · auto uses model default' : 'Default reasoning effort'));
     const effSel = h('select', 'gw-select');
+    effSel.disabled = saving;
     effSel.setAttribute('aria-label', 'Default effort');
     const effAuto = h('option', '', 'Auto (model default)');
     effAuto.value = '';
@@ -671,18 +660,19 @@
     const nm = h('div', 'gw-row-nm');
     nm.append(h('b', '', title), h('span', '', sub));
     const ctl = h('div', 'gw-row-ctl');
-    ctl.append(segmented(options, current, title, onPick));
+    ctl.append(segmented(options, current, title, onPick, saving));
     row.append(nm, ctl);
     return row;
   }
 
-  function segmented(options, current, ariaLabel, onPick) {
+  function segmented(options, current, ariaLabel, onPick, disabled = false) {
     const group = h('div', 'gw-seg');
     group.setAttribute('role', 'radiogroup');
     group.setAttribute('aria-label', ariaLabel);
     options.forEach(opt => {
       const btn = h('button', 'press', opt.label);
       btn.type = 'button';
+      btn.disabled = disabled;
       btn.setAttribute('role', 'radio');
       btn.setAttribute('aria-checked', String(opt.v === current));
       btn.addEventListener('click', () => {

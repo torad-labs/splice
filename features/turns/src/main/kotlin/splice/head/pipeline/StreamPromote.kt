@@ -90,8 +90,10 @@ internal class StreamPromote(
         }
     }
 
-    /** The round answered in text or called a tool: there is nothing to promote and nothing empty to grade. */
-    private fun spoke(outcome: TurnOutcome.Success): Boolean = answered(outcome.text) || outcome.hasToolUse
+    /** The round answered in text, called a tool, or was cut inside a call: there is nothing to promote and nothing
+     *  empty to grade. */
+    private fun spoke(outcome: TurnOutcome.Success): Boolean =
+        answered(outcome.text) || outcome.hasToolUse || outcome.shape.callCut
 
     /** The answer ended at a stop string the client asked for, with nothing before it. */
     private fun stoppedBeforeText(outcome: TurnOutcome.Success): Boolean =

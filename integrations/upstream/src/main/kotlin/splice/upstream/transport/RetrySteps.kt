@@ -108,10 +108,13 @@ internal class RetrySteps(
     }
 
     /** A stream the handler read torn before the client saw a frame: sent fresh while the engine allows it, and
-     *  otherwise ended as the tear it is. */
+     *  otherwise ended as the tear it is. Every such tear is asked of the engine, whatever its class: the handler
+     *  already said it was the upstream's stream that broke. OkHttp names a body cut before its end by an
+     *  EOFException or a ProtocolException, not a socket error, and a provider that closed right after its 200's
+     *  headers ended the turn on one attempt while only the socket's own classes were asked. */
     suspend fun torn(e: IOException, ctx: PostContext, state: RetryState): LoopStep<Nothing> {
         val ended = LoopStep.Done(UpstreamPost.Ended(StreamTornBeforeClient(e)))
-        if (ctx.recovery.clientFrameEmitted() || !transportFailures.isRetryableTransport(e)) return ended
+        if (ctx.recovery.clientFrameEmitted()) return ended
         val asked = Asked(TORN_BEFORE_CLIENT, Position(Moment.BEFORE_COMMIT, streamBegan = false))
         val step = next(asked.cause, asked.at, ctx, state)
         if (step !is RetryStep.Again || step.how != How.SAME) return ended

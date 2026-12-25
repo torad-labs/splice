@@ -84,6 +84,16 @@ internal class ToolSurfaceGuardSink(
         if (index.value !in calls.hidden) client.closeBlock(index)
     }
 
+    override fun roundBegins() {
+        calls.roundBegins()
+        client.roundBegins()
+    }
+
+    override fun discard() {
+        calls.discard()
+        client.discard()
+    }
+
     override suspend fun relayEvent(event: JsonObject, index: WireBlockIndex?) {
         val block = event["content_block"] as? JsonObject
         if (index?.value !in calls.hidden && !calls.hiddenFrame(event, block)) client.relayEvent(event, index)
@@ -96,6 +106,24 @@ internal class GuardedCalls(private val surface: ActiveToolSurface) {
     var visible = false
     var visibleTool = false
     val shown: Boolean get() = visible || visibleTool
+    private var settledHidden = 0
+    private var settledVisible = false
+    private var settledVisibleTool = false
+
+    /** One post can span several source rounds in code mode: what the earlier ones did stands. */
+    fun roundBegins() {
+        settledHidden = hidden.size
+        settledVisible = visible
+        settledVisibleTool = visibleTool
+    }
+
+    /** A torn attempt's calls go with its draft. [hide] numbers calls upward from Int.MIN_VALUE. */
+    fun discard() {
+        hiddenSources.clear()
+        hidden.keys.removeAll { it >= Int.MIN_VALUE + settledHidden }
+        visible = settledVisible
+        visibleTool = settledVisibleTool
+    }
 
     fun hiddenFrame(event: JsonObject, block: JsonObject?): Boolean {
         val index = JsonScalars.int(event, "index") ?: return false

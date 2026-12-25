@@ -3,6 +3,7 @@ package splice.observability.aggregate
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import splice.core.perf.observation.PerfEventKind
 
 class PerfTotalsBehaviorTest {
     /**
@@ -37,6 +38,19 @@ class PerfTotalsBehaviorTest {
             assertEquals(minutes.toLong() * models, latency.sumOf { it.count })
             assertEquals(minutes.toLong() * models, latency.sumOf { it.buckets.sum() })
             assertTrue(totals.any { it.metric == "requests_live" && it.last == 0.0 }, "gauge reading missing")
+        }
+    }
+
+    @Test
+    fun `totals of ordinary traffic are observed in full`() {
+        ObservationFixture().use { fixture ->
+            repeat(2) {
+                fixture.recorder.emit(fixture.scope, PerfEventKind.PROTOCOL_PROGRESS, mapOf("upstream_events" to 1.0))
+                fixture.advance(5_000)
+            }
+            val coverage = fixture.accumulator.totals().coverage
+            assertEquals(5_000L, coverage.observedMs)
+            assertEquals(coverage.observedMs, coverage.requestedUntilMs - coverage.requestedFromMs)
         }
     }
 }

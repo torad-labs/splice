@@ -5,10 +5,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.control.mcp.CANCELLED_NOTIFICATION
 import splice.control.mcp.HostClock
 import splice.control.mcp.HostedServer
 import splice.control.mcp.JsonRpcCodec
 import splice.control.mcp.ListingAsk
+import splice.control.mcp.McpCallProgressKey
+import splice.control.mcp.McpCancellation
 import splice.control.mcp.McpChildWriter
 import splice.control.mcp.McpHostConfig
 import splice.control.mcp.McpResult
@@ -27,6 +30,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+
+private const val SESSION_ENDED = "session ended"
 
 /** Owns client request and notification forwarding once the host has ensured the child is started. */
 internal class HostedClientCalls(
@@ -72,7 +77,13 @@ internal class HostedClientCalls(
         val deadline = Deadline(runtime.config.clock, runtime.config.requestTimeout())
         val hostId = ids.getAndIncrement()
         val (out, token) = progress.outbound(request, hostId)
-        val slot = Pending(sessionId, clientId, token, coroutineContext[McpPerfContextKey]?.invocation?.transfer())
+        val slot = Pending(
+            sessionId,
+            clientId,
+            token,
+            coroutineContext[McpPerfContextKey]?.invocation?.transfer(),
+            coroutineContext[McpCallProgressKey],
+        )
         val reservation = RequestId(sessionId, clientId)
         if (reservations.putIfAbsent(reservation, slot) != null) {
             slot.observations?.finish("bad")
@@ -104,15 +115,9 @@ internal class HostedClientCalls(
     private suspend fun awaitAnswer(forwarded: Forward, deadline: Deadline): JsonObject {
         val writeBudget = deadline.remaining()
         if (writeBudget <= Duration.ZERO) {
-            if (pending.remove(forwarded.hostId, forwarded.pending)) {
-                reservations.remove(
-                    RequestId(forwarded.pending.sessionId, forwarded.pending.clientId),
-                    forwarded.pending,
-                )
-                forwarded.pending.observations?.timeout()
-                forwarded.pending.observations?.finish("bad")
-            }
-            return timedOut(forwarded.clientId, forwarded.pending)
+            forwarded.pending.observations?.timeout()
+            settle(forwarded.hostId, forwarded.pending, "bad")
+            return unanswered(forwarded.clientId)
         }
         val delivered = runtime.writer.request(
             runtime.codec.withId(forwarded.request, JsonPrimitive(forwarded.hostId)),
@@ -122,48 +127,99 @@ internal class HostedClientCalls(
             forwarded.pending.observations,
         )
         val answerBudget = deadline.remaining()
-        // A charged wire ID remains cancelable until this exact generation settles it or exits.
+        // A charged wire ID stays cancelable until it is answered, cancelled, or this exact generation exits.
         return when {
-            !delivered -> deliveryRefused(forwarded.hostId, forwarded.pending, forwarded.clientId)
-            answerBudget <= Duration.ZERO -> timedOut(forwarded.clientId, forwarded.pending)
+            !delivered -> undelivered(forwarded.hostId, forwarded.pending, forwarded.clientId)
+            answerBudget <= Duration.ZERO -> timedOut(forwarded)
             else -> withTimeoutOrNull(answerBudget) { forwarded.pending.answer.await() }
-                ?: timedOut(forwarded.clientId, forwarded.pending)
+                ?: timedOut(forwarded)
         }
     }
 
     suspend fun notify(sessionId: String, msg: JsonObject): McpResult<Boolean> {
-        val out = if (runtime.codec.method(msg) == "notifications/cancelled") {
-            progress.cancellation(sessionId, msg, pending, runtime.codec)
-        } else {
-            msg
-        }
+        val cancels = runtime.codec.method(msg) == CANCELLED_NOTIFICATION
+        val cancellation = if (cancels) progress.cancellation(sessionId, msg, pending, runtime.codec) else null
         val child = runtime.target.target()?.child
         return when {
-            out == null -> McpResult.Served(true)
+            cancels && cancellation == null -> McpResult.Served(true)
             child == null -> McpResult.Refused("hosted MCP server '$name' is not ready")
-            else -> McpResult.Served(runtime.writer.notify(out, child, runtime.config.requestTimeout()))
+            else -> {
+                val out = cancellation?.message ?: msg
+                val delivered = runtime.writer.notify(out, child, runtime.config.requestTimeout())
+                if (delivered) cancellation?.let(::cancelled)
+                McpResult.Served(delivered)
+            }
         }
     }
 
-    private fun deliveryRefused(hostId: Long, slot: Pending, clientId: JsonElement): JsonObject {
+    /** A server that keeps MCP's cancellation rule never answers a cancelled request, so the delivered cancel settles
+     *  it and ends its caller's wait. */
+    private fun cancelled(cancellation: McpCancellation) {
+        val slot = cancellation.slot
+        settle(cancellation.hostId, slot, "cancelled")
+        slot.answer.complete(
+            runtime.codec.error(slot.clientId, RPC_SERVER_ERROR, "the client cancelled this request"),
+        )
+    }
+
+    /** Nobody is left to read the answers of a session that ended, so its calls end here and the child is told to stop
+     *  working on them. An accepted cancel releases the write slot, as on a timeout. */
+    fun endSession(sessionId: String) {
+        val child = runtime.target.target()?.child
+        pending.filterValues { it.sessionId == sessionId }.forEach { (hostId, slot) ->
+            val cancel = runtime.codec.cancel(JsonPrimitive(hostId), SESSION_ENDED)
+            if (child != null && runtime.writer.post(cancel, child, runtime.config.requestTimeout())) {
+                runtime.writer.settled(hostId)
+            }
+            if (pending.remove(hostId, slot)) {
+                reservations.remove(RequestId(slot.sessionId, slot.clientId), slot)
+                slot.fail(runtime.codec, SESSION_ENDED)
+            }
+        }
+    }
+
+    /** Releases one request's write slot and ids. An answer that still comes for it finds no owner and is dropped. */
+    private fun settle(hostId: Long, slot: Pending, outcome: String) {
+        runtime.writer.settled(hostId)
+        if (pending.remove(hostId, slot)) {
+            reservations.remove(RequestId(slot.sessionId, slot.clientId), slot)
+            slot.observations?.finish(outcome)
+        }
+    }
+
+    private fun undelivered(hostId: Long, slot: Pending, clientId: JsonElement): JsonObject {
         // A writer admission refusal never owned this wire id. A failed write keeps it charged for its
         // exact generation, so cancellation and eventual child-exit cleanup remain available.
-        if (hostId !in runtime.writer.unsettled && pending.remove(hostId, slot)) {
+        val unsent = hostId !in runtime.writer.unsettled && pending.remove(hostId, slot)
+        if (unsent) {
             reservations.remove(RequestId(slot.sessionId, slot.clientId), slot)
             slot.observations?.finish("bad")
         }
         return runtime.codec.error(
             clientId,
             RPC_SERVER_EXITED,
-            "request delivery was not confirmed; outcome unknown, not replayed",
+            if (unsent) {
+                "hosted MCP server '$name' cannot take another request now; this one was not sent"
+            } else {
+                "request delivery was not confirmed; outcome unknown, not replayed"
+            },
         )
     }
 
-    private fun timedOut(clientId: JsonElement, slot: Pending): JsonObject {
+    /** The caller stops waiting here, so the child is told to stop working. The accepted cancel settles the request. */
+    private fun timedOut(forwarded: Forward): JsonObject {
+        val slot = forwarded.pending
         slot.terminateProgress()
         slot.observations?.timeout()
-        return runtime.codec.error(clientId, RPC_TIMED_OUT, "hosted MCP server '$name' did not answer in time")
+        val cancel = runtime.codec.timedOutCancel(JsonPrimitive(forwarded.hostId))
+        if (runtime.writer.post(cancel, forwarded.child, runtime.config.requestTimeout())) {
+            settle(forwarded.hostId, slot, "bad")
+        }
+        return unanswered(forwarded.clientId)
     }
+
+    private fun unanswered(clientId: JsonElement): JsonObject =
+        runtime.codec.error(clientId, RPC_TIMED_OUT, "hosted MCP server '$name' did not answer in time")
 
     internal class Client(
         private val host: HostedServer,

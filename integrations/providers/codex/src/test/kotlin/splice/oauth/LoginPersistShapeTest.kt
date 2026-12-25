@@ -198,22 +198,42 @@ class LoginCollisionTest {
     }
 
     @Test
-    fun `existing credential and quota keep their label on token-derived relogin`(@TempDir tmp: Path) {
+    fun `existing credential and quota keep their label when the account signs in again`(@TempDir tmp: Path) {
         val primary = tmp.resolve("codex.json")
-        val store = OAuthAccountFiles()
-        val old = Json.parseToJsonElement("""{"access_token":"old-token"}""").jsonObject
-        val target = store.writeLabeled(AuthKind.ChatgptOAuth, primary, "plus-safe", old)
-        val quota = target.resolveSibling("plus-safe-quota.json")
+        Files.writeString(primary, "{}")
+        val pool = OAuthAccountFiles().poolDir(AuthKind.ChatgptOAuth, primary)
+        val label = OAuthAccountLabels.chatGpt("plus", "private-account-id")
+        val first = exchange(LoginCodex().spec("codex", primary, "auto"), tokenResponse())
+        assertTrue(first.first, first.second)
+        val quota = pool.resolve("$label-quota.json")
         Files.writeString(quota, "retained quota")
-        val fresh = Json.parseToJsonElement("""{"access_token":"new-token"}""").jsonObject
 
-        val written = store.writeTokenDerived(AuthKind.ChatgptOAuth, primary, "plus-safe", fresh)
+        val again = exchange(LoginCodex().spec("codex", primary, "auto"), tokenResponse("renewed-refresh"))
 
-        assertEquals(target, written.file)
-        assertEquals(null, written.retainedQuota)
+        assertTrue(again.first, again.second)
         assertEquals("retained quota", Files.readString(quota))
-        assertTrue(Files.readString(target).contains("new-token"))
-        assertFalse(Files.exists(target.resolveSibling("plus-safe-2.json")))
+        assertTrue(Files.readString(pool.resolve("$label.json")).contains("renewed-refresh"))
+        assertFalse(Files.exists(pool.resolve("$label-2.json")))
+    }
+
+    @Test
+    fun `two members of one workspace each keep their own login`(@TempDir tmp: Path) {
+        val primary = tmp.resolve("codex.json")
+        Files.writeString(primary, "{}")
+        val pool = OAuthAccountFiles().poolDir(AuthKind.ChatgptOAuth, primary)
+        val label = OAuthAccountLabels.chatGpt("plus", "private-account-id")
+
+        for ((requested, member) in listOf("auto" to "one", "auto" to "two", "work" to "three")) {
+            val added = exchange(
+                LoginCodex().spec("codex", primary, requested),
+                tokenResponse("refresh-$member", "member-$member"),
+            )
+            assertTrue(added.first, added.second)
+        }
+
+        assertTrue(Files.readString(pool.resolve("$label.json")).contains("refresh-one"))
+        assertTrue(Files.readString(pool.resolve("$label-2.json")).contains("refresh-two"))
+        assertTrue(Files.readString(pool.resolve("work.json")).contains("refresh-three"))
     }
 
     @Test
@@ -232,8 +252,8 @@ class LoginCollisionTest {
         assertTrue(AccountLabelPolicy.isSafe(actual))
     }
 
-    private fun tokenResponse(refreshToken: String = "refresh-secret"): String {
-        val claims = """{"https://api.openai.com/auth":{
+    private fun tokenResponse(refreshToken: String = "refresh-secret", userId: String = "private-user-id"): String {
+        val claims = """{"https://api.openai.com/auth":{"chatgpt_user_id":"$userId",
             "chatgpt_account_id":"private-account-id","chatgpt_plan_type":"plus"}}"""
         val payload = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toByteArray())
         val token = "header.$payload.signature"

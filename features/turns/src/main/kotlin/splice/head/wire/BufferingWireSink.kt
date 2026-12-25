@@ -4,7 +4,7 @@
 // terminal event proves the round was not truncated. This wrapper passes reasoning ops straight
 // through to the real sink and BUFFERS the final-output ops as deferred operations against
 // placeholder indices; [flush] replays them (allocating real block indices THEN, so they stay
-// monotonic after the live reasoning), [discard] drops them. It has no terminal verbs — L3 stays a
+// monotonic after the live reasoning), [dropAll] drops them. It has no terminal verbs — L3 stays a
 // property of SseEmitter; a truncated round can never emit a clean stop through here.
 package splice.head.wire
 
@@ -64,15 +64,30 @@ internal class BufferingWireSink(private val real: WireSink) : WireSink {
         held.replayInto(real)
     }
 
-    /** Drop the tentative output (the round was truncated — its answer was built on cut reasoning). */
+    /** A round begins: what is held stays, and [discard] drops only what comes after. The thinking passed on is held by
+     *  a non-stream terminal, so it is told too. */
+    override fun roundBegins() {
+        held.roundBegins()
+        real.roundBegins()
+    }
+
+    /** Drops what the round wrote: its attempt broke, and the request sent again answers it whole. */
     override fun discard() {
+        held.discard()
+        real.discard()
+    }
+
+    /** Drops all the tentative output (the round was truncated, so its answer was built on cut reasoning). The thinking
+     *  already passed on stays. */
+    fun dropAll() {
         held.drop()
     }
 }
 
 /** The final output a round has produced but not yet shown: recorded as deferred operations against placeholder
- *  indices, replayed against the real sink at [replayInto], dropped at [drop]. Placeholder refs are NEGATIVE (real
- *  indices are >= 0), so routing (buffered vs live) is a sign check and placeholders never collide with real ones. */
+ *  indices, replayed against the real sink at [replayInto], dropped at [discard] or [drop]. Placeholder refs are
+ *  NEGATIVE (real indices are >= 0), so routing (buffered vs live) is a sign check and placeholders never collide
+ *  with real ones. */
 private class HeldOutput {
     private sealed class Op
     private data class OpenText(val ref: Int) : Op()
@@ -85,6 +100,8 @@ private class HeldOutput {
     private val ops = mutableListOf<Op>()
     private val openRefs = LinkedHashSet<Int>()
     private var nextRef = -1
+    private var settledOps = 0
+    private var settledRef = nextRef
 
     private fun mintRef(): Int = nextRef--.also { openRefs.add(it) }
 
@@ -134,8 +151,20 @@ private class HeldOutput {
         }
     }
 
+    fun roundBegins() {
+        settledOps = ops.size
+        settledRef = nextRef
+    }
+
+    /** Drops the operations recorded since the round began, and the blocks it left open: refs count down. */
+    fun discard() {
+        ops.subList(settledOps, ops.size).clear()
+        openRefs.removeAll { it <= settledRef }
+    }
+
     fun drop() {
         ops.clear()
         openRefs.clear()
+        settledOps = 0
     }
 }

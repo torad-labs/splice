@@ -31,16 +31,19 @@ import splice.app.provider.ServingProviders
 import splice.core.config.UserHome
 import splice.core.model.ModelCatalog
 import splice.core.model.ModelEntry
+import splice.core.topology.Topology
 import splice.core.topology.desktop.DesktopConfig
 import splice.core.usage.QuotaFull
 import splice.core.util.LogSink
 import splice.desktop.DesktopCaller
 import splice.desktop.DesktopDoor
+import splice.desktop.NetworkCaller
 import splice.desktop.ProviderLogin
 import splice.desktop.catalog.CatalogFile
 import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.PublishedCatalog
 import splice.desktop.catalog.SelectorAliases
+import splice.desktop.lane.TerminalDoor
 import splice.desktop.record.DesktopKey
 import splice.desktop.record.DesktopRecords
 import splice.head.GatewayTurn
@@ -224,6 +227,34 @@ class DesktopDoorWindowTest {
         }
     }
 
+    // door-network, decision 6: the relay to another machine's door holds Desktop's key back, so its Desktop is answered
+    // there as that machine, whose terminal sessions hold the starting model's window.
+    @Test
+    fun `another machine's Desktop is counted against the model it runs, not the one its terminal starts on`(
+        @TempDir tmp: Path,
+    ) = runTest {
+        withScriptedHeads(tmp) {
+            provider.script(reply { chatAnswer("answered") }, reply { chatAnswer("answered") })
+            val model = "gpt-6.3-astra"
+            val runtime = headless.chat(HeadShape(model = model), windows = HeadlessWindows(140_000)).runtime
+            val terminal = Ask(model, headers = emptyList(), model = "$prefix$model", window = 140_000)
+            val app = terminal.copy(headers = listOf("x-splice-desktop" to "app"))
+            val catalog = ModelCatalog(
+                discoveryPrefix = prefix,
+                models = listOf(
+                    ModelEntry("gpt-6.1-sol", label = "Sol", contextWindow = 200_000),
+                    ModelEntry(model, label = "Astra", contextWindow = 140_000),
+                ),
+                defaultContextWindow = 200_000,
+                pinnedModel = "gpt-6.1-sol",
+            )
+            val desktop = asked(tmp.resolve("app"), runtime, DesktopConfig(), NETWORK_TURN, app, catalog)
+            assertEquals(12L, reportedInput(desktop))
+            val claude = asked(tmp.resolve("terminal"), runtime, DesktopConfig(), NETWORK_TURN, terminal, catalog)
+            assertTrue(reportedInput(claude) > 12L, "a terminal session there holds the starting model's 200,000")
+        }
+    }
+
     @Test
     fun `statusline displays the real usage from the reply not the window posted with it`(
         @TempDir tmp: Path,
@@ -309,6 +340,8 @@ class DesktopDoorWindowTest {
                 published = PublishedCatalog(CatalogFile(paths.modelCatalogFile, log), Dispatchers.IO),
             )
             val door = DesktopDoor(listOf(DesktopCaller(key, records, log)), providers, desktop = desktop)
+            val lane = TerminalDoor(Topology(), paths, log).open(providers, "http://127.0.0.1/door").first
+            val network = NetworkCaller(lane, "devbox")
             var text = ""
             testApplication {
                 providers.publish()
@@ -316,8 +349,9 @@ class DesktopDoorWindowTest {
                     get(MODELS) { door.models(call) }
                     post(TURN) { door.messages(call) }
                     post(COUNT) { door.countTokens(call) }
+                    post(NETWORK_TURN) { door.answerAs(call, network, counting = false) }
                 }
-                val bearer = "Bearer ${key.get()}"
+                val bearer = if (path == NETWORK_TURN) "Bearer splice-lan" else "Bearer ${key.get()}"
                 val response = if (path == MODELS) {
                     client.get(path) { header("Authorization", bearer) }
                 } else {
@@ -377,3 +411,4 @@ class DesktopDoorWindowTest {
 private const val TURN = "/door/v1/messages"
 private const val COUNT = "/door/v1/messages/count_tokens"
 private const val MODELS = "/door/v1/models"
+private const val NETWORK_TURN = "/network/v1/messages"

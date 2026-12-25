@@ -37,7 +37,9 @@
     upstreamState: null,
     usage: [],
     audit: [],
+    failed: {},  // why each dashboard read failed, by the name of what it reads
     readOk: null,
+    readError: '',
     readAt: 0,
   };
 
@@ -58,7 +60,17 @@
   let busy = false;
   let usageBy = 'person';
   let drawnDigest = '';
-  let feedback = { lifecycle: '', lifecycleErr: false, findings: [], key: '', keyErr: false, person: '', budget: '', backup: '' };
+  let feedback = { lifecycle: '', lifecycleErr: false, findings: [], key: '', keyErr: false, person: '', personErr: false, budget: '', budgetErr: false, backup: '', backupErr: false };
+  /** What a change to [name] came to, drawn beside it: [done], or [refused] with the server's reason. */
+  function tell(name, res, done, refused) {
+    feedback[name] = res.ok ? done : `${refused}: ${why(res)}`;
+    feedback[name + 'Err'] = !res.ok;
+  }
+  const note = name => h('div', 'srv-note' + (feedback[name + 'Err'] ? ' is-err' : ' is-ok'), feedback[name]);
+  /** What an empty list says: why its read failed, or [none] when there is nothing to list. */
+  const blank = (name, what, none) => state.failed[name]
+    ? h('p', 'srv-note is-err', `${what} could not be read: ${state.failed[name]}`)
+    : h('p', 'faint', none);
 
   function seedDraft(st) {
     if (setupDraft.initialized || !st) return;
@@ -108,73 +120,48 @@
       state.offReason = why(kr);
       return;
     }
-    state.keys = (kr.ok && kr.body && Array.isArray(kr.body.keys) && kr.body.keys) || [];
-    state.budgets = (br.ok && br.body && Array.isArray(br.body.budgets) && br.body.budgets) || [];
-    state.upstreams = (ur.ok && ur.body && Array.isArray(ur.body.upstreams) && ur.body.upstreams) || [];
-    state.upstreamState = (ur.ok && ur.body && ur.body.state) || (state.status && state.status.state) || null;
-    state.usage = (us.ok && us.body && Array.isArray(us.body.groups) && us.body.groups) || [];
-    state.audit = (ar.ok && ar.body && Array.isArray(ar.body.entries) && ar.body.entries) || [];
+    const keep = (name, res, rows) => {
+      state.failed[name] = res.ok ? '' : why(res);
+      state[name] = res.ok ? rows(res.body) : [];
+    };
+    keep('keys', kr, body => body.keys);
+    keep('budgets', br, body => body.budgets);
+    keep('upstreams', ur, body => body.upstreams);
+    state.upstreamState = (ur.ok && ur.body.state) || state.status.state || null;
+    keep('usage', us, body => body.groups);
+    keep('audit', ar, body => body.entries);
   }
 
   async function read() {
     const sr = await API.get('/api/server/status');
-    if (sr.status === 0) {
-      state.readOk = false;
+    state.readOk = sr.ok;
+    if (!sr.ok) {
+      state.readError = why(sr);
       paintHead(); drawIfChanged(); return;
     }
-    if (sr.ok && sr.body && typeof sr.body.running === 'boolean') {
-      state.readOk = true;
-      state.status = sr.body;
-      state.enabled = !!sr.body.enabled;
-      state.running = !!sr.body.running;
-      state.offReason = sr.body.reason || '';
-      seedDraft(sr.body);
-      if (state.running) await loadRunningData();
-      state.readAt = Date.now();
-      paintHead(); drawIfChanged(); return;
-    }
-    // Compatibility fallback when a minimal stub does not mock /api/server/status
-    const kr = await API.get('/api/server/keys');
-    state.readOk = kr.ok || kr.status === 409;
-    if (kr.ok && kr.body && Array.isArray(kr.body.keys)) {
-      state.enabled = true;
-      state.running = true;
-      state.status = { enabled: true, running: true, listen: DEFAULT_LISTEN, tls: false, commands: [], admins: [], drain_seconds: 0, drain_max_seconds: 900, share_conflict: false, eligible_commands: [], ineligible_commands: [], dynamic_upstreams: [] };
-      state.keys = kr.body.keys;
-      const [br, ur, us, ar] = await Promise.all([
-        API.get('/api/server/budgets'),
-        API.get('/api/server/upstreams'),
-        API.get('/api/server/usage?by=' + enc(usageBy) + '&since=7d'),
-        API.get('/api/server/audit?tail=50'),
-      ]);
-      state.budgets = (br.ok && br.body && Array.isArray(br.body.budgets) && br.body.budgets) || [];
-      state.upstreams = (ur.ok && ur.body && Array.isArray(ur.body.upstreams) && ur.body.upstreams) || [];
-      state.upstreamState = (ur.ok && ur.body && ur.body.state) || null;
-      state.usage = (us.ok && us.body && Array.isArray(us.body.groups) && us.body.groups) || [];
-      state.audit = (ar.ok && ar.body && Array.isArray(ar.body.entries) && ar.body.entries) || [];
-    } else {
-      state.enabled = false;
-      state.running = false;
-      state.offReason = kr.status === 409 ? why(kr) : '';
-      state.status = { enabled: false, running: false, reason: state.offReason, listen: null, tls: false, commands: [], admins: [], drain_seconds: 0, drain_max_seconds: 900, share_conflict: false, eligible_commands: [], ineligible_commands: [], dynamic_upstreams: [] };
-      seedDraft(state.status);
-    }
+    state.status = sr.body;
+    state.enabled = !!sr.body.enabled;
+    state.running = !!sr.body.running;
+    state.offReason = sr.body.reason || '';
+    seedDraft(sr.body);
+    if (state.running) await loadRunningData();
     state.readAt = Date.now();
     paintHead(); drawIfChanged();
   }
 
   function say(el, v) { if (el.textContent !== v) el.textContent = v; }
 
+  const liveKeys = () => state.keys.filter(k => !k.revoked_at).length;
+  const healthyUpstreams = () => `${state.upstreams.filter(u => u.healthy).length}/${state.upstreams.length}`;
+
   function paintHead() {
     const ey = $('#srvEyebrow'), st = $('#srvStatus');
-    const liveKeys = state.keys.filter(k => !k.revoked_at).length;
-    const healthy = state.upstreams.filter(u => u.healthy).length;
     const eyebrow = state.readOk === false && !state.readAt
-      ? 'splice is not answering'
+      ? state.readError
       : state.running === false
         ? (state.enabled ? 'Team server stopped' : 'Team server setup')
         : state.running === true
-          ? `${Deck.count(liveKeys, 'live key')} · ${healthy}/${state.upstreams.length} upstreams`
+          ? `${state.failed.keys ? 'Keys not read' : Deck.count(liveKeys(), 'live key')} · ${state.failed.upstreams ? 'upstreams not read' : healthyUpstreams() + ' upstreams'}`
           : 'Team server';
     say(ey, eyebrow);
     const lampState = state.readOk === false ? 'stalled' : state.running === false ? (state.enabled ? 'out' : 'idle') : state.running === true ? 'working' : 'idle';
@@ -188,7 +175,7 @@
     const digest = JSON.stringify({
       status: state.status, enabled: state.enabled, running: state.running, offReason: state.offReason, readOk: state.readOk,
       keys: state.keys, budgets: state.budgets, upstreams: state.upstreams, upstreamState: state.upstreamState,
-      usage: state.usage, audit: state.audit, mintedSecret, importOpen, onboardOpen, busy, feedback, usageBy,
+      usage: state.usage, audit: state.audit, failed: state.failed, readError: state.readError, mintedSecret, importOpen, onboardOpen, busy, feedback, usageBy,
     });
     if (digest === drawnDigest) return;
     drawnDigest = digest;
@@ -202,7 +189,7 @@
       return;
     }
     if (state.running !== true) {
-      body.replaceChildren(h('p', 'faint', state.readOk === false ? 'splice is not answering' : 'Loading server state…'));
+      body.replaceChildren(h('p', 'faint', state.readOk === false ? state.readError : 'Loading server state…'));
       return;
     }
     const grid = h('div', 'srv-grid');
@@ -214,6 +201,8 @@
   }
 
   /* ---------- Off / Setup experience ---------- */
+  /** what a start that serves still leaves to a restart, as splice says it */
+  const afterRestart = body => (body.restart_required ? ' · ' + body.reason : '');
   async function startServerNow() {
     if (busy) return;
     busy = true;
@@ -222,7 +211,7 @@
     try {
       const res = await API.post('/api/server/start', {});
       if (res.ok && res.body && res.body.started) {
-        feedback.lifecycle = `Serving on ${res.body.listen || setupDraft.listen}`;
+        feedback.lifecycle = `Serving on ${res.body.listen || setupDraft.listen}` + afterRestart(res.body);
         feedback.lifecycleErr = false;
       } else if (res.ok && res.body && res.body.restart_required) {
         feedback.lifecycle = res.body.reason || 'Restart splice to start team server mode.';
@@ -259,7 +248,7 @@
       if (res.ok && res.body) {
         feedback.findings = [];
         if (res.body.started) {
-          feedback.lifecycle = `Configured and serving on ${res.body.listen || payload.listen}`;
+          feedback.lifecycle = `Configured and serving on ${res.body.listen || payload.listen}` + afterRestart(res.body);
           feedback.lifecycleErr = false;
         } else if (res.body.restart_required) {
           feedback.lifecycle = res.body.reason || 'Configuration saved to splice.toml. Restart splice to start serving.';
@@ -561,7 +550,7 @@
     bk.type = 'button';
     bk.addEventListener('click', async () => {
       const res = await API.post('/api/server/backup', {});
-      feedback.backup = res.ok ? `Backed up ${(res.body && res.body.files) || 0} files` : why(res);
+      tell('backup', res, `Backed up ${(res.body && res.body.files) || 0} files`, 'Backup failed');
       drawIfChanged();
     });
 
@@ -632,18 +621,16 @@
 
   function summaryRow() {
     const row = h('div', 'srv-summary');
-    const liveKeys = state.keys.filter(k => !k.revoked_at).length;
-    const healthy = state.upstreams.filter(u => u.healthy).length;
     const over = state.budgets.filter(b => b.state === 'over' || b.over === true).length;
     const cost = state.usage.reduce((n, g) => n + (Number(g.cost_usd) || 0), 0);
     [
-      [String(liveKeys), 'Live keys'],
-      [`${healthy}/${state.upstreams.length}`, 'Healthy upstreams'],
-      [usd(cost), '7d spend'],
-      [String(over), 'Budgets over'],
-    ].forEach(([v, label]) => {
+      ['keys', String(liveKeys()), 'Live keys'],
+      ['upstreams', healthyUpstreams(), 'Healthy upstreams'],
+      ['usage', usd(cost), '7d spend'],
+      ['budgets', String(over), 'Budgets over'],
+    ].forEach(([name, v, label]) => {
       const box = h('div', 'srv-stat');
-      box.append(h('b', '', v), h('span', '', label));
+      box.append(h('b', '', state.failed[name] ? '—' : v), h('span', '', label));
       row.append(box);
     });
     return row;
@@ -660,7 +647,7 @@
     acts.append(impToggle);
     head.append(acts);
     p.append(head);
-    if (feedback.backup) p.append(h('div', 'srv-note is-ok', feedback.backup));
+    if (feedback.backup) p.append(note('backup'));
 
     if (!importOpen) {
       const form = h('form', 'srv-form');
@@ -724,10 +711,10 @@
       ban.append(h('span', '', `New key (shown once): ${mintedSecret}`), banActs);
       p.append(ban);
     }
-    if (feedback.key) p.append(h('div', 'srv-note' + (feedback.keyErr ? ' is-err' : ' is-ok'), feedback.key));
+    if (feedback.key) p.append(note('key'));
 
     const list = h('div', 'srv-list');
-    if (!state.keys.length) list.append(h('p', 'faint', 'No keys minted yet'));
+    if (!state.keys.length) list.append(blank('keys', 'Keys', 'No keys minted yet'));
     state.keys.forEach(k => {
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main'), rowActs = h('div', 'srv-row-acts');
       const title = h('div', 'srv-row-title');
@@ -742,7 +729,11 @@
       main.append(title, h('div', 'srv-row-sub', meta));
       if (!k.revoked_at) {
         const rev = h('button', 'btn quiet press', 'Revoke'); rev.type = 'button';
-        rev.addEventListener('click', async () => { await API.del('/api/server/keys/' + enc(k.prefix)); await read(); });
+        rev.addEventListener('click', async () => {
+          const res = await API.del('/api/server/keys/' + enc(k.prefix));
+          tell('key', res, `Revoked ${k.prefix}`, `${k.prefix} was not revoked`);
+          await read();
+        });
         rowActs.append(rev);
       } else {
         rowActs.append(h('span', 'srv-badge', 'Revoked'));
@@ -776,7 +767,7 @@
       if (rpm.value.trim()) body.rpm = Number(rpm.value.trim());
       if (tpm.value.trim()) body.tpm = Number(tpm.value.trim());
       const res = await API.put('/api/server/people/' + enc(person.value.trim()), body);
-      feedback.person = res.ok ? `Updated ${person.value.trim()}` : why(res);
+      tell('person', res, `Updated ${person.value.trim()}`, `${person.value.trim()} was not updated`);
       await read();
     });
     pf.append(person, team, upstream, inflight, rpm, tpm, saveP);
@@ -791,23 +782,27 @@
       if (!tName.value.trim()) return;
       const list = cmds.value.split(',').map(x => x.trim()).filter(Boolean);
       const res = await API.put('/api/server/teams/' + enc(tName.value.trim()), { commands: list });
-      feedback.person = res.ok ? `Updated team ${tName.value.trim()}` : why(res);
+      tell('person', res, `Updated team ${tName.value.trim()}`, `Team ${tName.value.trim()} was not updated`);
       await read();
     });
     tf.append(tName, cmds, saveT);
     p.append(tf);
-    if (feedback.person) p.append(h('div', 'srv-note', feedback.person));
+    if (feedback.person) p.append(note('person'));
 
     const people = [...new Set(state.keys.map(k => k.person))].sort();
     const list = h('div', 'srv-list');
-    if (!people.length) list.append(h('p', 'faint', 'No members yet'));
+    if (!people.length) list.append(blank('keys', 'Members', 'No members yet'));
     people.forEach(email => {
       const active = state.keys.filter(k => k.person === email && !k.revoked_at).length;
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main'), acts = h('div', 'srv-row-acts');
       main.append(h('div', 'srv-row-title', email), h('div', 'srv-row-sub', Deck.count(active, 'active key')));
       if (active > 0) {
         const off = h('button', 'btn quiet press', 'Offboard'); off.type = 'button';
-        off.addEventListener('click', async () => { await API.del('/api/server/people/' + enc(email) + '/keys'); await read(); });
+        off.addEventListener('click', async () => {
+          const res = await API.del('/api/server/people/' + enc(email) + '/keys');
+          tell('person', res, `Offboarded ${email}`, `${email} was not offboarded`);
+          await read();
+        });
         acts.append(off);
       }
       r.append(main, acts);
@@ -836,15 +831,15 @@
       if (daily.value.trim()) payload.daily_usd = Number(daily.value.trim());
       if (monthly.value.trim()) payload.monthly_usd = Number(monthly.value.trim());
       const res = await API.put('/api/server/budgets', payload);
-      feedback.budget = res.ok ? `Saved budget for ${name.value.trim()}` : why(res);
+      tell('budget', res, `Saved budget for ${name.value.trim()}`, `The budget for ${name.value.trim()} was not saved`);
       await read();
     });
     form.append(scope, name, daily, monthly, action, save);
     p.append(form);
-    if (feedback.budget) p.append(h('div', 'srv-note', feedback.budget));
+    if (feedback.budget) p.append(note('budget'));
 
     const list = h('div', 'srv-list');
-    if (!state.budgets.length) list.append(h('p', 'faint', 'No budgets configured'));
+    if (!state.budgets.length) list.append(blank('budgets', 'Budgets', 'No budgets configured'));
     state.budgets.forEach(b => {
       const isOver = b.state === 'over' || b.over === true;
       const dailyRatio = b.daily_usd > 0 ? (Number(b.spent_today_usd) || 0) / Number(b.daily_usd) : 0;
@@ -889,7 +884,7 @@
     }
 
     const list = h('div', 'srv-list');
-    if (!state.upstreams.length) list.append(h('p', 'faint', 'No pooled upstreams configured (serving single provider URLs directly).'));
+    if (!state.upstreams.length) list.append(blank('upstreams', 'Upstreams', 'No pooled upstreams configured (serving single provider URLs directly).'));
     state.upstreams.forEach(u => {
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main');
       const title = h('div', 'srv-row-title');
@@ -913,7 +908,7 @@
     });
     head.append(sw); p.append(head);
     const list = h('div', 'srv-list');
-    if (!state.usage.length) list.append(h('p', 'faint', 'No usage recorded in the last 7 days'));
+    if (!state.usage.length) list.append(blank('usage', 'Usage', 'No usage recorded in the last 7 days'));
     state.usage.forEach(g => {
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main');
       const toks = (g.prompt_tokens || 0) + (g.completion_tokens || 0);
@@ -933,7 +928,7 @@
     const p = h('section', 'srv-panel');
     const head = h('div', 'srv-panel-head'); head.append(h('h2', '', 'Admin audit log')); p.append(head);
     const list = h('div', 'srv-list');
-    if (!state.audit.length) list.append(h('p', 'faint', 'No admin actions recorded yet'));
+    if (!state.audit.length) list.append(blank('audit', 'The audit log', 'No admin actions recorded yet'));
     [...state.audit].reverse().forEach(a => {
       const r = h('div', 'srv-row'), main = h('div', 'srv-row-main');
       main.append(h('div', 'srv-row-title', `${a.action} · ${a.target}`), h('div', 'srv-row-sub', `${a.actor} · ${shortTime(a.ts)}`));

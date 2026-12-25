@@ -1,7 +1,6 @@
 package splice.mods.run
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import splice.core.util.LogSink
 import splice.mods.ModProjects
@@ -53,11 +52,8 @@ public class ModProjectFolders internal constructor(
     /** Wait, at most [ms], until [root]'s packages have loaded or failed: the first turn there already has them. */
     public suspend fun ready(root: Path, ms: Long) {
         val watch = watch(root) ?: return
-        val before = watch.scans.value
-        val needsFreshScan = watch.scanned.isCompleted && watch.serving().isEmpty()
         withTimeoutOrNull(ms) {
-            watch.scanned.await()
-            if (needsFreshScan) watch.scans.first { it > before }
+            watch.awake()
             watch.serving().forEach { it.settled.await() }
         }
     }

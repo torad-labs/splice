@@ -15,6 +15,7 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import splice.accounts.claude.ClaudeAccountIdentity
 import splice.app.ControlPlane
@@ -113,7 +114,7 @@ internal class ClaudeNativePoolFixture(private val home: Path) {
         Files.writeString(pending.directory.resolve(".claude.json"), """{"oauthAccount":{"accountUuid":"stale"}}""")
         val credential = requireNotNull(CredentialKey.fromHeaders(mapOf("Authorization" to "Bearer synthetic-added")))
         ClaudeCredentialProfiles(paths.stateDir, {}).observed(credential, ClaudeAccountIdentity("added-account", null))
-        assertEquals(ClaudeAccountLanding.Added("added"), folders.land(pending))
+        assertEquals(ClaudeAccountLanding.Added("added"), runBlocking { folders.land(pending) })
         val account = folders.accounts(NATIVE_HEAD).single()
         QuotaTracker(account.directory.resolve("quota.json")).record(
             QuotaSnapshot(fiveHour = QuotaWindow(27.0, 4_102_000_000L, 18_000L), updatedAt = 1000),

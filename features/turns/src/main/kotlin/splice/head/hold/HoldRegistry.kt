@@ -71,15 +71,17 @@ public class HoldRegistry : HoldWakes, LoginProbeClock {
         }
     }
 
-    /** The console's try-now: the turn held longest on [login], or on every login when null, probes at once. Answers
-     *  how many logins were probed. */
+    /** The console's try-now: the turn waiting longest on [login], or on every login when null, sends at once, past
+     *  any turn of the login that is already sending: a person asked, and that one's answer may be minutes away.
+     *  Answers how many logins were probed. */
     public fun tryNow(login: String? = null): Int = synchronized(lock) {
         byLogin.filterKeys { login == null || it == login }.values
-            .mapNotNull { holds -> holds.turns.firstOrNull()?.takeIf { it.signal(HoldWake.TryNow(login)) } }
-            .size
+            .mapNotNull { holds -> holds.turns.firstOrNull { it.waiting } }
+            .count { it.signal(HoldWake.TryNow(login)) }
     }
 
-    /** A quota reading turned allowed: every login whose turns hold on a limit probes at once. */
+    /** A quota reading turned allowed: every login whose turns hold on a limit probes at once, unless its oldest turn
+     *  is sending already, whose answer the others wait for. */
     public fun allowed() {
         synchronized(lock) {
             byLogin.values.forEach { holds ->

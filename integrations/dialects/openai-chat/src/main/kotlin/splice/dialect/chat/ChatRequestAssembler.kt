@@ -6,6 +6,8 @@
 package splice.dialect.chat
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -14,14 +16,16 @@ import splice.core.wire.AnthropicRequest
 import splice.core.wire.ToolChoiceMapping
 import splice.upstream.ReasoningRoom
 
-/** The per-request knob pair threaded to [ChatRequestAssembler.chatRequestObject] (LongParameterList budget). */
 /** The one spelling of the stream option that makes an OpenAI-compatible chat stream carry a usage frame. */
 internal const val INCLUDE_USAGE: String = "include_usage"
 
-internal data class ChatKnobs(val effort: String?, val cacheKey: String?, val idSlot: Int? = null)
+/** The per-request knobs threaded to [ChatRequestAssembler.chatRequestObject] (LongParameterList budget). [raw] is the
+ *  client's own JSON, which the sampling and output-format controls are read from: AnthropicRequest models neither. */
+internal data class ChatKnobs(val effort: String?, val cacheKey: String?, val idSlot: Int?, val raw: JsonObject)
 
 internal class ChatRequestAssembler(private val quirks: ChatQuirks, private val wire: ChatWireMapper) {
     private val room = ReasoningRoom()
+    private val outputFormat = ChatOutputFormat()
 
     fun chatRequestObject(
         upstreamModel: String,
@@ -48,6 +52,9 @@ internal class ChatRequestAssembler(private val quirks: ChatQuirks, private val 
             } else {
                 null
             },
+            temperature = sampling(knobs.raw, "temperature"),
+            topP = sampling(knobs.raw, "top_p"),
+            responseFormat = outputFormat.responseFormat(knobs.raw),
         )
         val fields = (chatRequestJson.encodeToJsonElement(ChatRequest.serializer(), dto) as JsonObject).toMutableMap()
         // The cap leaves room for the reasoning this request asks for, which the vendor counts in it (ReasoningRoom).
@@ -56,6 +63,10 @@ internal class ChatRequestAssembler(private val quirks: ChatQuirks, private val 
         }
         return JsonObject(fields)
     }
+
+    /** The client's own value for a sampling [field], on a vendor that takes one. */
+    private fun sampling(raw: JsonObject, field: String): JsonElement? =
+        raw[field]?.takeIf { quirks.capabilities.supportsSampling && it !is JsonNull }
 
     /** parallel_tool_calls false only when the client asked for serial tool calls and tools ride the request. */
     private fun serialToolCallsAsked(body: AnthropicRequest, emitTools: Boolean): Boolean? =

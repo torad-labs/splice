@@ -6,14 +6,14 @@
    providers and their Desktop harness controls. The composer asks the manager.
 
    Reads, every minute and again after each act: /api/accounts, /api/auth/{head}/order (per multi-login head),
-   /api/sessions (who is on which account, and the moves onto it), /api/keys, each provider's /api/perf/turns since midnight by its key (today by hour), and
+   /api/sessions (who is on which account, and the moves onto it), /api/keys, /api/economics (today by hour, per provider), and
    proactive /api/auth/{head}/resets for eligible logins. Writes go to: order (PUT …/order), Use now
    (POST …/switch), rename (PUT /api/accounts/names/{ref}, or PATCH …/accounts/{label}), Sign out
    (DELETE …/accounts/{label}), limit resets (POST …/reset), and sign-in through api.js's SIGNIN steps (POST …/login). */
 (() => {
   'use strict';
   const { $, h, fmt, money, pct, px, iconBtn } = Deck, DH = window.DESKTOP_HARNESSES;
-  const READ_MS = 60000, HOUR = 3600000, DAY = 24 * HOUR;
+  const READ_MS = 60000, PENDING_MS = 2000, HOUR = 3600000, DAY = 24 * HOUR;
   const AXIS_T = 0.8;                                 /* share of the centre given to time; the rest is "needs sign-in" */
   const TIMELINE_KEY = 'splice.accounts.timeline';
   const enc = encodeURIComponent;
@@ -35,6 +35,11 @@
   /** a provider by its key, as the mixer and its filter hold it */
   const providerByKey = k => SPLICE.providers.find(p => p.key === k) || [...pools.values()].map(x => x.provider).find(p => p.key === k) || providerOfHead(k);
   const labelOn = (r, hd) => (r.account_labels && r.account_labels[hd]) || r.selector_key || r.label;
+  /** where a session's login is listed: its provider for a door session, else its head */
+  const loginKey = x => x.account_provider || x.head;
+  /** whether [r] is the login [label] names under [key], a head or a provider */
+  const isLogin = (r, key, label) => [(r.heads || []).includes(key) && labelOn(r, key), (r.gateway_labels || {})[key], r.provider === key && (r.selector_key || r.label)]
+    .filter(Boolean).includes(label);
   const editable = a => !!(a.row.can_rename && (a.row.ref || a.row.edit_target));
   const removable = a => !!(a.row.can_remove && a.row.edit_target);
   const canSignIn = a => a.state === 'out' && canLogin(a.of);
@@ -56,7 +61,7 @@
   let timelineFilter = loadFilter();
 
   /* ---------- live state: all accounts grouped by head, active timeline, and right rail ---------- */
-  let rows = [], sessions = [], keys = [], econ = [], econRead = null, readOk = null, resetLabels = {};
+  let rows = [], sessions = [], keys = [], econ = [], econRead = null, pendingTimer = null, readOk = null, resetLabels = {};
   let pools = new Map();                 /* headKey -> { head, provider, accounts, order }: a pool is one command's logins */
   /** the heads whose login pools belong to [p] */
   const poolsOf = p => [...pools.keys()].filter(hd => pools.get(hd).provider.key === p.key);
@@ -84,10 +89,10 @@
     const signedOut = r.credential_present === false || (r.last_read_failure && r.last_read_failure.reason === 'signed_out');
     const until = full.length ? new Date(Math.max(...full.map(l => +l.reset))) : blocked && blocked > new Date() ? blocked : null;
     const state = signedOut ? 'out' : until || r.available === false ? 'limit' : rawId === serving ? 'serving' : rawId === next ? 'next' : 'ready';
-    const on = sessions.filter(x => (r.heads || []).includes(x.head) && x.account === labelOn(r, x.head));
+    const on = sessions.filter(x => isLogin(r, loginKey(x), x.account));
     const today = new Date(); today.setHours(0, 0, 0, 0);
-    const moves = sessions.filter(x => x.account_switch && x.account_switch.to === labelOn(r, x.head) && (x.account_switch.at_epoch_millis || 0) >= +today)
-      .map(x => [clockOf(new Date(x.account_switch.at_epoch_millis)), x.name || x.title || x.session_id.slice(0, 8), 'from ' + nameOfLabel(x.head, x.account_switch.from)]);
+    const moves = sessions.filter(x => x.account_switch && isLogin(r, loginKey(x), x.account_switch.to) && (x.account_switch.at_epoch_millis || 0) >= +today)
+      .map(x => [clockOf(new Date(x.account_switch.at_epoch_millis)), x.name || x.title || x.session_id.slice(0, 8), 'from ' + nameOfLabel(loginKey(x), x.account_switch.from)]);
     return { id, key, rawId, head: hd, pool: poolSize, of: prov, row: r, name: nameOf(r), login: r.email || r.label || '', state, until, limits,
       sessions: on.length, sessionNames: on.map(x => x.name || x.title || x.session_id.slice(0, 8)), moves: moves.length ? moves : null };
   }
@@ -102,7 +107,7 @@
     return unnamed.length > 1 ? base + ' ' + (unnamed.indexOf(r) + 1) : base;
   }
   function nameOfLabel(hd, label) {
-    const r = rows.find(x => (x.heads || []).includes(hd) && labelOn(x, hd) === label);
+    const r = rows.find(x => isLogin(x, hd, label));
     return r ? nameOf(r) : String(label || '').startsWith('native:') ? "Claude Code's own sign-in" : 'another login';
   }
   /** providers eligible for the timeline mixer: any provider with logins or login capability, and a pool whose head the
@@ -146,7 +151,7 @@
   }
 
   async function read() {
-    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), todayRows(), DH.read()]);
+    const [ac, ss, ks, ec] = await Promise.all([API.get('/api/accounts'), API.get('/api/sessions'), API.get('/api/keys'), hourlyTotals(), DH.read()]);
     readOk = ac.ok;
     if (!ac.ok) { paintHead(); return; }
     rows = (ac.body && ac.body.accounts) || [];
@@ -197,34 +202,26 @@
     computeTimeline();
     if (!drag && !editing) rebuild();
     prefetchResets();
+    // a daemon still reading its history answers at once without it: ask again shortly, not at the next minute
+    clearTimeout(pendingTimer);
+    if (econ.some(hd => hd.read_pending)) pendingTimer = setTimeout(readNow, PENDING_MS);
   }
-  /** today's requests per provider, by its key (/api/perf/turns since this browser's midnight), folded by hour as
-   *  [{ key, buckets: [{ hour, turns, cost_usd, plan_value_usd }], not_read_hours }]: a provider whose newest requests
-   *  do not reach back to midnight marks its hours not read. Only the providers that answered are listed. */
-  async function todayRows() {
-    const from = new Date(); from.setHours(0, 0, 0, 0);
-    const mine = SPLICE.providers.filter(p => p.route);
-    const got = await Promise.all(mine.map(p => API.perfRequest('perf:accounts:today:' + p.route, 'GET', '/api/perf/turns?' + new URLSearchParams({ head: p.route, since: String(+from), n: '2000', usage: '0', local: '0' }))));
-    return mine.flatMap((p, i) => {
-      const hd = got[i] && got[i].ok && got[i].body && (got[i].body.heads || [])[0];
-      if (!hd) return [];
-      const byHour = new Map();
-      for (const r of hd.rows || []) {
-        if (!Number.isFinite(r.ts)) continue;
-        const hour = Math.floor(r.ts / HOUR) * HOUR, b = byHour.get(hour) || { hour, turns: 0, cost_usd: 0, plan_value_usd: 0 };
-        b.turns++; b.cost_usd += r.cost_usd || 0; b.plan_value_usd += r.plan_value_usd || 0; byHour.set(hour, b);
-      }
-      return [{ key: p.key, buckets: [...byHour.values()], not_read_hours: hd.truncated ? [+from] : [] }];
-    });
+  /** the daemon's hourly totals per provider, by its key (/api/economics): sums over every request, however many there
+   *  were, with the hours it could not read in not_read_hours. Empty when splice did not answer. */
+  async function hourlyTotals() {
+    const res = await API.getReady('/api/economics');
+    const heads = (res.ok && res.body && res.body.heads) || [];
+    return SPLICE.providers.flatMap(p => heads.filter(hd => hd.key === p.route).map(hd => ({ ...hd, key: p.key })));
   }
   /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value */
   function todayOf(pick) {
     const from = new Date(); from.setHours(0, 0, 0, 0);
     const hours = new Array(24).fill(0);
-    let requests = 0, dollars = 0, value = 0, notRead = false;
+    let requests = 0, dollars = 0, value = 0, pending = false, notRead = false;
     for (const hd of econ) {
       if (!pick(hd.key)) continue;
-      if ((hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
+      if (hd.read_pending) pending = true;
+      else if (hd.unavailable || (hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
       for (const b of hd.buckets || []) {
         if (b.hour < +from) continue;
         const i = Math.floor((b.hour - +from) / HOUR);
@@ -233,7 +230,9 @@
       }
     }
     const max = Math.max(1, ...hours);
-    return { requests, dollars, value, notRead, counts: hours, hours: hours.map(v => v / max), upTo: Math.floor((Date.now() - +from) / HOUR) + 1 };
+    // why today has no figure to show, in a sentence; empty when every hour of it was read
+    const missing = pending ? 'Today’s usage is still loading' : notRead ? 'Part of today’s history could not be read' : '';
+    return { requests, dollars, value, missing, counts: hours, hours: hours.map(v => v / max), upTo: Math.floor((Date.now() - +from) / HOUR) + 1 };
   }
 
   /* ---------- time: the field is a time axis, from now to the end of the furthest day an account comes back ---------- */
@@ -634,9 +633,9 @@
     const sc = scopeLabel();
     s.textContent = '';
     s.append(h('h2', 'eyebrow', sc ? 'Today on ' + sc : 'Today'));
-    const shown = econ.length && !t.notRead;
+    const shown = econ.length && !t.missing;
     left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
-    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.notRead ? 'Part of today’s history could not be read' : money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
+    left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.missing || money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
     const bars = h('div', 'bars'); bars.setAttribute('aria-label', 'Requests by hour');
     left.bars = [];
     for (let i = 0; i < 24; i++) { const b = h('i'); b.style.setProperty('--v', t.hours[i] ?? 0); bars.append(b); left.bars.push(b); }
@@ -688,7 +687,7 @@
       const mine = rows.filter(r => providerOfRow(r) === p);
       if (econ.some(x => x.key === p.key)) {
         const t = todayOf(k => k === p.key);
-        s.append(h('div', 'mono small quiet', !t.notRead ? Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '') : 'Part of today’s history could not be read'));
+        s.append(h('div', 'mono small quiet', t.missing || Deck.count(t.requests, 'request') + ' today' + (t.dollars ? ' · ' + money(t.dollars) : '')));
       }
       // /api/accounts lists logins only under a legacy head's key; until it lists them by provider, the rail says so
       if (p.unbuilt) s.append(h('div', 'small faint', 'Splice could not start it · ' + p.unbuilt));
@@ -1321,10 +1320,6 @@
   /* ---------- composer: the kit's, asking the manager ---------- */
   const CMDS = [['use', 'Serve from an account'], ['move', 'Move sessions between accounts'], ['signin', 'Sign an account back in'], ['rename', 'Rename an account'], ['order', 'Change the rotation order'], ['limits', 'Explain the current limits']];
   const composer = Deck.composer($('#compWrap'), {
-    providers: SPLICE.providers,
-    selected: { provider: 'claude', model: '' },
-    effort: 'high',
-    modes: SPLICE.MODES, mode: 'ask',
     commands: CMDS,
     mentions: () => timeline.accounts.map(a => ({ label: a.name, sub: (timeline.multiProvider ? a.of.name + ' · ' : '') + stateWord(a), state: a.state, insert: '@' + a.name + ' ' }))
       .concat(SPLICE.providers.filter(p => !(timeline.activeProvs || []).includes(p)).map(p => ({ label: p.name, sub: 'provider', color: p.color, insert: '@' + p.name + ' ' }))),
@@ -1334,7 +1329,6 @@
     onSend: msg => SPLICE.manager.say(msg.text.trim()),
   });
   $('#compWrap .comp').setAttribute('aria-label', 'Ask the manager');
-  SPLICE.ready.then(() => { const p = SPLICE.providers.find(x => x.family === 'anthropic') || SPLICE.providers[0]; if (p) composer.setModel(p.id, p.models[0] ? p.models[0][0] : p.name); });
 
   /* ---------- build, and the reads on their own clock ---------- */
   function paintHead() {

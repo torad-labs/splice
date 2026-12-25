@@ -3,6 +3,7 @@
 // live one.
 package splice.auth.claude
 
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -89,7 +90,7 @@ class AddedLoginHeadersTest {
     }
 
     @Test
-    fun `a pre-migration Claude account survives removal of its head without a link`(@TempDir tmp: Path) {
+    fun `a pre-migration Claude account survives removal of its head without a link`(@TempDir tmp: Path) = runTest {
         add(tmp, "work", "live-token", NOW + 60_000, 1)
         val boot = ClaudeAccountMigration(tmp) {}
         val topology = Topology(providers = mapOf("anthropic" to forwarding))

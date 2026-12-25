@@ -51,8 +51,7 @@ internal object GatewayAccounts {
         credential: HeadAccountCredential,
         nowSeconds: Long,
     ): HeadAccountPoolView {
-        val short = cooldown?.remainingMs()?.takeIf { cooldown.rateLimitReply != null } ?: 0L
-        val delay = maxOf(cooldown?.providerUnavailableForMs() ?: 0L, short)
+        val delay = cooldown?.providerUnavailableForMs() ?: 0L
         val reset = delay.takeIf { it > 0 }?.let { nowSeconds + TimeUnit.MILLISECONDS.toSeconds(it - 1) + 1 }
         val quota = HeadAccountQuota(
             window(reading?.fiveHour),

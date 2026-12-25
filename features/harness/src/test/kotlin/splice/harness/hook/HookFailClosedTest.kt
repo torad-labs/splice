@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.util.JsonWire
@@ -17,9 +18,12 @@ import splice.harness.capabilities.WorkerKeys
 import splice.harness.capabilities.WorkerMcpServers
 import splice.harness.workers.HttpWorker
 import splice.harness.workers.McpWorker
+import splice.upstream.LifecycleScope
 import java.net.InetSocketAddress
 import java.net.http.HttpClient
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class HookFailClosedTest {
     private val session = AgentSession(
@@ -37,6 +41,7 @@ class HookFailClosedTest {
             port = NoModeHooks,
             http = HttpWorker(client, Dispatchers.IO, WorkerKeys { null }),
             mcp = McpWorker(WorkerMcpServers { _, _ -> emptyMap() }, client, Dispatchers.IO),
+            scope = LifecycleScope(Dispatchers.IO),
             log = LogSink { logs += it },
         )
     }
@@ -134,6 +139,32 @@ class HookFailClosedTest {
     }
 
     @Test
+    fun `a mode's own hook that blocks past its limit, deaf to interrupts, does not hold the turn`() = runBlocking {
+        val release = CompletableFuture<Unit>()
+        // join waits through an interrupt; the hook answers by itself only long past its limit
+        release.completeOnTimeout(Unit, STUCK_S, TimeUnit.SECONDS)
+        val stuck = HookSpec(
+            mode = "guard",
+            moment = HookMoment.REQUEST,
+            order = 0,
+            timeoutMs = SHORT_MS,
+            failClosed = true,
+            worker = HookWorker.InProcess(
+                HookRun {
+                    release.join()
+                    HookAnswer.Pass
+                },
+            ),
+        )
+
+        val answer = runs(mutableListOf()).one(stuck, HookMoment.REQUEST, session, JsonObject(emptyMap()))
+
+        assertFalse(release.isDone, "the turn waited for the hook to finish")
+        assertTrue(answer is HookAnswer.Refuse && "timed out after $SHORT_MS ms" in answer.reason, "$answer")
+        assertTrue(release.complete(Unit))
+    }
+
+    @Test
     fun `wrong-phase worker and in-process answers obey failClosed`() {
         withHttpWorker("""{"answer":"rewrite","body":{"model":"x"}}""") { url ->
             val closedLogs = mutableListOf<String>()
@@ -184,3 +215,5 @@ class HookFailClosedTest {
 
 private const val HTTP_OK = 200
 private const val TIMEOUT_MS = 5_000L
+private const val SHORT_MS = 100L
+private const val STUCK_S = 20L

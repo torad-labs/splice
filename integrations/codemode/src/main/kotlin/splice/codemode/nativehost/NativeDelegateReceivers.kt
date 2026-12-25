@@ -6,17 +6,16 @@ import java.util.concurrent.ConcurrentHashMap
 /** The delegate consumer has the cell's lifetime, independently of its foreground wait or queued event frames. */
 internal class NativeDelegateReceivers {
     private val consumers = ConcurrentHashMap<Pair<String, String>, NativeDelegatePump>()
-    private val sessionFailures = ConcurrentHashMap<String, IOException>()
 
-    @Volatile private var ended: IOException? = null
-
-    fun failure(sessionId: String): IOException? = ended ?: sessionFailures[sessionId]
+    /** Why the whole connection ended, or null while it lives. */
+    @Volatile var ended: IOException? = null
+        private set
 
     fun attach(sessionId: String, id: String, consumer: NativeDelegatePump) {
         check(
             consumers.putIfAbsent(sessionId to id, consumer) == null,
         ) { "Native cell already has a delegate receiver" }
-        failure(sessionId)?.let(consumer::fail)
+        ended?.let(consumer::fail)
     }
 
     fun detach(sessionId: String, id: String, consumer: NativeDelegatePump) {
@@ -34,7 +33,6 @@ internal class NativeDelegateReceivers {
     }
 
     fun failSession(sessionId: String, error: IOException) {
-        sessionFailures[sessionId] = error
         consumers.forEach { (key, consumer) -> if (key.first == sessionId) consumer.fail(error) }
     }
 }

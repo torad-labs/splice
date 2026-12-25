@@ -190,6 +190,30 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
     }
 
     @Test
+    fun `a call cut at the token limit is not put back, since nothing answered it`() = runBlocking {
+        val head = rig.head(listOf(advisor()))
+        rig.messages = { body ->
+            if (TOOL_RESULT in body) {
+                stream(text(ANSWER), thinking(), call("toolu_02cut"), stop = "max_tokens")
+            } else {
+                stream(text(ASKING), call())
+            }
+        }
+        rig.send(head, Turn("s1", opening("Fix the bug")))
+        val made = rig.lastMessages()
+        rig.messages = { null }
+
+        val copy = """{"role":"assistant","content":[${text(ASKING).block},${text(ANSWER).block}]}"""
+        rig.send(head, Turn("s1", opening("Fix the bug").dropLast(1) + ",$copy,$GO_ON]"))
+
+        val sent = rig.lastMessages()
+        assertEquals(made, sent.take(made.size), "the answered call and its result are put back")
+        val (last, next) = sent.drop(made.size)
+        assertEquals(listOf(Json.parseToJsonElement(text(ANSWER).block)), last.getValue("content").jsonArray.toList())
+        assertEquals("user", next.string("role"))
+    }
+
+    @Test
     fun `a call beside the client's reaches the client as its calls only, and its result goes beside theirs`() =
         runBlocking {
             val head = rig.head(listOf(advisor()))
@@ -342,6 +366,30 @@ class AgentCallTest(@param:TempDir private val tmp: Path) {
             assertTrue(CALL_ID in rig.provider.last(), rig.provider.last())
         }
 
+    @Test
+    fun `a tool that breaks beside the client's calls fails one request, and the session goes on after it`() =
+        runBlocking {
+            val port = object : AgentToolPort {
+                override suspend fun offer(session: AgentSession): AgentOffer =
+                    AgentOffer(listOf(AgentOfferedTool(TOOL, "Local", INPUT, TOOL)))
+
+                override suspend fun answer(tool: String, input: JsonObject, session: AgentSession): AgentToolAnswer =
+                    error("the tool broke")
+            }
+            val head = rig.head(emptyList(), workers = RigWorkers(tools = port))
+            rig.messages = { body -> if (TOOL_RESULT in body) stream(text(ANSWER)) else stream(call(), read()) }
+            rig.send(head, Turn("s1", opening("Fix the bug")))
+
+            val broken = rig.send(head, Turn("s1", besideHeld()))
+            val retried = rig.send(head, Turn("s1", besideHeld()))
+
+            assertFalse(ANSWER in broken, broken)
+            assertTrue(ANSWER in retried, retried)
+            val results = rig.lastMessages().last().getValue("content").jsonArray.map(::block)
+            assertEquals(listOf(CALL_ID, READ_ID), results.map { it.string("tool_use_id") })
+            assertTrue("its work ended without an answer" in results.first().string("content"), results.toString())
+        }
+
     /** A project's tool that answers once let go, on whichever daemon it was called. */
     private class SlowTool : AgentToolPort {
         val offers = AtomicInteger()
@@ -410,15 +458,17 @@ private fun thinking() = Streamed(
     ),
 )
 
-private fun call() = Streamed(
+private fun call(id: String = CALL_ID) = Streamed(
     block = "",
-    start = """{"type":"tool_use","id":"$CALL_ID","name":"$TOOL","input":{}}""",
+    start = """{"type":"tool_use","id":"$id","name":"$TOOL","input":{}}""",
     deltas = listOf("""{"type":"input_json_delta","partial_json":${JsonPrimitive(QUESTION.toString())}}"""),
 )
 
-/** A Messages stream of [blocks]; it stops for a tool when one of them calls one. */
-private fun stream(vararg blocks: Streamed): String {
-    val stop = if (blocks.any { "tool_use" in it.start }) "tool_use" else "end_turn"
+/** A Messages stream of [blocks]; it stops for a tool when one of them calls one, unless [stop] says otherwise. */
+private fun stream(
+    vararg blocks: Streamed,
+    stop: String = if (blocks.any { "tool_use" in it.start }) "tool_use" else "end_turn",
+): String {
     val events = mutableListOf("message_start" to """{"type":"message_start","message":{"usage":{"input_tokens":3}}}""")
     blocks.forEachIndexed { at, b ->
         events += "content_block_start" to """{"type":"content_block_start","index":$at,"content_block":${b.start}}"""

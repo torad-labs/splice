@@ -12,6 +12,7 @@ import splice.core.topology.ProviderConfig
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonProbe
 import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthProbe
 import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
@@ -103,7 +104,7 @@ class StatusCommandTest {
                         TestHost.out,
                         TestHost.err,
                         TestHost.jar,
-                        healthProbe = { DaemonProbe.parseHealth(warned) },
+                        healthProbe = { HealthProbe.Up(DaemonProbe.parseHealth(warned)) },
                     ).status(TestHost.env)
                 }
             val without =
@@ -112,7 +113,7 @@ class StatusCommandTest {
                         TestHost.out,
                         TestHost.err,
                         TestHost.jar,
-                        healthProbe = { DaemonProbe.parseHealth(quiet) },
+                        healthProbe = { HealthProbe.Up(DaemonProbe.parseHealth(quiet)) },
                     ).status(TestHost.env)
                 }
 
@@ -132,7 +133,7 @@ class StatusCommandTest {
             TestHost.out,
             TestHost.err,
             TestHost.jar,
-            healthProbe = { null },
+            healthProbe = { HealthProbe.Down },
             gateway = GatewaySource { _, _ -> error("the gateway is not asked while the daemon is stopped") },
         )
 
@@ -143,6 +144,48 @@ class StatusCommandTest {
         assertFalse(out.lines().any { it.trimStart().startsWith("provider") }, "no table is drawn:\n$out")
         assertFalse(out.contains("ready"), out)
         assertFalse(out.contains("then /model to pick a model"), out)
+    }
+
+    /** A release installed over a running daemon leaves the old one serving sessions: it is running, and a restart is
+     *  what it needs, never a launch. */
+    @Test
+    fun `a daemon of another version reads as running, and a restart is named`(@TempDir home: Path) {
+        val heads = HealthHeads(total = 0, ready = 0, failed = 0)
+        val out = probed(home, HealthProbe.Up(HealthView("0.0.1", heads = heads)))
+
+        assertTrue(out.contains("daemon running 0.0.1 on "), out)
+        assertTrue(out.contains("still runs splice 0.0.1; `splice restart` moves it to $GATEWAY_VERSION"), out)
+        assertNotStopped(out)
+    }
+
+    @Test
+    fun `a daemon slow to answer and a foreign listener are not a stopped daemon`(@TempDir home: Path) {
+        val slow = probed(home, HealthProbe.Slow(400))
+        assertTrue(slow.contains("is slow to answer"), slow)
+        assertTrue(slow.contains("the daemon gave no answer within 400ms"), slow)
+        assertNotStopped(slow)
+
+        val foreign = probed(home, HealthProbe.Odd("it answered HTTP 503"))
+        assertTrue(foreign.contains("is not splice's daemon (it answered HTTP 503)"), foreign)
+        assertNotStopped(foreign)
+    }
+
+    /** What status prints when the probe finds [probe]; the gateway is not asked. */
+    private fun probed(home: Path, probe: HealthProbe): String {
+        writeConfig(home)
+        val status = StatusCommand(
+            TestHost.out,
+            TestHost.err,
+            TestHost.jar,
+            healthProbe = { probe },
+            gateway = GatewaySource { _, _ -> error("only this version's daemon is asked for its gateway") },
+        )
+        return UserHome.within(home) { printed { status.status(EnvReader { null }) } }
+    }
+
+    private fun assertNotStopped(out: String) {
+        assertFalse(out.contains("daemon stopped"), out)
+        assertFalse(out.contains("is not running"), out)
     }
 
     @Test
@@ -158,7 +201,7 @@ class StatusCommandTest {
             TestHost.out,
             TestHost.err,
             TestHost.jar,
-            healthProbe = { null },
+            healthProbe = { HealthProbe.Down },
             gateway = GatewaySource { _, _ -> error("the gateway is not asked while the daemon is stopped") },
         )
 
@@ -176,7 +219,7 @@ class StatusCommandTest {
             TestHost.out,
             TestHost.err,
             TestHost.jar,
-            healthProbe = { HealthView(GATEWAY_VERSION, heads = heads) },
+            healthProbe = { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = heads)) },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = GatewaySource { _, _ -> GatewayRead.Unknown("the daemon did not answer /api/gateway") },
         )
@@ -198,7 +241,7 @@ class StatusCommandTest {
             TestHost.out,
             TestHost.err,
             TestHost.jar,
-            healthProbe = { HealthView(GATEWAY_VERSION, heads = noHeads) },
+            healthProbe = { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = noHeads)) },
             accountPools = AccountPoolRead { _, _ -> JdkAccountPoolRead().parsed("""{"accounts":[]}""") },
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = GatewaySource { _, _ -> GatewayRead.Read(lineup) },

@@ -46,8 +46,10 @@ internal class DaemonLaunch(
             // generation), never /dev/null; an unwritable logs dir degrades the redirect
             // instead of breaking the launch. V4-258: [BOOT_LOG_FLAG] tells the daemon its stderr
             // is that file, so daemon.log's lines are not copied into it.
-            // This daemon is not a child of the supervisor that started the calling shell's ancestor.
-            "unset SPLICE_GENERATIONS SPLICE_SUCCEEDS; L=\"\$2\"; " +
+            // This daemon is not a child of the supervisor that started the calling shell's ancestor, and a desktop
+            // terminal inherits INVOCATION_ID from the unit above it: a daemon that kept it would wait at a console
+            // Restart for a systemd that never started it.
+            "unset SPLICE_GENERATIONS SPLICE_SUCCEEDS INVOCATION_ID; L=\"\$2\"; " +
                 "B=\"\$L/daemon-boot.log\"; mkdir -p \"\$L\" 2>/dev/null; " +
                 "[ -f \"\$B\" ] && [ \"\$(wc -c <\"\$B\" 2>/dev/null || echo 0)\" -gt 1048576 ] " +
                 "&& mv -f \"\$B\" \"\$B.1\" 2>/dev/null; " +
@@ -151,8 +153,13 @@ internal class DaemonLaunch(
     }
 
     /** V4-243: the unit restart, in [UnitRestart]; [stalePid] qualifies it to that generation. */
-    internal fun restartUnit(unit: String, port: Int, expectedVersion: String, stalePid: Long? = null): Boolean =
-        units.restart(unit, port, expectedVersion, stalePid)
+    internal fun restartUnit(
+        unit: String,
+        port: Int,
+        expectedVersion: String,
+        stalePid: Long? = null,
+        beforeWhole: BeforeWholeRestart = BeforeWholeRestart {},
+    ): Boolean = units.restart(unit, port, expectedVersion, stalePid, beforeWhole)
 
     /** The raw spawn: a box with no unit, or a shell a selector points at a daemon of its own. */
     private fun spawnHere(reason: String, port: Int, expectedVersion: String): Boolean {

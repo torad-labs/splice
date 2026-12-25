@@ -29,6 +29,8 @@ interface Box {
 
 const CURRENT_JAR = "jar 2.0.0 bad\n";
 const PREVIOUS_JAR = "jar 1.0.0 good\n";
+// A build whose daemon refuses the splice.toml or the sockets it was given (DAEMON_REFUSED_EXIT in Main.kt).
+const REFUSING_JAR = "jar 2.0.0 refusing\n";
 
 function write(path: string, bytes: string, mode = 0o644) {
   writeFileSync(path, bytes);
@@ -74,6 +76,7 @@ what=$(cat "$jar" 2>/dev/null)
 printf '%s\\n' "$what" >> "$FAKE_LOG"
 case "$what" in
   *" bad") exit 7 ;;
+  *" refusing") exit 78 ;;
   "jar 1.0.0 good")
     [ "$LISTEN_PID" = "$$" ] && [ "$LISTEN_FDS" = 1 ] || exit 9
     [ -z "\${SPLICE_HEAD-}" ] || exit 10
@@ -124,6 +127,11 @@ async function until(what: string, check: () => boolean, ms = 10_000) {
   }
 }
 
+function installCurrent(box: Box, jar: string) {
+  write(join(box.share, "splice.jar"), jar);
+  write(join(box.share, "releases", "2.0.0", "splice.jar"), jar);
+}
+
 function expectRolledBack(box: Box, out: string) {
   expect(readlinkSync(join(box.share, "releases", "current"))).toBe("1.0.0");
   expect(existsSync(join(box.share, "releases", "previous"))).toBe(false);
@@ -132,6 +140,7 @@ function expectRolledBack(box: Box, out: string) {
   expect(readFileSync(join(box.share, "splice-launch"), "utf8")).toBe(previousShim);
   expect(existsSync(join(box.share, "releases", "2.0.0", "splice.jar"))).toBe(true);
   expect(existsSync(box.stateFile)).toBe(false);
+  expect(readFileSync(join(box.state, "upgrade-rejected"), "utf8")).toBe("2.0.0\n");
   expect(out).toContain("failed its boot 3 times within 300 seconds; rolled back the live install to release '1.0.0'");
   expect(out).toContain("release '2.0.0' is kept at");
   expect(out).toContain("systemctl --user status splice.service");
@@ -172,6 +181,35 @@ describe("splice-launch crash-loop rollback", () => {
     expect(readlinkSync(join(box.share, "releases", "current"))).toBe("2.0.0");
     expect(readfileOrEmpty(join(box.share, "splice.jar"))).toBe(CURRENT_JAR);
     expect(existsSync(box.stateFile)).toBe(false);
+  });
+
+  test("a daemon that refuses its configuration keeps the installed release, however often it is started", async () => {
+    const box = sandbox();
+    installCurrent(box, REFUSING_JAR);
+    for (let i = 0; i < 4; i++) {
+      const run = await runSupervisor(box);
+      expect(run.code).toBe(78);
+      expect(run.out).toContain("the daemon refused its splice.toml or its sockets");
+      expect(run.out).not.toContain("crashed");
+    }
+
+    expect(readlinkSync(join(box.share, "releases", "current"))).toBe("2.0.0");
+    expect(readlinkSync(join(box.share, "releases", "previous"))).toBe("1.0.0");
+    expect(readFileSync(join(box.share, "splice.jar"), "utf8")).toBe(REFUSING_JAR);
+    expect(readFileSync(join(box.share, "splice-launch"), "utf8")).toBe(shipped);
+  });
+
+  test("a refusal between crashes is not one of the three", async () => {
+    const box = sandbox();
+    await runSupervisor(box);
+    await runSupervisor(box);
+    installCurrent(box, REFUSING_JAR);
+    expect((await runSupervisor(box)).code).toBe(78);
+    expect(readlinkSync(join(box.share, "releases", "current"))).toBe("2.0.0");
+
+    installCurrent(box, CURRENT_JAR);
+    expect((await runSupervisor(box)).code).toBe(0);
+    expect(readlinkSync(join(box.share, "releases", "current"))).toBe("1.0.0");
   });
 
   test("a locally edited live launcher is never overwritten by auto-rollback", async () => {

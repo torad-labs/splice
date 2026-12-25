@@ -72,7 +72,7 @@ internal class McpWorker(
                 McpStdioWire(listOf(command) + strings(entry["args"]), pairs(entry["env"]), folder, io)
                     .use { call.over(it) }
             url != null && speaks(type, "http") ->
-                McpHttpWire(client, uri(url), pairs(entry["headers"]), io).use { call.over(it) }
+                McpHttpWire(client, uri(url), pairs(entry["headers"])).use { call.over(it) }
             else -> throw McpWireFailure("its entry is not one splice can speak to")
         }
     }

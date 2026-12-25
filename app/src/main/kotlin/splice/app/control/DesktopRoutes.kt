@@ -19,7 +19,8 @@
 //   POST /api/desktop/off                               `splice desktop off`
 //   POST /api/desktop/rotate-key                        `splice desktop rotate-key`
 //   POST /api/desktop/publish                           re-publish inferenceModels into every Desktop library on the
-//                                                       door, including newly created side-by-side folders
+//                                                       door, including newly created side-by-side folders; a 500
+//                                                       names each one that could not be written, with why
 //   GET | PATCH /api/desktop/policy                     the Desktop policy keys the console sets, and setting them
 //                                                       (DesktopPolicyRoutes)
 //   GET | PATCH /api/desktop/harnesses                 which program each Desktop session runs on, by model family,
@@ -152,7 +153,11 @@ internal class DesktopRoutes(
 
     private suspend fun publish(call: ApplicationCall) {
         if (opened(call) == null) return
-        ports.desktop?.publishAgain()
+        val unwritten = ports.desktop?.publishAgain().orEmpty()
+        if (unwritten.isNotEmpty()) {
+            val why = ControlBodies.errorJson(unwritten.joinToString("; "))
+            return JsonReply(HttpStatusCode.InternalServerError, why).send(call)
+        }
         JsonReply(HttpStatusCode.OK, buildJsonObject { put("ok", true) }.toString()).send(call)
     }
 

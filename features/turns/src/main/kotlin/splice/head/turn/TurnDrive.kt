@@ -85,9 +85,10 @@ internal data class TurnDrive(
         private val usageStampClaim = AtomicBoolean(false)
         private val accountBoundaryClaim = AtomicBoolean(false)
 
-        /** Records exactly the usage an intercepted raw post returned before code mode can use it
-         *  to assemble another hidden round. Input/cache are cumulative snapshots; output/reasoning
-         *  accrue. The CAS loop is what makes two rounds landing at once merge rather than clobber. */
+        /** Records exactly the usage a raw post returned: an intercepted one before code mode can use it
+         *  to assemble another hidden round, and the rounds of a turn that ended before its finish.
+         *  Input/cache are cumulative snapshots; output/reasoning accrue. The CAS loop is what makes two
+         *  rounds landing at once merge rather than clobber. */
         fun mergeRawRound(outcome: TurnOutcome) {
             val usage = rawUsageOf(outcome) ?: return
             while (true) {
@@ -108,10 +109,10 @@ internal data class TurnDrive(
             return if (outcome is TurnOutcome.Failure) prefix.plusTerminal(usage) else prefix.plusRound(usage)
         }
 
-        /** The completed-round prefix available when cancellation interrupts a later raw post. */
+        /** The completed-round prefix available when a later raw post never returned an outcome. */
         fun rawUsage(): Usage? = rawRoundUsage.get()?.toUsage()
 
-        /** Finish and cancellation share this per-turn claim: a known prefix is stamped once. */
+        /** Finish and every earlier ending share this per-turn claim: a known prefix is stamped once. */
         fun claimUsageStamp(): Boolean = usageStampClaim.compareAndSet(false, true)
 
         /** True once on the first round after an account switch. */
@@ -168,6 +169,8 @@ internal data class TurnDrive(
 
     internal fun adopt(account: AccountSelection, quota: QuotaTracker?) {
         progress.selection = inputs.accountQuota.copy(account = account, quota = quota)
+        // A turn that moved is no longer held on the login it left, so that login's other held turns can probe it.
+        wiring.loginLeft?.run()
     }
 
     /** Trace ownership when captured; otherwise minted only when this drive actually posts to a tap. */
@@ -232,16 +235,17 @@ internal data class TurnDrive(
     internal fun markPermanent(permanent: Boolean) =
         perf.setCount(PerfKeys.FAILURE_PERMANENT, if (permanent) 1L else 0L)
 
-    /** Records exactly the usage an intercepted raw post returned before code mode can use it to
-     *  assemble another hidden round. Input/cache are cumulative snapshots; output/reasoning accrue. */
+    /** Records exactly the usage a raw post returned: an intercepted one before code mode can use it to
+     *  assemble another hidden round, and the rounds of a turn that ended before its finish.
+     *  Input/cache are cumulative snapshots; output/reasoning accrue. */
     internal fun recordRawRound(outcome: TurnOutcome) {
         progress.mergeRawRound(outcome)
     }
 
-    /** The completed-round prefix available when cancellation interrupts a later raw post. */
+    /** The completed-round prefix available when a later raw post never returned an outcome. */
     internal fun rawRoundUsage(): Usage? = progress.rawUsage()
 
-    /** Finish and cancellation share this per-turn claim, so a known prefix cannot be stamped twice. */
+    /** Finish and every earlier ending share this per-turn claim, so a known prefix cannot be stamped twice. */
     internal fun claimUsageStamp(): Boolean = progress.claimUsageStamp()
 
     /** True once on the first round after an account switch. */
@@ -257,5 +261,7 @@ internal data class TurnDriveWiring(
     val route: VendorRoute? = null,
     val retry: TurnRetry? = null,
     val holdServed: Runnable? = null,
+    /** Takes the turn off the held turns of the login it was on, as it moves to another. */
+    val loginLeft: Runnable? = null,
     val sourceRoundStarted: TurnDrive.SourceRoundStarted? = null,
 )

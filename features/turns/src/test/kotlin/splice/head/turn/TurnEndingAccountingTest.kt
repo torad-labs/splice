@@ -45,7 +45,6 @@ import splice.core.turn.WatchdogBudget
 import splice.core.util.ElapsedClock
 import splice.core.util.LogSink
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.dialect.responses.ReasoningSettings
 import splice.head.HeadHealthCounters
 import splice.head.TestResponsesProvider
@@ -250,9 +249,7 @@ class TurnEndingAccountingTest {
         val route = TurnAccountHandoff(pool, TurnQuota(pool, quotas, null))
 
         fun hold(index: Int) {
-            val cooldown = accounts[index].cooldown
-            cooldown.rateLimitReply = NativeReply("synthetic refusal", emptyMap())
-            cooldown.arm(30_000L)
+            accounts[index].cooldown.markUnavailable(30_000L)
         }
     }
 

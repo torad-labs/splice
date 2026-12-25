@@ -179,10 +179,11 @@ internal class CodeModeUpstreamHistory(
     fun newest(context: CodeModeRunContext): Long? = context.postId ?: ledger.newest(context.key)
 
     /** Ordinary response items extend the prepared input verbatim. Exec responses are committed by their durable
-     * script record with its output, so a pending exec can never look like an already completed placement. */
+     * script record with its output, so a pending exec can never look like an already completed placement.
+     * A round the output cap cut inside a call is not finished history: nobody answers that call. */
     fun settled(context: CodeModeRunContext, outcome: TurnOutcome): TurnOutcome {
         val success = outcome as? TurnOutcome.Success ?: return outcome
-        if (success.handoffs.customCalls.isEmpty()) {
+        if (success.handoffs.customCalls.isEmpty() && !success.shape.callCut) {
             val output = success.handoffs.nativeOutput
             val id = newest(context)
             if (output != null && id != null) {

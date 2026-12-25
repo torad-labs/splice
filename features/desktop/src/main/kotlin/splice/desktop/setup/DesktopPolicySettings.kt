@@ -66,10 +66,10 @@ public class DesktopPolicySettings(private val catalog: DesktopPolicyCatalog = D
     ): JsonObject {
         val held = (read as? PolicyOverridesRead.Held)?.values ?: JsonObject(emptyMap())
         val base = layers.base()
-        val effective = layers.effective(base, held)
+        val given = layers.given(base, held)
         val groups = DesktopPolicyGroup.entries.map { group ->
             val keys = catalog.fields.filter { it.group == group }
-                .map { describe(it, Values(base[it.key], effective[it.key], held[it.key]), models) }
+                .map { describe(it, Values(base[it.key], given[it.key], held[it.key]), models) }
             buildJsonObject {
                 put("id", group.wire)
                 put("title", group.title)

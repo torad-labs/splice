@@ -1,5 +1,6 @@
 package splice.auth.claude
 
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -130,7 +131,7 @@ class ClaudeCarryingPlacesTest {
     }
 
     @Test
-    fun `an added login on another head never names this head's unmatched send`() {
+    fun `an added login on another head never names this head's unmatched send`() = runTest {
         val native = location()
         val folders = ClaudeAccountFolders(paths.stateDir, now = WallClock { 1000 })
         val pending = folders.pending("synthetic-other-head", "foreign")
@@ -146,7 +147,7 @@ class ClaudeCarryingPlacesTest {
     }
 
     @Test
-    fun `a session switching from a native login to an added pool account reports no previous place`() {
+    fun `a session switching from a native login to an added pool account reports no previous place`() = runTest {
         val native = location()
         write(native.target.head.configDir, "synthetic-native", "native-account")
         val folders = ClaudeAccountFolders(paths.stateDir, now = WallClock { 1000 })

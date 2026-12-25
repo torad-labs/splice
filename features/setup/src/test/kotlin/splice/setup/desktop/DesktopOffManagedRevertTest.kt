@@ -17,9 +17,11 @@ import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.desktop.setup.DesktopPrograms
 import splice.sessions.command.hook.StreamTerminal
 import splice.setup.DaemonUp
+import splice.setup.TestHost
 import splice.setup.wizard.SetupAgyCheck
 import splice.setup.wizard.SetupManagedPolicy
 import splice.setup.wizard.SetupRecovery
@@ -40,6 +42,7 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
             else -> null
         }
     }
+    private val noRestart = DaemonRestart { error("this test restarts no daemon") }
 
     @Test
     fun `desktop off removes Splice managed settings when directly writable`() = inHome {
@@ -126,14 +129,17 @@ class DesktopOffManagedRevertTest(@param:TempDir private val home: Path) {
         val recovery = SetupRecovery(output, StreamTerminal { isTerminal })
         return DesktopCommand(
             env = portEnv,
-            out = output,
-            err = output,
-            daemon = DaemonUp { true },
+            host = TestHost.host.copy(
+                out = output,
+                err = output,
+                daemon = DaemonUp { true },
+                restart = noRestart,
+            ),
             stdin = StreamTerminal { isTerminal },
             hooks = DesktopCommandHooks(
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
-                agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
+                agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed, restart = noRestart),
             ),
         )
     }

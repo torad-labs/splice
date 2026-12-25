@@ -4,9 +4,11 @@ package splice.codemode.bridge.clientscripts
 
 import kotlinx.coroutines.sync.withLock
 import splice.codemode.bridge.CodeModeBridgeConfig
+import splice.codemode.bridge.CodeModeInterruptedCell
 import splice.codemode.bridge.CodexCodeModeBridge
 import splice.codemode.bridge.CodexCodeModeRegistry
 import splice.codemode.bridge.state.CodeModeTurnIdentity
+import splice.codemode.bridge.state.lease.CodeModeOwnerExit
 import splice.codemode.bridge.stream.CodeModeLocalOutcome
 import splice.codemode.bridge.stream.CodeModeRuntimeRun
 import splice.core.turn.GatewayCustomCall
@@ -27,7 +29,7 @@ public class ClientScripts internal constructor(
     private val clock = config.cellLease.clock
     private val driver = ClientScriptDriver(engine, ClientScriptAnswers(engine, outputs, clock), clock, config.log)
     private val runs = ConcurrentHashMap<String, ClientScriptRun>()
-    private val sessions = ConcurrentHashMap<String, Long>()
+    private val sessions = ConcurrentHashMap<String, Session>()
     private val identity = CodeModeTurnIdentity()
     private val contexts = registry.contexts
 
@@ -36,8 +38,7 @@ public class ClientScripts internal constructor(
     internal fun register(context: ClientScriptContext, call: GatewayCustomCall): String {
         val run =
             ClientScriptRun(UUID.randomUUID().toString(), call, context, identity.conversationId(context.turn))
-        run.touchedMs = clock()
-        sessions[run.owner] = run.touchedMs
+        touch(run)
         runs[run.id] = run
         return run.id
     }
@@ -59,7 +60,7 @@ public class ClientScripts internal constructor(
     /** The answer to one message about run [id], or null when this process does not hold it. */
     public suspend fun step(id: String, request: ClientScriptRequest): ClientScriptStep? {
         val run = runs[id] ?: return null
-        run.touchedMs = clock()
+        touch(run)
         return when {
             request.stop -> driver.stop(run)
             request.results.isNotEmpty() -> driver.submit(run, request.results)
@@ -67,11 +68,23 @@ public class ClientScripts internal constructor(
         }
     }
 
-    /** Lets go of runs nobody reads any more and of conversations long unused. */
+    /** Ends every script of the conversation [owner], or null when no script of it ran here. */
+    internal suspend fun interrupt(owner: String): List<CodeModeInterruptedCell>? {
+        if (!sessions.containsKey(owner)) return null
+        return driver.interrupt(owner, runs.values.filter { it.owner == owner && it.done == null })
+    }
+
+    /** Lets go of runs nobody reads any more, and of conversations long unused or whose client has ended. */
     internal fun sweep() {
         val now = clock()
         val unread = now - UNREAD.inWholeMilliseconds
         val unused = now - config.retention.ttl.inWholeMilliseconds
+        sweepRuns(unread, unused)
+        sweepSessions(unread, unused)
+        trimOutputs()
+    }
+
+    private fun sweepRuns(unread: Long, unused: Long) {
         for (run in runs.values) {
             // A call waiting for the person's approval has not started, and may wait as long as they do.
             val oldest = if (run.startedMs == 0L) unused else unread
@@ -79,20 +92,39 @@ public class ClientScripts internal constructor(
             runs.remove(run.id)
             driver.abandon(run)
         }
-        sessions.filterValues { it < unused }.keys.forEach { owner ->
+    }
+
+    private fun sweepSessions(unread: Long, unused: Long) {
+        // A client can look ended and still ask, when it runs where its process id cannot be seen: a container.
+        for ((owner, session) in sessions) {
+            val oldest = if (ended(session)) unread else unused
+            if (session.usedMs >= oldest) continue
             sessions.remove(owner)
             engine.closeSession(owner)
         }
-        trimOutputs()
     }
 
     internal fun clear() {
         runs.clear()
         sessions.clear()
-        engine.clear()
+        engine.unread.clear()
         // The next daemon goes by the files alone, so what was asked for since the last sweep reaches them now.
         trimOutputs()
     }
+
+    private fun touch(run: ClientScriptRun) {
+        run.touchedMs = clock()
+        val client = run.turn.sessionId
+        sessions[run.owner] = Session(client, run.touchedMs, config.cellLease.sessionAlive.owner(client))
+    }
+
+    /** Claude Code withdraws its registration when it exits normally, so then only its process tells. */
+    private fun ended(session: Session): Boolean =
+        config.cellLease.sessionAlive(session.clientId)?.not() ?: (session.exit?.confirmed() == true)
+
+    /** The client session a conversation belongs to, when it last sent or read a script, and what tells that the
+     *  process it ran in then has exited. */
+    private data class Session(val clientId: String, val usedMs: Long, val exit: CodeModeOwnerExit?)
 
     private fun trimOutputs() = outputs.trimBefore(config.clock.millis() - config.retention.ttl.inWholeMilliseconds)
 }

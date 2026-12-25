@@ -35,6 +35,9 @@ public data class PriorSend(
     public val sessionId: String?,
     public val name: String?,
     public val address: String?,
+    /** The target as the caller named it: a seat, a display name or a plain name on another machine names none of the
+     *  three above. Null on a send recorded before this was kept. */
+    public val asked: String?,
 ) {
     public val submission: String get() = if (outcome == OUTBOX_SUBMITTED) PeerSubmission.ACCEPTED.wire else outcome
 }
@@ -108,6 +111,6 @@ internal object PeerSendRequests {
 
     private fun sameTarget(prior: PriorSend, to: String): Boolean {
         val prefix = to.length >= PREFIX_TARGET_CHARS && prior.sessionId?.startsWith(to) == true
-        return prefix || to in listOfNotNull(prior.sessionId, prior.name, prior.address)
+        return prefix || to in listOfNotNull(prior.asked, prior.sessionId, prior.name, prior.address)
     }
 }

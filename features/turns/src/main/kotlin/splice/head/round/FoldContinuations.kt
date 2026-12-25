@@ -43,7 +43,7 @@ internal class FoldContinuations(
         val cut = if (signalsClear) success else null
         val foldNext = cut?.let { continuation(fold, body, it) }
         if (foldNext != null && success != null) {
-            buffer.discard()
+            buffer.dropAll()
             // CX-09: a fold round whose reasoning reached the client must say so, or a turn whose
             // FINAL round comes back empty is graded "nothing reached the client" and errors after
             // the user already saw thinking (BufferingWireSink forwards openThinking/thinkingDelta
@@ -72,7 +72,7 @@ internal class FoldContinuations(
         // only ever answers for a Success, so the added arm cannot fire in practice; if that guard is
         // loosened, this declines the search rather than throwing a ClassCastException mid-turn.
         if (searchNext != null && outcome is TurnOutcome.Success) {
-            buffer.discard() // the buffered final output never reached the client
+            buffer.dropAll() // the buffered final output never reached the client
             salvaged.add(rounds.searchPartial(outcome, buffered = true))
             val nextSearchIndex = searchIndex + 1
             signals.onSearchRound(nextSearchIndex)

@@ -12,6 +12,7 @@ package splice.lifecycle.upgrade
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
 import splice.core.util.Cancellables
 import splice.core.util.EnvReader
 import splice.core.util.HandledFailures
@@ -79,11 +80,13 @@ internal fun interface ServingBuildRead {
     operator fun invoke(pid: Long): String?
 }
 
-/** The daemon's health, loaded build and socket ownership are independent evidence of recovery. */
+/** The daemon's health, loaded build and socket ownership are independent evidence of recovery. [alive] says whether a
+ *  daemon that no longer answers /health still runs. */
 internal data class DaemonStatusRead(
     val health: DaemonHealthRead,
     val servingBuild: ServingBuildRead = ServingBuildRead { null },
     val sockets: ListenerSockets? = null,
+    val alive: ProcessAlive = HostProcessAlive(),
 )
 
 /** Whether systemd supervised this install before activation, and any listener sockets it held then. */
@@ -164,31 +167,60 @@ internal class UpgradeDaemon(
      *
      *  V4-220: the release activated AFTER [waitIdle], and a compaction that started meanwhile is the one
      *  turn a restart must not cut, so either path first takes the wait the console's restart and `splice
-     *  restart` take (CompactionWait). [now] skips it, as `--now` skips [waitIdle]. */
+     *  restart` take (CompactionWait). A unit restarts whole when its launcher is not the one just activated or the
+     *  next daemon does not take over, and that restart waits for every compaction. [now] skips it, as `--now` skips
+     *  [waitIdle]. */
     fun restart(liveJar: Path, target: RestartTarget, now: Boolean, waitAll: Boolean = false): DaemonRestarted {
         val supervises = unit.supervises(liveJar)
         if (!now) {
-            val mode = when {
-                waitAll -> CompactionWaitMode.ALL_REQUESTED
-                supervises -> CompactionWaitMode.STOPS_WHOLE_ONLY
-                else -> CompactionWaitMode.ALL_NO_UNIT
-            }
-            CompactionWait(output, inflight, pacing.pollMs).await(mode)
+            awaitCompactions(
+                when {
+                    waitAll -> CompactionWaitMode.ALL_REQUESTED
+                    !supervises -> CompactionWaitMode.ALL_NO_UNIT
+                    handsOver(liveJar, status.health()) -> CompactionWaitMode.STOPS_WHOLE_ONLY
+                    else -> CompactionWaitMode.ALL_REQUESTED
+                },
+            )
         }
-        return replace(liveJar, target, supervises)
+        return replace(liveJar, target, supervises, now)
     }
 
-    private fun replace(liveJar: Path, target: RestartTarget, supervised: Boolean): DaemonRestarted {
+    private fun awaitCompactions(mode: CompactionWaitMode) =
+        CompactionWait(output, inflight, pacing.pollMs).await(mode)
+
+    private fun replace(liveJar: Path, target: RestartTarget, supervised: Boolean, now: Boolean): DaemonRestarted {
         val current = status.health()
         if (!supervised) {
             restartVerb(target.version)
         } else {
-            val rolled = rolledUnit(liveJar, target, current)
-            if (rolled != null) return rolled
+            if (handsOver(liveJar, current) && unit.roll()) {
+                val rolled = confirm(target, before = current?.pid, requireNewPid = true)
+                if (rolled is DaemonRestarted.Serving) return rolled
+            }
+            if (!now) awaitWhatTheUnitCuts(current?.pid)
             unit.restart()
         }
         return confirm(target, target.build?.let { current?.pid })
     }
+
+    /** The unit's restart stops every daemon under it: the one that serves now, and [before] when it handed over to
+     *  that one and is still finishing its answers. */
+    private fun awaitWhatTheUnitCuts(before: Long?) {
+        RetiredDaemonWait(output, status.alive, pacing.pollMs).await(before, status.health()?.pid)
+        awaitCompactions(CompactionWaitMode.ALL_REQUESTED)
+    }
+
+    /** Whether the unit's launcher can start the activated release beside the daemon [current] reports: only one of
+     *  the build beside [liveJar] can. */
+    private fun handsOver(liveJar: Path, current: DaemonHealth?): Boolean =
+        current?.pid != null && current.launcher != null && current.launcher == unit.shimVersion(liveJar)
+
+    /** Why no daemon started now would serve: systemd holds the team server's socket on another address than [listen],
+     *  which every boot refuses. Null when an upgrade may go on, as one always may for an install that splice.service
+     *  does not run: those sockets are another install's. */
+    fun movedServer(liveJar: Path, listen: ServerAddress?): String? = status.sockets?.movedServer(listen)
+        ?.takeIf { unit.userUnit == DAEMON_UNIT_NAME && unit.namesInstall(liveJar) }
+        ?.let { "$it, then this command again" }
 
     fun supervisorBefore(liveJar: Path): SupervisorBefore {
         val supervised = unit.supervises(liveJar)
@@ -212,7 +244,7 @@ internal class UpgradeDaemon(
             confirm(target, target.build?.let { current?.pid })
         } else {
             if (!unit.active()) unit.resetFailed()
-            replace(liveJar, target, supervised = true)
+            replace(liveJar, target, supervised = true, now = true)
         }
         val missing = before.held?.missing().orEmpty()
         return if (restored is DaemonRestarted.Serving && missing.isNotEmpty()) {
@@ -222,17 +254,6 @@ internal class UpgradeDaemon(
             )
         } else {
             restored
-        }
-    }
-
-    private fun rolledUnit(liveJar: Path, target: RestartTarget, current: DaemonHealth?): DaemonRestarted? {
-        val pid = current?.pid
-        val wantedShim = unit.shimVersion(liveJar)
-        val rolled = pid != null && wantedShim != null && current.launcher == wantedShim && unit.roll()
-        return if (rolled) {
-            confirm(target, before = pid, requireNewPid = true).takeIf { it is DaemonRestarted.Serving }
-        } else {
-            null
         }
     }
 

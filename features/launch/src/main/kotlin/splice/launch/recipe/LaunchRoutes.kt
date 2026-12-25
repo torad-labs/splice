@@ -38,9 +38,14 @@ private data class LaunchRequest(
     val ambient: LaunchCallerAmbient,
 ) {
     /** Who is launching, as this request says: through [wrapped] when it came through the wrapped `claude`, on
-     *  [gateway] for a head's command that starts on the Splice gateway, [command] the one typed. */
-    fun caller(wrapped: WrappedLaunch? = null, gateway: GatewayAt? = null, command: String? = null): LaunchCaller =
-        LaunchCaller(cwd, wrapped, inheritedConfigDir, launch, gateway, command, ambient)
+     *  [gateway] for a head's command that starts on the Splice gateway, [command] the one typed, [head] the one it
+     *  runs. */
+    fun caller(
+        wrapped: WrappedLaunch? = null,
+        gateway: GatewayAt? = null,
+        command: String? = null,
+        head: String = "",
+    ): LaunchCaller = LaunchCaller(cwd, wrapped, inheritedConfigDir, launch, gateway, command, ambient, head)
 }
 
 /** The head one launch runs, and [wrapped] when it came through the wrapped `claude` (V4-129). */
@@ -134,7 +139,7 @@ public class LaunchRoutes(
         // head-catalog: every head's command starts on the Splice gateway but one that forwards the person's own Claude
         // login, which the gateway never carries
         val gateway = service.door?.takeIf { launched.startsOnGateway }?.gateway(launched.signIn.headKey)
-        val caller = request.caller(resolved.wrapped, gateway, key)
+        val caller = request.caller(resolved.wrapped, gateway, key, launched.signIn.headKey)
         val outcome = when (val launch = launchFor(target, launched, request, caller, service)) {
             is LaunchOutcome.Ready ->
                 LaunchOutcome.Ready(launchResponse.withAuthWarning(target, launched, launch.recipe))
@@ -191,7 +196,7 @@ public class LaunchRoutes(
         val wrapped = service.wrap.launchThrough(key)
         val refusal = service.loginGuard?.refusal(wrapped?.configDir ?: spec.trees.own)
         if (refusal != null) return refuse(call, key, refusal, HttpStatusCode.Conflict)
-        val caller = request.caller(wrapped)
+        val caller = request.caller(wrapped, head = spec.signIn.headKey)
         val skip = request.dangerouslySkipPermissions
         val outcome = service.launchOutcome(spec, request.extraArgs, skip, caller = caller)
         answer(call, key, outcome, caller)

@@ -271,7 +271,8 @@ public data class LaunchGateway(
      *  Claude Code's 600s default gave up — every compaction over ten minutes ended as client_abort
      *  with the summary still streaming, and the ones that survived had 20-100s to spare. */
     val apiTimeoutMs: Long,
-    val statuslineCommand: String, // per-head statusline command (…/statusline/<head>)
+    // per-head statusline command (…/statusline/<head>); empty for a command on a team's server, which serves none
+    val statuslineCommand: String,
     /**
      * TRUE for a client-auth head: the client keeps its OWN Anthropic credentials and its own
      * /login (campaign claude-head). Every other head serves a FOREIGN vendor, so the recipe must

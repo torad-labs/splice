@@ -7,6 +7,7 @@ import splice.core.perf.OutcomeTag
 import splice.core.util.WallClock
 import splice.sessions.http.SessionEnding
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
 
 private val IN_ITS_RETRY = setOf("working", "busy")
 private val WAITING_ENDINGS = setOf(
@@ -22,11 +23,16 @@ internal class SessionWakePolicy(
     private val pooled: SessionHeadPooled = SessionHeadPooled { true },
 ) {
     fun ready(head: String, record: SessionRecord, ending: SessionEnding, note: SessionNote, actedAt: Long): Boolean {
-        if (ending.head != head || record.head != head) return false
+        if (ending.head != head || !runsOn(record, head)) return false
         if (ending.atMs <= actedAt || !waiting(ending)) return false
         val reset = ending.resumeAtMs ?: ending.resetMs
         return note == SessionNote.NEW_LOGIN || reset?.let { it <= clock() } == true
     }
+
+    /** A door session names no head: each turn runs on the provider of the model it names, so the provider its newest
+     *  ending names is the one it waits on. */
+    private fun runsOn(record: SessionRecord, head: String): Boolean =
+        record.route is SessionRoute.Door || record.head == head
 
     fun held(record: SessionRecord, ending: SessionEnding, note: SessionNote, head: String): String? = when {
         retryOwns(record, note, head) -> "its own retry"

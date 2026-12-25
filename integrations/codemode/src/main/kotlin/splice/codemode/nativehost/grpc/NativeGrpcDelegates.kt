@@ -142,6 +142,6 @@ internal class NativeGrpcDelegates(
 
 internal interface NativeGrpcDelegateSink {
     fun emit(frame: JsonObject)
-    fun failed(session: NativeGrpcSession, error: Throwable)
+    fun invalidate(session: NativeGrpcSession, error: Throwable)
     fun settled(session: NativeGrpcSession, cell: String, id: String)
 }

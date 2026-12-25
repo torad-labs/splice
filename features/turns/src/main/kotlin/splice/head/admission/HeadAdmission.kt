@@ -139,6 +139,11 @@ internal class HeadAdmission(
         val meta = prepared.built.meta
         // A turn the dialect and the head admitted ends any run of refusals (2026-11-09 audit).
         refusals.streak.admitted()
+        // V4-165: the turn ends when its admission slot is released — here on a refusal or
+        // an attached drive, inside TurnStreamer for a detached one. One registration
+        // covers every exit, because the slot already has to be released on each of them. It comes
+        // before the first one, a compaction a restart's hold turns away.
+        prepared.built.onEnd?.let(admitted.slot::onRelease)
         RequestObservation.ready(admitted.perf, prepared)
         // Before describe: a compaction held for a restart is not yet one the restart's read waits for.
         if (meta.compact && !admission.compactionAdmittedOrRespond(call, TurnEnd(admitted::release))) return
@@ -147,10 +152,6 @@ internal class HeadAdmission(
             meta.compact,
             meta.scope.sessionId?.take(SESSION_TAG_CHARS),
         )
-        // V4-165: the turn ends when its admission slot is released — here on a refusal or
-        // an attached drive, inside TurnStreamer for a detached one. One registration
-        // covers every exit, because the slot already has to be released on each of them.
-        prepared.built.onEnd?.let(admitted.slot::onRelease)
         // V4-319: a streaming turn is listed, and the operator can stop it, from here until
         // the same release ends it. A collect has no open stream a stop could end with a frame.
         admitToLiveTurns(prepared, admitted)

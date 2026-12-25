@@ -11,7 +11,7 @@
 // rewritten for the reader, which replaced the page's own drawing of messages and folded tool runs.)
 import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
-import { launch, servedFamilies, stub, type Stub } from "./deck-stub.ts";
+import { launch, servedFamilies, stub, type Answer, type Stub } from "./deck-stub.ts";
 
 const MIN = 60_000;
 const DAEMON_WORDS = "java.nio.file.AccessDeniedException: /made/up/projects/x.jsonl";
@@ -260,7 +260,7 @@ test("the question a session waits on is a numbered answer, and pressing 2 sends
   }
 }, 30_000);
 
-test("screen-backed permission answers include label from board and open dock, and failed /screen reads clear stale choices", async () => {
+test("screen-backed permission answers carry the choice's words and the prompt they were read from, from board and open dock, and failed /screen reads clear stale choices", async () => {
   let screenFail = false;
   const localStub = stub({
     "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
@@ -286,21 +286,21 @@ test("screen-backed permission answers include label from board and open dock, a
   const localPosts = (path: string) => localStub.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
-    // Board card answer posts { choice, label }
+    // Board card answer posts the choice, its words and the prompt
     await page.goto(`${localStub.url}/sessions.html`);
     const boardAsk = page.locator("#board .srow .ask");
     await expect(boardAsk).toContainText("Run git status?", { timeout: 10_000 });
     await boardAsk.locator(".opt", { hasText: "Allow once" }).click();
-    await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([{ choice: 1, label: "Allow once" }]);
+    await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([{ choice: 1, label: "Allow once", asked: "Run git status?" }]);
 
-    // Open session dock answer posts { choice, label }
+    // Open session dock answer posts the same
     await page.goto(`${localStub.url}/sessions.html#s-perm`);
     const dockAsk = page.locator("#dock .ask");
     await expect(dockAsk).toContainText("Run git status?", { timeout: 10_000 });
     await dockAsk.locator(".opt", { hasText: "Deny" }).click();
     await expect.poll(() => localPosts("/api/sessions/s-perm/answer")).toEqual([
-      { choice: 1, label: "Allow once" },
-      { choice: 2, label: "Deny" },
+      { choice: 1, label: "Allow once", asked: "Run git status?" },
+      { choice: 2, label: "Deny", asked: "Run git status?" },
     ]);
 
     // When a subsequent /screen read fails, stale choices are cleared and no longer clickable
@@ -313,6 +313,195 @@ test("screen-backed permission answers include label from board and open dock, a
     localStub.stop();
   }
 }, 40_000);
+
+/** a page over [sessions], with [more] answers; the sessions are read afresh on every request */
+const board = (sessions: () => unknown[], more: Record<string, Answer> = {}) => stub({
+  "/api/heads": { heads: [{ key: "acme", label: "claude-acme", gate: {} }] },
+  ...servedFamilies([{ key: "acme", family: "anthropic", provider: "acme", models: [["acme-1", "Acme 1"]] }]),
+  "/api/models": { heads: [{ head: "acme", models: [{ id: "acme-1", label: "Acme 1" }] }] },
+  "/api/sessions": () => ({ reading: true, sessions: sessions() }),
+  "/api/teams": { teams: [] },
+  "/api/sessions/history": { sessions: [] },
+  ...more,
+});
+const bodies = (on: Stub, path: string) => on.calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
+
+// Dec 24, 2026: a question was told from another by its words and options alone, so the page kept drawing the first
+// command under the prompt for the second, and an answer splice refused left the options dead until a reload.
+test("a permission shows the command its screen shows, another command under the same question replaces it, and a refused answer can be given again", async () => {
+  const panel = (command: string) => [{ text: "Bash command" }, { text: command, framed: true }, { text: "Do you want to proceed?" }];
+  let command = "git status", refuse = false;
+  const on = board(() => [row("s-perm", "perm-runner", {
+    status: "waiting", waiting_for: "permission",
+    // the transcript's last call is not what the screen asks about: it is never drawn as it
+    last: { role: "assistant", tool: "Bash", text: JSON.stringify({ command: "ls /elsewhere" }), ts: Date.now() - MIN },
+  })], {
+    "/api/sessions/s-perm/transcript": { messages: [], earlier: null },
+    "/api/sessions/s-perm/screen": () => ({ asked: "Do you want to proceed?", panel: panel(command), choices: [{ choice: 1, label: "Yes" }, { choice: 2, label: "No" }] }),
+    "POST /api/sessions/s-perm/answer": () => (refuse ? Response.json({ error: "the screen no longer shows that choice" }, { status: 409 }) : {}),
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-perm`);
+    const ask = page.locator("#dock .ask"), yes = ask.locator(".opt", { hasText: "Yes" });
+    await expect(ask.locator(".ask-cmd")).toContainText("git status", { timeout: 10_000 });
+    await expect(ask).not.toContainText("ls /elsewhere");
+    command = "git push --force";
+    await expect(ask.locator(".ask-cmd")).toContainText("git push --force", { timeout: 10_000 });
+    await expect(ask.locator(".ask-cmd")).not.toContainText("git status");
+    refuse = true;
+    await yes.click();
+    await expect(page.locator(".comp-context")).toContainText("Not answered: the screen no longer shows that choice");
+    await expect(yes).toBeEnabled({ timeout: 10_000 });
+    refuse = false;
+    await yes.click();
+    const answer = { choice: 1, label: "Yes", asked: "Do you want to proceed?", panel: panel("git push --force") };
+    await expect.poll(() => bodies(on, "/api/sessions/s-perm/answer")).toEqual([answer, answer]);
+    // the same question over the same command, asked again: it can be answered again
+    await expect(yes).toBeEnabled({ timeout: 10_000 });
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 40_000);
+
+// Dec 24, 2026: a call that asks several questions shows them one after another, but its transcript row names them all;
+// the page drew the first until the last was answered, so a Yes meant for the first answered one nobody had seen.
+test("a call that asks two questions shows the one its screen is on, and each answer goes with that one", async () => {
+  const panel = (question: string) => [{ text: question }];
+  const asks = ["Keep the old table?", "Delete the new table?"].map((question) => ({ question, options: ["Yes", "No"], multi: false }));
+  let at = 0;
+  const on = board(() => [row("s-two", "chart-checker", {
+    waiting_for: "input needed", last: { role: "assistant", tool: "AskUserQuestion", text: "{}", ts: Date.now() - MIN, asks },
+  })], {
+    "/api/sessions/s-two/transcript": { messages: [], earlier: null },
+    "/api/sessions/s-two/screen": () => ({ asked: asks[at]!.question, panel: panel(asks[at]!.question), choices: [{ choice: 1, label: "Yes" }, { choice: 2, label: "No" }] }),
+    "POST /api/sessions/s-two/answer": () => { at = 1; return {}; },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-two`);
+    const ask = page.locator("#dock .ask"), yes = ask.locator(".opt", { hasText: "Yes" });
+    await expect(ask.locator(".ask-q")).toHaveText("Keep the old table?", { timeout: 10_000 });
+    await expect(ask.locator(".eyebrow")).toHaveText("Question");
+    await yes.click();
+    await expect(ask.locator(".ask-q")).toHaveText("Delete the new table?", { timeout: 10_000 });
+    await yes.click();
+    await expect.poll(() => bodies(on, "/api/sessions/s-two/answer")).toEqual(
+      asks.map(({ question }) => ({ choice: 1, label: "Yes", asked: question, panel: panel(question) })),
+    );
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 40_000);
+
+test("a message goes to the session it names, spaces in the name and all, and one that names nobody is not sent", async () => {
+  const on = board(() => [row("s-open", "chart-writer"), row("s-login", "Fix the login page"), row("s-login2", "Fix the login page"), row("s-notes", "Write the tide notes"), row("s-tides", "Ask @chart-writer about tides")], {
+    "/api/sessions/s-open/transcript": { messages: [], earlier: null },
+  });
+  const said = (id: string) => bodies(on, `/api/sessions/${id}/say`);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-open`);
+    await expect(page.locator("#title")).toHaveText("chart-writer", { timeout: 10_000 });
+    const box = page.locator("#compWrap textarea");
+    // a send is over once the round button offers the next one
+    const idle = () => expect(page.locator("#compWrap .send")).toHaveAttribute("aria-label", "Send");
+    const strip = page.locator(".comp-context");
+    // picked from the list: two sessions share the name, and the one picked gets it
+    await box.pressSequentially("@Fix");
+    await page.locator(".suggest .sg-row", { hasText: "Fix the login page" }).nth(1).click();
+    await box.pressSequentially("run the tests");
+    await box.press("Enter");
+    await expect.poll(() => said("s-login2")).toEqual([{ text: "@Fix the login page run the tests" }]);
+    await idle();
+    // typed by hand, whole
+    await box.fill("@write the tide notes and stop there");
+    await box.press("Enter");
+    await expect.poll(() => said("s-notes")).toEqual([{ text: "@write the tide notes and stop there" }]);
+    await idle();
+    // a name with an @ of its own, picked and typed: the session named inside it is not addressed
+    await box.pressSequentially("@Ask");
+    await page.locator(".suggest .sg-row", { hasText: "about tides" }).click();
+    await box.pressSequentially("now");
+    await box.press("Enter");
+    await expect.poll(() => said("s-tides")).toEqual([{ text: "@Ask @chart-writer about tides now" }]);
+    await idle();
+    await box.fill("@ask @chart-writer about tides again");
+    await box.press("Enter");
+    await expect.poll(() => said("s-tides")).toHaveLength(2);
+    await idle();
+    // two sessions have this name, and nobody has the next: nothing is sent, and the words are still there
+    await box.fill("@Fix the login page again");
+    await box.press("Enter");
+    await expect(strip).toContainText("Not sent: 2 sessions are named Fix the login page");
+    await expect(box).toHaveValue("@Fix the login page again");
+    await idle();
+    await box.fill("@nobody are you there");
+    await box.press("Enter");
+    await expect(strip).toContainText("Not sent: no running session or team is @nobody");
+    await expect(box).toHaveValue("@nobody are you there");
+    await idle();
+    bunExpect([...said("s-login"), ...said("s-open")]).toEqual([]);
+    // an @ that is no mention is only words, for the open session
+    await box.fill("Keep the @Test lines");
+    await box.press("Enter");
+    await expect.poll(() => said("s-open")).toEqual([{ text: "Keep the @Test lines" }]);
+    bunExpect(said("s-login")).toEqual([]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 40_000);
+
+test("the composer offers only what it sends, and a refused message comes back to the box", async () => {
+  const on = board(() => [row("s-open", "chart-writer")], {
+    "/api/sessions/s-open/transcript": { messages: [], earlier: null },
+    "POST /api/sessions/s-open/say": () => Response.json({ error: "its prompt already holds words" }, { status: 409 }),
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html#s-open`);
+    await expect(page.locator("#title")).toHaveText("chart-writer", { timeout: 10_000 });
+    const comp = page.locator("#compWrap .comp"), box = comp.locator("textarea");
+    await expect(comp.getByRole("button")).toHaveCount(1);
+    await expect(comp.getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(comp.locator("input")).toHaveCount(0);
+    await box.fill("Read the tide table again");
+    await box.press("Enter");
+    await expect(page.locator(".comp-context")).toContainText("Not sent: its prompt already holds words");
+    await expect(box).toHaveValue("Read the tide table again");
+    await expect(comp.getByRole("button", { name: "Send" })).toBeEnabled();
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
+
+test("a team message one member refuses says which, and is not put back to be sent twice to the others", async () => {
+  const on = board(() => [row("s-one", "chart-writer"), row("s-two", "chart-checker")], {
+    "/api/teams": { teams: [{ id: "t1", name: "crew", goal: "", repo: "/work/harbor", archived: false, slots: [
+      { id: "one", role: "Lead", head: "acme", lead: true, session: "s-one" }, { id: "two", role: "Builder", head: "acme", lead: false, session: "s-two" },
+    ] }] },
+    "POST /api/sessions/s-two/say": () => Response.json({ error: "its prompt already holds words" }, { status: 409 }),
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${on.url}/sessions.html`);
+    // a quiet team rests folded, so its rows are read but not shown
+    await expect(page.locator('#board [data-sid="s-two"]')).toHaveCount(1, { timeout: 10_000 });
+    const box = page.locator("#compWrap textarea");
+    await box.fill("@crew run the tests");
+    await box.press("Enter");
+    await expect(page.locator(".comp-context")).toContainText("Sent to 1 of 2 sessions. Not sent to chart-checker: its prompt already holds words");
+    await expect(box).toHaveValue("");
+    bunExpect(bodies(on, "/api/sessions/s-one/say")).toEqual([{ text: "@crew run the tests" }]);
+  } finally {
+    await page.close();
+    on.stop();
+  }
+}, 30_000);
 
 test("Stop, Continue on and Back each do their one move", async () => {
   const page = await at("#s-talk");

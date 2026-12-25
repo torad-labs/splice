@@ -179,3 +179,43 @@ test("server.html shows share conflict warning and disables starting when [share
     s.stop();
   }
 }, 30_000);
+
+test("server.html says when a revoke or an offboarding is refused, and never draws a failed read as nothing or as $0.00", async () => {
+  const refused = (error: string) => () => Response.json({ error }, { status: 500 });
+  const s: Stub = stub({
+    "GET /api/server/status": { enabled: true, running: true, listen: "127.0.0.1:3443", commands: ["claude-team"] },
+    "GET /api/server/keys": { keys: [{ prefix: "spk_abcd1234", person: "ada@team.example", name: "laptop", source: "operator" }] },
+    "DELETE /api/server/keys/spk_abcd1234": refused("the key file is read-only"),
+    "DELETE /api/server/people/ada%40team.example/keys": refused("the key file is locked"),
+    "GET /api/server/budgets": { budgets: [] },
+    "GET /api/server/upstreams": { upstreams: [] },
+    "GET /api/server/usage": refused("the ledger is damaged"),
+    "GET /api/server/audit": { entries: [] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  try {
+    await page.goto(`${s.url}/server.html`);
+    const body = page.locator("#srvBody");
+    await expect(body).toContainText("Usage could not be read: the ledger is damaged", { timeout: 10_000 });
+    await expect(body).not.toContainText("No usage recorded");
+    await expect(page.locator(".srv-stat", { hasText: "7d spend" }).locator("b")).toHaveText("—");
+    await page.getByRole("button", { name: "Revoke" }).click();
+    await expect(page.locator(".srv-note.is-err", { hasText: "spk_abcd1234 was not revoked: the key file is read-only" })).toBeVisible();
+    await page.getByRole("button", { name: "Offboard" }).click();
+    await expect(page.locator(".srv-note.is-err", { hasText: "ada@team.example was not offboarded: the key file is locked" })).toBeVisible();
+
+    s.answers["GET /api/server/keys"] = refused("the key file cannot be opened");
+    await page.reload();
+    await expect(body).toContainText("Keys could not be read: the key file cannot be opened", { timeout: 10_000 });
+    await expect(body).not.toContainText("No keys minted yet");
+    await expect(body).not.toContainText("No members yet");
+    await expect(page.locator(".srv-stat", { hasText: "Live keys" }).locator("b")).toHaveText("—");
+
+    s.answers["GET /api/server/status"] = refused("the server state cannot be read");
+    await page.reload();
+    await expect(body).toHaveText("the server state cannot be read", { timeout: 10_000 });
+  } finally {
+    await page.close();
+    s.stop();
+  }
+}, 30_000);

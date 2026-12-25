@@ -14,6 +14,7 @@ package splice.codemode.bridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import splice.codemode.bridge.clientscripts.ClientScriptCells
 import splice.codemode.bridge.state.CodeModeCellRetention
 import splice.codemode.bridge.state.CodeModeExpiredHistory
 import splice.codemode.bridge.state.CodeModeHeap
@@ -83,6 +84,9 @@ internal class CodexCodeModeRegistry(
         history = CodeModeExpiredHistory(loaded.expired.toMutableList(), config.retention.records, heap)
     }
     val nativeCells = splice.codemode.bridge.stream.CodeModeNativeCells()
+
+    /** The yielded scripts of clients that run their own, which hold slots of the same pool. */
+    val clientCells = ClientScriptCells()
     private val nativeSessions = splice.codemode.bridge.stream.CodeModeNativeSessions(
         nativeCells,
         config.cellLease.sessionAlive,
@@ -350,6 +354,10 @@ internal class CodexCodeModeRegistry(
             nativeCells.close()
         }
     }
+
+    /** Gives a full [pool] a slot back for a script of either path: a parked callback's, else that of the client-run
+     *  script nobody has read for longest. False when there is neither to close. */
+    fun freeSlot(pool: String): Boolean = evictIdleCell(pool) != null || clientCells.closeOldest()
 
     /** The pool's next victim is chosen across every key, then chosen again once its key is held: a cell that resumed
      *  and parked again, or an owner that registered, while the key was awaited sends the choice to the new winner's

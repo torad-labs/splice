@@ -73,8 +73,10 @@ internal class AcpConnection(
     private val ids = AtomicLong(0)
     private val messages = Channel<JsonObject>(Channel.UNLIMITED)
 
+    /** Whether the agent has ended or was closed, so that nothing more reaches it. */
     @Volatile
-    private var ended = false
+    var ended = false
+        private set
 
     /** The agent's notifications and requests, in order. Closed when the agent's output ends. */
     val incoming: ReceiveChannel<JsonObject> get() = messages

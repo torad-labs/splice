@@ -50,8 +50,9 @@ import splice.share.client.TailnetPeerReply
 // same memory however many ids pass; two ids that pick the same lock only wait out each other's send.
 private const val ID_LOCKS = 256
 
-/** One send's text and its optional parts, and how its id met this peer's earlier sends. */
-private data class Sending(val text: String, val request: PeerSendRequest, val turn: IdTurn)
+/** One send: its target as the caller named it, its text and its optional parts, and how its id met this peer's
+ *  earlier sends. */
+private data class Sending(val to: String, val text: String, val request: PeerSendRequest, val turn: IdTurn)
 
 public class PeerSendRoute(
     private val parts: PeerParts,
@@ -120,16 +121,17 @@ public class PeerSendRoute(
                         repeat = true,
                     ),
                 )
-                remote != null -> forward(config, remote, Sending(text, request, turn))
-                else -> here(principal, config, to, Sending(text, request, turn))
+                remote != null -> forward(config, remote, Sending(to, text, request, turn))
+                else -> here(principal, config, Sending(to, text, request, turn))
             }
         }
     }
 
-    /** A target that names no machine: a session here first, as it always was. Only when nothing here answers to [to]
+    /** A target that names no machine: a session here first, as it always was. Only when nothing here answers to it
      *  are the owner's other machines asked: one session there is sent to over the tailnet, several are answered with
      *  their addresses to choose from, and none is the local miss. */
-    private suspend fun here(principal: PeerPrincipal, config: PeerConfig, to: String, sending: Sending): PeerAnswer {
+    private suspend fun here(principal: PeerPrincipal, config: PeerConfig, sending: Sending): PeerAnswer {
+        val to = sending.to
         val resolution = drivers.resolve(to)
         if (resolution.target !is PeerTarget.None) return resolved(principal, resolution, sending)
         val found = tailnet.remote(to)
@@ -274,7 +276,7 @@ public class PeerSendRoute(
             SessionClient(null, null),
         )
         val bytes = sending.text.toByteArray(Charsets.UTF_8).size
-        mail.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, sending.request.digest))
+        mail.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, sending.request.digest, sending.to))
     }
 
     /** Scope, the pin and the id, then rate, then the helper: spec 3.3's order, after the target resolved. */
@@ -383,7 +385,7 @@ public class PeerSendRoute(
         val outcome = drivers.deliver(message)
         val msgId = (outcome as? SendOutcome.Submitted)?.msgId ?: request.id
         val bytes = sending.text.toByteArray(Charsets.UTF_8).size
-        parts.mail?.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, request.digest))
+        parts.mail?.recordSend(config.name, SentRecord(msgId, target, bytes, outcome, request.digest, sending.to))
         return PeerReplies.delivered(outcome, target)
     }
 }

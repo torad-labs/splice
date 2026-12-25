@@ -67,6 +67,7 @@ import splice.launch.RemoteCommands
 import splice.launch.recipe.LaunchPlugins
 import splice.launch.recipe.LaunchService
 import splice.lifecycle.restart.ShutdownDaemon
+import splice.modes.api.ModeCaller
 import splice.modeshost.DaemonModes
 import splice.mods.events.ModSecretSources
 import splice.mods.run.ModCallRows
@@ -389,7 +390,12 @@ internal class ControlPlane(
             bound.live,
             modLaunches,
             plugins = LaunchPlugins(
-                peerLaunch = LaunchService.PeerLaunch { _, recipe -> scripts.added(modMcp.added(recipe)) },
+                peerLaunch = LaunchService.PeerLaunch { caller, recipe ->
+                    // the wrapped `claude` is the door's caller though it runs a head
+                    val door = caller.head.isEmpty() || caller.wrapped != null
+                    val asking = if (door) ModeCaller.DOOR else ModeCaller.HEAD
+                    scripts.added(modMcp.added(recipe, caller.head, asking))
+                },
                 remotes = services.remotes,
                 speeds = speeds.of(heads, services.desktop?.servedProviders),
                 door = services.desktop?.claude,

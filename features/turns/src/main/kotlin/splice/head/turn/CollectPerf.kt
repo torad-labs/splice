@@ -16,7 +16,8 @@ import splice.head.perf.PerfFailure
 import splice.head.wire.observation.DeliveredBody
 import splice.head.wire.observation.DeliveryObservation
 
-/** A collect turn holds its ending, not its snapshot, until downstream delivery has settled. */
+/** A collect turn holds its ending, not its snapshot, until downstream delivery has settled. A turn whose client left
+ *  runs on past its call, so its ending is held until its own drive ends. */
 internal class CollectPerf {
     private class Publication(
         private val telemetry: TurnTelemetry,
@@ -54,11 +55,14 @@ internal class CollectPerf {
         }
     }
 
-    /** Called in collect's finally after the engine's suspending write returns or fails. */
+    /** Writes the held ending, once. Called in collect's finally after the engine's suspending write returns or fails,
+     *  and where a detached drive ends: a call whose client left has no ending to write yet. */
     fun publish(drive: TurnDrive) {
         val publication = synchronized(lock) {
-            published = true
-            pending.also { pending = null }
+            pending?.also {
+                pending = null
+                published = true
+            }
         }
         publication?.publish(drive)
     }

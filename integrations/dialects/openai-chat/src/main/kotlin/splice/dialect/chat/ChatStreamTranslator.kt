@@ -44,6 +44,9 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
     /** The cut at the client's stop strings, when the request sent any: what it matched ends the turn. */
     private var stopCut: StopSequenceCut? = null
 
+    /** The output cap ended the answer inside a tool call: the client holds a call whose input stops short. */
+    private var callCut = false
+
     override suspend fun driveTurn(upstream: Flow<JsonObject>, sink: WireSink): TurnOutcome {
         val out = cutAtStops(sink)
         val unexpected = StreamFailures.read(
@@ -77,9 +80,15 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
         // becomes a Failure in terminalOutcome, never a Success with a malformed tool_use. Only on a
         // known finish: a stream that tore or stalled mid-arguments always holds incomplete JSON, and
         // latching it here relabelled that tear as the provider's corrupt tool call (the Responses
-        // twin's gate, ResponsesStreamTranslator.latchSweptToolBlocks).
-        if (terminal.settled && toolCalls.toolArgsInvalid == null) {
-            toolCalls.toolArgsInvalid = toolCalls.firstInvalidToolArgs()
+        // twin's gate, ResponsesStreamTranslator.latchSweptToolBlocks). A finish on the output cap cut the arguments
+        // instead: the turn ends on the cap, as the passthrough twin's does, since a re-send meets the same cap.
+        if (terminal.settled) {
+            val invalid = toolCalls.firstInvalidToolArgs()
+            if (terminal.incomplete) {
+                callCut = invalid != null
+            } else {
+                toolCalls.toolArgsInvalid = invalid
+            }
         }
         out.closeAll()
         return terminalOutcome(unexpected)
@@ -97,7 +106,6 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
                 clientGone = ctx.clientGone,
                 missing = StreamFailures.MissingTerminal("chat", "finish_reason"),
                 unexpected = unexpected,
-                tornArguments = { toolCalls.firstInvalidToolArgs() != null },
                 partialRound = ::partialRound,
             )
         },
@@ -114,10 +122,10 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
     private fun clientSawContent(): Boolean = channels.emittedText || channels.emittedThinking
 
     /** What this round produced before it died, for [splice.upstream.ReanchorPolicy]. Mirrors
-     *  [successOutcome]'s reads so a continuation and a success see the SAME buffers. [toolTearOpen]
-     *  is left false on purpose: this dialect buffers tool arguments and flushes them before the
-     *  terminal, so a raised [ChatToolCalls.hasToolUse] is already the fact that refuses a
-     *  continuation (the controller refuses an open OR committed tool round both ways). */
+     *  [successOutcome]'s reads so a continuation and a success see the SAME buffers. Arguments stream
+     *  to the client as they arrive, so a call whose arguments do not parse is one the client holds half
+     *  of: [TurnOutcome.PartialRound.toolTearOpen] says so, and the turn ends as an error. A cut after
+     *  every call's arguments completed leaves it false, and the gateway ends the turn at tool_use. */
     private fun partialRound(): TurnOutcome.PartialRound = TurnOutcome.PartialRound(
         text = RoundText(
             thinkingText = channels.thinkingBuf.toString(),
@@ -126,6 +134,7 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
             emittedThinking = channels.emittedThinking,
         ),
         hasToolUse = toolCalls.hasToolUse,
+        toolTearOpen = toolCalls.firstInvalidToolArgs() != null,
         usage = usage.toUsage(),
     )
 
@@ -144,7 +153,8 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
     }
 
     private fun success(body: String, stop: String?): TurnOutcome = TurnOutcome.Success(
-        hasToolUse = toolCalls.hasToolUse,
+        // A call the output cap cut is nothing the client can run: the turn ends on the cap, not at tool_use.
+        hasToolUse = toolCalls.hasToolUse && !callCut,
         // An answer cut at a stop string ended there, whatever cap the backend reached after it.
         incomplete = terminal.incomplete && stop == null,
         usage = usage.toUsage(),
@@ -158,7 +168,7 @@ public class ChatStreamTranslator(private val ctx: ChatTurnContext) : StreamTran
         // reads a closed message item and the passthrough twin a message_stop after end_turn. Unset, a finished empty
         // answer (Claude Code's prompt-suggestion request asks for silence) was graded empty_model and re-sent as an
         // overloaded error. A stream with no finish, or one that stopped on length, stays the honest empty error.
-        shape = ResponseShape(messageClosed = terminal.finished && terminal.endedByModel),
+        shape = ResponseShape(messageClosed = terminal.finished && terminal.endedByModel, callCut = callCut),
         stopSequence = stop,
     )
 }

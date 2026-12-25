@@ -3,11 +3,9 @@
 // as the stream of events it comes in, and the session's own stream (McpSessionStream) heard beside them.
 package splice.harness.workers
 
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import splice.core.util.HandledFailures
@@ -25,7 +23,6 @@ internal class McpHttpWire(
     private val client: HttpClient,
     private val url: URI,
     private val headers: Map<String, String>,
-    private val io: CoroutineDispatcher,
 ) : McpWire {
     private val answers = McpAnswers()
     private val sends = SentRequests()
@@ -42,9 +39,9 @@ internal class McpHttpWire(
         this.version = version
     }
 
+    /** The server's status says it took the message; a body it holds open after that is not read. */
     override suspend fun post(message: JsonObject) {
-        val body = sent(message).body()
-        withContext(io) { body.use { it.readAllBytes() } }
+        sent(message).body().close()
     }
 
     override suspend fun ask(request: JsonObject, heard: McpHeard): JsonObject? {
@@ -53,8 +50,8 @@ internal class McpHttpWire(
         val body = AtomicReference<InputStream?>()
         return try {
             coroutineScope {
-                // A server may hold the answer's headers until the call is done (the daemon's MCP host does): what the
-                // session's stream carries meanwhile is heard while the request is still being sent.
+                // A server may hold the answer's headers until the call is done: what the session's stream carries
+                // meanwhile is heard while the request is still being sent.
                 launch { answered(request, messages, body) }
                 heardUntil(request["id"], messages, heard)
             }

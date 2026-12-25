@@ -99,7 +99,7 @@ class DesktopSetupDaemonTest {
         Files.writeString(library.resolve("$theirs.json"), """{"inferenceProvider":"bedrock"}""")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
             on(mgmt, library, theirs, statePaths)
-            desktopAsks(statePaths, mgmt)
+            desktopAsks(statePaths, mgmt, library)
             off(mgmt, library, meta, theirs, statePaths)
         }
         assertEquals("""{"model":"claude-opus-5-5","env":{"FOO":"1"}}""", Files.readString(settings))
@@ -210,7 +210,10 @@ class DesktopSetupDaemonTest {
         val fixtureEnv = EnvReader { fixture[it] }
         // Claude (Splice) set up on the door before the daemon starts, as `splice launch claude-desktop` leaves it.
         val profile = BesideDesktop(fixtureEnv).prepareProfile("http://127.0.0.1:$controlPort/door")
+        val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
         withDaemon(tmp, home, fixtureEnv) { statePaths, mgmt ->
+            // What the Desktop that is open now loaded at its launch, and goes on sending until it is reopened.
+            val open = requestHeaders(configFile)
             val answer = patch(
                 mgmt,
                 "/api/desktop/policy",
@@ -218,7 +221,6 @@ class DesktopSetupDaemonTest {
                     """"mcpPersistentAlwaysAllowEnabled":true,"autoModeClassifierModel":"claude-opus-5-5"}""",
             )
             assertEquals("true", answer.str("restart_required"), answer.toString())
-            val configFile = profile.resolve("Claude-3p/configLibrary/$SIDE_BY_SIDE_CONFIG_ID.json")
             val applied = json.parseToJsonElement(Files.readString(configFile)).jsonObject
             assertEquals("simple", applied.str("desktopHome"))
             assertEquals("manual", applied.str("codeDefaultPermissionMode"))
@@ -226,13 +228,17 @@ class DesktopSetupDaemonTest {
             assertEquals("claude-opus-5-5", applied.str("autoModeClassifierModel"))
             assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"), "it stays until a reopen")
 
-            val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-            val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
-                header("x-api-key", desktopKey)
-                header("x-splice-desktop", "app")
-            }
-            assertEquals(200, listed.status.value, listed.bodyAsText())
+            discovered(statePaths, open)
+            assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"), "still the one before")
+            assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
+            discovered(statePaths, requestHeaders(configFile))
             assertEquals("false", get(mgmt, "/api/desktop/policy").str("restart_required"), "reopened, it asked")
+            // The next change is a revision of its own, which the Desktop reopened for this one has not loaded.
+            val reopened = requestHeaders(configFile)
+            patch(mgmt, "/api/desktop/policy", """{"desktopHome":"standard"}""")
+            discovered(statePaths, reopened)
+            assertEquals("true", get(mgmt, "/api/desktop/policy").str("restart_required"))
+            discovered(statePaths, requestHeaders(configFile))
             assertMalformedPolicyUnchanged(mgmt, statePaths.desktopPolicyOverridesFile, configFile)
         }
     }
@@ -338,7 +344,9 @@ class DesktopSetupDaemonTest {
         val written = json.parseToJsonElement(Files.readString(library.resolve("$ours.json"))).jsonObject
         assertEquals("gateway", written.str("inferenceProvider"))
         assertEquals("http://127.0.0.1:$controlPort/door", written.str("inferenceGatewayBaseUrl"))
-        assertEquals("""{"x-splice-desktop":"app"}""", written.getValue("inferenceCustomHeaders").toString())
+        val headers = written.getValue("inferenceCustomHeaders").jsonObject
+        assertEquals(setOf("x-splice-desktop", "x-splice-desktop-config"), headers.keys)
+        assertEquals("app", headers.str("x-splice-desktop"))
         // No key anywhere in the library: the helper Desktop runs prints it.
         val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
         Files.list(library).use { files -> files.forEach { assertFalse(desktopKey in Files.readString(it), "$it") } }
@@ -351,7 +359,7 @@ class DesktopSetupDaemonTest {
     }
 
     /** Claude Desktop's own requests: the root probe, and discovery with the key as x-api-key in app mode. */
-    private suspend fun desktopAsks(statePaths: StatePaths, mgmt: String) {
+    private suspend fun desktopAsks(statePaths: StatePaths, mgmt: String, library: Path) {
         val root = client.get("http://127.0.0.1:$controlPort/")
         assertEquals(200, root.status.value)
         assertEquals("splice", root.bodyAsText())
@@ -359,13 +367,9 @@ class DesktopSetupDaemonTest {
         assertEquals(302, browser.status.value)
         assertEquals("app", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
-        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
-            header("x-api-key", desktopKey)
-            header("x-splice-desktop", "app")
-        }
-        assertEquals(200, listed.status.value, listed.bodyAsText())
-        val ids = json.parseToJsonElement(listed.bodyAsText()).jsonObject.getValue("data").jsonArray
+        val ours = json.parseToJsonElement(Files.readString(library.resolve("_meta.json"))).jsonObject.str("appliedId")
+        val listed = discovered(statePaths, requestHeaders(library.resolve("$ours.json")))
+        val ids = json.parseToJsonElement(listed).jsonObject.getValue("data").jsonArray
             .map { it.jsonObject.str("id") }
         assertEquals(listOf("claude-opus-5-5"), ids)
         val state = get(mgmt, "/api/desktop")
@@ -430,18 +434,31 @@ class DesktopSetupDaemonTest {
     private suspend fun assertIsolatedRelaunchAndOff(mgmt: String, root: Path, statePaths: StatePaths) {
         assertEquals("side_by_side", get(mgmt, "/api/desktop").str("mode"))
         assertEquals("false", get(mgmt, "/api/desktop").str("relaunched"))
-        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
-        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
-            header("x-api-key", desktopKey)
-            header("x-splice-desktop", "app")
-        }
-        assertEquals(200, listed.status.value, listed.bodyAsText())
+        val isolatedLib = root.resolve("claude-splice/Claude-3p/configLibrary")
+        discovered(statePaths, requestHeaders(isolatedLib.resolve("$SIDE_BY_SIDE_CONFIG_ID.json")))
         val activeState = get(mgmt, "/api/desktop")
         assertEquals("true", activeState.str("relaunched"))
         assertEquals("true", activeState.str("picker_current"))
         post(mgmt, "/api/desktop/off")
         assertEquals("off", get(mgmt, "/api/desktop").str("mode"))
         assertFalse(Files.exists(root.resolve("Claude-3p")))
+    }
+
+    /** The headers every request of a Desktop that loads [configFile] carries. */
+    private fun requestHeaders(configFile: Path): Map<String, String> =
+        json.parseToJsonElement(Files.readString(configFile)).jsonObject
+            .getValue("inferenceCustomHeaders").jsonObject.mapValues { it.value.jsonPrimitive.content }
+
+    /** Claude Desktop's model discovery, with its key as x-api-key and the headers [carried]; what the door answered. */
+    private suspend fun discovered(statePaths: StatePaths, carried: Map<String, String>): String {
+        val desktopKey = DesktopKey(statePaths.desktopKeyFile) {}.get()
+        val listed = client.get("http://127.0.0.1:$controlPort/door/v1/models") {
+            header("x-api-key", desktopKey)
+            carried.forEach { (name, value) -> header(name, value) }
+        }
+        val text = listed.bodyAsText()
+        assertEquals(200, listed.status.value, text)
+        return text
     }
 
     private suspend fun post(key: String, path: String, body: String = "{}"): JsonObject {

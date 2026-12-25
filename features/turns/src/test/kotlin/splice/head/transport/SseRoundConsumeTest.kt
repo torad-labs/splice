@@ -84,7 +84,6 @@ import splice.upstream.Provider
 import splice.upstream.ProviderLocations
 import splice.upstream.ProviderName
 import splice.upstream.ProviderTuning
-import splice.upstream.RetryBackoff
 import splice.upstream.RetryNotice
 import splice.upstream.RoundBody
 import splice.upstream.RoundResult
@@ -96,7 +95,6 @@ import splice.upstream.retry.LiveLimit
 import splice.upstream.retry.TurnWatchdog
 import splice.upstream.sse.WireSink
 import splice.upstream.transport.BodyChannelSource
-import splice.upstream.transport.RetryPacing
 import splice.upstream.transport.UpstreamClient
 import splice.upstream.transport.UpstreamResponse
 import splice.upstream.transport.UpstreamTransport
@@ -363,7 +361,6 @@ class SseRoundConsumeTest {
         val upstream = UpstreamClient(
             totalTimeoutMs = 30_000,
             client = client,
-            pacing = RetryPacing(backoff = RetryBackoff { _, _ -> now += 200 }),
             clock = ElapsedClock { now },
         )
         val post = SseRoundPost(
@@ -457,7 +454,6 @@ class SseRoundConsumeTest {
             UpstreamClient(
                 totalTimeoutMs = 30_000,
                 client = UpstreamTransport().defaultClient(30_000),
-                pacing = RetryPacing(backoff = RetryBackoff { _, _ -> }),
             ),
             UsageStore(tmp.resolve("held-usage.json"), tmp.resolve("held-rate.json")),
             TurnQuota(null, emptyMap(), null),

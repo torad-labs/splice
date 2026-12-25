@@ -14,7 +14,6 @@ import splice.core.terminal.GREEN
 import splice.core.terminal.RED
 import splice.core.terminal.RESET
 import splice.core.terminal.TerminalOutput
-import splice.core.topology.DoorConfig
 import splice.core.topology.HeadConfig
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
@@ -128,7 +127,7 @@ internal class AddProviderCommand(
         return current.copy(
             providers = current.providers + (key to provider),
             heads = current.heads.filterKeys { it !in gone } + definition.heads,
-            door = DoorConfig(commands),
+            door = current.door.copy(commands = commands),
         )
     }
 

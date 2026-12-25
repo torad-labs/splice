@@ -93,6 +93,9 @@ public class DaemonLock(private val lockFile: Path) : AutoCloseable {
         // After the descriptor is gone the path is genuinely free again, so the reservation must go
         // with it — a stale entry would refuse every later acquire in this process.
         held?.let { heldPaths.remove(it) }
+        // A hand-over releases the lock and the stop after it closes this again: there is nothing left to release then.
+        lock = null
+        channel = null
         held = null
     }
 }

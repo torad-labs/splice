@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.core.util.LogSink
 import splice.core.util.WallClock
+import splice.provider.antigravity.PromptBlocks
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -150,6 +152,23 @@ class AntigravityDoorTransitionTest {
         val content = parsed.latestUserContent.toString()
         assertTrue("lookup_price (toolu_a)" in content && "\$142.50" in content, content)
         assertTrue("ack_alert (toolu_b)" in content && "(empty)" in content, content)
+    }
+
+    @Test
+    fun `an image in the latest tool result rides beside its text in a replacement prompt`() {
+        val req = Json.parseToJsonElement(
+            """{"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_s","content":[""" +
+                """{"type":"text","text":"the page"},""" +
+                """{"type":"image","source":{"type":"base64","media_type":"image/png","data":"SU1BR0U="}}]}]}]}""",
+        ).jsonObject
+        val prompt = PromptBlocks(images = true).of(
+            requireNotNull(DoorAgyRequestParser.parse(req, "gem-4-neon").latestUserContent),
+        )
+        val expected = Json.parseToJsonElement(
+            """[{"type":"text","text":"[Tool result (toolu_s): the page\n(image)]"},""" +
+                """{"type":"image","mimeType":"image/png","data":"SU1BR0U="}]""",
+        )
+        assertEquals(expected, prompt)
     }
 
     @Test

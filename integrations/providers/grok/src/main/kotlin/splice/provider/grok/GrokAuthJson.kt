@@ -58,8 +58,6 @@ internal class GrokAuthJson(
         override fun toString(): String = "Snapshot(access=<redacted>, expiresAtMs=$expiresAtMs)"
     }
 
-    internal fun cachedAccess(): String? = cache?.snapshot?.access
-
     internal fun clearCache() {
         cache = null
     }

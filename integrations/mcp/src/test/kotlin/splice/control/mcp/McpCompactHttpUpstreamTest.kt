@@ -5,7 +5,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -28,6 +30,7 @@ import splice.core.util.LogSink
 import splice.core.wire.HttpStatus
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.seconds
 
 private const val SERVER_NAME = "catalog"
 private const val TOOL = "screen_read"
@@ -66,13 +69,15 @@ private fun sse(vararg events: String) =
         events.joinToString("") { "event: message\ndata: $it\n\n" },
     )
 
-/** One upstream request as the wire showed it. [stale] marks a tool call made with a session the upstream lost. */
+/** One upstream request as the wire showed it. [stale] marks a tool call made with a session the upstream lost, and
+ *  [cancels] is the request a cancel names. */
 private data class Call(
     val verb: String,
     val method: String?,
     val sid: String?,
     val auth: String?,
     val stale: Boolean,
+    val cancels: String?,
 ) {
     val label get() = "${method ?: verb}:$sid"
 }
@@ -101,7 +106,8 @@ private class FakeUpstream(
         val msg = body?.let { Json.parseToJsonElement(it).jsonObject }
         val rpc = JsonScalars.str(msg, "method")
         val sid = headers["Mcp-Session-Id"]
-        val call = Call(method, rpc, sid, headers["Authorization"], stale = rpc == "tools/call" && sid !in live)
+        val cancels = JsonScalars.str(msg?.get("params")?.jsonObject, "requestId")
+        val call = Call(method, rpc, sid, headers["Authorization"], rpc == "tools/call" && sid !in live, cancels)
         calls += call
         hook(this, call)
         return answer(call, msg)
@@ -338,6 +344,30 @@ class McpCompactHttpUpstreamTest {
             assertEquals(1, upstream.count("initialize"), "${reply.body}")
             assertEquals(1, upstream.count("tools/call"), "${reply.body}")
         }
+    }
+
+    @Test
+    fun `a call past the request budget says it timed out and is cancelled upstream`() = runTest {
+        val upstream = FakeUpstream(hook = { if (it.method == "tools/call") awaitCancellation() })
+        val compact = compactHost(upstream)
+
+        val reply = call(compact, open(compact), 7)
+
+        assertEquals(HttpStatus.OK, reply.status, "the call's own answer, not a gateway error a client retries")
+        assertTrue("did not answer in time" in reply.body.orEmpty(), "${reply.body}")
+        assertFalse("unreachable" in reply.body.orEmpty(), "${reply.body}")
+        assertEquals("notifications/cancelled:up-1", upstream.calls.last().label)
+        assertEquals("7", upstream.calls.last().cancels)
+    }
+
+    @Test
+    fun `a call that takes longer than a handshake may is still answered`() = runTest {
+        val upstream = FakeUpstream(hook = { if (it.method == "tools/call") delay(75.seconds) })
+        val compact = compactHost(upstream)
+
+        val reply = call(compact, open(compact), 1)
+
+        assertTrue("ok:up-1:$TOOL" in reply.body.orEmpty(), "${reply.body}")
     }
 
     private fun bothFirstToolCallsTogether(): suspend FakeUpstream.(Call) -> Unit {

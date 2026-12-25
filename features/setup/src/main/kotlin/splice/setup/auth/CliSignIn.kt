@@ -45,7 +45,7 @@ internal class CliSignIn(
             "signed in as '${result.label}' and saved beside the primary. " +
                 "It joins this head's pool after `splice restart`."
         }
-        is SignInResult.Failed -> "sign-in did not complete. Run `$headKey login` in a terminal to see why."
+        is SignInResult.Failed -> "sign-in did not complete. Run `splice login $headKey` in a terminal to see why."
     }
 
     // Masked read into ~/.config/splice/keys.toml — the key never hits shell history, ps, or a

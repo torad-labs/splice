@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.util.JsonScalars
+import java.time.Instant
 
 private const val F_TASK_ID = "task_id"
 private const val F_SESSION_ID = "session_id"
@@ -21,6 +22,7 @@ private const val F_STATE = "state"
 private const val F_CREATED_AT = "created_at"
 private const val F_STARTED_SESSION_ID = "started_session_id"
 private const val F_CLAIMED_BY = "claimed_by"
+private const val F_CLAIMED_AT = "claimed_at"
 private const val F_SUMMARY = "summary"
 
 internal class CcdSessionCodec {
@@ -92,7 +94,10 @@ internal class CcdSessionCodec {
         put(F_STATE, task.state.wire)
         put(F_CREATED_AT, task.createdAt)
         task.startedSessionId?.let { put(F_STARTED_SESSION_ID, it) }
-        task.claimedBy?.let { put(F_CLAIMED_BY, it) }
+        task.claim?.let {
+            put(F_CLAIMED_BY, it.surface)
+            put(F_CLAIMED_AT, it.at.toString())
+        }
     }
 
     private fun decodeTasks(array: JsonArray?): List<SuggestedTask> = array.orEmpty().mapNotNull { elem ->
@@ -113,8 +118,13 @@ internal class CcdSessionCodec {
             state = state,
             createdAt = JsonScalars.str(obj, F_CREATED_AT).orEmpty(),
             startedSessionId = JsonScalars.str(obj, F_STARTED_SESSION_ID),
-            claimedBy = JsonScalars.str(obj, F_CLAIMED_BY),
+            claim = decodeClaim(obj),
         )
+    }
+
+    /** A claim an earlier build kept without its time counts from the epoch, so its task is offered again. */
+    private fun decodeClaim(obj: JsonObject): TaskClaim? = JsonScalars.str(obj, F_CLAIMED_BY)?.let { surface ->
+        TaskClaim(surface, JsonScalars.str(obj, F_CLAIMED_AT)?.let(Instant::parse) ?: Instant.EPOCH)
     }
 
     private fun decodeChapters(array: JsonArray?): List<ChapterMark> = array.orEmpty().mapNotNull { elem ->

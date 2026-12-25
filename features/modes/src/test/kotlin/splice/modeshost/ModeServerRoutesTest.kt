@@ -3,6 +3,7 @@
 // that turning a mode on or off from the console or `PUT /api/modes` keeps those switches in splice.toml.
 package splice.modeshost
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -41,6 +42,8 @@ class ModeServerRoutesTest {
         override fun serve(request: ModRequest): ModResponse? = when (request.path) {
             listOf("tide") -> ModResponse(200, "text/plain", "high for ${request.caller.person}".toByteArray())
             listOf("sink") -> error("a secret the caller must not read")
+            listOf("unlinked") -> throw NoSuchMethodError("a secret the caller must not read")
+            listOf("unwritten") -> TODO("a secret the caller must not read")
             else -> null
         }
     }
@@ -113,6 +116,24 @@ class ModeServerRoutesTest {
         val answer = ModeServerRoutes(held()).answer("harbor", request("sink"))
         val failed = assertInstanceOf(ModAnswer.Failed::class.java, answer)
         assertEquals("mode harbor failed: IllegalStateException", failed.said)
+    }
+
+    @Test
+    fun `a mode built against another API, or left unwritten, is answered for and serves the next request`() {
+        val routes = ModeServerRoutes(held())
+        for ((path, error) in mapOf("unlinked" to "NoSuchMethodError", "unwritten" to "NotImplementedError")) {
+            val failed = assertInstanceOf(ModAnswer.Failed::class.java, routes.answer("harbor", request(path)))
+            assertEquals("mode harbor failed: $error", failed.said)
+        }
+        assertEquals("high for ada@team.example", text(routes.answer("harbor", request("tide"))))
+    }
+
+    @Test
+    fun `a suspending route of a mode built against another API, or left unwritten, is answered for`() = runBlocking {
+        val unlinked = ModeFailure.suspend<Unit>("harbor") { throw NoSuchMethodError("a secret") }
+        assertEquals(ModeRun.Threw("mode harbor failed: NoSuchMethodError"), unlinked)
+        val unwritten = ModeFailure.suspend<Unit>("harbor") { TODO("a secret") }
+        assertEquals(ModeRun.Threw("mode harbor failed: NotImplementedError"), unwritten)
     }
 
     @Test

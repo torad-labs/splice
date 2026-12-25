@@ -103,7 +103,7 @@ internal class CapturedMcpTransport(paths: StatePaths, store: McpToolResultStore
         client.post("http://127.0.0.1:${control.listeningPort}/mcp/capture") {
             bearerAuth(mgmt.get())
             sessionId?.let { header("Mcp-Session-Id", it); header("MCP-Protocol-Version", "2025-11-25") }
-            header("Accept", "application/json, text/event-stream")
+            header("Accept", "application/json")
             header(MCP_HEAD_HEADER, "capture-proof")
             contentType(ContentType.Application.Json)
             setBody(body.toString())

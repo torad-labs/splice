@@ -36,6 +36,7 @@ import splice.provider.muse.MuseMintMode
 import splice.provider.muse.MuseMintPersistence
 import splice.provider.muse.MuseOAuth
 import splice.provider.muse.MuseOAuthEndpoints
+import splice.upstream.credentials.CredentialLock
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -112,6 +113,9 @@ public class LoginMuse(
                 keptString(obj, "schema")?.let { put("schema", JsonPrimitive(it)) }
                 keptString(obj, "schema_version")?.let { put("schema_version", JsonPrimitive(it)) }
             },
+            // The previous account's key goes with it: kept, it would serve, and bill, the old account whenever the
+            // mint below grants none.
+            drops = mintPersistence.mintedFields,
         )
     }
 
@@ -120,11 +124,18 @@ public class LoginMuse(
 
     private suspend fun mintAfterLogin(authPath: Path, account: OAuthLoginAccount?) {
         val target = writtenPath(authPath, account)
+        // Under the lock a turn's own mint holds: whichever takes it first mints, and the other uses that key.
+        CredentialLock.withLock(target) { mintInto(target) }
+    }
+
+    private suspend fun mintInto(target: Path) {
         val current = readObject(target)
         if (current == null) {
             output.line("splice: muse key mint skipped: credential missing after login")
             return
         }
+        // The sign-in left no key on this file, so one here is a key a turn minted for it since, and is being sent.
+        if (JsonScalars.strIfString(current["api_key"]).isNotBlank()) return
         val access = JsonScalars.strIfString(current["access_token"]).takeIf(String::isNotBlank)
         if (access == null) {
             output.line("splice: muse key mint skipped: account token missing")

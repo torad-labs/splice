@@ -47,7 +47,9 @@ internal class ReanchorRunner(
     suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?): UpstreamEnding? =
         run(initialBody, reanchor, null)
 
-    /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes. */
+    /** Null when the turn finished; the ending of a round that had no outcome, which the turn's boundary writes. That
+     *  ending is the turn's one failure for head health, so the absorbed ones are not reported beside it; RoundStrategy
+     *  bills the rounds before it. */
     suspend fun run(initialBody: JsonObject, reanchor: ReanchorPolicy?, perf: TurnPerf?): UpstreamEnding? {
         var body = initialBody
         var attempt = 0

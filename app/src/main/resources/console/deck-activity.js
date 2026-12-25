@@ -195,6 +195,7 @@
           value: num(r.plan_value_usd) + num(r.cost_usd), paid: r.cost_usd ?? null, retries: r.retries ?? 0, reqBytes: r.req_bytes ?? null, compact: !!r.compact,
           provMsg: r.provider_message ?? null, cause: r.cause ?? null, onPlan: r.cost_reason === 'plan' || (r.plan_value_usd != null && !r.cost_usd),
           heldMs: r.admit_held_ms ?? null, inflight: r.inflight ?? null, cutRounds: r.cut_source_rounds ?? 0,
+          speed: r.speed ?? null, speedAsked: r.speed_asked ?? null,
         });
       }
       const has = t && num(t.requests) > 0;
@@ -464,6 +465,9 @@
     const fg = h('div', 'lx-figs'); [[n0(hourTotal(i)), 'Requests'], [n0(hourFail(i)), 'Failed'], [usd(hourVal(i)), 'API value']].forEach(([v, w]) => { const d = h('div', 'lx-fig'); d.append(h('b', '', v), h('span', '', w)); fg.append(d); }); body.append(fg);
     listLens(body, provs().filter(p => p.hours[i]).map(p => ({ key: p.cmd, label: p.name, c: pc(p.cmd), requests: p.hours[i], failed: p.hfail[i], value: p.hval[i] })), { head: ['Provider', 'Requests'], sub: x => `${x.failed ? `${n0(x.failed)} failed · ` : ''}${usd(x.value)}` });
   } });
+  const SPEEDS = { standard: 'Standard', fast: 'Fast', ultrafast: 'Ultrafast' };
+  /** the speed the backend served it at, and the one asked for where that differs; null where the backend names none */
+  const speedOf = r => r.speed && SPEEDS[r.speed] + (r.speedAsked && r.speedAsked !== r.speed ? `, asked for ${SPEEDS[r.speedAsked]}` : '');
   const requestLens = r => ({ title: modelName(r.model, r.cmd), dotC: pc(r.cmd), wide: true, fill: body => {
     const [word] = outcome(r.outcome);
     const o = h('div', 'lx-out' + (isFailed(r.outcome) ? ' is-bad' : '')); o.append(outLamp(r.outcome), word, h('span', 'faint', ` · ${when(r.ts)}`)); body.append(o);
@@ -486,7 +490,7 @@
     const rowsKV = [
       ['Input tokens', r.in != null ? n0(r.in) : null], ['Cached', r.in && r.cached ? `${n0(r.cached)} · ${pct(r.cached / r.in)}` : null], ['Cache written', r.cacheWrite ? n0(r.cacheWrite) : null], ['Output tokens', r.out != null ? n0(r.out) : null],
       [r.onPlan ? 'API value · on your plan' : 'API value', r.value ? usd(r.value) : null], ['Paid', r.paid ? usd(r.paid) : null],
-      ['Waited in line', r.heldMs > 0 ? secs(r.heldMs) : null],
+      ['Speed', speedOf(r)], ['Waited in line', r.heldMs > 0 ? secs(r.heldMs) : null],
       // a round splice cut (code mode) carries no tokens; the next request of its session carries them
       ['Tokens', r.in == null && r.outcome === 'ok' ? (A.rows.some(x => x.ts > r.ts && x.cutRounds > 0 && sameSession(x.session, r.session)) ? 'Counted on the next request' : 'No usage reported') : null],
       ['Counts earlier requests', r.cutRounds > 0 ? n0(r.cutRounds) : null], ['Running when it arrived', r.inflight != null ? n0(r.inflight) : null],

@@ -62,6 +62,23 @@ internal class CollectingBlocks {
     internal var malformedToolInput: Boolean = false
         private set
 
+    /** What stood when the round now writing began: [discard] returns to it. */
+    private data class Settled(val blocks: Int, val toolArgsChars: Long, val capacityExceeded: Boolean)
+
+    private var settled = Settled(blocks = 0, toolArgsChars = 0L, capacityExceeded = false)
+
+    internal fun roundBegins() {
+        settled = Settled(blocks.size, bufferedToolArgsChars, toolInputCapacityExceeded)
+    }
+
+    /** Drops everything the round wrote: its connection broke, and the request sent again answers it whole. */
+    internal fun discard() {
+        blocks.subList(settled.blocks, blocks.size).clear()
+        source.dropFrom(settled.blocks)
+        bufferedToolArgsChars = settled.toolArgsChars
+        toolInputCapacityExceeded = settled.capacityExceeded
+    }
+
     // HEAD-004: ids for a tool_use whose upstream id was blank, unique across turns as the stream path's are.
     private val syntheticIds = SyntheticToolIds()
 
@@ -133,9 +150,14 @@ internal class CollectingBlocks {
      *
      *  [cut] is true when the upstream ended the message on its output cap. A tool block whose arguments never
      *  parsed was then cut with the output: it is dropped rather than failing the turn as a torn tool, because
-     *  the body says max_tokens and a re-send of the same request meets the same cap. HEAD-003 still holds, since
-     *  no tool reaches the client with emptied arguments. */
-    internal fun contentBlocks(cut: Boolean = false): List<JsonObject> = blocks.mapIndexedNotNull { index, blk ->
+     *  the body says max_tokens and a re-send of the same request meets the same cap. The cap can also land before a
+     *  call's first argument: when the message holds no call the client can run ([hasToolUse] is false), a tool
+     *  block with no arguments is dropped too. HEAD-003 still holds, since no cut call reaches the client as one
+     *  with emptied arguments. */
+    internal fun contentBlocks(
+        cut: Boolean,
+        hasToolUse: Boolean,
+    ): List<JsonObject> = blocks.mapIndexedNotNull { index, blk ->
         val content = when (blk) {
             is Blk.Text -> blk.sb.takeIf { it.isNotEmpty() }?.let {
                 buildJsonObject {
@@ -144,7 +166,7 @@ internal class CollectingBlocks {
                 }
             }
             is Blk.Thinking -> blk.sb.takeIf { it.isNotEmpty() }?.let { thinkingBlock(it.toString(), blk.sig) }
-            is Blk.Tool -> toolBlock(blk, cut)
+            is Blk.Tool -> toolBlock(blk, cut, hasToolUse)
             is Blk.Redacted -> buildJsonObject {
                 put(FIELD_TYPE, "redacted_thinking")
                 put("data", blk.data)
@@ -166,11 +188,14 @@ internal class CollectingBlocks {
     // (computed upstream from the raw event, before this filtering) disagreeing with an empty
     // content array — protocol-invalid. Reuse the malformedToolInput honest-failure path (HEAD-003)
     // instead of shipping the contradiction.
-    private fun toolBlock(tool: Blk.Tool, cut: Boolean): JsonObject? {
+    private fun toolBlock(tool: Blk.Tool, cut: Boolean, hasToolUse: Boolean): JsonObject? {
         if (tool.name.isBlank()) {
             malformedToolInput = true
             return null
         }
+        // The cap ended the message before this call's first argument: it is cut, not a call with no arguments.
+        val nothingRunnable = cut && !hasToolUse
+        if (nothingRunnable && tool.args.isBlank()) return null
         val input = if (tool.args.isEmpty()) {
             tool.initialInput ?: EMPTY_INPUT
         } else {

@@ -44,7 +44,7 @@ class OwnMcpLaunchTest {
         val file = dir.resolve("own-mcp-acme-door.json")
         assertEquals(listOf("--effort", "high", "--mcp-config=$file"), args)
         assertEquals(
-            """{"mcpServers":{"harbor":{"type":"http","url":"http://127.0.0.1:3096/mcp/harbor",""" +
+            """{"mcpServers":{"harbor":{"type":"http","url":"http://127.0.0.1:3096/mcp/harbor","timeout":1800000,""" +
                 """"headers":{"Authorization":"Bearer k-mcp","X-Splice-Head":"acme","X-Splice-Caller":"door"}}}}""",
             Files.readString(file),
         )

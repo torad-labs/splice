@@ -3,6 +3,8 @@
 package splice.sessions.http.moves
 
 import io.ktor.http.HttpStatusCode
+import splice.core.topology.CLAUDE_COMMAND
+import splice.core.topology.DOOR_SEGMENT
 import splice.http.JsonReply
 import splice.sessions.http.Refusal
 import splice.sessions.http.Refusals
@@ -11,6 +13,7 @@ import splice.sessions.http.teams.StartCommand
 import splice.sessions.http.teams.StartCommands
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -49,7 +52,8 @@ internal class MovePlanner(
     registry: SessionSource?,
     private val home: Path,
     private val ledger: MoveLedger,
-    /** The model and the command each running session was started with: what a relaunch starts it on again. */
+    /** The model and the command each running session was started with: what a relaunch starts it on again, and what a
+     *  door session goes back to when its move does not come back. */
     private val relaunches: SessionRelaunches = NoRelaunches,
 ) {
     private val lookup = MoveLookup(registry)
@@ -115,7 +119,7 @@ internal class MovePlanner(
                     Move(
                         session = session,
                         head = head,
-                        from = head,
+                        back = WayBack(head, command.argv, command.argv),
                         argv = command.argv,
                         folder = folder(record),
                         // a relaunch waits for his turn to end, so the client it ends runs none
@@ -135,14 +139,13 @@ internal class MovePlanner(
         return when (val command = commands.forHead(head)) {
             is StartCommand.Refused -> refused(command.reason)
             is StartCommand.Ready -> {
-                val resume = listOf("-r", session) + model?.let { listOf("--model", it) }.orEmpty()
                 ledger.leaving(record, head, model)
                 Outcome.Go(
                     Move(
                         session = session,
                         head = head,
-                        from = record.head ?: head,
-                        argv = command.argv + resume,
+                        back = wayBack(session, record),
+                        argv = command.argv + resumed(session, model),
                         folder = folder(record),
                         leaving = record.process.takeIf { running }
                             ?.let { Leaving(it, record.status.state in busy) },
@@ -151,6 +154,33 @@ internal class MovePlanner(
             }
         }
     }
+
+    /** What [record] goes back to if its move does not come back, on the model its row reports, read now since a door
+     *  session's command is read from the client the move ends: a head's session on its head's own command, and a door
+     *  session on the one it was started with, which goes to the same door. splice knows no command that started any
+     *  other, so the person is only told the line that resumes it. */
+    private fun wayBack(session: String, record: SessionRecord): WayBack {
+        val model = relaunches.model(record)
+        val resume = resumed(session, model)
+        return when (val route = record.route) {
+            is SessionRoute.Head -> {
+                val program = (commands.forHead(route.key) as? StartCommand.Ready)?.argv
+                // the name the command is linked as, else its head's key
+                val name = program?.let { Path.of(it.first()).fileName.toString() } ?: route.key
+                WayBack(route.key, program?.plus(resume), listOf(name) + resume)
+            }
+            is SessionRoute.Door -> {
+                val argv = (relaunches.command(record, model) as? StartCommand.Ready)?.argv
+                WayBack(DOOR_SEGMENT, argv, argv ?: (listOf(route.door.command) + resume))
+            }
+            SessionRoute.Direct, SessionRoute.Unknown ->
+                WayBack(CLAUDE_COMMAND, null, listOf(CLAUDE_COMMAND) + resume)
+        }
+    }
+
+    /** The words that resume [session] by its id, on [model] when one is known. */
+    private fun resumed(session: String, model: String?): List<String> =
+        listOf("-r", session) + model?.let { listOf("--model", it) }.orEmpty()
 
     /** The folder [record] runs in, or the daemon's own home when that folder is gone. */
     private fun folder(record: SessionRecord): String =

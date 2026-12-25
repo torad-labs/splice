@@ -3,7 +3,6 @@
 // window and its own words. The door tells them apart by the key a request presents, and from then on asks the caller.
 package splice.desktop
 
-import splice.core.model.ClientWindow
 import splice.desktop.catalog.DesktopLineup
 import splice.desktop.record.DesktopLastTurn
 import splice.desktop.record.DesktopPickerRow
@@ -30,10 +29,6 @@ public abstract class DoorCaller(
     /** A window the caller's launch configuration suggests for [lineup], not a reading from this request. */
     public open fun window(lineup: DesktopLineup): Long? = window()
 
-    /** The window read off [ask]'s own request, which outranks what its beta alone would say where the turn is
-     *  scaled; none by default, since a caller's window is its sessions', read from no one request. */
-    public open fun requestWindowOf(ask: DoorAsk): ClientWindow? = null
-
     /** What a turn is refused with while no provider is in the door. */
     public abstract val noHead: String
 
@@ -51,7 +46,7 @@ public abstract class DoorCaller(
     /** A turn or a count this caller asked, before it is routed. Nothing by default. */
     public open fun asked(ask: DoorAsk): Unit = Unit
 
-    /** The door's model list, as Claude Desktop's app mode was answered it ([rows], id and label, in order). Nothing
-     *  by default. */
-    public open fun discovered(rows: List<DesktopPickerRow>): Unit = Unit
+    /** The door's model list, as Claude Desktop's app mode was answered it ([rows], id and label, in order), on the
+     *  [revision] of splice's configuration the asking Desktop loaded. Nothing by default. */
+    public open fun discovered(rows: List<DesktopPickerRow>, revision: String?): Unit = Unit
 }

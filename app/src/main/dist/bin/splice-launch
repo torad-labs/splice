@@ -13,7 +13,7 @@
 
 # Hand-paired with splice.core.SHIM_VERSION (core/src/main/kotlin/splice/core/Versions.kt)
 # — bump both together whenever this shim's behavior changes. No code generation.
-SPLICE_SHIM_VERSION="shim-42"
+SPLICE_SHIM_VERSION="shim-43"
 # Hand-paired with splice.core.GATEWAY_VERSION. Release acceptance verifies the marker.
 SPLICE_GATEWAY_VERSION="0.7.3"
 
@@ -56,6 +56,12 @@ warn() {
 # A wait shorter than a second, on a sleep that takes only whole seconds: one second, never none.
 nap() {
   sleep "$1" 2>/dev/null || sleep 1
+}
+
+# shim-43: every request the shim makes, all of them to the daemon on loopback. curl sends 127.0.0.1 through http_proxy and
+# ALL_PROXY like any other host, and some of these carry the management key: no proxy variable and no ~/.curlrc applies.
+daemon_curl() {
+  curl -q -s --noproxy '*' "$@"
 }
 
 # True for an empty value or one of only whitespace: a variable holding only whitespace is NOT set (Kotlin's isNotBlank).
@@ -430,6 +436,10 @@ EOF
 # install.sh / splice upgrade already kept. The failed release directory is left in place for diagnosis and the
 # previous link is removed so a second crash loop cannot ping-pong between the two builds. A successor that exits
 # before the older daemon hands over is not a crash of the serving daemon: the older daemon stays up.
+# shim-43: a daemon that exits SD_REFUSED refused the splice.toml or the sockets it was given (DAEMON_REFUSED_EXIT in Main.kt).
+# That is no fault of the release, whose install checked it against that file, so it is not counted as a crash. Not 3,
+# check-config's status for a refused file: java also exits 3 under -XX:+ExitOnOutOfMemoryError.
+SD_REFUSED=78
 SD_CRASH_LIMIT=3
 SD_CRASH_WINDOW=300
 SD_CRASH_FILE=$STATE_DIR/launcher-crashes
@@ -506,6 +516,10 @@ sd_rollback() {
     return 1
   fi
   rm -f "$rb_rel/previous" 2>/dev/null || warn "splice: auto-rollback left $rb_rel/previous in place"
+  # shim-43: one refused release to a line, as RejectedReleases in UpgradeLayout.kt reads it.
+  grep -qxF "$rb_current" "$STATE_DIR/upgrade-rejected" 2>/dev/null ||
+    printf '%s\n' "$rb_current" >> "$STATE_DIR/upgrade-rejected" ||
+    warn "splice: could not record release '$rb_current' in $STATE_DIR/upgrade-rejected; auto-update may install it again"
   rm -f "$SD_CRASH_FILE" 2>/dev/null || :
   warn "splice: release '$rb_current' failed its boot $SD_CRASH_LIMIT times within $SD_CRASH_WINDOW seconds; rolled back the live install to release '$rb_previous'"
   warn "splice: release '$rb_current' is kept at $rb_old_dir for diagnosis; jar and launcher restored from $rb_new_dir"
@@ -565,7 +579,9 @@ supervise_daemon() {
       continue
     fi
     if [ "$sd_watched" != "$sd_newest" ]; then continue; fi
-    if [ "$sd_code" != 0 ]; then
+    if [ "$sd_code" = "$SD_REFUSED" ]; then
+      warn "splice: the daemon refused its splice.toml or its sockets and did not start; the reasons are above. The installed release was kept. Fix them, then restart the user unit splice.service"
+    elif [ "$sd_code" != 0 ]; then
       sd_crashes=$(sd_record_crash)
       case $sd_crashes in '' | *[!0-9]*) sd_crashes=0 ;; esac
       if [ "$sd_crashes" -ge "$SD_CRASH_LIMIT" ]; then
@@ -786,7 +802,7 @@ relay_post() {
       relay_field "cwd=$RELAY_CWD"
       [ -z "${CODEX_THREAD_ID-}" ] || relay_field "thread=$CODEX_THREAD_ID"
       relay_field "line=$1"
-    } | curl -s -m 120 -K - -w "${NL}SPLICE_HTTP_STATUS=%{http_code}" "$CONTROL$PEER_MCP_RELAY" 2>/dev/null
+    } | daemon_curl -m 120 -K - -w "${NL}SPLICE_HTTP_STATUS=%{http_code}" "$CONTROL$PEER_MCP_RELAY" 2>/dev/null
   )
   rp_rc=$?
   RELAY_STATUS=${rp_out##*SPLICE_HTTP_STATUS=}
@@ -873,7 +889,7 @@ HEALTH_JSON=""
 
 # The body of one GET, "" on a connection failure or after the timeout, whatever the status.
 health() {
-  curl -s -m 2 "$CONTROL/health" 2>/dev/null || true
+  daemon_curl -m 2 "$CONTROL/health" 2>/dev/null || true
 }
 
 # A string field of the last /health body: "" when it is not there or is empty. The body is the daemon's own flat
@@ -1019,7 +1035,7 @@ request_launch() {
   rl_try=0
   rl_delays=$LAUNCH_BUSY_DELAYS
   while :; do
-    rl_out=$(auth_config "$rl_key" | curl -s -K - -H 'Accept: text/x-splice-launch' \
+    rl_out=$(auth_config "$rl_key" | daemon_curl -K - -H 'Accept: text/x-splice-launch' \
       -w "${NL}SPLICE_HTTP_STATUS=%{http_code}" "$@" "$CONTROL/launch/$HEAD" 2>/dev/null) || true
     rl_status=${rl_out##*SPLICE_HTTP_STATUS=}
     rl_body=${rl_out%"${NL}SPLICE_HTTP_STATUS="*}

@@ -1,4 +1,4 @@
-// NEW: daemon-owned archive pins survive atomic installs and are reaped only after their owner exits.
+// NEW: process-owned archive pins survive atomic installs and are reaped only after their owner exits.
 package splice.codemode
 
 import splice.core.util.HandledFailures
@@ -18,6 +18,7 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.READ
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.UUID
 
 // why: stream large release jars through a bounded buffer rather than retaining their bytes in daemon heap.
 private const val PIN_BUFFER_BYTES = 64 * 1024
@@ -47,7 +48,7 @@ internal class WorkerArtifactPins(
         Files.copy(source, target, REPLACE_EXISTING)
     },
 ) {
-    private val root = stateDir.resolve("worker-artifacts")
+    private val root = stateDir.resolve("reference-worker-artifacts")
     private val owner = root.resolve(ownerName(ownerPid, ownerBirth))
     private val captured = mutableMapOf<Path, Path>()
 
@@ -69,7 +70,7 @@ internal class WorkerArtifactPins(
                 if (!Files.isRegularFile(pinned, NOFOLLOW_LINKS) || hash(pinned) != digest) {
                     materialize(resolved, opened, pinned, digest)
                 }
-                check(hash(pinned) == digest) { "Pinned worker archive does not match the opened daemon archive" }
+                check(hash(pinned) == digest) { "Pinned worker archive does not match the opened archive" }
                 captured[pinned] = pinned
                 pinned
             }
@@ -92,11 +93,11 @@ internal class WorkerArtifactPins(
     }
 
     private fun copyOpened(opened: FileChannel, pinned: Path, digest: String) {
-        val stage = Files.createTempFile(owner, "archive-", ".tmp")
+        val stage = owner.resolve("archive-${UUID.randomUUID()}.tmp")
         try {
             opened.position(0)
             copy.invoke(Channels.newInputStream(opened), stage)
-            check(hash(stage) == digest) { "Copied worker archive does not match the opened daemon archive" }
+            check(hash(stage) == digest) { "Copied worker archive does not match the opened archive" }
             Files.move(stage, pinned, ATOMIC_MOVE, REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(stage)

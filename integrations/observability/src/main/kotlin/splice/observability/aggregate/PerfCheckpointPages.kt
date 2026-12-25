@@ -33,6 +33,7 @@ internal class PerfCheckpointPages(
     fun settle(page: PerfAggregateSnapshot, durable: Boolean) {
         val current = pending?.takeIf { it.snapshot === page } ?: return
         cells.settlePage(current.minute, current.generation, durable)
+        if (!durable) cells.returnLosses(current.losses)
         pending = null
     }
 
@@ -50,14 +51,16 @@ internal class PerfCheckpointPages(
             cells.settlePage(minute, generation, durable = false, empty = true)
             return null
         }
+        val measured = coverage.measure(copy, minute, pageUntil)
+        val losses = cells.takeLosses()
         val snapshot = PerfAggregateSnapshot(
             identity,
             minute,
             pageUntil,
             points,
-            coverage.measure(copy, minute, pageUntil),
+            measured.copy(issues = measured.issues + losses.list()),
         )
-        pending = Pending(snapshot, minute, generation)
+        pending = Pending(snapshot, minute, generation, losses)
         return snapshot
     }
 
@@ -65,5 +68,6 @@ internal class PerfCheckpointPages(
         val snapshot: PerfAggregateSnapshot,
         val minute: Long,
         val generation: Long,
+        val losses: PerfMinuteIssues,
     )
 }

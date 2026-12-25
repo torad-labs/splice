@@ -24,6 +24,8 @@ internal class Pending(
     val clientId: JsonElement,
     val progressToken: JsonElement? = null,
     val observations: McpPerfInvocation? = null,
+    /** Where the client reads this call's progress when its answer is a stream; null sends it to the session's. */
+    val callProgress: McpCallProgress? = null,
 ) {
     val answer = CompletableDeferred<JsonObject>()
 
@@ -53,6 +55,9 @@ internal interface NotificationSink {
     fun onRootsAsked()
 }
 
+/** One session's cancel of its own request: the [slot] it names, and the message under the id the child knows. */
+internal data class McpCancellation(val hostId: Long, val slot: Pending, val message: JsonObject)
+
 /** Progress tokens are the CLIENT's: two sessions may both send "1", and the child would answer
  *  both with one stream of notifications nobody could tell apart. Outbound, the token becomes the
  *  host's request id (unique per child); inbound, the pending slot maps it back and names the
@@ -64,15 +69,15 @@ internal class ProgressTokens {
         msg: JsonObject,
         pending: Map<Long, Pending>,
         codec: JsonRpcCodec,
-    ): JsonObject? {
+    ): McpCancellation? {
         val clientId = (msg[PARAMS] as? JsonObject)?.get("requestId")
         val matches = pending.entries.filter {
             it.value.sessionId == sessionId && it.value.clientId == clientId
         }
         val match = matches.singleOrNull() ?: return null
         match.value.observations?.cancel()
-        val hostId = match.key
-        return codec.withCancelledRequestId(msg, JsonPrimitive(hostId))
+        val message = codec.withCancelledRequestId(msg, JsonPrimitive(match.key))
+        return McpCancellation(match.key, match.value, message)
     }
 
     /** The request as the child sees it, plus the client's original token when it had one. */

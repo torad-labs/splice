@@ -2,6 +2,7 @@
 package splice.modes.ccdsession
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -19,6 +20,10 @@ import splice.modes.api.ModeRequest
 import splice.modes.api.ModeSession
 import splice.modes.api.ModeStore
 import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 internal class CcdSessionModeTest {
     private class MemoryStore : ModeStore {
@@ -106,7 +111,7 @@ internal class CcdSessionModeTest {
     private fun post(
         route: splice.modes.api.ModeRoute,
         path: String,
-        body: kotlinx.serialization.json.JsonObject,
+        body: JsonObject,
         store: ModeStore,
     ) = route.handler.handle(ModeRequest("POST", path, emptyMap(), body, store))
 
@@ -190,5 +195,86 @@ internal class CcdSessionModeTest {
         val chaps = (chapRes.body.jsonObject["chapters"] as JsonArray).map { it.jsonObject }
         assertEquals(1, chaps.size)
         assertEquals("Test verification", JsonScalars.str(chaps[0], "title"))
+    }
+
+    /** A clock the test moves by hand. */
+    private class HandClock(var now: Instant = Instant.parse("2026-12-24T10:00:00Z")) : Clock() {
+        override fun instant(): Instant = now
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+        override fun withZone(zone: ZoneId): Clock = this
+    }
+
+    private fun rows(
+        mode: CcdSessionMode,
+        store: ModeStore,
+        path: String,
+        key: String,
+        session: String? = null,
+    ): List<JsonObject> {
+        val query = session?.let { mapOf("session" to it) }.orEmpty()
+        val listed = mode.routes.first { it.path == path }.handler.handle(ModeRequest("GET", path, query, null, store))
+        return (listed.body.jsonObject[key] as JsonArray).map { it.jsonObject }
+    }
+
+    private fun chapter(mode: CcdSessionMode, store: ModeStore, sid: String, title: String) =
+        mode.answer(ModeCall("mark_chapter", buildJsonObject { put("title", title) }, session(sid), store))
+
+    @Test
+    fun `a claim nobody resolved lapses, so the task is offered, claimed and withdrawn again`() {
+        val store = MemoryStore()
+        val clock = HandClock()
+        val mode = CcdSessionMode(clock)
+        val taskId = spawn(mode, store, "sess-lost", "Fix the flaky test")
+        val claim = mode.routes.first { it.path.endsWith("/claim") }
+        val path = "/api/suggested-tasks/$taskId/claim"
+        val console = buildJsonObject { put("surface", "console") }
+        fun state() = JsonScalars.str(rows(mode, store, "/api/suggested-tasks", "tasks", "sess-lost").single(), "state")
+
+        assertEquals(HttpStatus.OK, post(claim, path, console, store).status)
+        clock.now = clock.now.plusSeconds(CLAIM_LEASE_SECONDS - 1)
+        assertEquals("in_flight", state())
+        assertEquals(HttpStatus.CONFLICT, post(claim, path, console, store).status)
+
+        clock.now = clock.now.plusSeconds(1)
+        assertEquals("pending", state())
+        assertEquals(HttpStatus.OK, post(claim, path, console, store).status)
+
+        clock.now = clock.now.plusSeconds(CLAIM_LEASE_SECONDS)
+        val dismissed = mode.answer(
+            ModeCall("dismiss_task", buildJsonObject { put("task_id", taskId) }, session("sess-lost"), store),
+        ) as ModeAnswer.Text
+        assertTrue("Withdrew" in dismissed.text, dismissed.text)
+    }
+
+    @Test
+    fun `a claim an earlier build kept without its time is offered again`() {
+        val store = MemoryStore()
+        val mode = CcdSessionMode()
+        val taskId = spawn(mode, store, "sess-old", "Fix the docs")
+        val claim = mode.routes.first { it.path.endsWith("/claim") }
+        post(claim, "/api/suggested-tasks/$taskId/claim", buildJsonObject { put("surface", "console") }, store)
+        store.write("sess-old", store.read("sess-old")!!.replace(Regex(""","claimed_at":"[^"]*""""), ""))
+
+        val task = rows(mode, store, "/api/suggested-tasks", "tasks", "sess-old").single()
+        assertEquals("pending", JsonScalars.str(task, "state"))
+    }
+
+    @Test
+    fun `the store keeps a bounded number of chapters and sessions, and names no task it no longer holds`() {
+        val store = MemoryStore()
+        val mode = CcdSessionMode()
+        for (i in 0..MAX_CHAPTERS) chapter(mode, store, "sess-long", "Chapter $i")
+        val chapters = rows(mode, store, "/api/chapters", "chapters", "sess-long")
+        assertEquals(MAX_CHAPTERS, chapters.size)
+        assertEquals("Chapter 1", JsonScalars.str(chapters.first(), "title"))
+
+        val first = spawn(mode, store, "sess-long", "The first task")
+        repeat(MAX_PENDING_SUGGESTIONS + MAX_RESOLVED_TASKS) { spawn(mode, store, "sess-long", "Task $it") }
+        assertTrue(first !in store.read("_index")!!, "a task past the kept ones leaves the index")
+
+        for (i in 1..MAX_KEPT_SESSIONS) chapter(mode, store, "sess-$i", "Work")
+        assertTrue("sess-long" !in store.read("_index")!!, "the session written to longest ago is forgotten")
+        assertEquals(0, rows(mode, store, "/api/suggested-tasks", "tasks", "sess-long").size)
+        assertEquals(MAX_KEPT_SESSIONS, rows(mode, store, "/api/chapters", "chapters").size)
     }
 }

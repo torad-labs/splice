@@ -1,6 +1,7 @@
 // NEW: server mode (docs/specs/server-mode.md, F5, ledger-rows). The server's usage ledger: one JSON line per request
 // in `<state>/server/ledger.jsonl`, appended as each request ends and never rotated. The current worker folds the
-// durable journal by byte position, including rows appended by workers still finishing their last answers.
+// durable journal by byte position, including rows appended by workers still finishing their last answers, and holds
+// the last days' rows (LedgerIndex); an older window is read back from the journal.
 //
 // A row the file would not take (a full disk, a folder made read-only) is kept and written ahead of the next one, and
 // until the file takes rows again the listener serves no turn (F5: splice's own failure is answered 500).
@@ -11,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import splice.core.util.HandledFailures
 import splice.core.util.SafeFailureText
+import splice.server.state.JournalSpan
 import splice.server.state.PendingUsageRow
 import splice.server.state.UsageJournal
 import java.io.IOException
@@ -18,7 +20,6 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
-import java.util.concurrent.ConcurrentLinkedQueue
 
 /** What hears of each row, in the order they were written. */
 internal fun interface RowWatch {
@@ -38,7 +39,7 @@ internal class UsageLedger(
     }
     private val journal = UsageJournal(file)
     private val state = Any()
-    private val rows = ConcurrentLinkedQueue<LedgerRow>()
+    private val index = LedgerIndex()
     private val unwritten = ArrayDeque<PendingUsageRow>()
     private var retired = false
 
@@ -97,10 +98,10 @@ internal class UsageLedger(
 
     private fun fold() {
         if (retired) return
-        journal.follow { line ->
+        journal.follow { line, span ->
             decode(line)?.let { row ->
                 watch.counted(row)
-                rows.add(row)
+                index.add(row, span)
             }
         }
     }
@@ -112,19 +113,28 @@ internal class UsageLedger(
     }
 
     /** Every row that arrived in [from, to), in the order written, only [person]'s when one is named. */
-    fun between(from: Instant, to: Instant, person: String? = null): List<LedgerRow> {
-        refresh()
-        return rows.filter { row -> Instant.parse(row.at) in from..<to }
-            .filter { row -> person == null || row.person == person }
+    suspend fun between(from: Instant, to: Instant, person: String? = null): List<LedgerRow> = withContext(io) {
+        val (held, span) = synchronized(state) {
+            fold()
+            index.held(from, to) to index.span(from, to)
+        }
+        val rows = held ?: span?.let { reread(it) }.orEmpty().filter { Instant.parse(it.at) in from..<to }
+        rows.filter { row -> person == null || row.person == person }
+    }
+
+    private fun reread(span: JournalSpan): List<LedgerRow> = buildList {
+        journal.read(span) { line, _ -> decode(line)?.let { add(it) } }
     }
 
     /** [row] as one line of the ledger, and of an export: the same JSON either way. */
     fun line(row: LedgerRow): String = json.encodeToString(LedgerRow.serializer(), row)
 
-    /** Every row, in the order written. */
-    internal fun all(): List<LedgerRow> {
-        refresh()
-        return rows.toList()
+    /** How many rows arrived in each UTC hour, by the hour's start. */
+    suspend fun hours(): Map<Instant, Int> = withContext(io) {
+        synchronized(state) {
+            fold()
+            index.counts()
+        }
     }
 
     private fun decode(line: String): LedgerRow? = try {

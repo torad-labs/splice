@@ -1,7 +1,8 @@
-// NEW: v0.4.0 FEATURES.md §6 — the doctor report's perf tail: the last 200 rows per head across
-// both file generations, restricted to the 37 numeric perf keys (numbers only), model, outcome
-// and account as safe tokens (a model id or label is operator-authored: prose there is omitted)
-// and the compact / cache_cold flags as JSON booleans only. Split from
+// NEW: v0.4.0 FEATURES.md §6 — the doctor report's perf tail: the last 200 rows per head, and per
+// provider the gateway keeps books for under a key no head has (BooksKeys), across both file generations,
+// restricted to the 37 numeric perf keys (numbers only), model, outcome and account as safe tokens
+// (a model id or label is operator-authored: prose there is omitted) and the compact / cache_cold flags
+// as JSON booleans only. Split from
 // DoctorReportTail.kt (concentration, 2026-09-13).
 package splice.diagnostics.doctor.report
 
@@ -17,6 +18,7 @@ import splice.core.perf.LivenessProbe
 import splice.core.perf.observation.PerfMetricRegistry
 import splice.core.perf.observation.PerfProjection
 import splice.core.topology.Topology
+import splice.core.topology.gateway.BooksKeys
 import splice.core.util.HandledFailures
 import splice.storage.config.StatePaths
 
@@ -29,9 +31,10 @@ private const val ROWS = "rows"
 private const val READ_ERROR = "read_error"
 private val IDENTITY_FIELDS: Set<String> = setOf("model", "outcome", "account")
 
-/** A head key the report will read a file for: one path segment, no separators, no escaping. */
-private val FILE_KEY = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-private const val UNSAFE_KEY = "head key is not a safe file name; its perf file was not read"
+/** A key the report will read a file for: one path segment, no separators, no escaping. A provider's books sit under
+ *  `providers.<key>` when a head of its name serves another provider. */
+private val FILE_KEY = Regex("^(providers\\.)?[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+private const val UNSAFE_KEY = "this key is not a safe file name; its perf file was not read"
 private val FLAG_FIELDS: Set<String> = setOf("compact", "cache_cold")
 internal val perfNumericFields: Set<String> =
     (PerfMetricRegistry.schema(PerfProjection.SUPPORT)["metrics"] as JsonObject).keys
@@ -41,10 +44,18 @@ internal class DoctorReportPerf(
     private val files: DoctorReportFiles,
     private val json: Json,
 ) {
-    /** Per configured head: {rows: the last [PERF_TAIL_ROWS] rows, read_error when a file failed}. */
+    /** Per configured head, then per provider whose gateway turns no head's key holds: {rows: the last
+     *  [PERF_TAIL_ROWS] rows, read_error when a file failed}. */
     fun perf(t: Topology?, names: SafeNames): JsonObject = buildJsonObject {
         t?.heads?.keys?.forEach { key -> put(names.head(key), perfRows(key, names)) }
+        t?.let(::gatewayBooks)?.forEach { (key, provider) ->
+            put(key.removeSuffix(provider) + names.provider(provider), perfRows(key, names))
+        }
     }
+
+    /** Each books key no head has, with the provider whose turns the gateway keeps under it. */
+    private fun gatewayBooks(t: Topology): Map<String, String> =
+        t.providers.keys.associateBy(BooksKeys(t)::forProvider).filterKeys { it !in t.heads }
 
     /** The reader path is constrained HERE, not by the alias the key prints under: a key that is
      *  not a plain file name never reaches the file system, whatever StatePaths would resolve. */

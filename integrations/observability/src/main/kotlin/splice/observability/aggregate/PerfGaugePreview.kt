@@ -14,6 +14,11 @@ internal class PerfGaugePreview {
         through = until
     }
 
+    /** No minute inside the clock's [gap] has anything to write. */
+    fun skip(gap: PerfClockSpan) {
+        through = gap.untilMs
+    }
+
     fun markLate(cells: PerfCells, from: Long, through: Long) {
         markMinutes(cells, from, through)
     }

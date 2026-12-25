@@ -1,9 +1,10 @@
 // NEW: which process holds a daemon's port, and how a signal reaches it (LAYOUT-01). The stop ladder
 // in DaemonStop decides WHEN to signal; this file answers WHO and HOW. Both halves came here with the
-// restart verb: the `ss`-scoped lookup from app's DaemonBoundary (only the CLI's stop ladder ever
+// restart verb: the port-scoped lookup from app's DaemonBoundary (only the CLI's stop ladder ever
 // called it) and SignalSend from app's CliPorts (HD-22, wave 4b).
 package splice.lifecycle.restart
 
+import splice.core.install.HostSystem
 import splice.core.terminal.TerminalOutput
 import splice.core.util.SafeFailureText
 import splice.daemonclient.DaemonProbe
@@ -43,11 +44,29 @@ internal data class StopTarget(
     val pid: Long? = process?.pid ?: handle?.pid()
 }
 
-/** The splice daemon holding a port, found through `ss` and scoped by its command line so a signal
+/** How [host] lists the processes listening on a port: macOS has no `ss`. */
+internal class PortLookup(host: HostSystem = HostSystem()) {
+    private val mac = host.os == HostSystem.Os.MAC
+    private val pid = Regex(if (mac) "(?m)^(\\d+)$" else "pid=(\\d+)")
+    val tool: String = if (mac) "/usr/sbin/lsof" else "ss"
+
+    fun command(port: Int): List<String> = if (mac) {
+        listOf(tool, "-nP", "-iTCP:$port", "-sTCP:LISTEN", "-t")
+    } else {
+        listOf(tool, "-ltnpH", "( sport = :$port )")
+    }
+
+    /** The processes named in what [command] printed. */
+    fun pids(printed: String): List<Long> =
+        pid.findAll(printed).map { found -> found.groupValues[1].toLong() }.distinct().toList()
+}
+
+/** The splice daemon holding a port, found through [lookup] and scoped by its command line so a signal
  *  never reaches another process on the box. [errors] hears when the lookup itself fails. */
 internal class DaemonPortOwner(
     private val errors: TerminalOutput,
     private val runner: ProcessRunner = ProcessRunner(),
+    val lookup: PortLookup = PortLookup(),
 ) {
 
     /** A busy or older daemon may not supply a PID. In that case only the original socket owner can be
@@ -89,26 +108,26 @@ internal class DaemonPortOwner(
     private fun pidsOnPort(port: Int): List<Long> = when (
         val outcome = runner.run(
             ProcessRequest(
-                command = listOf("ss", "-ltnpH", "( sport = :$port )"),
-                timeoutMs = SS_TIMEOUT_MS,
+                command = lookup.command(port),
+                timeoutMs = LOOKUP_TIMEOUT_MS,
                 stderr = ProcessStderr.MERGE_INTO_STDOUT,
             ),
         )
     ) {
-        is ProcessOutcome.Exited ->
-            Regex("pid=(\\d+)").findAll(outcome.stdout).map { m -> m.groupValues[1].toLong() }.distinct().toList()
+        is ProcessOutcome.Exited -> lookup.pids(outcome.stdout)
         is ProcessOutcome.TimedOut -> {
-            errors.line("[daemon] port->pid lookup via ss failed (timed out)")
+            errors.line("[daemon] port->pid lookup via ${lookup.tool} failed (timed out)")
             emptyList()
         }
         is ProcessOutcome.Failed -> {
-            // An empty list and "ss is missing / refused" read identically to the stop ladder, which is
+            // An empty list and "the tool is missing / refused" read identically to the stop ladder, which is
             // the 2026-07-18 shape exactly: say which one happened.
-            errors.line("[daemon] port->pid lookup via ss failed (${SafeFailureText.render(outcome.cause)})")
+            val why = SafeFailureText.render(outcome.cause)
+            errors.line("[daemon] port->pid lookup via ${lookup.tool} failed ($why)")
             emptyList()
         }
     }
 }
 
-// why: `ss` answers in milliseconds; a bound prevents a stuck socket lookup from stalling the stop ladder.
-private const val SS_TIMEOUT_MS = 15_000L
+// why: either tool answers in milliseconds; a bound prevents a stuck socket lookup from stalling the stop ladder.
+private const val LOOKUP_TIMEOUT_MS = 15_000L

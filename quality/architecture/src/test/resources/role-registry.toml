@@ -249,7 +249,7 @@ while the hub serves. Readiness asks whether a just-started hosted child reached
 
 FileIoWrite runs on AsyncFileIo's file lane and returns true only after the persistence operation succeeds; FileIoSink uses that result to settle a write ticket, separately from queue acceptance. ObjectivePublication commits bounded local alert lifecycle state while PerfObjectiveStore holds its settings revision check and publication lock; it must not query, send, or re-enter configuration. RequestEvidenceAdmission runs validation, immutable-copy reservation and enqueue inside RequestEvidenceFiles' producer/checkpoint boundary; true means accepted for writing, not durably written. ExportPhaseWork reports whether one admitted exporter phase completed successfully; it does not mean a client is connected, an observation was accepted, or bytes were durably persisted. Swapping these callbacks would conflate admission with persistence or move lifecycle publication outside the checked settings generation. NextDaemon (app LifecyclePorts.kt, 2026-11-12, issue 523) asks the launcher that supervises this daemon to start the next daemon beside it, and answers whether it was asked; false sends the restart down the ordinary stop. It ACTS where DaemonSupervised only asks, and it is not DaemonSuccessor, which arms a detached CLI for a daemon nobody supervises: wired as DaemonSuccessor it would arm that CLI under a launcher that is starting a daemon too, and the CLI would stop the launcher's daemon when the retired one exits. A probe wired here would report a next daemon nobody started and leave the restart undone. ClaudeHeadHere (app ClaudeLane.kt, 2026-11-17, door-default) asks whether splice.toml has a head whose command is `claude`, read at each use: with no lane chosen it decides whether the terminal's `claude` runs on that head or on splice's door, and `splice claude head` refuses without one. It reads the configuration, not the daemon or a client: wired as TopologyStale it would put an upgraded `claude` on the door whenever splice.toml had not changed, and a probe wired here would move a person's `claude` off the head they run on. DesktopSeatdPresence (features-desktop DesktopSwitch.kt, 2026-11-29) asks whether the local `seatd` companion binary is currently installed before `POST /api/desktop/on` enables full Claude Desktop mode; it gates Desktop enablement on companion presence rather than daemon liveness, client state, or config topology, and swapping it with a daemon or config probe would either admit Desktop without seatd or block it when seatd is installed. ProvidersConfiguredProbe (app DesktopOfferCommand.kt, 2026-12-01) asks whether `splice.toml` already declares at least one provider or head before offering to enable Claude Desktop directly versus handing off to `splice setup`; swapping it with a daemon or companion probe would either run `splice desktop on` with no provider configured or force a full setup wizard on an already-configured install. CodeModeServed (app ClientScriptLaunch.kt, 2026-12-22) asks, at a terminal launch, whether any provider here has a Code Mode bridge now, so a session loads the script mod only where a script can reach it; a provider-configured or client-state probe there would load the mod on installs that never send one."""
 
-# ── 14 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
+# ── 16 names, () -> Long (TWO MORE ARE DUPLICATES AND ARE NOT LISTED) ─────────────────────────────
 [[groups]]
 signature = "()->Long"
 names = [
@@ -261,6 +261,7 @@ names = [
     "KeptBytes",
     "MaterializationBudgetBytes",
     "MaterializedByteCap",
+    "McpCallTimeout",
     "QuotaIntervalMs",
     "RemainingTurnWait",
     "RequestReadBudgetMs",
@@ -317,7 +318,7 @@ budget nor its effective ingress ceiling is that reading. A clock substituted he
 instant as memory, and a byte ceiling would report capacity instead of retained request size. \
 ServerRequestId (added 2026-10-21) allocates the numeric identifier passed to the hosted child's reply writer for each reverse request; it identifies an exchange, not a time or budget, so a clock-shaped substitute would silently change the protocol identifier. DELIBERATELY ABSENT: ElapsedNow (upstream/RuntimeSeams.kt:40) is ElapsedClock's role in a \
 second module, and AccountNow (upstream/credentials/AccountSelection.kt:22) is WallClock's. Both are red \
-by name until the fix row reconciles them; listing them here would be a lie that closes the wall. ProbeTokenSequence (AccountCredentialEligibility.kt) supplies the monotonic probe token that one recovery check owns, so every new probe is distinct from the one in flight. Wiring it as a clock would make probe ownership repeat the same token, and wiring a clock as this would turn time into a unique id."""
+by name until the fix row reconciles them; listing them here would be a lie that closes the wall. ProbeTokenSequence (AccountCredentialEligibility.kt) supplies the monotonic probe token that one recovery check owns, so every new probe is distinct from the one in flight. Wiring it as a clock would make probe ownership repeat the same token, and wiring a clock as this would turn time into a unique id. McpCallTimeout (core McpEndpoint.kt, 2026-12-24) is the milliseconds a client is told to wait for one MCP tool call, written into each entry as the operator's mcpRequestTimeoutMs stands then. It is a value handed to another program, not a deadline splice enforces, so a clock, a byte cap or a read budget wired here would tell Claude Code to give up at a meaningless time."""
 
 # ── 3 names, () -> Duration ───────────────────────────────────────────────────────────────────────
 [[groups]]
@@ -858,11 +859,11 @@ names = [
 ]
 reason = """CodeModeStateWrite durably appends an immutable changed-cell snapshot, or atomically replaces a retention checkpoint, in one conversation's owner-only 0600 journal. It runs after the registry releases its head-wide monitor, and completion is required before its callback is exposed to the client. ProbeWrite writes a disposable byte to a diagnostics probe path to test whether a volume can accept data; failure is a diagnostic result, never a code-mode durability verdict. Substituting either compiles but could turn an unsaved callback into a falsely durable one or turn a diagnostic probe into persisted state."""
 
-# ── 3 names, (Long) -> Boolean ────────────────────────────────────────────────────────────────────
+# ── 4 names, (Long) -> Boolean ────────────────────────────────────────────────────────────────────
 [[groups]]
 signature = "(Long)->Boolean"
-names = ["FinalExportSample", "PerfExportStop", "PidAlive"]
-reason = """PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from process liveness and from each other: a swap could confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
+names = ["FinalExportSample", "PerfExportStop", "PidAlive", "ProcessAlive"]
+reason = """PidAlive takes an operating-system PROCESS id and answers whether that process still runs, for the session registry's liveness. ProcessAlive (features/lifecycle RetiredDaemonWait.kt, 2026-12-25) asks the same of the daemon an upgrade is replacing, in a feature that does not depend on the sessions feature. PerfExportStop takes a bounded timeout in milliseconds and reports whether the exporter completed its final flush and close within that bound. FinalExportSample takes the same bounded timeout and runs the worker's one final engine tick before the separately queued engine close; it neither owns exporter shutdown nor reports SDK close completion. These roles are distinct from process liveness and from each other: a swap could confuse a sample with final SDK shutdown, or treat a live process as a completed exporter close, and all compile in silence."""
 
 [[groups]]
 signature = "(Boolean)->Unit"
@@ -959,8 +960,8 @@ reason = """PerfObserver accepts live producer observations under a bounded, non
 
 [[groups]]
 signature = "suspend ()->McpReply"
-names = ["McpPerfAction", "McpServiceRefresh"]
-reason = """McpPerfAction is the body of one observed MCP transport invocation. McpPerfInvocation installs its performance coroutine context and finishes the tool observation on return, failure or cancellation unless ownership has transferred to the pending request. McpServiceRefresh is the app-owned service installation operation reused at daemon boot and the installer management call; it starts the registered local MCP service and installs its native client entry without restarting existing sessions. A transport invocation's observation lifetime is not the service registration and installation lifecycle, even though both return an McpReply."""
+names = ["McpAsk", "McpPerfAction", "McpServiceRefresh"]
+reason = """McpAsk (integrations/mcp McpRoutes.kt, 2026-12-25) is one admitted POST asked of the host, run by the route either for a JSON answer or beside an event stream it keeps alive. McpPerfAction is the body of one observed MCP transport invocation. McpPerfInvocation installs its performance coroutine context and finishes the tool observation on return, failure or cancellation unless ownership has transferred to the pending request. McpServiceRefresh is the app-owned service installation operation reused at daemon boot and the installer management call; it starts the registered local MCP service and installs its native client entry without restarting existing sessions. A transport invocation's observation lifetime is not the service registration and installation lifecycle, even though both return an McpReply."""
 
 [[groups]]
 signature = "(FailureCause)->Boolean"

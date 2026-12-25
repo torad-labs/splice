@@ -21,6 +21,10 @@ private const val PLANTED = "918273645"
 private const val FRAME = "    at "
 private const val TRACE_SENTENCE = "heads.ex.overrides.trace (line 17): expects quoted string"
 private const val TRACE_FIX = "put the value in double quotes, as in trace = \"...\""
+
+// The status splice-launch reads as a refusal (SD_REFUSED). A literal, because launcher-rollback.test.ts pins the same
+// number on the shell side: changing one side alone turns a test red.
+private const val REFUSED_STATUS = 78
 private const val HEADER_SENTENCE = "providers.ex.extra_headers.x-api-key (line 17): expects quoted string"
 
 private val HEAD = """
@@ -45,14 +49,16 @@ class TypedConfigBootFailureTest {
     @TempDir
     lateinit var tmp: Path
 
+    private val config by lazy { tmp.resolve("splice.toml") }
     private val statePaths by lazy { StatePaths(baseOverride = tmp.resolve("state")) }
 
     private fun boot(extra: String): Throwable {
-        val config = tmp.resolve("splice.toml")
         Files.writeString(config, HEAD + extra)
-        return assertThrows<Throwable> {
-            DaemonProcess().prepare(EnvReader { if (it == "SPLICE_CONFIG") config.toString() else null })
-        }
+        return refusedStart()
+    }
+
+    private fun refusedStart(): Throwable = assertThrows<Throwable> {
+        DaemonProcess().prepare(EnvReader { if (it == "SPLICE_CONFIG") config.toString() else null })
     }
 
     /** What the handler main installs writes to stderr and daemon.log for [failure]. */
@@ -105,6 +111,52 @@ class TypedConfigBootFailureTest {
         assertOneSentence(stderr, "stderr")
         assertTrue(stderr.contains("daemon.control_port (line 17): expects integer"), stderr)
         assertTrue(stderr.contains("write a whole number, with no quotes"), stderr)
+    }
+
+    /** The launcher counts a crash against the release and rolls it back at the third. A file to fix is no crash, so it
+     *  has an exit status of its own. */
+    @Test
+    fun `a refused splice toml ends the start with its own status, and a crash does not`() {
+        val statuses = mutableListOf<Int>()
+        val handler = DaemonProcess().bootFailureHandler(statePaths, config) { statuses += it }
+
+        handler.uncaughtException(Thread.currentThread(), boot("\n[daemon]\ncontrol_port = true\n"))
+        assertEquals(listOf(REFUSED_STATUS), statuses)
+
+        handler.uncaughtException(Thread.currentThread(), RuntimeException("a crash"))
+        assertEquals(listOf(REFUSED_STATUS), statuses, "a crash must keep the JVM's own status")
+    }
+
+    @Test
+    fun `a splice toml that is there but cannot be read is a refusal, not a crash of the release`() {
+        Files.createSymbolicLink(config, tmp.resolve("gone.toml"))
+        val failure = refusedStart()
+        val statuses = mutableListOf<Int>()
+        DaemonProcess().bootFailureHandler(statePaths, config) { statuses += it }
+            .uncaughtException(Thread.currentThread(), failure)
+        assertEquals(listOf(REFUSED_STATUS), statuses, failure.toString())
+    }
+
+    /** The whole path the launcher sees: a daemon process started on a refused splice.toml ends with the status. */
+    @Test
+    fun `a daemon started on a refused splice toml exits with the refusal status`() {
+        Files.writeString(config, HEAD + "\n[daemon]\ncontrol_port = true\n")
+        val child = ProcessBuilder(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp",
+            System.getProperty("java.class.path"),
+            "splice.app.MainKt",
+            "daemon",
+        ).redirectErrorStream(true)
+        child.environment().apply {
+            put("HOME", tmp.toString())
+            put("SPLICE_CONFIG", config.toString())
+            put("SPLICE_STATE_DIR", statePaths.stateDir.toString())
+        }
+        val process = child.start()
+        val said = process.inputStream.bufferedReader().use { it.readText() }
+        assertEquals(REFUSED_STATUS, process.waitFor(), said)
+        assertOneSentence(said, "output")
     }
 
     @Test

@@ -2,24 +2,16 @@ package splice.usage.sources.observability
 
 import splice.core.perf.observation.PerfIssue
 import splice.core.perf.observation.PerfObservation
-import splice.head.perf.RequestEvidenceFormat
-import splice.usage.perf.history.PerfEvidenceCoverageProof
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.sources.PerfLineReader
 import splice.usage.sources.observability.cursor.PERF_CURSOR_MAX_LINE_BYTES
-import splice.usage.sources.observability.cursor.PerfCursorSegment
-import splice.usage.sources.observability.cursor.PerfCursorWork
 import splice.usage.sources.observability.cursor.PerfReadIssue
 import splice.usage.sources.observability.cursor.PerfReadRefusal
-import java.nio.channels.FileChannel
-import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 
 /** Bounded exact facts for summaries; callers use the event cursor when the returned work limit is reached. */
 internal class PerfEvidenceReadScan(
     private val query: PerfEvidenceQuery,
-    private val inventory: PerfEvidenceInventory,
-    private val proof: PerfEvidenceCoverageProof? = null,
+    private val population: PerfEvidencePopulation,
 ) {
     val observations = LinkedHashMap<String, PerfObservation>()
     val issues = ArrayList<PerfIssue>()
@@ -27,33 +19,22 @@ internal class PerfEvidenceReadScan(
         private set
     var scannedRows = 0L
         private set
-    val work = PerfCursorWork()
 
     fun scan() {
-        val fixed = proof?.let { inventory.certified(it, work) }
-            ?: inventory.candidates(query.head).map { it to inventory.fingerprints.capture(it, work) }
-        for ((path, segment) in fixed) {
-            read(path, segment)
-            if (inventory.fingerprints.digest(path, segment.end, work) != segment.digest) {
-                throw PerfReadRefusal(PerfReadIssue.EVIDENCE_SEGMENT_CHANGED)
-            }
+        population.segments.forEach(::read)
+    }
+
+    private fun read(segment: PerfEvidenceSegment) {
+        val reader = PerfLineReader(segment.channel, 0L, segment.end, PERF_CURSOR_MAX_LINE_BYTES)
+        var raw = reader.next()
+        while (raw != null) {
+            population.work.charge(raw.toByteArray(Charsets.UTF_8).size.toLong())
+            if (reader.terminated) record(raw, segment.head) else issue("evidence_uncommitted_tail")
+            raw = reader.next()
         }
     }
 
-    private fun read(path: Path, segment: PerfCursorSegment) {
-        val head = RequestEvidenceFormat.headOf(path.fileName.toString())
-        FileChannel.open(path, StandardOpenOption.READ).use { channel ->
-            val reader = PerfLineReader(channel, 0L, segment.end, PERF_CURSOR_MAX_LINE_BYTES)
-            var raw = reader.next()
-            while (raw != null) {
-                work.charge(raw.toByteArray(Charsets.UTF_8).size.toLong())
-                if (reader.terminated) record(raw, head) else issue("evidence_uncommitted_tail")
-                raw = reader.next()
-            }
-        }
-    }
-
-    private fun record(raw: String, head: String?) {
+    private fun record(raw: String, head: String) {
         scannedRows++
         val value = PerfEvidenceCodec.decode(raw)
         if (value == null || value.scope.head != head) {

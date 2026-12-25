@@ -23,6 +23,8 @@ export interface Daemon {
   readonly healthPorts: number[];
   lastLaunch?: Exchange;
   lastShutdown?: Exchange;
+  /** the last line a `splice peer mcp` session relayed */
+  lastRelay?: Exchange;
   /** launches the daemon will answer 529 before it answers one */
   refuseLaunches: number;
   /** the words every launch is refused in (409), as the daemon refuses a launch it will not give; unset, it gives them */
@@ -68,6 +70,11 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
       daemon.lastShutdown = { url: request.url, body: await request.text(), authorization, contentLength: "" };
       writeFileSync(statePath, "down\n");
       return new Response('{"ok":true}\n');
+    }
+    if (url.pathname === "/api/peers/mcp-relay") {
+      const contentLength = request.headers.get("content-length") ?? "";
+      daemon.lastRelay = { url: request.url, body: await request.text(), authorization, contentLength };
+      return new Response('{"jsonrpc":"2.0","id":0,"result":{}}');
     }
     if (url.pathname.startsWith("/launch/")) {
       daemon.launches += 1;
@@ -120,6 +127,7 @@ export function startDaemon(statePath: string, gateway: string, shimVersion: str
     healthPorts: [],
     forget() {
       daemon.lastLaunch = undefined;
+      daemon.lastRelay = undefined;
       daemon.refuseLaunches = 0;
       daemon.refusal = undefined;
       daemon.ingressBudget = 0;

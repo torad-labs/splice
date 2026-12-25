@@ -72,8 +72,10 @@ internal class PerfLineDecoder(
             )
         },
         onFailure = { failure ->
-            HandledFailures.record("perf_line_decoder.stream_fallback", failure)
-            decodeTree(line)
+            val read = decodeTree(line)
+            // A row the tree reader takes was read, by the reader its shape asks for: only a line neither takes failed.
+            if (read.row == null) HandledFailures.record("perf_line_decoder.unread_line", failure)
+            read
         },
     )
 

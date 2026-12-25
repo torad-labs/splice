@@ -31,7 +31,7 @@ internal class CodeModeNativeCells : AutoCloseable {
         val cells = interrupts.interrupt(selected).mapNotNull { interrupted ->
             val held = interrupted.owner
             // A late receipt for an old engine cannot retire the new engine's records either.
-            if (interrupted.completed && !completed(key, held.cell, held.notificationCallId)) {
+            if (interrupted.ended != null && !completed(key, held.cell, held.notificationCallId)) {
                 null
             } else {
                 interrupted.result

@@ -7,15 +7,21 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import splice.sessions.peer.journal.MessageDigests
 import splice.sessions.peer.store.PeerLimit
+import splice.sessions.peer.store.PeerStore
+import splice.sessions.peer.store.SendOutcome
+import splice.sessions.peerhost.PeerMailbox
 import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionClient
 import splice.sessions.registry.SessionProcess
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionRoute
 import splice.sessions.registry.SessionStatus
+import java.nio.file.Path
 
 private const val SEAT = "0a8e7c2b-5d14-4f3a-9b61-2c7e8d9f0a1b"
 
@@ -33,7 +39,7 @@ class PeerSendRequestsTest {
         )
 
     private fun prior(outcome: String, digest: String? = MessageDigests.of(text)) =
-        PriorSend(outcome, digest, SEAT, "walk-a", "uds:/run/x/42.sock")
+        PriorSend(outcome, digest, SEAT, "walk-a", "uds:/run/x/42.sock", asked = "walk-a")
 
     private fun seat(pid: Long = 42L, start: String = "900", kind: String? = "interactive") = SessionRecord(
         sessionId = SEAT,
@@ -50,6 +56,21 @@ class PeerSendRequestsTest {
         assertEquals(IdTurn.Repeat, PeerSendRequests.turn(prior("submitted"), request(), "walk-a"))
         assertEquals(IdTurn.Repeat, PeerSendRequests.turn(prior("submitted"), request(), SEAT.take(8)))
         assertEquals(IdTurn.Fresh, PeerSendRequests.turn(null, request(), "walk-a"))
+    }
+
+    /** A seat, a display name and a plain name on another machine each resolve to a session of another name. */
+    @Test
+    fun `a send is repeated by the name it was first asked for, whatever that name resolved to`(@TempDir dir: Path) {
+        val mail = PeerMailbox(PeerStore(dir.resolve("settings")), dir, LogSink {})
+        for (asked in listOf("harbor-seat", "The Harbor", "cc-42", "walk-there")) {
+            val sent = SentRecord(asked.hashCode().toString(), seat(), text.length, SendOutcome.Submitted("m-1"))
+            mail.recordSend("gary", sent.copy(digest = MessageDigests.of(text), asked = asked))
+            val prior = mail.prior("gary", asked.hashCode().toString())
+
+            assertEquals(IdTurn.Repeat, PeerSendRequests.turn(prior, request(), asked), asked)
+            val elsewhere = PeerSendRequests.turn(prior, request(), "walk-b")
+            assertTrue(elsewhere is IdTurn.Taken, "$asked: $elsewhere")
+        }
     }
 
     @Test

@@ -154,7 +154,7 @@ public class RequestEvidenceFiles(
                 expiredSegments = previous.expiredSegments + 1,
                 expiredBeforeWriteMs = maxOf(previous.expiredBeforeWriteMs ?: 0L, segment.modifiedMs),
             )
-            coverage.retired(segment.file)
+            coverage.retired(segment.file, RequestEvidenceFormat.eventsBefore(segment.modifiedMs))
             // Publish expiry before deleting data, so even a crash cannot make missing evidence look complete.
             saveRetention()
             segments.delete(segment.file)

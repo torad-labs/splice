@@ -170,13 +170,14 @@ internal class GatewayModelPolicyTest {
         assertEquals(setOf("coder-1"), advertised(provider, rows, custom))
     }
 
-    /** xAI's 4.20 came out before its 4.7, which the numbers alone say the other way round. */
+    /** xAI's 4.20 came out before its 4.7, which the numbers alone say the other way round. The picker puts the lab's
+     *  name another way (ClientModelNames), so grok-4.7 is listed as xai-4.7. */
     @Test
     fun `latest mode lists the version the provider dates newest, not the one with the larger number`() {
         val released = mapOf("grok-4.20" to 1_774_979_019L, "grok-4.7" to 1_790_007_541L)
         val provider = policyProvider(key = "openrouter", ids = released.keys.toList(), usesLogin = false)
         val rows = released.keys.map { DoorModel("openrouter--$it", it, "openrouter", it, discovered = true) }
-        assertEquals(setOf("grok-4.7"), advertised(provider, rows, released = released))
+        assertEquals(setOf("xai-4.7"), advertised(provider, rows, released = released))
     }
 
     private fun advertised(

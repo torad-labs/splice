@@ -10,6 +10,7 @@ package splice.upstream.transport
 
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ClosedByteChannelException
 import io.ktor.utils.io.close
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
@@ -24,6 +25,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import splice.upstream.failure.SseSpuriousWakeupException
+import java.io.EOFException
+import java.io.IOException
 
 class ChannelReadsTest {
 
@@ -64,6 +67,30 @@ class ChannelReadsTest {
         assertEquals(5, ChannelReads.readAvailableOrEof(channel, buffer))
         assertEquals("hello", String(buffer, 0, 5))
         assertEquals(-1, ChannelReads.readAvailableOrEof(channel, buffer))
+    }
+
+    @Test
+    fun `a body that broke before it was read is a tear, not an end`() = runTest {
+        val channel = ByteChannel()
+        channel.cancel(EOFException("cut"))
+        val torn = assertThrows<ClosedByteChannelException> { ChannelReads.readAvailableOrEof(channel, ByteArray(16)) }
+        assertEquals("cut", torn.cause?.message)
+    }
+
+    /** What ktor's response copy leaves behind when the body under it breaks. */
+    @Test
+    fun `a tear that ktor tells of as a cancelled response is still a tear`() = runTest {
+        val channel = ByteChannel()
+        channel.cancel(CancellationException("Receive failed", ClosedByteChannelException(EOFException("cut"))))
+        val torn = assertThrows<ClosedByteChannelException> { ChannelReads.readAvailableOrEof(channel, ByteArray(16)) }
+        assertEquals("cut", torn.cause?.message)
+    }
+
+    @Test
+    fun `a response cancelled for any other reason stays a cancellation`() = runTest {
+        val channel = ByteChannel()
+        channel.cancel(CancellationException("Request timeout has expired", IOException("timeout")))
+        val _ = assertThrows<CancellationException> { ChannelReads.readAvailableOrEof(channel, ByteArray(16)) }
     }
 
     @OptIn(io.ktor.utils.io.InternalAPI::class)

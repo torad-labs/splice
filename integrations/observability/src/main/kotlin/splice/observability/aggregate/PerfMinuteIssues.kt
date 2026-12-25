@@ -45,7 +45,7 @@ internal class PerfMinuteIssues {
 }
 
 /** A lifetime [count] kept elsewhere. What it grew by is marked at the minute it grew in. */
-internal class PerfTally(private val code: String, private val count: LongSupplier) {
+internal class PerfLifetimeCount(private val code: String, private val count: LongSupplier) {
     private var placed = 0L
 
     fun place(at: Long, issues: PerfMinuteIssues) {

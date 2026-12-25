@@ -33,7 +33,7 @@ internal class WatchedRelay(
      *  the turn ended. */
     suspend fun turn(call: ApplicationCall, slot: TurnSlot?, turn: RelayedTurn): Boolean {
         var left = false
-        val delivery = answers.delivery(call, slot)
+        val delivery = answers.delivery(call)
         try {
             coroutineScope {
                 val relayed = launch { turn.relay() }

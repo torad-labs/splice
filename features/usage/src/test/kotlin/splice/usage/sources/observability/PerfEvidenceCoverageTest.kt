@@ -207,6 +207,8 @@ class PerfEvidenceCoverageTest {
         RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
             assertTrue(files.startCoverage("test", "boot"))
             assertTrue(files.forHead("test").record(event("early", PerfEventKind.REQUEST_ARRIVED, now)))
+            // The writer names the segment by the clock when it gets to the event.
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
             now = 2_000L
             assertTrue(files.stopCoverage("test"))
             assertTrue(AsyncFileIo.awaitDirectory(directory))

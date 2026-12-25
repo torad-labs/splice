@@ -57,12 +57,12 @@ public class PerfAccumulator(identity: PerfIdentity) :
     private var recordingDrops = 0L
     private val troubles = PerfMinuteIssues()
     private val tallies = listOf(
-        PerfTally("cardinality_overflow") { scopes.exceeded },
-        PerfTally("gauge_overflow") { gauges.dropped },
-        PerfTally("active_handle_overflow") { lifecycle.dropped },
-        PerfTally("terminal_without_start") { lifecycle.orphanTerminals },
-        PerfTally("memory_budget_exhausted") { memory.rejected },
-        PerfTally("observation_dropped") { recordingDrops },
+        PerfLifetimeCount("cardinality_overflow") { scopes.exceeded },
+        PerfLifetimeCount("gauge_overflow") { gauges.dropped },
+        PerfLifetimeCount("active_handle_overflow") { lifecycle.dropped },
+        PerfLifetimeCount("terminal_without_start") { lifecycle.orphanTerminals },
+        PerfLifetimeCount("memory_budget_exhausted") { memory.rejected },
+        PerfLifetimeCount("observation_dropped") { recordingDrops },
     )
 
     override fun record(observation: PerfObservation): Boolean = synchronized(lock) {

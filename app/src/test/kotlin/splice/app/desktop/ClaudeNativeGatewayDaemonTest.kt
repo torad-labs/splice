@@ -14,6 +14,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -214,7 +215,8 @@ class ClaudeNativeGatewayDaemonTest {
         daemon.start()
         try {
             awaitDaemon(logged)
-            val model = verifyModelsAndTurn(ctx, mgmt, terminal)
+            verifyModelsAndTurn(ctx, mgmt, terminal)
+            verifyAccounts(mgmt)
             verifyDesktop(ctx, mgmt)
         } finally {
             daemon.stop()
@@ -230,7 +232,7 @@ class ClaudeNativeGatewayDaemonTest {
             }
     }
 
-    private suspend fun verifyModelsAndTurn(ctx: GatewayContext, mgmt: String, terminal: String): String {
+    private suspend fun verifyModelsAndTurn(ctx: GatewayContext, mgmt: String, terminal: String) {
         val catalog = get(mgmt, "/api/models")
         assertTrue(
             NATIVE_MODEL in catalog,
@@ -264,7 +266,16 @@ class ClaudeNativeGatewayDaemonTest {
             ctx.provider.modelRequests.any { it == "Bearer $NATIVE_TOKEN" },
             "the model list was asked for on the native login",
         )
-        return model
+    }
+
+    /** Accounts lists the login the provider is serving on, once, though no head carries it. */
+    private suspend fun verifyAccounts(mgmt: String) {
+        val body = get(mgmt, "/api/accounts")
+        val row = json.parseToJsonElement(body).jsonObject.getValue("accounts").jsonArray.single().jsonObject
+        assertEquals("claude", row.str("provider"), body)
+        assertEquals("claude", row.getValue("login_place").jsonObject.str("id"), body)
+        assertEquals("true", row.str("available"), body)
+        assertEquals(JsonNull, row["refusal"], body)
     }
 
     private suspend fun verifyDesktop(ctx: GatewayContext, mgmt: String) {

@@ -19,6 +19,9 @@
   `SPLICE_JVM_OPTS` still replaces these options.
 
 ### Fixed
+- **Accounts works when the Claude provider has no head.** With `[providers.claude]` on Claude Code's own login and no
+  `[heads.claude]`, reading the accounts answered an internal error. The login now shows once, under its provider, with
+  the standing the gateway serves it by.
 - **A session's own peer name wins over a seat or harness above it.** An agent run inside a `seatd` seat could be named
   `seatd-pipe-<pid>` by its `splice-peers` tools instead of the peer registered for it, and so could one started inside a
   Claude Code or Desktop session, which answered as that outer session. Only a Desktop session's `seatd-pipe` counts as a

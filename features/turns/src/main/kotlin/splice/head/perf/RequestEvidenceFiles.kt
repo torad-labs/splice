@@ -34,6 +34,7 @@ public class RequestEvidenceFiles(
     private val admission = Any()
     private val coverage = RequestEvidenceCoverage(this.directory, clock, elapsed)
     public val coverageSink: FileIoSink = FileIoSink("request_evidence_coverage", clock)
+    private val segments = RequestEvidenceSegments(this.directory)
     private val current = LinkedHashMap<String, Path>()
     private var retention: RequestEvidenceRetention? = null
 
@@ -68,7 +69,8 @@ public class RequestEvidenceFiles(
                 SecureFile.ownerOnlyDirectory(
                     directory,
                 )?.let { throw IOException("request evidence directory is not private") }
-                coverage.commit(until, segments())
+                segments.refresh()
+                coverage.commit(until, segments.files)
                 true
             }
         }
@@ -118,71 +120,54 @@ public class RequestEvidenceFiles(
     @Synchronized
     internal fun append(head: String, line: String) {
         SecureFile.ownerOnlyDirectory(directory)?.let { throw IOException("request evidence directory is not private") }
-        restoreRetention()
         val size = JsonWire.byteSize(line) + 1L
         if (size > maxBytes - metadataBytes) throw IOException("request evidence exceeds disk budget")
-        val files = segments()
-        current.entries.removeIf { it.value !in files }
-        expire(files, size)
-        val file = target(head, size)
+        if (!continues(head, size)) {
+            // A new segment counts against the segment bound, so what the folder holds now is listed first.
+            current.remove(head)
+            segments.refresh()
+        }
+        restoreRetention()
+        expire(size)
+        val file = current.getOrPut(head) {
+            directory.resolve("evidence-$head-${clock().coerceAtLeast(0)}-${UUID.randomUUID()}.jsonl")
+        }
         JsonlSink.appendLine(file, line, maxBytes = Long.MAX_VALUE, force = JsonlSink.PAGE_CACHE_FORCE)
+        segments.wrote(file)
         coverage.appended(file, line)
         saveRetention()
     }
 
-    private fun target(head: String, bytes: Long): Path {
+    /** Whether [head]'s segment is still there with room for [bytes] more. */
+    private fun continues(head: String, bytes: Long): Boolean {
+        val file = current[head] ?: return false
         val limit = minOf(EVIDENCE_SEGMENT_BYTES, maxBytes - metadataBytes)
-        val previous = current[head]?.takeIf { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
-        if (previous != null && Files.size(previous) + bytes <= limit) return previous
-        return directory.resolve("evidence-$head-${clock().coerceAtLeast(0)}-${UUID.randomUUID()}.jsonl")
-            .also { current[head] = it }
+        return Files.exists(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) + bytes <= limit
     }
 
-    private fun segments(): List<Path> = Files.newDirectoryStream(directory).use { entries ->
-        val found = entries.asSequence().filter { RequestEvidenceFormat.isSegment(it.fileName.toString()) }
-            .take(RequestEvidenceProofFormat.MAX_PROOF_PREFIXES + 1)
-            .onEach {
-                if (!Files.isRegularFile(
-                        it,
-                        LinkOption.NOFOLLOW_LINKS,
-                    )
-                ) {
-                    throw IOException("invalid evidence segment")
-                }
-            }
-            .toList()
-        if (found.size > RequestEvidenceProofFormat.MAX_PROOF_PREFIXES) {
-            throw IOException(
-                "request evidence segment bound exceeded",
-            )
-        }
-        found.sortedBy { Files.getLastModifiedTime(it).toMillis() }
-    }
-
-    private fun expire(files: List<Path>, incoming: Long) {
-        var bytes = files.sumOf { Files.size(it) }
-        var count = files.size
-        val cutoff = kept.now().cutoffMs(clock())
-        for (file in files) {
-            val modified = Files.getLastModifiedTime(file).toMillis()
-            val old = cutoff != null && modified < cutoff
-            val fits = bytes + incoming <= maxBytes - metadataBytes &&
-                count < RequestEvidenceProofFormat.MAX_PROOF_PREFIXES
-            if (!old && fits) continue
+    /** Makes room for [incoming] bytes, the segment written longest ago first. */
+    private fun expire(incoming: Long) {
+        while (true) {
+            val segment = segments.oldest?.takeIf { expires(it, incoming) } ?: return
             val previous = checkNotNull(retention)
             retention = previous.copy(
                 expiredSegments = previous.expiredSegments + 1,
-                expiredBeforeWriteMs = maxOf(previous.expiredBeforeWriteMs ?: 0L, modified),
+                expiredBeforeWriteMs = maxOf(previous.expiredBeforeWriteMs ?: 0L, segment.modifiedMs),
             )
-            coverage.retired(file)
+            coverage.retired(segment.file)
             // Publish expiry before deleting data, so even a crash cannot make missing evidence look complete.
             saveRetention()
-            bytes -= Files.size(file)
-            Files.delete(file)
-            Files.deleteIfExists(file.resolveSibling("${file.fileName}.lock"))
-            count--
-            current.entries.removeIf { it.value == file }
+            segments.delete(segment.file)
+            current.entries.removeIf { it.value == segment.file }
         }
+    }
+
+    private fun expires(segment: EvidenceSegment, incoming: Long): Boolean {
+        val cutoff = kept.now().cutoffMs(clock())
+        val old = cutoff != null && segment.modifiedMs < cutoff
+        val fits = segments.bytes + incoming <= maxBytes - metadataBytes &&
+            segments.count < RequestEvidenceProofFormat.MAX_PROOF_PREFIXES
+        return old || !fits
     }
 
     private fun restoreRetention() {
@@ -194,7 +179,7 @@ public class RequestEvidenceFiles(
             }
             Json.decodeFromString<RequestEvidenceRetention>(Files.readString(path))
         } else {
-            RequestEvidenceRetention(failedMaintenance = if (segments().isEmpty()) 0L else 1L)
+            RequestEvidenceRetention(failedMaintenance = if (segments.count == 0) 0L else 1L)
         }
     }
 

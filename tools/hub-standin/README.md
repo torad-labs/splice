@@ -3,7 +3,7 @@
 The runner records artifact-specific evidence. A prepared command or a successful
 build is not a qualification. The earlier bbe7a874c receipt proves that pair only.
 This runner takes the prior shipped pair from `tools/release/mcp-hub/` as the old
-pair for the changed-byte USR2 check; its `OLD_HASHES` name the a2ddaecc31 pair.
+pair for the changed-byte USR2 check; its `OLD_HASHES` name the 6a66bd730 pair.
 
 This retained procedure uses a real isolated splice daemon, socket-activated
 native fronts, one native holder, and a stateful stdio counter. It sends no model
@@ -20,7 +20,7 @@ preparation before that handoff.
 
 Requirements: Linux x86_64, bubblewrap, a reachable user systemd manager, Bun, and a Java
 runtime appropriate for the supplied jar. The old pair must be the previously
-shipped pair pinned at a2ddaecc31 (holder `b740a3d2…`, front `db0a6af5…`); the
+shipped pair built at 6a66bd730 (holder `512f1409…`, front `ea50b784…`); the
 runner checks both old hashes and every supplied new artifact hash before and
 after copying. It refuses an identical old/new front digest.
 Use a new receipt directory; the runner refuses to overwrite a previous run.

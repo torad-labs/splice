@@ -50,7 +50,12 @@ public class SeatdInstaller(private val env: EnvReader = EnvReader(System::geten
 
     /** The outcome of a consented install, including anything the caller needs to tell the user. */
     public sealed class Result {
-        public data class Installed(public val location: Location, public val cleanupNotice: String?) : Result()
+        public data class Installed(
+            public val location: Location,
+            public val cleanupNotice: String?,
+            /** What the person has to do for a daemon that runs this copy (SeatdDatabaseMove). */
+            public val daemonNotice: String? = null,
+        ) : Result()
         public data class AlreadyInstalled(public val location: Location) : Result()
         public data class Failed(public val kind: Failure, public val message: String) : Result()
     }

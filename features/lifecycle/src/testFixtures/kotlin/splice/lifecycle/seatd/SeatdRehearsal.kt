@@ -20,6 +20,7 @@ private val REHEARSAL_SYMLINKS = listOf(
     "seatd-attach",
     "seatd-send",
     "seatd-web",
+    "seatd-workflows",
 )
 
 private val REHEARSAL_LINUX_FILES = listOf(
@@ -28,6 +29,7 @@ private val REHEARSAL_LINUX_FILES = listOf(
     "seatd-holder.service",
     "seatd-web.service",
     "seatd-agy-mirror.service",
+    "seatd-workflows.service",
 )
 
 private val REHEARSAL_DARWIN_FILES = listOf(
@@ -35,6 +37,7 @@ private val REHEARSAL_DARWIN_FILES = listOf(
     "ai.torad.seatd.plist",
     "ai.torad.seatd-holder.plist",
     "ai.torad.seatd-web.plist",
+    "ai.torad.seatd-workflows.plist",
 )
 
 /** Offline scratch release: synthetic full-bundle archive bytes and matching pin, not a production download. */

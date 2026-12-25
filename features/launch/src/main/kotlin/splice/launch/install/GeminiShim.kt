@@ -60,13 +60,13 @@ public class GeminiShim(
         val fallbackPipe = InstallPaths(envReader = env).desktopPipe?.takeIf { pipe == null && it != resolvedPipe }
         if (resolvedPipe != null) {
             appendLine("pipe=${word(resolvedPipe)}")
-            appendLine("if [ -f \"\$pipe\" ] && [ -x \"\$pipe\" ]; then exec \"\$pipe\" --acp \"\$@\"; fi")
+            appendLine("if [ -f \"\$pipe\" ] && [ -x \"\$pipe\" ]; then exec \"\$pipe\" --agy \"\$@\"; fi")
         }
         if (fallbackPipe != null) {
             appendLine("fallback_pipe=${word(fallbackPipe)}")
             appendLine(
                 "if [ -f \"\$fallback_pipe\" ] && [ -x \"\$fallback_pipe\" ]; then " +
-                    "exec \"\$fallback_pipe\" --acp \"\$@\"; fi",
+                    "exec \"\$fallback_pipe\" --agy \"\$@\"; fi",
             )
         }
         val layout = InstallLayout()

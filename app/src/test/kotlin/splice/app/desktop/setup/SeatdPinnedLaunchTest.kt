@@ -57,7 +57,7 @@ class SeatdPinnedLaunchTest(@param:TempDir private val home: Path) {
 
             companion("2.4.0") // Aftercare makes precisely the already-laid path executable.
             assertEquals("2.4.0:--program", desktop())
-            assertEquals("2.4.0:--acp", run(shim, "gemini-model"))
+            assertEquals("2.4.0:--agy", run(shim, "gemini-model"))
             running.outputStream.close()
             assertEquals("still:2.3.4", report.readLine())
             assertEquals(0, running.waitFor())

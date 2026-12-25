@@ -168,3 +168,5 @@ d4f2dff621ee32f61df9e6ec9d80d1f2c4eb51f3:features/server/src/main/kotlin/splice/
 6e5428cd7873dac465b8e82acf09f17347959e56:features/diagnostics/src/test/kotlin/splice/diagnostics/doctor/DoctorRedactionTest.kt:generic-api-key:17
 6e5428cd7873dac465b8e82acf09f17347959e56:features/turns/src/test/kotlin/splice/head/perf/ProviderFailureRowTest.kt:generic-api-key:70
 6e5428cd7873dac465b8e82acf09f17347959e56:tools/codemode-parity/current-api-reference/Cargo.lock:generic-api-key:2400
+# 2026-12-25: a made-up 64-character hex key in a hub test, replaced in the next commit of the same pull request (#1290).
+90f4b94a5f4229b4570d6f767b80692828074f62:integrations/mcp-hub/src/linuxX64Test/kotlin/splice/hub/front/HubCallStreamTest.kt:generic-api-key:313

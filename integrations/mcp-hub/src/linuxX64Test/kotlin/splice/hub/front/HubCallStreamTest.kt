@@ -310,7 +310,7 @@ private const val SESSION_A = "session-a"
 private const val SESSION_B = "session-b"
 private const val HOLDER_SOCKET = "/tmp/splice-hub-calls-no-holder.sock"
 private const val GENERATION = "g1"
-private const val ACCESS_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+private const val ACCESS_KEY = "abababababababababababababababababababababababababababababababab"
 private const val LIST = """{"jsonrpc":"2.0","id":7,"method":"tools/list"}"""
 private const val OWNER_READ_WRITE = 0x180 // 0600
 

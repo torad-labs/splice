@@ -7,7 +7,8 @@ translator and the Desktop Chat HTTP door path).
 
 Antigravity's Gemini models show in Claude Desktop's picker, each with its reasoning levels, like any other
 login provider's models. Pick one in the Code tab and the session runs on the user's Google AI subscription through
-Google's own `agy acp` (via `seatd-pipe --acp` in the managed launcher). It has streaming replies, tool cards, permission prompts,
+Google's own `agy` (via `seatd-pipe --agy` in the managed launcher, which drives it over its stream-JSON pipe and hooks
+since seatd 0.3.0). It has streaming replies, tool cards, permission prompts,
 Stop and history, keeps the running-session record any tool that lists Claude sessions reads, and takes turns from
 Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through Splice's HTTP door
 (`AntigravityDoorEngine`), backed by a pooled unmodified `agy acp` session in an empty scratch folder with built-in
@@ -15,10 +16,10 @@ Desktop's own paths. Pick one in Claude Desktop Chat and the turn runs through S
 
 ## The rules it keeps (Google's terms)
 
-Two distinct paths run unmodified `agy acp`, and both uphold the same core boundary:
+Two distinct paths run unmodified `agy`, and both uphold the same core boundary:
 
 - **agy is never in a Claude Code loop.**
-  - **Code-tab ACP translator:** for a Gemini row, the managed launcher runs `seatd-pipe --acp` *instead of*
+  - **Code-tab translator:** for a Gemini row, the managed launcher runs `seatd-pipe --agy` *instead of*
     `claude`. The separate `splice desktop launch` command uses `splice desktop acp` for this role.
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt` via `DesktopDoor.desktopOnlyRoute`):**
     accepts only Claude Desktop Chat HTTP turns authenticated with Desktop's key (`DesktopCaller`), and refuses every
@@ -55,7 +56,7 @@ Gemini session may also orchestrate other models.
 ## Wiring
 
 ```
-Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop --> seatd-pipe --acp --> agy acp
+Desktop --stream-json--> <state>/desktop-launch --> seatd-pipe --program desktop --> seatd-pipe --agy --> agy
 ```
 
 The managed `processWrapper` names `<state>/desktop-launch` and `parentSettingsBehavior` is `"merge"`
@@ -113,7 +114,7 @@ relaying TERM, INT and HUP (and QUIT where the Java runtime gives it up) to it (
 The translator plays the role of `claude` for Desktop. It reads and writes the same stream-json and writes the same
 transcript and session files, so a tool that knows Claude sessions finds a Gemini one the same way. The separate
 [Gemini shim](../../features/launch/src/main/kotlin/splice/launch/install/GeminiShim.kt) for launchers that swap
-`claude` by name also runs `seatd-pipe --acp` when installed, otherwise Claude Code.
+`claude` by name also runs `seatd-pipe --agy` when installed, otherwise Claude Code.
 
 When a session opens, `splice desktop acp` binds an owner-only peer Unix domain socket (`DesktopPeerSocketFactory`,
 matching Splice's `PeerWire` / `PeerNoteSocket` contract: 0700 socket folder, 0600 socket, 0600

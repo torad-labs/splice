@@ -16,15 +16,22 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /** [version] and [commit] name the build and [protocol] the wire it speaks. [capabilities] is null when neither the
- *  build nor a running daemon listed any. */
+ *  build nor a running daemon listed any. [daemonVersion] is the running daemon's build, null when none answered. */
 public data class SeatdAnswer(
     val version: String,
     val commit: String?,
     val protocol: Int?,
     val capabilities: Set<String>?,
+    val daemonVersion: String? = null,
 ) {
     /** What splice uses that this seatd did not list; empty when it has it all, and when it listed nothing. */
     public fun lacking(): List<String> = capabilities?.let { has -> SEATD_USED.filterNot(has::contains) }.orEmpty()
+
+    /** This seatd is from before the oldest splice works with. */
+    public val outdated: Boolean get() = SeatdOldest().isBefore(version)
+
+    /** The daemon still runs a build from before it, whatever the program on disk is. */
+    public val daemonOutdated: Boolean get() = daemonVersion?.let(SeatdOldest()::isBefore) == true
 }
 
 /** Asks one seatd program about itself. */
@@ -61,11 +68,13 @@ public class SeatdAsk : SeatdAsking {
     private fun read(said: String): SeatdAnswer? {
         val result = JsonScalars.objectOrNull(Json, said)?.get("result") as? JsonObject
         val version = JsonScalars.str(result, "version") ?: return null
+        val daemon = result?.get("daemon") as? JsonObject
         return SeatdAnswer(
             version = version,
             commit = JsonScalars.str(result, "commit"),
             protocol = JsonScalars.int(result, "protocol"),
-            capabilities = names(result, "capabilities") ?: names(result?.get("daemon") as? JsonObject, "capabilities"),
+            capabilities = names(result, "capabilities") ?: names(daemon, "capabilities"),
+            daemonVersion = JsonScalars.str(daemon, "version"),
         )
     }
 

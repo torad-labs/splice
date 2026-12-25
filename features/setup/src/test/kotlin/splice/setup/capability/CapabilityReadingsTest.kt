@@ -328,13 +328,48 @@ class CapabilityReadingsTest(@param:TempDir private val tmp: Path) {
         val facts = bare().copy(
             seatd = SeatdOnMachine.Found(theirs, theirs.resolveSibling("seatd-pipe"), ours = false, version = null),
             seatdReady = true,
-            seatdSaid = SeatdAnswer("0.1.0", "9b4852b", 1, null),
+            seatdSaid = SeatdAnswer("0.3.0", "d5b0c90", 1, null, daemonVersion = "0.3.0"),
         )
 
         assertEquals(emptyList<Gap>(), CapabilityGaps(facts, false).afterUpgrade().filter { "seatd" in it.text })
         val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
         assertEquals(ToolLevel.OK, row.level)
-        assertEquals("installed (0.1.0, installed outside splice, at $theirs)", row.said)
+        assertEquals("installed (0.3.0, installed outside splice, at $theirs)", row.said)
+    }
+
+    @Test
+    fun `a seatd of the person's own from before the Gemini launcher's flag is said by the doctor and the upgrade`() {
+        val theirs = tmp.resolve("bin/seatd")
+        val facts = bare().copy(
+            harness = HarnessFacts(AGY, codex = null, geminiShim = true, synced = setOf(McpHarness.AGY)),
+            seatd = SeatdOnMachine.Found(theirs, theirs.resolveSibling("seatd-pipe"), ours = false, version = null),
+            seatdReady = true,
+            seatdSaid = SeatdAnswer("0.2.0", null, 1, null, daemonVersion = "0.2.0"),
+        )
+
+        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
+        assertEquals(ToolLevel.WARN, row.level)
+        assertTrue("0.2.0" in row.said && "Gemini" in row.said && "0.3.0 or newer" in row.said, row.said)
+        assertTrue("back up its database" in row.fix.orEmpty() && "$theirs" in row.fix.orEmpty(), row.fix)
+        val gap = CapabilityGaps(facts, false).afterUpgrade().single()
+        assertTrue("$theirs" in gap.text && "back up its database" in gap.text, gap.text)
+        val withoutAgy = facts.copy(harness = bare().harness)
+        assertEquals(emptyList<Gap>(), CapabilityGaps(withoutAgy, false).afterUpgrade())
+    }
+
+    @Test
+    fun `a daemon still on the old build under a new seatd is a warning to back up before the restart`() {
+        val ours = tmp.resolve("seatd/0.3.0/seatd")
+        val facts = bare().copy(
+            seatd = SeatdOnMachine.Found(ours, ours.resolveSibling("seatd-pipe"), ours = true, version = "0.3.0"),
+            seatdReady = true,
+            seatdSaid = SeatdAnswer("0.3.0", null, 1, null, daemonVersion = "0.2.0"),
+        )
+
+        val row = CapabilityTools(facts).readings().single { it.name == "seatd" }
+        assertEquals(ToolLevel.WARN, row.level)
+        assertTrue("running daemon is still 0.2.0" in row.said, row.said)
+        assertTrue("back up its database" in row.fix.orEmpty(), row.fix)
     }
 
     @Test

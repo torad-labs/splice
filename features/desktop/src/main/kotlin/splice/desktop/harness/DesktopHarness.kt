@@ -27,7 +27,8 @@ public enum class HarnessFamily(
         "openai",
         "GPT models",
         "Sessions on a ChatGPT or OpenAI model. Claude Code through Splice runs them on the GPT model; Codex CLI is " +
-            "for a session launcher that starts Codex instead, and only when you choose it",
+            "for a session launcher that starts Codex instead, and only when you choose it. seatd 0.3.0 and " +
+            "newer also needs Codex turned on in its own profile",
         setOf("openai", "codex"),
         McpHarness.CLAUDE.definition,
         listOf(McpHarness.CLAUDE.definition, McpHarness.CODEX.definition),

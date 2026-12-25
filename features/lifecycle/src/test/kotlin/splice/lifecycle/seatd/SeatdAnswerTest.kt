@@ -16,6 +16,7 @@ class SeatdAnswerTest(@param:TempDir private val tmp: Path) {
                 """"daemon":{"reachable":false,"reason":"no socket","version":null,"protocol":null}}}""",
         )
 
+        assertNull(answer?.daemonVersion)
         assertEquals("0.1.1", answer?.version)
         assertEquals("abc1234", answer?.commit)
         assertEquals(1, answer?.protocol)
@@ -31,6 +32,16 @@ class SeatdAnswerTest(@param:TempDir private val tmp: Path) {
 
         assertEquals("0.1.0", answer?.version)
         assertEquals(listOf("pipe-control"), answer?.lacking())
+    }
+
+    @Test
+    fun `a new seatd beside a daemon that was never restarted is told apart from one that is old itself`() {
+        val beside = ask(
+            """{"ok":true,"result":{"version":"0.3.0","daemon":{"reachable":true,"version":"0.2.0"}}}""",
+        )
+        assertEquals(false to true, beside?.outdated to beside?.daemonOutdated)
+        val old = ask("""{"ok":true,"result":{"version":"0.2.0","daemon":{"reachable":false,"version":null}}}""")
+        assertEquals(true to false, old?.outdated to old?.daemonOutdated)
     }
 
     @Test

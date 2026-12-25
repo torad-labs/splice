@@ -21,6 +21,12 @@
   daemon now uses up to about 1 GB more memory. A machine with less than about 22 GB keeps the old minimum, 512 MB.
   `SPLICE_JVM_OPTS` still replaces these options.
 
+- **Splice now comes with `seatd` 0.3.0, and Gemini in Claude Desktop's Code tab needs it.** Splice updates its own copy.
+  If you installed `seatd` yourself, update it first: an older one can't start Gemini with this release. If you run a
+  `seatd` daemon, back up its database before you restart it, because an older `seatd` can't open it afterwards. GPT on
+  Codex CLI in the Code tab now also has to be turned on in `seatd`'s own profile. `splice doctor` says when a `seatd`
+  or its running daemon is too old. See [Moving to seatd 0.3.0](docs/wiki/getting-started.md#moving-to-seatd-030).
+
 ### Removed
 - **`splice add-model` and `GET`/`POST /api/add-model`.** They offered only OpenRouter's models from a list splice no
   longer ships, so there was nothing left to pick: OpenRouter's models are read live. For a provider whose models you list yourself,

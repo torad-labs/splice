@@ -7,6 +7,7 @@ package splice.setup.capability
 import splice.core.mcp.McpHarness
 import splice.desktop.seatd.SeatdAdvice
 import splice.desktop.setup.DesktopMode
+import splice.lifecycle.seatd.SEATD_OLDEST
 import splice.sessions.peercontrol.CodexHooksState
 
 /** What a gap is about, so `splice setup --update` can offer the step that closes it. */
@@ -34,10 +35,21 @@ internal class CapabilityGaps(private val facts: Capabilities, private val claud
     /** The gaps an upgrade says: all but auto_update, which is a choice, not something the release left undone. */
     fun afterUpgrade(): List<Gap> = all().filterNot { it.kind == GapKind.AUTO_UPDATE } + listOfNotNull(seatd())
 
-    private fun seatd(): Gap? = Gap(
-        GapKind.SEATD,
-        "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.how}",
-    ).takeUnless { facts.seatdReady }
+    private fun seatd(): Gap? {
+        val old = facts.seatd?.takeIf { facts.seatdSaid?.outdated == true && facts.harness.agy != null }
+        return when {
+            !facts.seatdReady -> Gap(
+                GapKind.SEATD,
+                "seatd is not installed. ${SeatdAdvice.about} ${SeatdAdvice.how}",
+            )
+            old != null -> Gap(
+                GapKind.SEATD,
+                "Gemini in Claude Desktop's Code tab needs seatd $SEATD_OLDEST or newer: " +
+                    SeatdAdvice.outdated(old.seatd),
+            )
+            else -> null
+        }
+    }
 
     private fun desktop(): Gap? = Gap(
         GapKind.DESKTOP_STANDARD,

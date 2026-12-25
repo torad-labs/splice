@@ -98,7 +98,7 @@ class GeminiShimTest {
                 }.start()
             assertEquals("", child.inputStream.bufferedReader().readText())
             assertEquals(0, child.waitFor())
-            val expected = if (installed) listOf("--acp") + words else words
+            val expected = if (installed) listOf("--agy") + words else words
             assertEquals(expected, Files.readAllLines(home.resolve("argv")))
             assertEquals("test-door", Files.readString(home.resolve("credential")))
         }

@@ -51,17 +51,18 @@ public class CapabilityAftercare(
 
     /** The gaps of this machine as it is now. */
     private fun gaps(): CapabilityGaps =
-        CapabilityGaps(CapabilityLook(env, osName = osName, seatd = seatd).read(), claudeWrapped())
+        CapabilityGaps(CapabilityLook(env, osName = osName, seatd = seatd).read(askSeatd = true), claudeWrapped())
 
     /** This runs in the activated jar, where the installer resolves that release's own pin and URL. */
     private fun refreshSeatd(auto: Boolean): List<String> {
         val result = SeatdRefresh(env, seatd).run() ?: return emptyList()
         if (!auto) return SeatdAdvice.lines(result)
-        // The daemon's updater is quiet about a clean refresh, never about what failed or left cleanup debris:
-        // nothing else says the old seatd stayed or names undeleted staging/rollback directories.
+        // The daemon's updater is quiet about a clean refresh, never about what failed, left cleanup debris or
+        // needs the person: nothing else says the old seatd stayed, names undeleted staging/rollback directories or
+        // says a running daemon has to be restarted.
         return when (result) {
             is SeatdInstaller.Result.AlreadyInstalled -> emptyList()
-            is SeatdInstaller.Result.Installed -> listOfNotNull(result.cleanupNotice)
+            is SeatdInstaller.Result.Installed -> listOfNotNull(result.daemonNotice, result.cleanupNotice)
             is SeatdInstaller.Result.Failed -> SeatdAdvice.lines(result)
         }
     }

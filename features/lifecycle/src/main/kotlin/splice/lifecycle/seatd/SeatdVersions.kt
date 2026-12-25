@@ -22,6 +22,7 @@ internal val seatdBinaryNames = setOf(
     "seatd-attach",
     "seatd-send",
     "seatd-web",
+    "seatd-workflows",
 )
 
 /** Layout and retention for the seatd bundle. Each running launcher keeps the executable it started from. */
@@ -104,13 +105,22 @@ internal class SeatdVersions(val root: Path, val platform: SeatdPlatform) {
         Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) &&
             Files.isRegularFile(dir.resolve(SEATD_PIPE_BINARY), LinkOption.NOFOLLOW_LINKS)
 
-    private fun discardOld(current: SeatdInstaller.Location, left: Unpruned) {
+    /** The version [current] takes over from: the newest older one that is installed. */
+    fun previous(current: SeatdInstaller.Location): String? = newestInstalled(older(current))?.dir?.fileName?.toString()
+
+    private fun older(current: SeatdInstaller.Location): List<VersionFolder> {
         val order = ReleaseOrder(current.version)
-        val older = ReleaseDirectories.children(root).mapNotNull(::ordered)
+        return ReleaseDirectories.children(root).mapNotNull(::ordered)
             .filter { it.order < order }.sortedByDescending { it.order }
-        val rollback = older.firstOrNull {
-            installed(it.dir.resolve(SEATD_BINARY)) || hasLegacySlimInstall(it.dir)
-        }
+    }
+
+    private fun newestInstalled(older: List<VersionFolder>): VersionFolder? = older.firstOrNull {
+        installed(it.dir.resolve(SEATD_BINARY)) || hasLegacySlimInstall(it.dir)
+    }
+
+    private fun discardOld(current: SeatdInstaller.Location, left: Unpruned) {
+        val older = older(current)
+        val rollback = newestInstalled(older)
         val stale = older.filterNot { it == rollback }
         discardUnused(stale.map { it.dir }, left)
     }

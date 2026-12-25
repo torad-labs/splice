@@ -17,8 +17,11 @@ import java.util.concurrent.ConcurrentHashMap
 // why: a limited session that others keep writing to gains two messages a try; this many reach the work before them.
 private const val TAIL = 40
 
-/** Punctuation a question can close with after its mark. */
-private val AFTER_QUESTION = setOf('*', '_', '`', ')', '"', '\'', ' ', '\n')
+/** A sentence that asks something, wherever it stands: "I will wait for your answer." often follows it. */
+private val QUESTION = Regex("""\?[*_`)"'\]]*(\s|$)""")
+
+/** Quoted code, where a question mark asks nobody. */
+private val CODE = Regex("""```.*?(```|$)|`[^`\n]*`""", RegexOption.DOT_MATCHES_ALL)
 
 /** The notes Claude Desktop puts before what the person typed. */
 private val REMINDERS = Regex("""^(\s*<system-reminder>.*?</system-reminder>)+""", RegexOption.DOT_MATCHES_ALL)
@@ -33,7 +36,7 @@ internal data class LimitStop(
     val model: String?,
     /** The error cut a turn right after a tool it had called. */
     val midWork: Boolean,
-    /** The last thing the session said was a question, and only programs wrote to it since. */
+    /** The last thing the session said asked something, and only programs wrote to it since. */
     val asksPerson: Boolean,
     /** Its newest ordinary answer before the error; null when none is near enough to see. */
     val answeredAtMs: Long?,
@@ -171,7 +174,7 @@ internal class LimitTail(
     }
 
     private fun asked(message: TranscriptMessage): Boolean =
-        !ofATool(message) && message.text.trimEnd { it in AFTER_QUESTION }.endsWith('?')
+        !ofATool(message) && QUESTION.containsMatchIn(message.text.replace(CODE, ""))
 
     private fun fromPerson(message: TranscriptMessage): Boolean =
         message.role == TranscriptRole.USER &&

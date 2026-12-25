@@ -128,6 +128,18 @@ class LimitTailTest {
     }
 
     @Test
+    fun `a question counts wherever it stands in the last words, and one in quoted code or an address does not`() {
+        fun asks(words: String) = end(
+            said(TranscriptRole.ASSISTANT to words, TranscriptRole.PEER to "status", TranscriptRole.SYSTEM to LIMIT),
+        )?.stop?.asksPerson
+        assertEquals(true, asks("Shall I delete the old one? I will wait for your answer."))
+        assertEquals(true, asks("**Which one?**\n\n- the first\n- the second\n\nTell me and I go on."))
+        assertEquals(true, asks("Shall I delete `old.txt`? It is not used."))
+        assertEquals(false, asks("Done. It answers at http://127.0.0.1/list?page=2 and skips `name ?` lines."))
+        assertEquals(false, asks("It prints this:\n```\nContinue? \n```\nand goes on."))
+    }
+
+    @Test
     fun `a conversation that went on or was stopped by its person has no stop, and another error is none by itself`() {
         val limited = said(TranscriptRole.USER to "Build it", TranscriptRole.SYSTEM to LIMIT)
         fun with(role: TranscriptRole, text: String, ts: Long?, kind: String? = null) =

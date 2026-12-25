@@ -124,7 +124,8 @@ internal class SessionWake(
         now.forEach { (session, standing) ->
             timers.record(session.id, session.ending)
             if (standing != HeadStanding.SERVES) refused[session.id] = session.ending.atMs
-            session.stop?.unknown?.let { words -> once("the words ${session.id} stopped with", words) }
+            session.stop?.unknown?.takeIf { session.limited }
+                ?.let { words -> once("the words ${session.id} stopped with", words) }
         }
         refused.keys.retainAll(now.mapTo(HashSet()) { it.session.id })
         val due = now.mapNotNull { stop -> guarded("the look at ${stop.session.id}") { due(stop) } }
@@ -161,8 +162,8 @@ internal class SessionWake(
 
     /** Whether the limit [ask] is about is over for [session], and this stop has not been acted on yet. */
     private fun over(ask: WakeAsk, session: StoppedSession, standing: HeadStanding): Boolean =
-        policy.ready(ask.head, session.record, session.ending, ask.note, acted[ask.session] ?: 0L) &&
-            policy.serves(session, ask.note, standing) &&
+        policy.ready(ask.head, session, ask.note, acted[ask.session] ?: 0L) &&
+            policy.serves(ask.note, standing) &&
             policy.unhandled(session, ask.note, out.ledger.last(ask.session), refused[ask.session])
 
     private suspend fun wake(ask: WakeAsk): Boolean = guarded(ask.session) {

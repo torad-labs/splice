@@ -908,6 +908,8 @@ context_window = 1000000
 #                                                           #     is over or another login can take over: "list" only
 #                                                           #     writes down whom it would wake, "on" wakes them, two
 #                                                           #     a minute, "off" does nothing. Needs transcriptView.
+#                                                           #     Better set in the console: an older release refuses
+#                                                           #     this file while it names sessionWake
 # transcriptView = "true"                                  # HOT, global: read Claude Code's already-written
 #                                                           #     redacted conversation. The console switch sets
 #                                                           #     this false live; full request/response tracing

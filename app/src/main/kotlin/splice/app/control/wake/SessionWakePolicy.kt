@@ -9,11 +9,22 @@ import splice.sessions.http.SessionEnding
 import splice.sessions.registry.SessionRecord
 
 private val IN_ITS_RETRY = setOf("working", "busy")
+
+/** The endings that wait for a login or for the plan. */
 private val WAITING_ENDINGS = setOf(
     OutcomeTag.PLAN_LIMIT.wire,
     OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire,
     OutcomeTag.AUTH_MISSING.wire,
 )
+
+/** The endings that wait only for a time they named: a turn that was held when splice restarted, and a rate limit whose
+ *  provider stated a quota reset, which is how some name a spent plan. A failure of any other kind is no limit. It
+ *  passes without splice, and a session woken into it would only meet it again. */
+private val WAITING_FOR_A_TIME = setOf(OutcomeTag.RESTARTED.wire, OutcomeTag.RATE_LIMITED.wire)
+
+// why: a provider that turns a burst away states a reset seconds or minutes ahead, again at every try. A refusal whose
+// reset lies this long after the wake that met it names another window, which its session may wait for.
+private const val NEXT_WINDOW_MS = 600_000L
 
 /** The notes that say the head serves again now, whatever reset the limit named. */
 private val SERVES_AGAIN = setOf(SessionNote.NEW_LOGIN, SessionNote.FREED)
@@ -32,7 +43,16 @@ internal data class StoppedSession(
 ) {
     val id: String get() = record.sessionId.orEmpty()
     val stop: LimitStop? get() = conversation?.stop
+
+    /** Whether a plan limit ended the turn, so that a login with room for it ends the wait too. */
     val limited: Boolean get() = ending.outcome in LIMIT_ENDINGS
+
+    /** Whether the turn ended on something a wake can follow. */
+    val waits: Boolean
+        get() = ending.outcome in WAITING_ENDINGS || ending.outcome in WAITING_FOR_A_TIME && until != null
+
+    /** When the ending said that the session can go on. */
+    val until: Long? get() = ending.resumeAtMs ?: ending.resetMs
 }
 
 /** Rechecks who owns a stopped conversation and whether its stated reset is due. */
@@ -42,17 +62,17 @@ internal class SessionWakePolicy(
     private val pooled: SessionHeadPooled = SessionHeadPooled { true },
 ) {
     /** A door session has no head of its own: the head that ended its newest request is the one it waits for. */
-    fun ready(head: String, record: SessionRecord, ending: SessionEnding, note: SessionNote, actedAt: Long): Boolean {
-        val waitsHere = ending.head == head && (record.head ?: head) == head
-        return waitsHere && ending.atMs > actedAt && waiting(ending) && over(ending, note)
+    fun ready(head: String, session: StoppedSession, note: SessionNote, actedAt: Long): Boolean {
+        val waitsHere = session.ending.head == head && (session.record.head ?: head) == head
+        return waitsHere && session.ending.atMs > actedAt && session.waits && over(session, note)
     }
 
-    private fun over(ending: SessionEnding, note: SessionNote): Boolean =
-        note in SERVES_AGAIN || (ending.resumeAtMs ?: ending.resetMs)?.let { it <= clock() } == true
+    private fun over(session: StoppedSession, note: SessionNote): Boolean =
+        note in SERVES_AGAIN || session.until?.let { it <= clock() } == true
 
     fun held(session: StoppedSession, note: SessionNote, head: String): String? = when {
         retryOwns(session.record, note, head) -> "its own retry"
-        !endsAtLimit(session) -> "itself, because its conversation does not end at a limit"
+        !endsAtError(session) -> "itself, because its conversation does not end at a limit"
         !turnEnded.untouched(session.record, session.ending.atMs) -> "the person who took it up"
         asksPerson(session) -> "the person whose answer it waits for"
         else -> null
@@ -60,17 +80,16 @@ internal class SessionWakePolicy(
 
     /** Whether the limit still reads as over at [standing]. A reset or a login that joined says so by itself, unless
      *  the plan is known to refuse again: the sessions woken first may have spent the new window. */
-    fun serves(session: StoppedSession, note: SessionNote, standing: HeadStanding): Boolean =
-        !session.limited || when (standing) {
-            HeadStanding.SERVES -> true
-            HeadStanding.HELD -> false
-            HeadStanding.UNKNOWN -> note != SessionNote.FREED
-        }
+    fun serves(note: SessionNote, standing: HeadStanding): Boolean = when (standing) {
+        HeadStanding.SERVES -> true
+        HeadStanding.HELD -> false
+        HeadStanding.UNKNOWN -> note != SessionNote.FREED
+    }
 
-    /** Once per stop; a send that got no answer is not done yet. A refusal that followed a wake is the same stop until
-     *  the session has answered again, another login joined, a reset later than that wake has passed, or the plan was
-     *  seen refusing after that stop ([refusedStop], the stop it was last seen refusing at) and serves again: a wake
-     *  that only meets the limit again never loops. */
+    /** Once per stop, whatever ended the turn; a send that got no answer is not done yet. A refusal that followed a
+     *  wake is the same stop until the session has answered again, another login joined, the reset of another window
+     *  ([NEXT_WINDOW_MS]) has passed, or the plan was seen refusing after that stop ([refusedStop], the stop it was
+     *  last seen refusing at) and serves again: a wake that only meets the limit again never loops. */
     fun unhandled(session: StoppedSession, note: SessionNote, last: WakeLine?, refusedStop: Long?): Boolean = when {
         last == null -> true
         last.stoppedAtMs == session.ending.atMs -> last.unanswered(session.ending.atMs)
@@ -80,7 +99,7 @@ internal class SessionWakePolicy(
     private fun another(session: StoppedSession, note: SessionNote, handledAtMs: Long, refusedSince: Boolean): Boolean {
         val newer = session.ending.atMs > handledAtMs
         return when {
-            !session.limited || note == SessionNote.NEW_LOGIN -> newer
+            note == SessionNote.NEW_LOGIN -> newer
             answeredSince(session, handledAtMs) -> true
             newer && refusedSince && note == SessionNote.FREED -> true
             else -> resetSince(session.ending, handledAtMs)
@@ -91,15 +110,12 @@ internal class SessionWakePolicy(
         (session.stop?.answeredAtMs ?: 0L) > handledAtMs
 
     private fun resetSince(ending: SessionEnding, handledAtMs: Long): Boolean =
-        ending.resetMs?.let { it > handledAtMs && it <= clock() } == true
+        ending.resetMs?.let { it - handledAtMs >= NEXT_WINDOW_MS && it <= clock() } == true
 
-    private fun waiting(ending: SessionEnding): Boolean =
-        ending.resumeAtMs != null || ending.resetMs != null || ending.outcome in WAITING_ENDINGS
-
-    /** A subagent's limit is recorded under its session's id, so a limit counts only where the session's own
-     *  conversation ends on it. A client still inside its retry has not written that end yet. */
-    private fun endsAtLimit(session: StoppedSession): Boolean =
-        !session.limited || session.stop != null || session.record.status.state in IN_ITS_RETRY
+    /** A subagent's ending is recorded under its session's id, so it counts only where the session's own conversation
+     *  ends on it. A client still inside its retry has not written that end yet. */
+    private fun endsAtError(session: StoppedSession): Boolean =
+        session.stop != null || session.record.status.state in IN_ITS_RETRY
 
     private fun asksPerson(session: StoppedSession): Boolean {
         val status = session.record.status

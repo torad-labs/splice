@@ -7,8 +7,10 @@
   stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work first, and
   once per stop. A session that went on, was stopped by its person or waits for its person's answer is left alone, and
   when the limit is back before a session's turn comes, it waits for the next time. As installed, splice only writes
-  down whom it would wake, in `session-wakes.jsonl` in its state folder; set `sessionWake = "on"`, or **Sessions
-  stopped by a limit** under Settings → Usage alerts, to send the wakes. This also works for Claude Desktop sessions,
+  down whom it would wake, in `session-wakes.jsonl` in its state folder; pick **Wake** for **Sessions stopped by a
+  limit** under Settings → Usage alerts to send the wakes. Pick it there rather than writing `sessionWake` in
+  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so
+  `splice upgrade --rollback` would stop until you take the line out. This also works for Claude Desktop sessions,
   which the note at a new login never reached.
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
@@ -20,9 +22,9 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Changed
-- **The note that told waiting sessions to continue now follows `sessionWake`, and is off until you set it to `"on"`.**
+- **The note that told waiting sessions to continue now follows `sessionWake`, and is off until you pick Wake.**
   Since 0.4.0 the sessions a plan limit stopped continued by themselves when you added an account, and so did the ones
-  waiting across a splice restart. As installed, neither is told anything now. With `"on"` the note goes through seatd,
+  waiting across a splice restart. As installed, neither is told anything now. With **Wake** the note goes through seatd,
   so a session in a terminal outside a seatd seat is only listed as one that could not be woken.
 - **A Gemini session in Claude Desktop records a spent quota as an error, not as something the model said.** The words
   are the same, and the console shows it as it shows Claude's own limits. A session that is already running does so

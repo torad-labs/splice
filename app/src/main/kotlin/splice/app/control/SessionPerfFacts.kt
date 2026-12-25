@@ -5,6 +5,7 @@ package splice.app.control
 
 import splice.accounts.pool.HeadAccountView
 import splice.app.control.wake.HeadStanding
+import splice.app.control.wake.StoppedSession
 import splice.client.resume.ModelMoves
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
@@ -121,11 +122,13 @@ internal class SessionPerfFacts(
         )
     }
 
-    /** Whether a login of the head that turned [session] away can take it up now. A head without a pool cannot say. */
-    fun standing(session: String, ending: SessionEnding): HeadStanding {
-        val head = ending.head?.let(heads::get)
-        val model = (head?.sources?.perf as? PerfStatsSource)?.sessionEndings?.endingFor(session)?.model
-        val logins = head?.authSurface?.accountPool?.view(session)?.accounts.orEmpty()
+    /** Whether a login of the head that turned [stopped] away can take it up now. A head without a pool cannot say. */
+    fun standing(stopped: StoppedSession): HeadStanding {
+        val head = stopped.ending.head?.let(heads::get)
+        val row = (head?.sources?.perf as? PerfStatsSource)?.sessionEndings?.endingFor(stopped.id)
+        // a stop that only the conversation shows has no row of its own: the model it names is the one refused
+        val model = row?.takeIf { it.ts == stopped.ending.atMs }?.model ?: stopped.stop?.model ?: row?.model
+        val logins = head?.authSurface?.accountPool?.view(stopped.id)?.accounts.orEmpty()
         return when {
             logins.isEmpty() -> HeadStanding.UNKNOWN
             logins.any { serves(it, model) } -> HeadStanding.SERVES
@@ -133,11 +136,11 @@ internal class SessionPerfFacts(
         }
     }
 
-    /** One that is available, reads no window full, is not held for the model the session was refused, and is not
-     *  blocked until its owner acts: a block outlasts the hold that keeps the login out of selection, so such a login
-     *  reads as available again while its provider still refuses it. */
+    /** One that is available, reads no window full, is not held for the model the session was refused, and has not been
+     *  refused since it last worked: a refusal, or a block until its owner acts, outlasts the hold that keeps the login
+     *  out of selection, so such a login reads as available again while its provider still refuses it. */
     private fun serves(login: HeadAccountView, model: String?): Boolean =
-        login.available && login.credential.ownerBlock == null &&
+        login.available && login.credential.ownerBlock == null && !login.credential.unproven &&
             login.quota.readsFull == null && login.quota.holds.models.none { it.model == model }
 
     /** Each head's published endings, with the same head name and account projection the row reads. */

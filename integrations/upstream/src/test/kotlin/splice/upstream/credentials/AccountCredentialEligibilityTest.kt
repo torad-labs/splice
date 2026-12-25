@@ -111,6 +111,23 @@ class AccountCredentialEligibilityTest {
     }
 
     @Test
+    fun `a refused login reads unproven once its hold has run out, until a turn is served on it`() {
+        val fixture = AccountPoolTest.Fixture()
+        val pool = fixture.pool(fixture.account("primary", primary = true))
+        fun credential() = pool.view(null).accounts.single().credential
+        assertFalse(credential().unproven)
+        pool.chosen("refused").markCredentialUnavailable()
+        assertFalse(credential().unproven, "it is held, which says more")
+
+        fixture.advanceWall(3 * 3_600_000L)
+        assertTrue(credential().unproven)
+        assertNull(credential().excludedUntilEpochMillis)
+
+        pool.chosen("asks-again").markTurnSucceeded()
+        assertFalse(credential().unproven)
+    }
+
+    @Test
     fun `only recovery-probe failures double the bounded auth hold`() {
         val fixture = AccountPoolTest.Fixture()
         val primary = fixture.account("primary", primary = true)

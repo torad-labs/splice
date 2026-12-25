@@ -105,8 +105,8 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
             },
             SessionEndingOf { endings[it] },
             conversations,
-            HeadServes { session, _ ->
-                when (session) {
+            HeadServes { session ->
+                when (session.id) {
                     in serving -> HeadStanding.SERVES
                     in refusing -> HeadStanding.HELD
                     else -> HeadStanding.UNKNOWN

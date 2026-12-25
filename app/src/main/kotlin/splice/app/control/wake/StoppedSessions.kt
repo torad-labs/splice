@@ -8,7 +8,7 @@ import splice.sessions.registry.SessionAvailability
 import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
 
-/** What a note calls the plan behind a limit that no request of splice's met. */
+/** What a note calls the plan behind a limit that no request of splice's met, for a session with no head of its own. */
 private const val OTHER_PLAN = "Your plan"
 
 // why: the client writes its error a moment after splice's row; a limit this much newer than the row is another one.
@@ -29,7 +29,7 @@ internal enum class HeadStanding {
 
 /** What the head that ended this session's request says of its own logins; a head without a pool cannot say. */
 internal fun interface HeadServes {
-    fun standing(session: String, ending: SessionEnding): HeadStanding
+    fun standing(session: StoppedSession): HeadStanding
 }
 
 /** One stopped session at one look. */
@@ -61,7 +61,7 @@ internal class StoppedSessions(
     fun standing(session: StoppedSession): HeadStanding = own(session) ?: elsewhere(session, read())
 
     private fun own(session: StoppedSession): HeadStanding? =
-        heads.standing(session.id, session.ending).takeIf { it != HeadStanding.UNKNOWN }
+        heads.standing(session).takeIf { it != HeadStanding.UNKNOWN }
 
     /** No head of splice's knows this plan, so the other sessions on the same route and model tell: an answer well
      *  after the newest refusal says it serves, and a refusal after this session's own reset that it is spent again. */
@@ -88,21 +88,28 @@ internal class StoppedSessions(
 
     private fun stopped(read: Read): StoppedSession? {
         val row = read.record.sessionId?.let(endingOf::endingOf)
-        val stop = read.end?.stop?.takeIf { it.unknown == null || closes(it, read.record, row) }
-        val said = stop?.takeIf { row == null || it.atMs - row.atMs > SAME_STOP_MS }
-        return (said?.let(::ending) ?: row)?.let { StoppedSession(read.record, it, read.end?.copy(stop = stop)) }
+        val waits = row != null && StoppedSession(read.record, row, null).waits
+        val stop = read.end?.stop?.takeIf { it.unknown == null || waits && closes(it, row) }
+        val said = stop?.takeIf { row == null || !tells(row, waits, it) }
+        return (said?.let { ending(it, read.record) } ?: row)
+            ?.let { StoppedSession(read.record, it, read.end?.copy(stop = stop)) }
     }
 
-    /** splice's own row says a plan limit ended the turn, so the error the client wrote for it counts in any words. */
-    private fun closes(stop: LimitStop, record: SessionRecord, row: SessionEnding?): Boolean =
-        row != null && StoppedSession(record, row, null).limited && stop.atMs - row.atMs in 0..SAME_STOP_MS
+    /** splice's own row says why the turn ended, so the error the client wrote for it counts in any words. */
+    private fun closes(stop: LimitStop, row: SessionEnding): Boolean = stop.atMs - row.atMs in 0..SAME_STOP_MS
 
-    private fun ending(stop: LimitStop): SessionEnding = SessionEnding(
+    /** Whether [row] says how the turn that wrote [stop] ended. A newer row with nothing to wait for is a subagent's
+     *  failure: it says nothing about the limit that its session stands at. */
+    private fun tells(row: SessionEnding, waits: Boolean, stop: LimitStop): Boolean =
+        stop.atMs - row.atMs <= SAME_STOP_MS && (waits || row.atMs <= stop.atMs)
+
+    /** A session launched on a head of its own waits for that head, whether or not a row of its says so. */
+    private fun ending(stop: LimitStop, record: SessionRecord): SessionEnding = SessionEnding(
         OutcomeTag.PLAN_LIMIT.wire,
         account = null,
         resetMs = stop.words.resetMs,
         atMs = stop.atMs,
-        head = OTHER_PLAN,
+        head = record.head ?: OTHER_PLAN,
     )
 }
 

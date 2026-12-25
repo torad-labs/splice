@@ -29,6 +29,9 @@ internal data class Status(
      *  its card an hour after its refusal, and a session that found its recovery probe running moved off it
      *  with only "account unavailable" for a reason. */
     val block: AccountBlock? = null,
+    /** The last sign-in was refused, the hold for it has run out, and nothing has succeeded since: the next turn may
+     *  ask this login, and nothing yet says that it will be served. */
+    val unproven: Boolean = false,
 )
 
 /** The login's state. Its hold is written to [kept] at each change and put back from it at the start, so a
@@ -159,6 +162,9 @@ internal data class State(
         probeToken = null,
         generation = generation + 1L,
     )
+
+    /** Whether this login was refused, its hold has run out [at], and nothing has succeeded on it since. */
+    fun unproven(at: Long): Boolean = hold?.let { it.untilEpochMillis <= at } == true
 
     /** This login's hold as a restart keeps it; null when nothing holds the login. */
     fun saved(): SavedLoginHold? =

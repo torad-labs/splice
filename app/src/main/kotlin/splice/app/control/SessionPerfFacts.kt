@@ -119,6 +119,16 @@ internal class SessionPerfFacts(
         )
     }
 
+    /** Whether a login of the head that turned [session] away can take it up now: one that is available, reads no
+     *  window full, and is not held for the model the session was refused. A head without a pool cannot say. */
+    fun serves(session: String, ending: SessionEnding): Boolean {
+        val head = ending.head?.let(heads::get)
+        val model = (head?.sources?.perf as? PerfStatsSource)?.sessionEndings?.endingFor(session)?.model
+        return head?.authSurface?.accountPool?.view(session)?.accounts.orEmpty().any { login ->
+            login.available && login.quota.readsFull == null && login.quota.holds.models.none { it.model == model }
+        }
+    }
+
     /** Each head's published endings, with the same head name and account projection the row reads. */
     fun observe(listener: SessionWakeEvent): List<AutoCloseable> = heads.mapNotNull { (head, managed) ->
         (managed.sources.perf as? PerfStatsSource)?.sessionEndings?.observe { tag, ended ->

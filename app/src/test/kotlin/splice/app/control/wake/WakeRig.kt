@@ -1,0 +1,116 @@
+// The pieces every wake test shares: made-up sessions, endings and conversations, and a seatd that only writes down
+// what it was asked. No text here comes from a real conversation.
+package splice.app.control.wake
+
+import kotlinx.coroutines.CoroutineScope
+import splice.app.control.SessionHeadPooled
+import splice.app.control.SessionTurnEnded
+import splice.app.control.SessionWake
+import splice.app.control.SessionWakeObservers
+import splice.app.control.SessionWakeOut
+import splice.app.control.SessionWakeSetting
+import splice.core.config.KnobWords
+import splice.core.perf.OutcomeTag
+import splice.core.util.WallClock
+import splice.sessions.http.SessionEnding
+import splice.sessions.http.SessionEndingOf
+import splice.sessions.registry.SessionAvailability
+import splice.sessions.registry.SessionClient
+import splice.sessions.registry.SessionListing
+import splice.sessions.registry.SessionProcess
+import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
+import splice.sessions.registry.SessionSource
+import splice.sessions.registry.SessionStatus
+import java.nio.file.Path
+
+internal const val HEAD = "test"
+internal const val STOPPED = 1_000L
+
+internal class FakeSeatd : WakeSender {
+    val sent = mutableListOf<Pair<String, String>>()
+    val keys = mutableListOf<String>()
+    val seats = mutableMapOf<String, Seat>()
+    val whileAsked = mutableMapOf<String, Runnable>()
+    var refusal: String? = null
+
+    override suspend fun seat(session: String): Seat {
+        whileAsked[session]?.run()
+        return seats[session] ?: Seat.Found(session)
+    }
+
+    override suspend fun send(seat: String, key: String, text: String): String? {
+        keys += key
+        if (refusal == null) sent += seat to text
+        return refusal
+    }
+}
+
+internal class FakeConversations : ConversationEnds {
+    val ends = mutableMapOf<String, ConversationEnd>()
+
+    /** What an untold session's conversation says: that it ends at the limit its row names. */
+    var otherwise: ConversationEnd? = ConversationEnd(WakeRig.stop(), null)
+
+    override fun read(record: SessionRecord): ConversationEnd? = ends[record.sessionId] ?: otherwise
+
+    override fun keepOnly(sessions: Set<String>) = Unit
+}
+
+internal class WakeRig(dir: Path, private val clock: WallClock) {
+    val ledger: Path = dir.resolve(SESSION_WAKES_FILE)
+    val seatd = FakeSeatd()
+    val conversations = FakeConversations()
+    val logged = mutableListOf<String>()
+    val endings = mutableMapOf<String, SessionEnding>()
+    val listed = mutableListOf<SessionRecord>()
+    val serving = mutableSetOf<String>()
+    var setting = KnobWords.WAKE_ON
+    var untouched = SessionTurnEnded { _, _ -> true }
+    var pooled = SessionHeadPooled { true }
+    var observers = SessionWakeObservers { emptyList() }
+
+    val woken: List<String> get() = seatd.sent.map { it.first }
+
+    fun wake(scope: CoroutineScope): SessionWake = SessionWake(
+        StoppedSessions(
+            object : SessionSource {
+                override fun read() = listed.toList()
+                override fun list() = SessionListing(listed)
+            },
+            SessionEndingOf { endings[it] },
+            conversations,
+            HeadServes { session, _ -> session in serving },
+        ),
+        SessionWakeOut(seatd, WakeLedger(ledger), SessionWakeSetting { setting }),
+        scope,
+        { logged += it },
+        SessionWakePolicy({ record, at -> untouched.untouched(record, at) }, clock, { pooled.pooled(it) }),
+        { observers.observe(it) },
+    )
+
+    /** Adds a live session that a limit stopped. */
+    fun stopped(id: String, resetMs: Long? = null, atMs: Long = STOPPED, midWork: Boolean = false) {
+        listed += session(id)
+        endings[id] = limit(resetMs, atMs)
+        conversations.ends[id] = ConversationEnd(stop(atMs, midWork), null)
+    }
+
+    companion object {
+        fun session(id: String, state: String = "idle", route: SessionRoute = SessionRoute.Door) = SessionRecord(
+            sessionId = id,
+            name = null,
+            status = SessionStatus(state),
+            route = route,
+            availability = SessionAvailability.LIVE,
+            process = SessionProcess(1, cwd = null, startedAt = null, updatedAt = 1, messagingSocketPath = null),
+            client = SessionClient(kind = null, version = "test"),
+        )
+
+        fun limit(resetMs: Long?, atMs: Long = STOPPED) =
+            SessionEnding(OutcomeTag.PLAN_LIMIT.wire, "one", resetMs, atMs, HEAD)
+
+        fun stop(atMs: Long = STOPPED, midWork: Boolean = false, asks: Boolean = false, answeredAtMs: Long? = null) =
+            LimitStop(atMs, LimitWords(null), gemini = false, model = null, midWork, asks, answeredAtMs)
+    }
+}

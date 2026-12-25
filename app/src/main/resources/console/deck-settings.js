@@ -38,7 +38,7 @@
     reasoning: ['reasoning', 'replayReasoning'],
     gates: ['maxInflight', 'maxQueued', 'maxRequestBytes', 'requestReadTimeoutMs', 'ingressReadIdleMs', 'materializationHeapBytes'],
     watch: ['stallLine'],
-    limits: ['planPoll', 'usageWarnPct', 'budgetDefaultAction', 'alerts', 'usageWarnTokens5h'],
+    limits: ['planPoll', 'usageWarnPct', 'budgetDefaultAction', 'sessionWake', 'alerts', 'usageWarnTokens5h'],
     mcp: ['mcpShare', 'mcpMove', 'mcpHarnesses', 'mcpImport', 'mcpIdleTimeoutMs', 'mcpUnshared', 'mcpMaxServers', 'mcpRequestTimeoutMs', 'mcpInitializeTimeoutMs'],
     modes: [],   // no setting of /api/config: its cards are the Splice Mods GET /api/modes lists (openModsModal)
     desktop: [], // no setting of /api/config: its rows are Claude Code Desktop Policy, GET /api/desktop/policy (deck-desktop-policy.js)

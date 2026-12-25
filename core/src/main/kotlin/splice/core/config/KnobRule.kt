@@ -97,6 +97,7 @@ internal enum class TextRule(val words: List<String>? = null) : KnobRule {
         override fun normalized(text: String): String = if (text.equals("off", ignoreCase = true)) "off" else "auto"
     },
     QUOTA(KnobWords.QUOTA_POLL),
+    SESSION_WAKE(KnobWords.SESSION_WAKE),
     REASONING(KnobWords.SHOW_REASONING),
     BUDGET(KnobWords.BUDGET_ACTIONS),
     EFFORT(KnobWords.EFFORT),

@@ -19,6 +19,13 @@ public object KnobWords {
     /** Whether splice reads each head's plan limits. */
     public val QUOTA_POLL: List<String> = listOf("auto", "off")
 
+    public const val WAKE_LIST: String = "list"
+    public const val WAKE_ON: String = "on"
+    public const val WAKE_OFF: String = "off"
+
+    /** Sessions stopped by a plan limit: only written down, woken, or left alone. */
+    public val SESSION_WAKE: List<String> = listOf(WAKE_LIST, WAKE_ON, WAKE_OFF)
+
     /** Where a model's reasoning shows: in the reply, in Claude Code's thinking block, or nowhere. */
     public val SHOW_REASONING: List<String> = listOf("text", "thinking", "off")
 

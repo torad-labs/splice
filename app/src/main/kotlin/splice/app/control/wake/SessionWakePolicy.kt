@@ -15,27 +15,69 @@ private val WAITING_ENDINGS = setOf(
     OutcomeTag.AUTH_MISSING.wire,
 )
 
+/** The notes that say the head serves again now, whatever reset the limit named. */
+private val SERVES_AGAIN = setOf(SessionNote.NEW_LOGIN, SessionNote.FREED)
+private val LIMIT_ENDINGS = setOf(OutcomeTag.PLAN_LIMIT.wire, OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire)
+
+/** Claude Code's word for a session that shows its person a question or a permission prompt. */
+private const val WAITING = "waiting"
+
+/** One stopped session as it reads now: its registration, how its last request ended, and how its conversation does. */
+internal data class StoppedSession(
+    val record: SessionRecord,
+    val ending: SessionEnding,
+    val conversation: ConversationEnd?,
+) {
+    val stop: LimitStop? get() = conversation?.stop
+    val limited: Boolean get() = ending.outcome in LIMIT_ENDINGS
+}
+
 /** Rechecks who owns a stopped conversation and whether its stated reset is due. */
 internal class SessionWakePolicy(
     private val turnEnded: SessionTurnEnded,
     val clock: WallClock = WallClock(System::currentTimeMillis),
     private val pooled: SessionHeadPooled = SessionHeadPooled { true },
 ) {
+    /** A door session has no head of its own: the head that ended its newest request is the one it waits for. */
     fun ready(head: String, record: SessionRecord, ending: SessionEnding, note: SessionNote, actedAt: Long): Boolean {
-        if (ending.head != head || record.head != head) return false
-        if (ending.atMs <= actedAt || !waiting(ending)) return false
-        val reset = ending.resumeAtMs ?: ending.resetMs
-        return note == SessionNote.NEW_LOGIN || reset?.let { it <= clock() } == true
+        val waitsHere = ending.head == head && (record.head ?: head) == head
+        return waitsHere && ending.atMs > actedAt && waiting(ending) && over(ending, note)
     }
 
-    fun held(record: SessionRecord, ending: SessionEnding, note: SessionNote, head: String): String? = when {
-        retryOwns(record, note, head) -> "its own retry"
-        !turnEnded.untouched(record, ending.atMs) -> "the person who took it up"
+    private fun over(ending: SessionEnding, note: SessionNote): Boolean =
+        note in SERVES_AGAIN || (ending.resumeAtMs ?: ending.resetMs)?.let { it <= clock() } == true
+
+    fun held(session: StoppedSession, note: SessionNote, head: String): String? = when {
+        retryOwns(session.record, note, head) -> "its own retry"
+        !turnEnded.untouched(session.record, session.ending.atMs) -> "the person who took it up"
+        !endsAtLimit(session) -> "itself, because its conversation does not end at a limit"
+        asksPerson(session) -> "the person whose answer it waits for"
         else -> null
+    }
+
+    /** Once per stop. A refusal that followed a wake is the same stop until the session has answered again, another
+     *  login joined, or a reset later than that wake has passed: a wake that only meets the limit again never loops. */
+    fun unhandled(session: StoppedSession, note: SessionNote, last: WakeLine?): Boolean =
+        last == null || (last.stoppedAtMs != session.ending.atMs && another(session, note, last.atMs))
+
+    private fun another(session: StoppedSession, note: SessionNote, handledAtMs: Long): Boolean = when {
+        !session.limited || note == SessionNote.NEW_LOGIN -> session.ending.atMs > handledAtMs
+        (session.stop?.answeredAtMs ?: 0L) > handledAtMs -> true
+        else -> note == SessionNote.RESET && (session.ending.resetMs ?: 0L) > handledAtMs
     }
 
     private fun waiting(ending: SessionEnding): Boolean =
         ending.resumeAtMs != null || ending.resetMs != null || ending.outcome in WAITING_ENDINGS
+
+    /** A subagent's limit is recorded under its session's id, so a limit counts only where the session's own
+     *  conversation ends on it. A client still inside its retry has not written that end yet. */
+    private fun endsAtLimit(session: StoppedSession): Boolean =
+        !session.limited || session.stop != null || session.record.status.state in IN_ITS_RETRY
+
+    private fun asksPerson(session: StoppedSession): Boolean {
+        val status = session.record.status
+        return status.waitingFor != null || status.state == WAITING || session.stop?.asksPerson == true
+    }
 
     private fun retryOwns(record: SessionRecord, note: SessionNote, head: String): Boolean =
         record.status.state in IN_ITS_RETRY && retryAtHead(note, head)

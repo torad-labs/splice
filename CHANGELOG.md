@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Splice wakes the sessions a plan limit stopped.** Once the limit is over, or another login can take over, each
+  stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work first, and
+  once per stop. A session that went on, was stopped by its person or waits for its person's answer is left alone. As
+  installed, splice only writes down whom it would wake, in `session-wakes.jsonl` in its state folder; set
+  `sessionWake = "on"`, or **Sessions stopped by a limit** under Settings → Usage alerts, to send the wakes. This also
+  works for Claude Desktop sessions, which the note at a new login never reached.
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the

@@ -98,10 +98,7 @@ class PerfEvidenceCoverageTest {
             assertTrue(read.coverage.issues.any { it.code == "evidence_coverage_gap" })
         }
         source.read(PerfEvidenceQuery(4_000L, 5_000L, "test")).use { assertTrue(it.complete) }
-        val segment = Files.newDirectoryStream(directory).use { paths ->
-            paths.first { RequestEvidenceFormat.isSegment(it.fileName.toString()) }
-        }
-        Files.delete(segment)
+        Files.delete(segment(directory))
         missingCoverage(source, "evidence_proof_segment_missing")
         now = 6_000L
         RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
@@ -111,6 +108,32 @@ class PerfEvidenceCoverageTest {
             assertTrue(AsyncFileIo.awaitDirectory(directory))
         }
         missingCoverage(source, "evidence_retention_expired")
+    }
+
+    @Test
+    fun `a segment deleted under a running writer is reported missing and the next line is kept`(@TempDir root: Path) {
+        var now = 1_000L
+        val directory = root.resolve("evidence")
+        val wall = WallClock { now }
+        RequestEvidenceFiles(directory, clock = wall, elapsed = ElapsedClock { now }).use { files ->
+            val writer = files.forHead("test")
+            assertTrue(files.startCoverage("test", "boot"))
+            assertTrue(writer.record(event("lost", PerfEventKind.REQUEST_ARRIVED, now)))
+            now = 2_000L
+            assertTrue(files.checkpointCoverage())
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
+            Files.delete(segment(directory))
+            now = 2_500L
+            assertTrue(writer.record(event("kept", PerfEventKind.REQUEST_FINISHED, now)))
+            now = 3_000L
+            assertTrue(files.checkpointCoverage())
+            assertTrue(AsyncFileIo.awaitDirectory(directory))
+        }
+        PerfEvidenceFileSource(directory, wall).read(PerfEvidenceQuery(1_000L, 3_000L, "test")).use { read ->
+            assertEquals(listOf("kept"), read.observations.map { it.stamp.observationId })
+            assertFalse(read.complete)
+            assertTrue(read.coverage.issues.any { it.code == "evidence_retention_expired" })
+        }
     }
 
     @Test
@@ -129,6 +152,10 @@ class PerfEvidenceCoverageTest {
             assertEquals(1_000L, read.coverage.observedMs)
             assertTrue(read.observations.isEmpty())
         }
+    }
+
+    private fun segment(directory: Path): Path = Files.newDirectoryStream(directory).use { paths ->
+        paths.first { RequestEvidenceFormat.isSegment(it.fileName.toString()) }
     }
 
     private fun missingCoverage(source: PerfEvidenceFileSource, reason: String) {

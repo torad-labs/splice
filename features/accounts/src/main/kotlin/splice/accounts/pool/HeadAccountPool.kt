@@ -150,6 +150,8 @@ public data class HeadAccountCredential(
     val ownerBlock: AccountBlock? = null,
     /** An expired token its own client renews the next time it runs: it cannot send, and nobody signs in again. */
     val renewable: Boolean = false,
+    /** Refused at its last sign-in, its hold run out, and not served since: selectable, and nothing says it works. */
+    val unproven: Boolean = false,
 )
 
 /** A head account's quota: its two windows and when they were observed, epoch SECONDS (the reset fields' unit), or

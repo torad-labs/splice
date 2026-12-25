@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Added
+- **Splice can wake more of the sessions a plan limit stopped, once you let it.** Sessions already continue by
+  themselves when you add an account, when the reset their provider stated has passed, and after a Splice restart cut
+  their wait. Splice now also sees when another login has room before that reset, and limits met by sessions that send
+  their requests past Splice, Gemini's in Claude Desktop among them. As installed it only writes those down, in
+  `session-wakes.jsonl` in its state folder. Pick **Wake** for **Sessions stopped by a limit** under Settings → Usage
+  alerts to have them woken too, or **Off** to stop every wake. Pick it there rather than writing `sessionWake` in
+  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so
+  `splice upgrade --rollback` would stop until you take the line out.
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
@@ -16,6 +24,15 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Changed
+- **Sessions that continue after a limit do so more carefully.** Two are woken a minute, those cut in the middle of work
+  first, and once per stop, from a minute after the stated reset, because some providers go on refusing for some
+  seconds. A session that meets the limit again right after its wake is woken a second time only once it has answered
+  since, another login joined, or a reset stated for at least ten minutes after that wake has passed. While Splice sees
+  that no login of the provider can serve it, it waits. One that waits for its person's answer, whose limit was over
+  more than a day ago, or where only a helper met the limit, is left alone. The note goes through the session's seatd seat where it has one.
+- **A Gemini session in Claude Desktop records a spent quota as an error, not as something the model said.** The words
+  are the same, and the console shows it as it shows Claude's own limits. A session that is already running does so
+  after its restart.
 - **The daemon spends less CPU collecting garbage, and its heap no longer shrinks below 1.5 GB.** As its live data
   shrank, Java held the heap near 600 MB and collected it every few seconds, up to a fifth of the daemon's CPU. The
   daemon now uses up to about 1 GB more memory. A machine with less than about 22 GB keeps the old minimum, 512 MB.

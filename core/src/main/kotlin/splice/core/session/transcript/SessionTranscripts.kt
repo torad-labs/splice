@@ -64,7 +64,8 @@ public data class TranscriptSource(
     val kind: String? = null,
     /** On a [TranscriptRole.PEER] message, the session that sent it, by the name it goes by. */
     val from: String? = null,
-    /** On an assistant message, the model that wrote it, as the client recorded it. */
+    /** On an assistant message, the model that wrote it, as the client recorded it; on an API error, the model it was
+     *  recorded for, when the client named one. */
     val model: String? = null,
     /** On the first message an assistant reply made (its text, else its first call), the reply's thinking: its thinking
      *  blocks' text in order, joined by a blank line, clipped and redacted like every text. Null when it had none. It

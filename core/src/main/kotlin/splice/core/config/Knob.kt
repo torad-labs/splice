@@ -199,6 +199,17 @@ public enum class Knob(
     // this switch neither changes TRACE nor exposes its instructions, tools or raw headers.
     TRANSCRIPT_VIEW("transcriptView", listOf(), KnobDefault.Flag(true), scope = KnobScope.GLOBAL),
 
+    // What splice does for a session a plan limit stopped. On "list", the default, it wakes it at a new login, at the
+    // reset splice's own row stated and after a hold a restart cut, and writes down whom else it would wake. "on"
+    // wakes those too, and "off" wakes nobody. Read live before every wake.
+    SESSION_WAKE(
+        "sessionWake",
+        listOf(),
+        KnobDefault.Text(KnobWords.WAKE_LIST),
+        scope = KnobScope.GLOBAL,
+        rule = TextRule.SESSION_WAKE,
+    ),
+
     // The two prompt stores that are splice's own to stop (Oct 10: the user decides how much splice keeps). Both ON
     // by default, both read LIVE by their writers, so a PATCH stops the next copy with no restart. Off keeps what is
     // already held until Delete now.

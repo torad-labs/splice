@@ -178,6 +178,7 @@ public class HeadAccountPools(private val evidenceLoads: EvidenceLoadFactory? = 
                     exclusionReason = account.credential.exclusionReason,
                     ownerBlock = account.credential.block,
                     renewable = account.credential.renewable,
+                    unproven = account.credential.unproven,
                 ),
             )
         },

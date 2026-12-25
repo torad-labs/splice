@@ -905,6 +905,13 @@ context_window = 1000000
 # quotaPollIntervalMs = "300000"                            # ms; how often a subscription provider re-polls usage (HOT, per wait)
 # maxInflight = "12"                                        # requests; concurrent turns per provider, 0 = unlimited (HOT, per admission)
 # maxQueued = "512"                                         # requests; admission queue cap, 0 = unlimited (HOT, per admission)
+# sessionWake = "list"                                      # HOT, global: sessions a plan limit stopped go on by
+#                                                           #     themselves at a new login and at their stated reset.
+#                                                           #     "on" also wakes them once another login has room or
+#                                                           #     other sessions are answered again; "list" only
+#                                                           #     writes those down; "off" wakes nobody.
+#                                                           #     Better set in the console: an older release refuses
+#                                                           #     this file while it names sessionWake
 # transcriptView = "true"                                  # HOT, global: read Claude Code's already-written
 #                                                           #     redacted conversation. The console switch sets
 #                                                           #     this false live; full request/response tracing

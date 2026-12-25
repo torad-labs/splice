@@ -32,6 +32,10 @@ public data class SessionEnding(
     public val resumeAtMs: Long? get() = (recovery.resumeAtMs ?: resetMs)
         .takeIf { outcome == OutcomeTag.RESTARTED.wire }
 
+    /** When the session can be told to go on: [marginMs] after a reset the provider stated, while splice's own time
+     *  for its next try stands as it is. */
+    public fun wakeAtMs(marginMs: Long): Long? = resetMs?.let { (resumeAtMs ?: it) + marginMs } ?: resumeAtMs
+
     internal fun json() = buildJsonObject {
         put("outcome", outcome)
         account?.let { put("account", it) }

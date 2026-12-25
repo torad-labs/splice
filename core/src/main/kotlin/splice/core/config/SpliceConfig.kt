@@ -106,6 +106,9 @@ public class SpliceConfig(
     /** Live console switch for reading Claude Code's already-written redacted transcript (V4-354). */
     public val transcriptView: Boolean get() = bool(Knob.TRANSCRIPT_VIEW)
 
+    /** What becomes of a session a plan limit stopped, one of [KnobWords.SESSION_WAKE]. Read LIVE, per wake. */
+    public val sessionWake: String get() = string(Knob.SESSION_WAKE).orEmpty()
+
     /** Whether a transcript's original is copied before a move to another model rewrites it. Read LIVE, per move. */
     public val keepTranscriptCopies: Boolean get() = bool(Knob.KEEP_TRANSCRIPT_COPIES)
 

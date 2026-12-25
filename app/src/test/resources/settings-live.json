@@ -6,6 +6,7 @@
   "quotaPollIntervalMs": 60000,
   "maxInflight": 12,
   "maxQueued": 512,
+  "sessionWake": "list",
   "transcriptView": true,
   "keepTranscriptCopies": true,
   "transcriptCopyDays": 14,

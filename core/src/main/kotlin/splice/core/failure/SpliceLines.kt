@@ -108,8 +108,11 @@ public data class WaitLine(val cause: FailureCause, val next: Recovery)
  *  ([answering]), and whether this line follows another in the same notice block ([again]). */
 public data class QuietTurn(val elapsedMs: Long, val answering: Boolean, val again: Boolean)
 
+/** What a waiting session is told to do once it can go on. */
+private const val CARRY_ON = "Continue where you left off."
+
 /** A note splice sends a session that is waiting on it. */
-public enum class SessionNote { NEW_LOGIN, RESET, RETRY }
+public enum class SessionNote { NEW_LOGIN, RESET, RETRY, FREED }
 
 /** Composes every [SpliceLine]: one line of one or two sentences, at most [MAX_LINE] characters, that says what
  *  happened and what happens next. Times read through [time], in the machine's zone with its abbreviation. */
@@ -193,9 +196,10 @@ internal class SpliceLines(time: LocalTimeText = LocalTimeText()) {
 
     /** The note a waiting session reads. */
     fun note(note: SessionNote, facts: LineFacts): SpliceLine = when (note) {
-        SessionNote.NEW_LOGIN -> fit("${facts.head} has a new login", null, "Continue where you left off.")
-        SessionNote.RETRY -> fit("${facts.head} can be tried again", null, "Continue where you left off.")
-        SessionNote.RESET -> fit("${facts.head}'s stated reset has passed", null, "Continue where you left off.")
+        SessionNote.NEW_LOGIN -> fit("${facts.head} has a new login", null, CARRY_ON)
+        SessionNote.RETRY -> fit("${facts.head} can be tried again", null, CARRY_ON)
+        SessionNote.FREED -> fit("${facts.head} takes requests again", null, CARRY_ON)
+        SessionNote.RESET -> fit("${facts.head}'s stated reset has passed", null, CARRY_ON)
     }
 
     private fun said(cause: FailureCause, at: Position, facts: LineFacts, ongoing: Boolean): Said = when (cause) {

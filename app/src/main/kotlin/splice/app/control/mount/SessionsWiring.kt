@@ -12,7 +12,16 @@ import splice.app.control.SessionMountPorts
 import splice.app.control.SessionPerfFacts
 import splice.app.control.SessionWake
 import splice.app.control.SessionWakeObservers
+import splice.app.control.SessionWakeOut
+import splice.app.control.SessionWakeSetting
 import splice.app.control.TranscriptLimitEnding
+import splice.app.control.wake.HeadServes
+import splice.app.control.wake.LimitTail
+import splice.app.control.wake.SESSION_WAKES_FILE
+import splice.app.control.wake.SeatdWakeSender
+import splice.app.control.wake.SessionWakePolicy
+import splice.app.control.wake.StoppedSessions
+import splice.app.control.wake.WakeLedger
 import splice.client.resume.ModelMoves
 import splice.client.resume.MovingTrust
 import splice.client.transcript.MovedTranscripts
@@ -36,6 +45,7 @@ import splice.sessions.http.moves.MoveLedger
 import splice.sessions.http.teams.TeamSource
 import splice.sessions.http.teams.TerminalSource
 import splice.sessions.note.PeerNoteSocket
+import splice.sessions.peercontrol.ProcessSeatdCommandRunner
 import splice.sessions.registry.FeedbackDrafts
 import splice.sessions.registry.RecordedSessions
 import splice.sessions.registry.SEEN_SESSIONS_DIR
@@ -93,18 +103,28 @@ internal class SessionsWiring(
         },
     )
 
-    /** What a login added after a plan limit does for the sessions it stopped. Null with no session registry. */
+    /** Wakes the sessions a plan limit stopped once it is over. Null with no session registry. */
     val sessionWake = sessions?.let {
         val io = ProcessDispatchers().io()
-        val ended = TranscriptLimitEnding(config, TranscriptReader(), TranscriptRoots(sessionHeads))
+        val reader = TranscriptReader()
+        val roots = TranscriptRoots(sessionHeads)
         SessionWake(
-            it,
-            perfFacts.endingOf(includeExpired = true),
-            PeerNoteSocket(io),
+            StoppedSessions(
+                it,
+                perfFacts.endingOf(includeExpired = true),
+                LimitTail(config, reader, roots, log),
+                HeadServes(perfFacts::standing),
+            ),
+            SessionWakeOut(
+                SeatdWakeSender(ProcessSeatdCommandRunner(config.statePaths.envReader, io)),
+                PeerNoteSocket(io),
+                WakeLedger(config.statePaths.stateDir.resolve(SESSION_WAKES_FILE)),
+                SessionWakeSetting { config.getConfig().sessionWake },
+            ),
             LifecycleScope(io),
             log,
-            splice.app.control.wake.SessionWakePolicy(
-                ended,
+            SessionWakePolicy(
+                TranscriptLimitEnding(config, reader, roots),
                 pooled = SessionHeadPooled { head ->
                     (books.all()[head]?.accounts?.view(null)?.accounts?.size ?: 0) > 1
                 },

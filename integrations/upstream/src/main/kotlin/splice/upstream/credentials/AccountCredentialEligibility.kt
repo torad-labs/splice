@@ -67,6 +67,7 @@ internal class AccountCredentialEligibility(
             renewable = !current.credentialPresent && current.renewable,
             // The block stands past the hold's time: only a served turn or another account's credential ends it.
             block = current.hold?.block,
+            unproven = current.unproven(at),
         )
     }
 

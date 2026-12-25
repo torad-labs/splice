@@ -13,7 +13,7 @@ import splice.storage.config.ConfigService
 
 // why: Claude Code writes a turn's limit as its own API error record, which the reader pages as a system message
 // opening with these words; the perf row already says the ending was the limit.
-private const val LIMIT_ERROR = "API error"
+internal const val LIMIT_ERROR = "API error"
 
 // why: the limit's error, the client's own "continuing automatically" line and the prompt it writes back after them
 // all sit in a turn's last few messages; this many covers them with room.

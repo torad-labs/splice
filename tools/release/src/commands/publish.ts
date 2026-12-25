@@ -9,7 +9,7 @@
 //
 // The bundle's launcher must name the version being published, the same marker `release accept` pins the jar against,
 // so a run's artifact can never go up under another version's folder. src/lib/downloads.ts does the rest: every file
-// checked against sha256sums.txt, a published version refused, and the list written last.
+// checked against sha256sums.txt, a published version refused unless it is this very release, and the list written last.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -89,6 +89,14 @@ export interface PrePushScope {
   readonly summary: string;
 }
 
+/** What the build scripts read of the changed paths, beyond the folder each script configures. */
+export interface OutsideReaders {
+  /** The modules whose build or unit tests read a changed path, each with why. */
+  readonly modules: ReadonlyMap<string, string>;
+  /** Why a law suite reads a changed path, or undefined when none does. */
+  readonly law: string | undefined;
+}
+
 export interface ScopeInput {
   readonly legs: readonly Leg[];
   /** Gradle project paths, as settings.gradle.kts names them, e.g. ":core". */
@@ -103,6 +111,8 @@ export interface ScopeInput {
   readonly scope?: ScopeRules;
   /** What a changed version catalog makes the push run, as the caller read it. Absent: a changed catalog checks every module. */
   readonly catalog?: CatalogImpact;
+  /** What the build scripts read of the changed paths, as the caller read them. Absent: only the scope file's laws read outside a module. */
+  readonly readers?: OutsideReaders;
 }
 
 /** A leg that depends on the fat jar. */
@@ -163,7 +173,7 @@ export function prePushScope(input: ScopeInput): PrePushScope {
   const scope = input.scope ?? repoScope();
   const { changed } = input;
   const graph = input.graph ?? new Map();
-  const selection = select({ changed, modules: input.modules, moduleOf: input.moduleOf, graph, scope, ...(input.catalog === undefined ? {} : { catalog: input.catalog }) });
+  const selection = select({ changed, modules: input.modules, moduleOf: input.moduleOf, graph, scope, ...(input.catalog === undefined ? {} : { catalog: input.catalog }), ...(input.readers === undefined ? {} : { readers: input.readers.modules }) });
   const consoleOnly = !selection.full && selection.modules.length === 1 && selection.modules[0] === ":app" && onlyConsoleAssets(changed);
   const docsOnly = selection.docsOnly;
   const modules = docsOnly ? [] : selection.modules;
@@ -180,8 +190,8 @@ export function prePushScope(input: ScopeInput): PrePushScope {
     if (selection.full) return { kind: "module", name: module, selected: true, why: selection.why ?? "a changed path affects every module" };
     if (touched.has(module)) {
       const files = changed.filter((path) => input.moduleOf(path) === module);
-      const catalog = selection.reasons?.get(module);
-      const why = files.length === 0 ? (catalog ?? "a changed catalog entry selects it") : `the push changes ${listed(files)}${catalog === undefined ? "" : `, and ${catalog}`}`;
+      const read = selection.reasons?.get(module);
+      const why = files.length === 0 ? (read ?? "a changed catalog entry selects it") : `the push changes ${listed(files)}${read === undefined ? "" : `, and ${read}`}`;
       return { kind: "module", name: module, selected: true, why };
     }
     if (selected.has(module)) {
@@ -194,14 +204,15 @@ export function prePushScope(input: ScopeInput): PrePushScope {
   const checkDecisions = input.legs.map((leg) => legDecision(leg, changed));
   const inScope = input.legs.filter((_, index) => checkDecisions[index]?.selected === true);
   const lawHit = changed.map((path) => ({ path, rule: lawRule(path, scope) })).find((hit) => hit.rule !== undefined);
-  const laws = !docsOnly && lawHit?.rule !== undefined;
+  const lawWhy = lawHit?.rule === undefined ? input.readers?.law : `${lawHit.path} ${lawHit.rule.why}`;
+  const laws = !docsOnly && lawWhy !== undefined;
   const buildLogicChanged = changed.some((path) => path.startsWith("build-logic/"));
   const extra: Decision[] = [
     {
       kind: "check",
       name: LAW_SUITES_TASK,
       selected: laws,
-      why: laws ? `${lawHit?.path} ${lawHit?.rule?.why}` : docsOnly ? "every changed path is prose no law reads" : "no changed path is an input of a law",
+      why: laws ? lawWhy : docsOnly ? "every changed path is prose no law reads" : "no changed path is an input of a law",
     },
     {
       kind: "check",

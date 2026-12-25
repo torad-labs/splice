@@ -17,9 +17,11 @@ env:
 permissions:
   contents: read
 
+# A pull request's new push replaces its running check. On main the running check finishes and only the newest waiting one
+# follows it, so main keeps getting a verdict however fast merges land.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.workflow == 'ci' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The existing required context joins exact-candidate receipts, not advisory coverage or Docker.

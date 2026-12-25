@@ -71,7 +71,7 @@ jobs:
             exit 0
           fi
           if [ "$is_published" = "true" ]; then
-            echo "release: v${version} is listed on splice.torad.ai/download without git tag v${version} — create the tag at the released commit or bump the version" >&2
+            echo "release: v${version} is listed on splice.torad.ai/download without git tag v${version} — re-run the failed jobs of the run that published it (it uploads nothing again, then checks and tags), create the tag at the released commit, or bump the version" >&2
             exit 1
           fi
           if [ "$has_tag" = "true" ]; then

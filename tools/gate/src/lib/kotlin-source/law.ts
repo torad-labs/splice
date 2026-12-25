@@ -13,8 +13,8 @@ import {
 
 // ─── The law task's direct doc inputs ─────────────────────────────────────────────────────────────
 
-/** Only direct files and directories in lawTest's inputs belong to the law alone. A second mention outside
- *  those arguments, an unreadable script or interpolation keeps the ordinary build-input fallback. */
+/** Only direct files and directories in lawTest's inputs, and the roots of its ReadSet, belong to the law alone. A second
+ *  mention outside those arguments, an unreadable script or interpolation keeps the ordinary build-input fallback. */
 export function outsideLawInputs(text: string): readonly string[] {
   const ok = closed(text, false);
   const tree = kotlinParser.parse(text);
@@ -41,12 +41,36 @@ export function outsideLawInputs(text: string): readonly string[] {
     for (const entry of lambdas) if (entry.call && isLawTaskCall(entry.call, entry.node, text)) lawLambdas.add(entry.node.id);
     const other: string[] = [];
     for (const entry of strings) {
-      if (!isExemptLawInput(entry.node, lawLambdas, text)) other.push(entry.value);
+      if (!isExemptLawInput(entry.node, lawLambdas, text) && !isReadSetRoot(entry.node)) other.push(entry.value);
     }
     return other;
   } finally {
     tree.delete();
   }
+}
+
+/** The call [node] is an argument of. */
+function callHolding(node: TsNode): TsNode | undefined {
+  const args = node.parent?.type === "value_argument" ? node.parent.parent : null;
+  const suffix = args?.type === "value_arguments" ? args.parent : null;
+  const call = suffix?.type === "call_suffix" ? suffix.parent : null;
+  return call?.type === "call_expression" ? call : undefined;
+}
+
+function calleeOf(call: TsNode): string | undefined {
+  const callee = childrenOf(call)[0];
+  return callee && navigationPath(callee)?.names.join(".");
+}
+
+/** A root in `splice.lawsuite.ReadSet.declare(project, tasks.named<Test>("lawTest"), listOf("root", ...))`. */
+export function isReadSetRoot(stringNode: TsNode): boolean {
+  const list = callHolding(stringNode);
+  const declare = list && callHolding(list);
+  if (!list || !declare || calleeOf(list) !== "listOf" || calleeOf(declare) !== "splice.lawsuite.ReadSet.declare") return false;
+  const suffix = kotlinCallSuffix(declare);
+  const args = suffix && directChild(suffix, "value_arguments");
+  const task = args && namedOf(args).filter((n) => n.type === "value_argument")[1];
+  return task?.text.replace(/\s+/g, "") === 'tasks.named<Test>("lawTest")';
 }
 
 export function enclosingCallForLambda(lambda: TsNode): TsNode | undefined {

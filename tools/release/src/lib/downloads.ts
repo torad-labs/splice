@@ -6,9 +6,12 @@
 //   1. every file the release's sha256sums.txt names is read from dist/ and checked against its sum, so a release
 //      that does not match its sums is refused before anything is written;
 //   2. a version the list already names is refused: a published version never changes, which is why its files are
-//      cached for a year;
+//      cached for a year. The very release that is up is no change, so publishing it again writes nothing and succeeds:
+//      that is how a run that failed after the upload is finished;
 //   3. the files go up, then sha256sums.txt, then the list with the release at its head. Until the list lands no
-//      client is pointed at the version, so an upload that dies halfway leaves only files nobody asks for.
+//      client is pointed at the version, so an upload that dies halfway leaves only files nobody asks for. The list is
+//      read again after the upload and replaced only while it is still the one read, so a release someone else published
+//      meanwhile, a beta from a maintainer's machine beside release.yml, stays in it.
 //
 // The store is the bucket seen through R2's S3 API, or memory in the tests. Not wrangler: `wrangler r2 object put`
 // refuses an object over 300 MiB, and the jar with every platform is about 450 MB, so the S3 store sends it in parts.
@@ -27,8 +30,10 @@ const FILE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
 /** The bucket as publish needs it: read one object, or write one with its content type. */
 export interface Store {
-  get(key: string): Promise<Uint8Array | null>;
+  get(key: string): Promise<{ bytes: Uint8Array; etag: string } | null>;
   put(key: string, bytes: Uint8Array, meta: { contentType: string }): Promise<void>;
+  /** Write [key] only while it is still the object [etag] names, or still missing when [etag] is null; false when it is not. */
+  replace(key: string, bytes: Uint8Array, meta: { contentType: string }, etag: string | null): Promise<boolean>;
 }
 
 /** Where the bucket's S3 API answers and the key pair that signs for it. */
@@ -66,17 +71,20 @@ function boundFiles(dist: string): Map<string, Uint8Array> | Error {
   return files;
 }
 
-async function listed(store: Store): Promise<Listed[] | Error> {
-  const bytes = await store.get(LIST);
-  if (!bytes) return [];
+async function listed(store: Store): Promise<{ list: Listed[]; etag: string | null } | Error> {
+  const found = await store.get(LIST);
+  if (!found) return { list: [], etag: null };
   try {
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(found.bytes));
     if (!Array.isArray(parsed)) return new Error(`${LIST} in ${BUCKET} is not a list`);
-    return parsed as Listed[];
+    return { list: parsed as Listed[], etag: found.etag };
   } catch (error) {
     return new Error(`${LIST} in ${BUCKET} is not JSON: ${(error as Error).message}`);
   }
 }
+
+/** How often publish reads the list again when another publish replaced it first. */
+const LIST_TRIES = 5;
 
 /** Put the release built in [dist] on splice.torad.ai/download as v[version]; undefined when it is there, an Error when not. */
 export async function publish(store: Store, release: { version: string; dist: string; now: () => Date }): Promise<Error | undefined> {
@@ -85,16 +93,27 @@ export async function publish(store: Store, release: { version: string; dist: st
   const tag = `v${version}`;
   const files = boundFiles(dist);
   if (files instanceof Error) return files;
-  const list = await listed(store);
-  if (list instanceof Error) return list;
-  if (list.some((r) => r.tag_name === tag)) return new Error(`${tag} is already published; a published version never changes`);
+  const sums = new Uint8Array(readFileSync(join(dist, SUMS)));
+  const names = (list: readonly Listed[]) => list.some((r) => r.tag_name === tag);
+  const refused = new Error(`${tag} is already published; a published version never changes`);
+  const before = await listed(store);
+  if (before instanceof Error) return before;
+  if (names(before.list)) {
+    const published = await store.get(`${tag}/${SUMS}`);
+    return published && Buffer.from(published.bytes).equals(sums) ? undefined : refused;
+  }
 
   for (const [name, bytes] of files) await store.put(`${tag}/${name}`, bytes, { contentType: contentType(name) });
-  await store.put(`${tag}/${SUMS}`, new Uint8Array(readFileSync(join(dist, SUMS))), { contentType: contentType(SUMS) });
+  await store.put(`${tag}/${SUMS}`, sums, { contentType: contentType(SUMS) });
   const entry: Listed = { tag_name: tag, prerelease: version.includes("-"), draft: false, published_at: now().toISOString() };
-  const next = new TextEncoder().encode(`${JSON.stringify([entry, ...list], null, 2)}\n`);
-  await store.put(LIST, next, { contentType: "application/json" });
-  return undefined;
+  for (let tries = 0; tries < LIST_TRIES; tries++) {
+    const current = await listed(store);
+    if (current instanceof Error) return current;
+    if (names(current.list)) return refused;
+    const next = new TextEncoder().encode(`${JSON.stringify([entry, ...current.list], null, 2)}\n`);
+    if (await store.replace(LIST, next, { contentType: "application/json" }, current.etag)) return undefined;
+  }
+  return new Error(`${LIST} was replaced by another publish ${LIST_TRIES} times in a row; publish ${tag} again`);
 }
 
 /** The keyring entry holding the S3 access of a token scoped to the splice-releases bucket. */
@@ -148,18 +167,30 @@ export function resolveAccess(env: Record<string, string | undefined> = process.
 }
 
 const PART = 64 * 1024 * 1024;
+const SIGNED_SECONDS = 300;
 
-/** The splice-releases bucket through R2's S3 API. A file goes up in parts of 64 MiB, four at a time. */
+/** The splice-releases bucket through R2's S3 API. A file goes up in parts of 64 MiB, four at a time. Bun's client neither
+ *  reads an object together with its etag nor writes on a condition, so those two are plain requests to a signed URL. */
 export function s3Store(access: S3Access): Store {
   const client = new Bun.S3Client({ ...access, bucket: BUCKET, region: "auto" });
   return {
     async get(key) {
-      try {
-        return await client.file(key).bytes();
-      } catch (failed) {
-        if ((failed as { code?: unknown }).code === "NoSuchKey") return null;
-        throw new Error(`reading ${BUCKET}/${key} failed: ${failed instanceof Error ? failed.message : String(failed)}`);
-      }
+      // identity: a reply compressed on the way carries a weak etag, which no If-Match accepts.
+      const reply = await fetch(client.presign(key, { method: "GET", expiresIn: SIGNED_SECONDS }), { headers: { "accept-encoding": "identity" } });
+      if (reply.status === 404) return null;
+      const etag = reply.headers.get("etag");
+      if (!reply.ok || !etag) throw new Error(`reading ${BUCKET}/${key} failed: HTTP ${reply.status}`);
+      return { bytes: await reply.bytes(), etag };
+    },
+    async replace(key, bytes, meta, etag) {
+      const reply = await fetch(client.presign(key, { method: "PUT", expiresIn: SIGNED_SECONDS }), {
+        method: "PUT",
+        body: bytes,
+        headers: { "content-type": meta.contentType, ...(etag === null ? { "if-none-match": "*" } : { "if-match": etag }) },
+      });
+      if (reply.status === 412) return false;
+      if (!reply.ok) throw new Error(`writing ${BUCKET}/${key} failed: HTTP ${reply.status}`);
+      return true;
     },
     async put(key, bytes, meta) {
       const writer = client.file(key).writer({ type: meta.contentType, partSize: PART, queueSize: 4, retry: 3 });

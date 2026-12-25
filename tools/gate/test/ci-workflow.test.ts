@@ -14,6 +14,13 @@ test('the existing required context joins all worker results without advisory wo
  expect(workflow.jobs.platforms.uses).toBe('./.github/workflows/platforms.yml');
  expect(workflow.jobs.macos.strategy['fail-fast']).toBe(false);
 });
+test("a merge lets main's running check finish, and a pull request's new push replaces its own", () => {
+  const { concurrency } = workflow as unknown as { concurrency: Record<string, string> };
+  const cancels = (event_name: string) =>
+    new Function("github", `return ${/^\$\{\{(.*)\}\}$/.exec(concurrency["cancel-in-progress"]!)![1]}`)({ workflow: "ci", event_name });
+  expect(cancels("push")).toBe(false);
+  expect(cancels("pull_request")).toBe(true);
+});
 test("only a successful PR selection of no macOS lanes permits a skipped result", () => {
   const check = workflow.jobs.gate.steps[0].run;
   function passes(overrides: Record<string, string>) {

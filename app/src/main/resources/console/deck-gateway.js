@@ -260,13 +260,13 @@
       h('span', 'gw-panel-sub', 'Choose which models each subscription advertises on /door/v1/models. Existing sessions keep working even if a model is hidden.'),
     );
     head.append(title);
-    panel.append(head);
 
     if (banner.text) {
       const note = h('div', 'gw-note ' + banner.tone, banner.text);
       note.setAttribute('role', 'status');
-      panel.append(note);
+      head.append(note);
     }
+    panel.append(head);
 
     // Toolbar
     const bar = h('div', 'gw-toolbar');

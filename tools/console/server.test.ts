@@ -213,7 +213,12 @@ test("server.html says when a revoke or an offboarding is refused, and never dra
 
     s.answers["GET /api/server/status"] = refused("the server state cannot be read");
     await page.reload();
-    await expect(body).toHaveText("the server state cannot be read", { timeout: 10_000 });
+    await expect(body).toHaveText("Server state could not be read: the server state cannot be read", { timeout: 10_000 });
+    // it answered, with a refusal: only silence is "Not answering"
+    await expect(page.locator("#srvStatus")).toContainText("Not read");
+    await page.route("**/api/server/status", (r) => r.abort());
+    await page.reload();
+    await expect(page.locator("#srvStatus")).toContainText("Not answering", { timeout: 10_000 });
   } finally {
     await page.close();
     s.stop();

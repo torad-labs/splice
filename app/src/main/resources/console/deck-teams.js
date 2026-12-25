@@ -47,7 +47,6 @@
   // past two days an age reads in days (the shell's ago), so a team ended last week says 9 d, not 216 h
   const ago = ms => (ms < 60000 ? 'now' : Deck.ago(ms));
   const ROLES = ['Lead', 'Builder', 'Reviewer', 'Cases', 'Coordinator'];
-  const STATE = { working: 'Working', needs: 'Needs you', idle: 'Idle', stalled: 'Stalled', stopped: 'Stopped', starting: 'Starting' };
   const LAMP = { working: 'working', needs: 'needs', idle: 'idle', stalled: 'stalled', stopped: 'ended', starting: 'next' };
   const GO = '<svg class="ico" viewBox="0 0 24 24"><path d="M8 16L16 8M10 8h6v6"/></svg>';
   const MSG = '<svg class="ico" viewBox="0 0 24 24"><path d="M5 8h14M15 3.5L19.5 8 15 12.5M19 16H5M9 11.5L4.5 16 9 20.5"/></svg>';
@@ -86,7 +85,7 @@
     return {
       id: slot.id, slot, session: slot.session || null, name: (s && (s.name || s.title)) || slot.id, role: slot.role || 'Builder', lead: !!slot.lead,
       head: slot.head, model: slot.model || (s && (s.served_model || s.model)) || null, login: loginOf(slot.head, slot.account || (s && s.account)),
-      state, instructions: slot.instructions || '', last: s && s.last ? s.last.text : '',
+      state, word: state === 'stopped' ? 'Stopped' : Deck.stateWord(state, !!s && s.availability === 'stale'), instructions: slot.instructions || '', last: Deck.lastSaid(s && s.last),
       ask: ask && ask.choices.length ? ask : null,
       waiting: state === 'needs' ? (s && s.waiting_for) || 'Needs you' : null,
       sinceMs: s && s.status_updated_at ? Date.now() - s.status_updated_at : 0,
@@ -211,7 +210,7 @@
     const top = h('span', 'mb-top'); top.append(Deck.lamp(LAMP[m.state] || 'idle'), h('span', 'mb-name', m.name));
     const meta = h('span', 'mb-meta'), mod = h('span'); mod.append(!m.model ? provName(m.head) || modelName(null) : modelName(m.model));
     meta.append(mod, h('b', '', `${kfmt(m.week.requests)} req`));
-    const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? 'Stopped' : m.last || STATE[m.state];
+    const last = m.state === 'needs' ? `Needs you · ${m.ask ? m.ask.question : m.waiting}` : m.state === 'stopped' ? m.word : m.last || m.word;
     b.append(goMark(), h('span', 'mb-role', m.role), top, meta, h('span', 'mb-last', last));
     return b;
   }
@@ -677,9 +676,9 @@
       else r.append(h('div', 'lr-nm', m.waiting || 'Needs you'), h('span'), h('div', 'last', 'Its terminal shows the choices; open it in Sessions to answer.'));
       body.append(r);
     }
-    if (failed) { const r = h('div', 'lr'); r.append(h('div', 'lr-why', failed.said)); body.append(r); }
+    if (failed) { const r = h('div', 'lr'); r.append(h('div', 'lr-why', failed.said)); if (failed.words) r.append(h('div', 'last', 'Your words are kept under Message below.')); body.append(r); }
     { const r = h('div', 'lr'), f = h('div', 'figs'); f.classList.add('span-all');
-      [[STATE[m.state], m.state === 'working' || m.state === 'needs' ? `Status · ${ago(m.sinceMs)}` : 'Status'], [kfmt(m.week.requests), 'Requests · 7 d'], [kfmt(m.week.outputTokens), 'Output tokens · 7 d'], [usd(m.week.apiValue), 'API value · 7 d']]
+      [[m.word, m.state !== 'stopped' && m.sinceMs ? `Status · ${ago(m.sinceMs)}` : 'Status'], [kfmt(m.week.requests), 'Requests · 7 d'], [kfmt(m.week.outputTokens), 'Output tokens · 7 d'], [usd(m.week.apiValue), 'API value · 7 d']]
         .forEach(([v, w]) => { const d = h('div'); d.append(h('b', '', v), h('span', '', w)); f.append(d); });
       r.append(f); body.append(r); }
     if (m.last) { const r = h('div', 'lr'); r.append(h('div', 'lr-nm', 'Last message'), h('span'), h('div', 'last', m.last)); body.append(r); }

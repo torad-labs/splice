@@ -213,26 +213,32 @@
     const heads = (res.ok && res.body && res.body.heads) || [];
     return SPLICE.providers.flatMap(p => heads.filter(hd => hd.key === p.route).map(hd => ({ ...hd, key: p.key })));
   }
-  /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value */
+  /** today since this browser's midnight, by hour, on the providers [pick] chooses: requests, what they cost, their value.
+   *  hours holds each hour's share of the busiest, or null where there is no reading: an hour splice has not read on
+   *  every one of those providers, or one still to come. */
   function todayOf(pick) {
     const from = new Date(); from.setHours(0, 0, 0, 0);
-    const hours = new Array(24).fill(0);
+    const upTo = Math.floor((Date.now() - +from) / HOUR) + 1, at = t => Math.floor((t - +from) / HOUR);
+    const hours = new Array(24).fill(0), unread = new Set();
+    let whole = econ.length > 0;                      // splice answered with the day, not with a part still loading
     let requests = 0, dollars = 0, value = 0, pending = false, notRead = false;
     for (const hd of econ) {
       if (!pick(hd.key)) continue;
       if (hd.read_pending) pending = true;
       else if (hd.unavailable || (hd.not_read_hours || []).some(t => t >= +from)) notRead = true;
+      if (hd.read_pending || hd.unavailable) whole = false;
+      for (const t of hd.not_read_hours || []) unread.add(at(t));
       for (const b of hd.buckets || []) {
         if (b.hour < +from) continue;
-        const i = Math.floor((b.hour - +from) / HOUR);
+        const i = at(b.hour);
         if (i >= 0 && i < 24) hours[i] += b.turns || 0;
         requests += b.turns || 0; dollars += b.cost_usd || 0; value += b.plan_value_usd || 0;
       }
     }
-    const max = Math.max(1, ...hours);
+    const known = i => whole && i < upTo && !unread.has(i), max = Math.max(1, ...hours.filter((_, i) => known(i)));
     // why today has no figure to show, in a sentence; empty when every hour of it was read
     const missing = pending ? 'Today’s usage is still loading' : notRead ? 'Part of today’s history could not be read' : '';
-    return { requests, dollars, value, missing, counts: hours, hours: hours.map(v => v / max), upTo: Math.floor((Date.now() - +from) / HOUR) + 1 };
+    return { requests, dollars, value, missing, hours: hours.map((v, i) => (known(i) ? v / max : null)), upTo };
   }
 
   /* ---------- time: the field is a time axis, from now to the end of the furthest day an account comes back ---------- */
@@ -272,6 +278,7 @@
     const base = lanesEl.offsetTop + centre.offsetTop + lanesEl.offsetHeight;
     const done = timeline.today.hours.slice(0, timeline.today.upTo);
     done.forEach((v, i, all) => {
+      if (v === null) return;
       const hr = i - all.length + (NOWH % 1), b = h('span', 'past');
       b.style.setProperty('--x', (xAt(hr) + 1) + 'px'); b.style.setProperty('--w', Math.max(1, pph - 2) + 'px');
       b.style.setProperty('--y', base + 'px'); b.style.setProperty('--v', v); marks.append(b);
@@ -632,13 +639,14 @@
     const s = $('#today'), t = timeline.today, n = timeline.accounts.length;
     const sc = scopeLabel();
     s.textContent = '';
-    s.append(h('h2', 'eyebrow', sc ? 'Today on ' + sc : 'Today'));
+    s.append(h('h2', 'eyebrow', sc ? 'Requests today on ' + sc : 'Requests today'));
     const shown = econ.length && !t.missing;
     left.req = h('div', 'big', shown ? fmt(t.requests) : '—');
     left.spend = h('div', 'mono small quiet', econRead === null ? 'Today’s usage is still loading' : !econ.length ? 'Today’s usage could not be read' : t.missing || money(t.dollars) + ' spent' + (t.value ? ' · ' + money(t.value) + ' at API prices' : ''));
-    const bars = h('div', 'bars'); bars.setAttribute('aria-label', 'Requests by hour');
-    left.bars = [];
-    for (let i = 0; i < 24; i++) { const b = h('i'); b.style.setProperty('--v', t.hours[i] ?? 0); bars.append(b); left.bars.push(b); }
+    const bars = h('div', 'bars'); bars.setAttribute('role', 'img');
+    const past = t.hours.slice(0, t.upTo), gaps = past.filter(v => v === null).length;
+    bars.setAttribute('aria-label', 'Requests by hour' + (!gaps ? '' : gaps === past.length ? ', none read yet' : `, ${Deck.count(gaps, 'hour')} not read`));
+    for (const v of t.hours) { const b = h('i', v === null ? 'is-unread' : ''); if (v !== null) b.style.setProperty('--v', v); bars.append(b); }
     const atLim = timeline.accounts.filter(a => a.state === 'limit').length, out = timeline.accounts.filter(a => a.state === 'out').length;
     const k1 = h('div', 'kv'); k1.append(h('span', 'quiet', 'Logins at a limit'), h('span', 'mono', atLim + ' of ' + n));
     const k2 = h('div', 'kv'); k2.append(h('span', 'quiet', 'Signed out'), h('span', 'mono', out + ' of ' + n));

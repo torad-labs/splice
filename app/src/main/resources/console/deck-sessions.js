@@ -13,7 +13,7 @@
    /live feed). Writes go where the old console sent them. */
 (() => {
   'use strict';
-  const { $, h, iconBtn, ICON, ago, why, askedOf, askOf } = Deck;
+  const { $, h, iconBtn, ICON, ago, why, askedOf, askOf, stateWord, lastSaid } = Deck;
   const MIN = 60000, WIN = 60, LOOK_MS = 14 * MIN;
   const READ_MS = 5000, PERF_MS = 30000;
   const RANK = { needs: 0, stalled: 1, working: 2, idle: 3 };
@@ -283,8 +283,7 @@
   function wordOf(s) {
     if (s.state === 'stalled' && s.stall) return s.stall.word + ' · ' + s.stall.detail;
     if (s.state === 'working' && s.request && s.request.phase === 'queued') return 'In line · ' + ago(Date.now() - s.request.startAbs);
-    const base = { working: 'Working', needs: 'Needs you', idle: s.stale ? 'Silent' : 'Idle' }[s.state] || 'Idle';
-    return base + ' · ' + ago(Date.now() - s.since);
+    return stateWord(s.state, s.stale) + ' · ' + ago(Date.now() - s.since);
   }
   /** the row's corner holds one short figure, as the approved board does: its turns. What the live request is doing
    *  is the open session's (its rail's Live request), and the state line already says how long it has worked. */
@@ -293,9 +292,7 @@
   }
   function sayOf(s) {
     if (!reading) return 'Reading conversations is off.';
-    if (s.last && s.last.text) return s.last.text;
-    if (s.last && s.last.tool) return 'Running ' + s.last.tool;
-    return s.state === 'needs' && s.ask ? s.ask.question : 'No output recorded yet.';
+    return lastSaid(s.last) || (s.state === 'needs' && s.ask ? s.ask.question : 'No output recorded yet.');
   }
   function worstOf(ms) { let w = null; for (const s of ms) if (!w || RANK[s.state] < RANK[w]) w = s.state; return w || 'idle'; }
   function doingOf(ms, loose) {
@@ -304,8 +301,8 @@
     if (need) return 'Needs you: ' + need.ask.question;
     const stall = ms.find(s => s.state === 'stalled' && s.stall);
     if (stall) return stall.stall.word + ': ' + stall.name;
-    const w = ms.find(s => s.state === 'working' && s.last && s.last.text);
-    if (w) return w.last.text;
+    const w = ms.find(s => s.state === 'working' && lastSaid(s.last));
+    if (w) return lastSaid(w.last);
     if (ms.some(s => s.state === 'working')) return 'Working.';
     return 'Idle. Nothing running.';
   }
@@ -1356,7 +1353,7 @@
     const R = $('#railR'); R.replaceChildren(); F = {};
     const s = S.get(openId);
     const sec1 = h('section', 'sec');
-    F.lede = h('div', 'lede'); F.ledeLamp = h('span'); F.ledeT = h('span');
+    F.lede = h('div', 'lede'); F.ledeLamp = h('span', 'lede-lamp'); F.ledeT = h('span');
     F.lede.append(F.ledeLamp, F.ledeT);
     F.model = kvRow('Model'); F.provider = kvRow('Provider'); F.account = kvRow('Account');
     sec1.append(F.lede, F.model.el, F.provider.el, F.account.el);

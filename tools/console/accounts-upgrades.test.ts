@@ -159,7 +159,7 @@ test("multi-provider timeline defaults to all connected providers, mixes and mat
     await page.locator('#mixer [data-prov="openai"]').click();
     await expect(page.locator(".lane")).toHaveCount(2);
     await expect(page.locator("#kick")).toHaveText("ChatGPT · 2 accounts");
-    await expect(page.locator("#today .eyebrow")).toHaveText("Today on ChatGPT");
+    await expect(page.locator("#today .eyebrow")).toHaveText("Requests today on ChatGPT");
     await expect(page.locator(".lane .prov-tag")).toHaveCount(0);
 
     // mix and match: click Grok to show ChatGPT + Grok together

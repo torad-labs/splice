@@ -7,7 +7,7 @@
   --srv-gap: 2rem;
   --srv-fig-gap: 1.6rem;
   --srv-form-min: 10.5rem;
-  --srv-num-min: 6.5rem;
+  --srv-num-min: 8.5rem;
   --srv-scroll-max: 24rem;
   --srv-check-min: 15rem;
   --srv-pre-max: 18rem;
@@ -155,6 +155,7 @@
 .srv-badge { font-family: var(--font-data); font-size: var(--fs-micro); color: var(--ink-quiet); padding: 0 var(--sp-2); border-radius: var(--r-btn); background: var(--ground); flex-shrink: 0; }
 .srv-badge.is-over { color: var(--vermilion-text); }
 .srv-meter-wrap { display: flex; align-items: center; gap: var(--sp-2); max-width: var(--srv-meter-max); }
+.srv-meter-wrap .meter { flex: 1; }
 
 @media (min-width: 160rem) {
   .srv { max-width: var(--srv-wide); }

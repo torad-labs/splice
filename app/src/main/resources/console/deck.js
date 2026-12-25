@@ -39,8 +39,8 @@ const DECK_PAGES = [
   for (const rail of document.querySelectorAll('aside.rail')) { last.after(rail); last = rail; }
   if (!body.classList.contains('no-comp')) {
     at('<div class="comp-wrap" id="compWrap"><section class="glass comp" data-lens aria-label="Composer">'
-      + '<textarea rows="1" aria-label="Message"></textarea><div class="comp-foot">'
-      + '<button class="send press" type="button" aria-label="Send" disabled></button></div></section>'
+      + '<textarea rows="1" aria-label="Message"></textarea>'
+      + '<button class="send press" type="button" aria-label="Send" disabled></button></section>'
       + '<div class="comp-context"></div></div>', 'after', last);
   }
   // every glass on the page is registered once the page's own script has drawn it
@@ -95,6 +95,10 @@ window.Deck = (() => {
     idle: { word: 'idle', c: 'var(--ink-faint)', ring: true },
     ended: { word: 'ended', c: 'var(--ink-faint)' },
   };
+  /** a live session's state as every page says it; one with no sign from its client for a while (stale) is Silent, not Idle */
+  const stateWord = (state, stale) => ({ working: 'Working', needs: 'Needs you', stalled: 'Stalled', idle: stale ? 'Silent' : 'Idle' })[state];
+  /** the last line of a session's transcript in words: what was said, or the tool called there, never that call's raw input */
+  const lastSaid = last => (!last ? '' : last.tool ? 'Tool call: ' + last.tool : last.text || '');
   function lamp(state, color) {
     const st = STATES[state] || {};
     const l = h('span', 'lamp' + (st.ring ? ' ring' : '') + (st.live ? ' live' : ''));
@@ -242,16 +246,15 @@ window.Deck = (() => {
     b._said = text; b.hidden = !n; b.querySelector('span:last-child').textContent = text;
     fitNeed();
   }
-  /** the alert never reaches into the nav or the switch: beside the nav it takes the room between the two, and on a
-   *  phone, where it sits above the composer, the room from its own left to the switch; past that it ellipsises
-   *  (Nov 21, 2026: the phone's room was measured from the nav, which is on another row there, so it came to nothing
-   *  and the alert showed its lamp without its words) */
+  /** the alert never reaches into the nav or the switch: it stands between the two where all its words fit there, and
+   *  under them where they do not (Dec 25, 2026: at 1440 px it was squeezed to its lamp, on top of Settings). On a phone
+   *  it sits above the composer, in the room from its own left to the switch, and past that it ellipsises. */
   function fitNeed() {
     const b = $('#needBtn'), nav = $('.nav'), sw = $('.switch'); if (!b || !nav || !sw) return;
-    b.style.maxWidth = '';
+    b.style.maxWidth = ''; b.classList.remove('is-under');
     const br = b.getBoundingClientRect(), nr = nav.getBoundingClientRect(), sr = sw.getBoundingClientRect();
-    const from = br.top < nr.bottom && br.bottom > nr.top ? nr.right + px('--gap') : br.left;
-    b.style.maxWidth = Math.max(0, sr.left - px('--gap') - from) + 'px';
+    if (br.top < nr.bottom && br.bottom > nr.top) b.classList.toggle('is-under', br.left < nr.right + px('--gap'));
+    else b.style.maxWidth = sr.left - px('--gap') - br.left + 'px';
   }
   addEventListener('resize', fitNeed);
 
@@ -268,7 +271,7 @@ window.Deck = (() => {
     if (opts.waited) head.append(h('span', 'ask-wait', opts.waited));
     box.append(head, h('div', 'ask-q', ask.question));
     if (ask.what) box.append(h('pre', 'ask-cmd', ask.what));
-    if (ask.partial) box.append(h('p', 'faint small', 'Splice could not read the whole prompt. Check it in the terminal before you answer.'));
+    if (ask.partial) box.append(h('div', 'ask-warn', 'Splice could not read the whole prompt. Check it in the terminal before you answer.'));
     const list = h('ol', 'opts');
     const typed = i => /something else|tell claude|differently/i.test(ask.choices[i]);
     let done = false;
@@ -630,6 +633,6 @@ window.Deck = (() => {
   }
 
   const PAGES = DECK_PAGES.map(([file, name]) => ({ file: file + '.html', name }));
-  const api = { PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
+  const api = { PAGES, setTheme, $, $$, h, fmt, count, clock, money, pct, css, rem, px, ago, STATES, stateWord, lastSaid, lamp, ICON, iconBtn, show, hide, glass, layer, openMenu, closeMenu, inspector, setNeed, why, answer, askedOf, askOf, sendAnswer, spark, strip, stripInto, put, roll, meter, choice, notch, saveState, setting, signRows };
   return api;
 })();

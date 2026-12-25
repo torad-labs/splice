@@ -197,6 +197,7 @@ test("a session on the door counts on the login that serves it, listed under its
 // this test still looked for "Not read", which the page stopped saying before the lane was merged. Dec 24, 2026: today is
 // the daemon's hourly totals (/api/economics, which has kept them per provider since Nov 30). The page counted the rows of
 // /api/perf/turns, which answers 2,000 at most, so a busier day read as a day that could not be read.
+// Dec 25, 2026: the chart under the figure drew the hours splice had not read as hours without a request.
 test("today on Claude is the whole day however busy, and says when splice is still reading it or could not read an hour", async () => {
   try {
     for (const [answer, figure, words] of [
@@ -210,11 +211,20 @@ test("today on Claude is the whole day however busy, and says when splice is sti
       try {
         await expect(page.locator("#today .big")).toHaveText(figure);
         await expect(page.locator("#today")).toContainText(words);
+        const chart = page.locator("#today").getByRole("img", { name: "Requests by hour" }), counted = chart.locator("i:not(.is-unread)");
+        if (figure === "—") {
+          await expect(chart).toHaveAttribute("aria-label", /read/);
+          bunExpect(await counted.evaluateAll((bars) => bars.filter((b) => b.getBoundingClientRect().height > 2).length)).toBe(0);
+        } else {
+          await expect(chart).toHaveAttribute("aria-label", "Requests by hour");
+          await expect(counted.last()).toHaveAttribute("style", /--v: 1/);
+        }
         if ("read_pending" in answer) {
           // the page asks again by itself and draws the day once splice has read it
           today = hourly(7);
           await expect(page.locator("#today .big")).toHaveText("7", { timeout: 10_000 });
           await expect(page.locator("#today")).toContainText("$1.25 spent");
+          await expect(counted.last()).toHaveAttribute("style", /--v: 1/);
         }
       } finally {
         await page.close();

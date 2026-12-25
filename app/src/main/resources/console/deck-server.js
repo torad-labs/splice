@@ -39,6 +39,7 @@
     audit: [],
     failed: {},  // why each dashboard read failed, by the name of what it reads
     readOk: null,
+    answered: true,  // whether splice answered the last read at all, with a refusal or without
     readError: '',
     readAt: 0,
   };
@@ -69,8 +70,8 @@
   const note = name => h('div', 'srv-note' + (feedback[name + 'Err'] ? ' is-err' : ' is-ok'), feedback[name]);
   /** What an empty list says: why its read failed, or [none] when there is nothing to list. */
   const blank = (name, what, none) => state.failed[name]
-    ? h('p', 'srv-note is-err', `${what} could not be read: ${state.failed[name]}`)
-    : h('p', 'faint', none);
+    ? h('div', 'srv-note is-err', `${what} could not be read: ${state.failed[name]}`)
+    : h('div', 'srv-note', none);
 
   function seedDraft(st) {
     if (setupDraft.initialized || !st) return;
@@ -136,6 +137,7 @@
     const sr = await API.get('/api/server/status');
     state.readOk = sr.ok;
     if (!sr.ok) {
+      state.answered = sr.status !== 0;
       state.readError = why(sr);
       paintHead(); drawIfChanged(); return;
     }
@@ -157,7 +159,7 @@
   function paintHead() {
     const ey = $('#srvEyebrow'), st = $('#srvStatus');
     const eyebrow = state.readOk === false && !state.readAt
-      ? state.readError
+      ? 'Team server'
       : state.running === false
         ? (state.enabled ? 'Team server stopped' : 'Team server setup')
         : state.running === true
@@ -166,7 +168,7 @@
     say(ey, eyebrow);
     const lampState = state.readOk === false ? 'stalled' : state.running === false ? (state.enabled ? 'out' : 'idle') : state.running === true ? 'working' : 'idle';
     if (st._state !== lampState) { st._state = lampState; st.replaceChildren(Deck.lamp(lampState), h('span'), h('span', 'faint', '·'), h('span')); }
-    const word = state.readOk === false ? 'Not answering' : state.running === true ? 'Serving' : state.enabled ? 'Stopped' : 'Not configured';
+    const word = state.readOk === false ? (state.answered ? 'Not read' : 'Not answering') : state.running === true ? 'Serving' : state.enabled ? 'Stopped' : 'Not configured';
     say(st.children[1], word);
     say(st.lastElementChild, Deck.clock());
   }
@@ -189,7 +191,9 @@
       return;
     }
     if (state.running !== true) {
-      body.replaceChildren(h('p', 'faint', state.readOk === false ? state.readError : 'Loading server state…'));
+      body.replaceChildren(state.readOk === false
+        ? h('div', 'srv-note is-err', `Server state could not be read: ${state.readError}`)
+        : h('div', 'srv-note', 'Loading server state…'));
       return;
     }
     const grid = h('div', 'srv-grid');

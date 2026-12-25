@@ -6,6 +6,9 @@
   --mod-meter-h: 0.42rem;
   --mod-fold-pull: calc((1.5rem - var(--mod-target)) / 2);
   --mod-branch-weight: 2.5;
+  --mod-beside: 40;
+  --mod-beside-col: 2;
+  --mod-beside-cols: minmax(0, 2.5fr) minmax(0, 1fr);
   --mod-branch-min: 44rem;
   --mod-branch-max: 68rem;
   --mod-alone-min: 18rem;
@@ -142,10 +145,10 @@
 #modRows ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--sp-2);
+  gap: var(--sp-3);
   min-width: 0;
   margin-inline-start: var(--sp-2);
-  padding-inline-start: var(--sp-4);
+  padding: 0 0 var(--sp-2) var(--sp-4);
   border-inline-start: var(--hair) solid var(--hairline);
 }
 #modRows ul li {
@@ -429,7 +432,7 @@
   #modRefresh { margin-inline-start: auto; }
   #modRows { gap: var(--sp-3); }
   #modRows > li { gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); }
-  #modRows ul { gap: var(--sp-1); margin-inline-start: var(--sp-1); padding-inline-start: var(--sp-3); }
+  #modRows ul { gap: var(--sp-2); margin-inline-start: var(--sp-1); padding-inline-start: var(--sp-3); }
   #modRows ul li { gap: var(--sp-1); }
   .mod-entry.glass { padding: var(--sp-2) var(--sp-3); gap: var(--sp-2) var(--sp-2); }
   .mod-entry.glass .mod-meta { gap: var(--sp-1); }
@@ -438,6 +441,18 @@
   .mod-warning { font-size: var(--fs-small); padding: var(--sp-1) var(--sp-2); margin-top: var(--sp-1); }
   .mod-actions { gap: var(--mod-gap); }
   #modBoard .mod-actions .btn { padding-inline: var(--sp-2); }
+}
+/* One tree fits across: beside an open one, the cards that stand alone stack, not in rows that wait for its height. */
+@media (min-width: 48.01rem) and (max-width: 100rem) {
+  #modSummary[aria-expanded="true"] ~ #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) {
+    display: grid;
+    grid-template-columns: var(--mod-beside-cols);
+    grid-auto-flow: dense;
+    row-gap: 0;
+    margin-block-end: calc(-1 * var(--sp-3));
+  }
+  #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) > li { grid-column: var(--mod-beside-col); margin-block-end: var(--sp-3); }
+  #modRows:has(> li > ul :is(li + li, .glass):not([hidden] *), > li > .glass):has(> li > .mod-entry:only-child:not(.glass)) > li:has(ul, .glass) { grid-column: 1; grid-row: span var(--mod-beside); }
 }
 @media (max-width: 48rem) {
   #mods { gap: var(--mod-gap); }

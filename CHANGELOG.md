@@ -185,6 +185,12 @@
   - An MCP server that splits its tool list into pages now shows all its tools in a new session, instead of repeating
     the first page.
 - **Console**
+  - The count of sessions waiting on you keeps its words on a 1440-pixel screen, under the menu instead of on top of it.
+  - Accounts no longer draws hours Splice has not read as hours with no requests.
+  - Teams and Sessions use the same words for a session's state, and name the tool a session called instead of showing
+    the call's raw input.
+  - Server says "Not read" when Splice answered with an error, and "Not answering" only when nothing answered.
+  - Settings shows no project count when the projects could not be read, instead of 0.
   - Sessions shows the exact command a permission asks about, refuses your answer if the prompt has changed since, shows
     each question of a call that asks several, and lets you answer again after a refusal.
   - Messages addressed with @ now reach the session you picked even when its name has spaces, and a message to a name

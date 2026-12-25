@@ -183,7 +183,9 @@ test("a member's permission shows the command it runs, a refused answer says why
   let command = "rm -rf build", refuse = true;
   const on = stub({
     ...s.answers,
-    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", { status: "waiting", waiting_for: "permission" })] },
+    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", {
+      status: "waiting", waiting_for: "permission", last: { role: "assistant", tool: "Bash", text: JSON.stringify({ command: "ls" }), ts: NOW - MIN },
+    })] },
     "/api/teams": { teams: [{ ...TEAM, slots: TEAM.slots.slice(0, 2) }] },
     "/api/teams/t1/slots/builder/screen": () => screen(command),
     "POST /api/teams/t1/slots/builder/answer": () => (refuse ? Response.json({ error: "the screen no longer shows that choice" }, { status: 409 }) : {}),
@@ -199,10 +201,14 @@ test("a member's permission shows the command it runs, a refused answer says why
     await page.goto(`${on.url}/teams.html`);
     await member(page, "builder").click({ timeout: 10_000 });
     await expect(glass(page).locator(".ask-cmd")).toContainText("rm -rf build");
+    // a call is named, never shown as its raw input
+    await expect(lr(page, "Last message")).toContainText("Tool call: Bash");
+    await expect(lr(page, "Last message")).not.toContainText("{");
     command = "rm -rf dist";
     await expect(glass(page).locator(".ask-cmd")).toContainText("rm -rf dist", { timeout: 10_000 });
     await refuseWith("Only clean the cache");
     await expect(glass(page)).toContainText("Not answered: the screen no longer shows that choice", { timeout: 10_000 });
+    await expect(glass(page)).toContainText("Your words are kept under Message below.");
     await expect(lr(page, "Message").locator("input")).toHaveValue("Only clean the cache");
     bunExpect(bodies("/api/sessions/s-build/say")).toEqual([]);
     refuse = false;
@@ -242,10 +248,10 @@ test("a member asked two questions in one call shows the one its screen is on", 
   }
 }, 30_000);
 
-test("a member whose open session has been quiet a while is not shown stopped, so nothing offers to start it", async () => {
+test("a member whose open session has been quiet a while is Silent, as Sessions says, and nothing offers to start it", async () => {
   const on = stub({
     ...s.answers,
-    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", { availability: "stale", status: "busy" })] },
+    "/api/sessions": { reading: true, sessions: [session("s-lead", "chart-lead"), session("s-build", "chart-builder", { availability: "stale", status: "busy", status_updated_at: NOW - 50 * MIN })] },
     "/api/teams": { teams: [{ ...TEAM, slots: TEAM.slots.slice(0, 2) }] },
   });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -256,6 +262,11 @@ test("a member whose open session has been quiet a while is not shown stopped, s
     await expect(glass(page).getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
     // the word it last registered is as old as its silence, so it is no longer working
     await expect(glass(page)).not.toContainText("Working");
+    const said = glass(page).locator(".figs > div").first();
+    await expect(said).toContainText("Silent");
+    await expect(said).toContainText(/Status · 5\d min/i);
+    await page.goto(`${on.url}/sessions.html`);
+    await expect(page.locator(".srow", { hasText: "chart-builder" })).toContainText(/Silent · 5\d min/, { timeout: 10_000 });
   } finally {
     await page.close();
     on.stop();

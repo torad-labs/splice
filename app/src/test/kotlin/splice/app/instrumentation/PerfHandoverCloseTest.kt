@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.perf.observation.PerfHistoryRead
 import splice.core.util.EnvReader
 import splice.core.util.LogSink
 import splice.observability.runtime.PerfWorkPhase
@@ -24,6 +25,12 @@ private const val QUEUED_WAIT_MS = 20_000L
 
 // why: the pause between two looks at whether the checkpoint is queued.
 private const val QUEUED_POLL_MS = 20L
+
+// why: how long the saved records may wait for the JVM's shared work budget to have room for reading them.
+private const val HISTORY_WAIT_MS = 20_000L
+
+// why: the pause between two reads while the budget is busy; other work gives its room back within milliseconds.
+private const val HISTORY_POLL_MS = 50L
 
 class PerfHandoverCloseTest {
     @Test
@@ -56,8 +63,7 @@ class PerfHandoverCloseTest {
         val next = telemetry(directory)
         next.start()
         try {
-            val now = System.currentTimeMillis()
-            val kept = checkNotNull(next.sources.history()).read(now - 120_000L, now + 60_000L)
+            val kept = history(next)
             try {
                 val before = kept.snapshots.filter { it.identity.bootId == retiring.identity.bootId }
                 assertTrue(before.any { it.points.isNotEmpty() }, "the retiring daemon's records: ${kept.coverage}")
@@ -78,6 +84,20 @@ class PerfHandoverCloseTest {
             assertTrue(System.nanoTime() < deadline, "the recorder never queued a checkpoint")
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(QUEUED_POLL_MS))
         }
+    }
+
+    /** The saved records, read again while the shared budget is busy, as any caller does with a `memory_busy` answer. The
+     *  checkpoint of the daemon that was just closed, and other tests in this JVM, may still hold their room. */
+    private fun history(telemetry: PerfTelemetry): PerfHistoryRead {
+        val files = checkNotNull(telemetry.sources.history())
+        val now = System.currentTimeMillis()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(HISTORY_WAIT_MS)
+        var read = files.read(now - 120_000L, now + 60_000L)
+        while (read.coverage.issues.any { it.code == "memory_busy" } && System.nanoTime() < deadline) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(HISTORY_POLL_MS))
+            read = files.read(now - 120_000L, now + 60_000L)
+        }
+        return read
     }
 
     private fun telemetry(directory: Path): PerfTelemetry {

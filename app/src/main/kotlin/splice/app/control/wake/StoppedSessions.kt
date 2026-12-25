@@ -1,6 +1,7 @@
 package splice.app.control.wake
 
 import splice.core.perf.OutcomeTag
+import splice.core.util.WallClock
 import splice.sessions.http.SessionEnding
 import splice.sessions.http.SessionEndingOf
 import splice.sessions.registry.SessionAvailability
@@ -8,19 +9,31 @@ import splice.sessions.registry.SessionRecord
 import splice.sessions.registry.SessionSource
 
 /** What a note calls the plan behind a limit that no request of splice's met. */
-private const val GEMINI = "Gemini"
 private const val OTHER_PLAN = "Your plan"
 
 // why: the client writes its error a moment after splice's row; a limit this much newer than the row is another one.
 private const val SAME_STOP_MS = 120_000L
 
-/** Whether a login of the head that ended this session's request can take it up now. */
-internal fun interface HeadServes {
-    fun serves(session: String, ending: SessionEnding): Boolean
+// why: answers that were already on their way keep arriving for a few minutes while the same model turns other sessions
+// away. Only one this long after the newest refusal says that the limit is over.
+private const val PROOF_AFTER_MS = 180_000L
+
+/** Whether the plan that stopped a session can take it up now. */
+internal enum class HeadStanding {
+    SERVES,
+
+    /** Asked now, it would refuse the session again. */
+    HELD,
+    UNKNOWN,
 }
 
-/** One look at the live sessions: the [all] that are stopped, and the [freed] among them. */
-internal data class StoppedNow(val all: List<StoppedSession>, val freed: List<StoppedSession>)
+/** What the head that ended this session's request says of its own logins; a head without a pool cannot say. */
+internal fun interface HeadServes {
+    fun standing(session: String, ending: SessionEnding): HeadStanding
+}
+
+/** One stopped session at one look. */
+internal data class StoppedNow(val session: StoppedSession, val standing: HeadStanding)
 
 /** The live sessions and the ending that holds each one back: splice's own request row, else the limit its
  *  conversation ends on, which is the only record of a client that sends its requests past splice. */
@@ -29,45 +42,67 @@ internal class StoppedSessions(
     private val endingOf: SessionEndingOf,
     private val conversation: ConversationEnds,
     private val heads: HeadServes,
+    private val clock: WallClock = WallClock(System::currentTimeMillis),
 ) {
-    fun all(): List<StoppedSession> = live().mapNotNull { stopped(it, conversation.read(it)) }
+    private data class Read(val record: SessionRecord, val end: ConversationEnd?)
+
+    fun all(): List<StoppedSession> = read().mapNotNull(::stopped)
 
     fun of(session: String): StoppedSession? =
-        live().firstOrNull { it.sessionId == session }?.let { stopped(it, conversation.read(it)) }
+        live().firstOrNull { it.sessionId == session }?.let { stopped(Read(it, conversation.read(it))) }
 
-    /** Every stopped session, and those among them whose limit is over before its stated reset. A head answers for its
-     *  own logins. Gemini's logins are not splice's, so there the proof is an answer the same model gave another
-     *  session after the stop. */
-    fun look(): StoppedNow {
-        val ends = live().map { it to conversation.read(it) }
-        conversation.keepOnly(ends.mapNotNullTo(HashSet()) { (record, _) -> record.sessionId })
-        val answers = ends.mapNotNull { (_, end) -> end?.answered }
-        val all = ends.mapNotNull { (record, end) -> stopped(record, end) }
-        return StoppedNow(all, all.filter { it.limited && freed(it, answers) })
+    fun look(): List<StoppedNow> {
+        val now = read()
+        conversation.keepOnly(now.mapNotNullTo(HashSet()) { it.record.sessionId })
+        return now.mapNotNull(::stopped).map { StoppedNow(it, own(it) ?: elsewhere(it, now)) }
     }
 
-    private fun freed(session: StoppedSession, answers: List<Answered>): Boolean =
-        if (session.ending.head == GEMINI) {
-            answers.any { it.model == session.stop?.model && it.atMs > session.ending.atMs }
-        } else {
-            heads.serves(session.record.sessionId.orEmpty(), session.ending)
+    /** The same for one session, read again right before it is woken. */
+    fun standing(session: StoppedSession): HeadStanding = own(session) ?: elsewhere(session, read())
+
+    private fun own(session: StoppedSession): HeadStanding? =
+        heads.standing(session.id, session.ending).takeIf { it != HeadStanding.UNKNOWN }
+
+    /** No head of splice's knows this plan, so the other sessions on the same route and model tell: an answer well
+     *  after the newest refusal says it serves, and a refusal after this session's own reset that it is spent again. */
+    private fun elsewhere(session: StoppedSession, now: List<Read>): HeadStanding {
+        val model = session.stop?.model ?: return HeadStanding.UNKNOWN
+        val ends = now.filter { it.record.route == session.record.route }.mapNotNull { it.end }
+        val refusals = ends.mapNotNull { it.refused }.filter { it.model == model }
+        val newest = refusals.maxOfOrNull { it.atMs } ?: 0L
+        val proofFrom = maxOf(newest, session.ending.atMs) + PROOF_AFTER_MS
+        return when {
+            ends.mapNotNull { it.answered }.any { it.model == model && it.atMs >= proofFrom } -> HeadStanding.SERVES
+            refusals.any { spentAgain(it, session.ending) } -> HeadStanding.HELD
+            else -> HeadStanding.UNKNOWN
         }
+    }
+
+    private fun spentAgain(refusal: MetLimit, ending: SessionEnding): Boolean =
+        ending.resetMs?.let { refusal.atMs > it } == true && refusal.resetMs?.let { it <= clock() } != true
+
+    private fun read(): List<Read> = live().map { Read(it, conversation.read(it)) }
 
     private fun live(): List<SessionRecord> =
         sessions.read().filter { it.availability != SessionAvailability.GONE && it.sessionId != null }
 
-    private fun stopped(record: SessionRecord, end: ConversationEnd?): StoppedSession? {
-        val row = record.sessionId?.let(endingOf::endingOf)
-        val said = end?.stop?.takeIf { row == null || it.atMs - row.atMs > SAME_STOP_MS }
-        return (said?.let(::ending) ?: row)?.let { StoppedSession(record, it, end) }
+    private fun stopped(read: Read): StoppedSession? {
+        val row = read.record.sessionId?.let(endingOf::endingOf)
+        val stop = read.end?.stop?.takeIf { it.unknown == null || closes(it, read.record, row) }
+        val said = stop?.takeIf { row == null || it.atMs - row.atMs > SAME_STOP_MS }
+        return (said?.let(::ending) ?: row)?.let { StoppedSession(read.record, it, read.end?.copy(stop = stop)) }
     }
+
+    /** splice's own row says a plan limit ended the turn, so the error the client wrote for it counts in any words. */
+    private fun closes(stop: LimitStop, record: SessionRecord, row: SessionEnding?): Boolean =
+        row != null && StoppedSession(record, row, null).limited && stop.atMs - row.atMs in 0..SAME_STOP_MS
 
     private fun ending(stop: LimitStop): SessionEnding = SessionEnding(
         OutcomeTag.PLAN_LIMIT.wire,
         account = null,
         resetMs = stop.words.resetMs,
         atMs = stop.atMs,
-        head = if (stop.gemini) GEMINI else OTHER_PLAN,
+        head = OTHER_PLAN,
     )
 }
 

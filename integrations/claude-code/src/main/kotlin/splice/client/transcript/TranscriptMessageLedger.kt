@@ -75,6 +75,12 @@ internal class MessageLedger(
         messages += TranscriptMessage(place(at), role, ts, redaction.shown(text))
     }
 
+    /** An API error the client recorded, and the [model] it recorded it for, when it named one. */
+    fun failed(at: Long, ts: Long?, text: String, model: String?) {
+        val source = TranscriptSource(model = model)
+        messages += TranscriptMessage(place(at), TranscriptRole.SYSTEM, ts, redaction.shown(text), source = source)
+    }
+
     /** The summary Claude Code writes when it compacts the conversation: a system line, marked as one. */
     fun compaction(at: Long, ts: Long?, text: String) {
         val source = TranscriptSource(compact = true)

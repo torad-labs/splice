@@ -29,9 +29,6 @@ class SessionWakeQueueTest {
         runCurrent()
     }
 
-    private fun actions(rig: WakeRig): List<String> =
-        Files.readAllLines(rig.ledger).map { it.substringAfter("\"action\":\"").substringBefore('"') }
-
     @Test
     fun `sessions whose head serves again wake two a minute, the one cut in the middle of work first`() = runTest {
         val rig = rig()
@@ -67,12 +64,12 @@ class SessionWakeQueueTest {
         wake.start()
         pass(5 * MINUTE)
         assertEquals(emptyList<String>(), rig.woken)
-        assertEquals(listOf("would-wake"), actions(rig))
+        assertEquals(listOf("would-wake"), rig.actions())
         rig.setting = KnobWords.WAKE_ON
         rig.stopped("b", atMs = 2_000 + testScheduler.currentTime)
         pass(2 * MINUTE)
         assertEquals(listOf("b"), rig.woken)
-        assertEquals(listOf("would-wake", "sending", "woken"), actions(rig))
+        assertEquals(listOf("would-wake", "sending", "woken"), rig.actions())
         wake.stop()
     }
 
@@ -142,14 +139,14 @@ class SessionWakeQueueTest {
         rig.stopped("closed")
         rig.stopped("went on while seatd was asked")
         rig.seatd.whileAsked["went on while seatd was asked"] = Runnable {
-            rig.conversations.ends["went on while seatd was asked"] = ConversationEnd(null, Answered(null, 4_000))
+            rig.conversations.ends["went on while seatd was asked"] = ConversationEnd(null, LastAnswer(null, 4_000))
         }
         rig.serving += rig.listed.mapNotNull { it.sessionId }
         val wake = rig.wake(backgroundScope)
         wake.start()
         runCurrent()
 
-        rig.conversations.ends["moved on"] = ConversationEnd(null, Answered(null, 3_000))
+        rig.conversations.ends["moved on"] = ConversationEnd(null, LastAnswer(null, 3_000))
         pass(1)
         wake.acted("stopped by its person")
         rig.listed.removeIf { it.sessionId == "closed" }
@@ -164,7 +161,7 @@ class SessionWakeQueueTest {
         listOf("clean", "question", "dialog", "helper").forEach { rig.stopped(it) }
         rig.endings["clean"] = WakeRig.limit(null).copy(outcome = OutcomeTag.OK.wire)
         rig.conversations.ends["question"] = ConversationEnd(WakeRig.stop(asks = true), null)
-        rig.conversations.ends["helper"] = ConversationEnd(null, Answered(null, 900))
+        rig.conversations.ends["helper"] = ConversationEnd(null, LastAnswer(null, 900))
         rig.listed.replaceAll {
             if (it.sessionId == "dialog") it.copy(status = SessionStatus("waiting")) else it
         }
@@ -190,46 +187,12 @@ class SessionWakeQueueTest {
         val wake = rig.wake(backgroundScope)
 
         wake.start()
-        pass(3 * MINUTE)
-        assertEquals(listOf("could-not-be-woken"), actions(rig))
+        pass(6 * MINUTE)
+        assertEquals(listOf("could-not-be-woken"), rig.actions())
         assertTrue("no seat holds this session" in Files.readString(rig.ledger))
         rig.seatd.seats.remove("seatd down")
         pass(MINUTE)
         assertEquals(listOf("seatd down"), rig.woken)
-        wake.stop()
-    }
-
-    @Test
-    fun `a send that failed is final, because the message may have arrived`() = runTest {
-        val rig = rig()
-        rig.stopped("a")
-        rig.serving += "a"
-        rig.seatd.refusal = "the answer was lost"
-        val wake = rig.wake(backgroundScope)
-
-        wake.start()
-        pass(5 * MINUTE)
-        assertEquals(1, rig.seatd.keys.size)
-        assertEquals(listOf("sending", "could-not-be-woken"), actions(rig))
-        wake.stop()
-    }
-
-    @Test
-    fun `a Gemini stop with no request row wakes once its model answers another session`() = runTest {
-        val rig = rig()
-        val quota = LimitStop(1_500, LimitWords(9_000_000), gemini = true, "made-up", true, false, null)
-        rig.listed += listOf(WakeRig.session("a"), WakeRig.session("other"))
-        rig.conversations.ends["a"] = ConversationEnd(quota, Answered("made-up", 1_400))
-        rig.conversations.ends["other"] = ConversationEnd(null, Answered("another model", 1_900))
-        val wake = rig.wake(backgroundScope)
-        wake.start()
-        pass(2 * MINUTE)
-        assertEquals(emptyList<String>(), rig.woken)
-
-        rig.conversations.ends["other"] = ConversationEnd(null, Answered("made-up", 60_000))
-        pass(MINUTE)
-        val note = "[splice] Gemini takes requests again. Continue where you left off."
-        assertEquals(listOf("a" to note), rig.seatd.sent)
         wake.stop()
     }
 }

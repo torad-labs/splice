@@ -76,7 +76,7 @@ class SessionWakeTest {
             listOf(
                 "[session-wake] released a on claude",
                 "[session-wake] released b on claude",
-                "[session-wake] could not wake c: no way in",
+                "[session-wake] c waits for seatd: no way in",
                 "[session-wake] released desktop on claude",
             ),
             rig.logged,

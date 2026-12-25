@@ -36,6 +36,7 @@ internal class AgyTurn(
 ) {
     private val cards = ToolCards(mcpLookup)
     private val taskFrames = TaskFrames(frames.sessionId)
+    private val limit = AgyLimit()
     private val tools = LinkedHashMap<String, ToolCard>()
     private val answered = HashSet<String>()
     private val openSubagents = LinkedHashMap<String, SubagentCall>()
@@ -162,7 +163,7 @@ internal class AgyTurn(
         val whole = draw.finish(stop) ?: return
         val uuid = UUID.randomUUID().toString()
         out(frames.assistant(whole, uuid))
-        transcript.assistant(uuid, whole)
+        if (limit.isAll(whole)) transcript.limit(uuid, whole) else transcript.assistant(uuid, whole)
     }
 }
 

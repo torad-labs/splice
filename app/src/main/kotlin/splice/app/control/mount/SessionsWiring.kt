@@ -109,8 +109,8 @@ internal class SessionsWiring(
             StoppedSessions(
                 it,
                 perfFacts.endingOf(includeExpired = true),
-                LimitTail(config, reader, roots),
-                HeadServes(perfFacts::serves),
+                LimitTail(config, reader, roots, log),
+                HeadServes(perfFacts::standing),
             ),
             SessionWakeOut(
                 SeatdWakeSender(ProcessSeatdCommandRunner(config.statePaths.envReader, io)),

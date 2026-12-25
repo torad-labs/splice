@@ -5,6 +5,10 @@ import splice.core.session.transcript.SessionTranscripts
 import splice.core.session.transcript.TranscriptLookup
 import splice.core.session.transcript.TranscriptMessage
 import splice.core.session.transcript.TranscriptRole
+import splice.core.util.Cancellables
+import splice.core.util.LogSafe
+import splice.core.util.LogSink
+import splice.core.util.SafeFailureText
 import splice.sessions.http.TranscriptRoots
 import splice.sessions.registry.SessionRecord
 import splice.storage.config.ConfigService
@@ -22,26 +26,29 @@ private val REMINDERS = Regex("""^(\s*<system-reminder>.*?</system-reminder>)+""
 /** Openings of the prompts a program writes in the person's place: tagged notices and bracketed job reports. */
 private val PROGRAM_PROMPT = setOf('<', '[')
 
-/** The plan limit a conversation ends on. */
+/** The error a conversation ends on. */
 internal data class LimitStop(
     val atMs: Long,
     val words: LimitWords,
-    /** Gemini's client says its limit in the model's own voice; every other client marks it as an error. */
-    val gemini: Boolean,
     val model: String?,
-    /** The limit cut a turn that had already called a tool or said something. */
+    /** The error cut a turn right after a tool it had called. */
     val midWork: Boolean,
     /** The last thing the session said was a question, and only programs wrote to it since. */
     val asksPerson: Boolean,
-    /** Its newest ordinary answer before the limit; null when none is near enough to see. */
+    /** Its newest ordinary answer before the error; null when none is near enough to see. */
     val answeredAtMs: Long?,
+    /** The error's text when it does not read as a plan limit: only splice's own request row can say that it is one. */
+    val unknown: String? = null,
 )
 
 /** An ordinary answer: which model gave it, and when. */
-internal data class Answered(val model: String?, val atMs: Long)
+internal data class LastAnswer(val model: String?, val atMs: Long)
 
-/** The end of one conversation: the limit it stopped at, if it did, and its newest ordinary answer. */
-internal data class ConversationEnd(val stop: LimitStop?, val answered: Answered?)
+/** A plan limit the session met, whether or not it went on since. */
+internal data class MetLimit(val model: String?, val atMs: Long, val resetMs: Long?)
+
+/** The end of one conversation: the error it stopped at, if it did, its newest ordinary answer and its newest limit. */
+internal data class ConversationEnd(val stop: LimitStop?, val answered: LastAnswer?, val refused: MetLimit? = null)
 
 /** Reads how a session's own conversation ends. A subagent's limit never shows here, so it cannot pass for the
  *  session's own; null when the conversation cannot be read, which is no evidence of a limit. */
@@ -49,15 +56,37 @@ internal class LimitTail(
     private val config: ConfigService,
     private val transcripts: SessionTranscripts,
     private val roots: TranscriptRoots,
+    private val log: LogSink,
     private val text: LimitText = LimitText(),
 ) : ConversationEnds {
     private data class Kept(val stamp: String, val end: ConversationEnd?)
 
     private val kept = ConcurrentHashMap<String, Kept>()
 
-    /** A conversation that has not changed since the last look costs one file stat. */
+    /** The sessions whose conversation could not be read at the last look, each logged once. */
+    private val unreadable = ConcurrentHashMap.newKeySet<String>()
+
+    /** One conversation that cannot be read says nothing, and is no reason to pass over the others. */
     override fun read(record: SessionRecord): ConversationEnd? {
         val id = record.sessionId?.takeIf { config.getConfig().transcriptView } ?: return null
+        return Cancellables.runCatchingCancellable { end(id, record) }
+            .onSuccess { unreadable.remove(id) }
+            .getOrElse { failure ->
+                if (unreadable.add(id)) {
+                    val why = SafeFailureText.render(failure)
+                    log("[session-wake] the conversation of ${LogSafe.str(id)} cannot be read: ${LogSafe.str(why)}")
+                }
+                null
+            }
+    }
+
+    override fun keepOnly(sessions: Set<String>) {
+        kept.keys.retainAll(sessions)
+        unreadable.retainAll(sessions)
+    }
+
+    /** A conversation that has not changed since the last look costs one file stat. */
+    private fun end(id: String, record: SessionRecord): ConversationEnd? {
         val trees = roots.treesFor(record.head)
         val stamp = transcripts.stamp(id, trees, record.process.cwd)
         kept[id]?.takeIf { it.stamp == stamp }?.let { return it.end }
@@ -67,35 +96,53 @@ internal class LimitTail(
         return end
     }
 
-    override fun keepOnly(sessions: Set<String>) {
-        kept.keys.retainAll(sessions)
-    }
-
     private fun end(messages: List<TranscriptMessage>): ConversationEnd {
         val answer = messages.lastOrNull(::ordinary)
-        return ConversationEnd(stop(messages), answer?.ts?.let { Answered(answer.source.model, it) })
+        return ConversationEnd(
+            stop(messages),
+            answer?.ts?.let { LastAnswer(answer.source.model, it) },
+            refusal(messages),
+        )
     }
 
-    private fun stop(messages: List<TranscriptMessage>): LimitStop? {
+    private fun refusal(messages: List<TranscriptMessage>): MetLimit? {
         val at = messages.indexOfLast { words(it) != null }
         val limit = messages.getOrNull(at)
         val atMs = limit?.ts ?: return null
-        val words = words(limit) ?: return null
+        return MetLimit(model(messages, at), atMs, words(limit)?.resetMs)
+    }
+
+    private fun stop(messages: List<TranscriptMessage>): LimitStop? {
+        val at = messages.indexOfLast(::closes)
+        val last = messages.getOrNull(at)
+        val atMs = last?.ts ?: return null
         if (messages.drop(at + 1).any { movedOn(it, atMs) }) return null
         val worked = messages.subList(0, at).indexOfLast { it.role == TranscriptRole.TOOL || ordinary(it) }
-        val since = messages.subList(worked + 1, at + 1)
-            .filter { it.role != TranscriptRole.SYSTEM || words(it) != null }
-        val midWork = worked >= 0 && words(since.first()) != null
+        val since = messages.subList(worked + 1, at + 1).filter { it.role != TranscriptRole.SYSTEM || closes(it) }
+        val before = messages.getOrNull(worked)
+        val words = words(last)
         return LimitStop(
             atMs = atMs,
-            words = words,
-            gemini = limit.role == TranscriptRole.ASSISTANT,
-            model = limit.source.model,
-            midWork = midWork,
-            asksPerson = !midWork && asked(messages.getOrNull(worked)) && since.none(::fromPerson),
+            words = words ?: LimitWords(resetMs = null),
+            model = model(messages, at),
+            midWork = cut(before, since),
+            asksPerson = waits(before, since),
             answeredAtMs = messages.subList(0, at).lastOrNull(::ordinary)?.ts,
+            unknown = last.text.takeIf { words == null },
         )
     }
+
+    /** An ordinary answer ends a turn, and the reader does not show a job's notice that began the next one. Only a
+     *  tool's call or result right [before] the error says that the turn was still running. */
+    private fun cut(before: TranscriptMessage?, since: List<TranscriptMessage>): Boolean =
+        before != null && ofATool(before) && closes(since.first())
+
+    private fun waits(before: TranscriptMessage?, since: List<TranscriptMessage>): Boolean =
+        before != null && asked(before) && since.none(::fromPerson)
+
+    /** The model the error names, else the one that answered last before it: a client does not always name it. */
+    private fun model(messages: List<TranscriptMessage>, at: Int): String? =
+        messages[at].source.model ?: messages.subList(0, at).lastOrNull(::ordinary)?.source?.model
 
     private fun words(message: TranscriptMessage): LimitWords? = when (message.role) {
         TranscriptRole.SYSTEM ->
@@ -104,21 +151,27 @@ internal class LimitTail(
         TranscriptRole.USER, TranscriptRole.TOOL, TranscriptRole.PEER -> null
     }
 
-    private fun isError(message: TranscriptMessage): Boolean = message.text.startsWith(LIMIT_ERROR, ignoreCase = true)
+    private fun isError(message: TranscriptMessage): Boolean =
+        message.role == TranscriptRole.SYSTEM && message.text.startsWith(LIMIT_ERROR, ignoreCase = true)
+
+    private fun closes(message: TranscriptMessage): Boolean = isError(message) || words(message) != null
 
     private fun ordinary(message: TranscriptMessage): Boolean =
         message.role == TranscriptRole.ASSISTANT && words(message) == null
 
+    private fun ofATool(message: TranscriptMessage): Boolean =
+        message.role == TranscriptRole.TOOL || message.toolUse.result != null
+
     /** The client writes a stopped prompt back after the error but stamps it before, so "after" is by time. A stop by
-     *  the person and another error are system messages; the client's own notes are not a next step. */
+     *  the person is a system message with a kind; the client's own notes are not a next step. */
     private fun movedOn(message: TranscriptMessage, limitMs: Long): Boolean = when (message.role) {
-        TranscriptRole.SYSTEM -> message.source.kind != null || isError(message)
+        TranscriptRole.SYSTEM -> message.source.kind != null
         TranscriptRole.USER, TranscriptRole.ASSISTANT, TranscriptRole.TOOL, TranscriptRole.PEER ->
             message.ts?.let { it > limitMs } ?: true
     }
 
-    private fun asked(message: TranscriptMessage?): Boolean =
-        message?.role == TranscriptRole.ASSISTANT && message.text.trimEnd { it in AFTER_QUESTION }.endsWith('?')
+    private fun asked(message: TranscriptMessage): Boolean =
+        !ofATool(message) && message.text.trimEnd { it in AFTER_QUESTION }.endsWith('?')
 
     private fun fromPerson(message: TranscriptMessage): Boolean =
         message.role == TranscriptRole.USER &&

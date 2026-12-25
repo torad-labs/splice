@@ -200,7 +200,7 @@ internal class PageAssembly(
             ?: "the client recorded an API error with no text"
         // Claude Code's own words often open with "API Error:" already, and the page must not say it twice
         val said = if (text.startsWith(API_ERROR, ignoreCase = true)) text else "$API_ERROR: $text"
-        ledger.text(at, TranscriptRole.SYSTEM, records.timestamp(record), said)
+        ledger.failed(at, records.timestamp(record), said, message?.let(records::model))
         return true
     }
 

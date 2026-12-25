@@ -17,6 +17,8 @@ private val WAITING_ENDINGS = setOf(
 
 /** The notes that say the head serves again now, whatever reset the limit named. */
 private val SERVES_AGAIN = setOf(SessionNote.NEW_LOGIN, SessionNote.FREED)
+
+/** The endings of a request row that say a plan limit ended the turn. */
 private val LIMIT_ENDINGS = setOf(OutcomeTag.PLAN_LIMIT.wire, OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire)
 
 /** Claude Code's word for a session that shows its person a question or a permission prompt. */
@@ -28,6 +30,7 @@ internal data class StoppedSession(
     val ending: SessionEnding,
     val conversation: ConversationEnd?,
 ) {
+    val id: String get() = record.sessionId.orEmpty()
     val stop: LimitStop? get() = conversation?.stop
     val limited: Boolean get() = ending.outcome in LIMIT_ENDINGS
 }
@@ -49,22 +52,46 @@ internal class SessionWakePolicy(
 
     fun held(session: StoppedSession, note: SessionNote, head: String): String? = when {
         retryOwns(session.record, note, head) -> "its own retry"
-        !turnEnded.untouched(session.record, session.ending.atMs) -> "the person who took it up"
         !endsAtLimit(session) -> "itself, because its conversation does not end at a limit"
+        !turnEnded.untouched(session.record, session.ending.atMs) -> "the person who took it up"
         asksPerson(session) -> "the person whose answer it waits for"
         else -> null
     }
 
-    /** Once per stop. A refusal that followed a wake is the same stop until the session has answered again, another
-     *  login joined, or a reset later than that wake has passed: a wake that only meets the limit again never loops. */
-    fun unhandled(session: StoppedSession, note: SessionNote, last: WakeLine?): Boolean =
-        last == null || (last.stoppedAtMs != session.ending.atMs && another(session, note, last.atMs))
+    /** Whether the limit still reads as over at [standing]. A reset or a login that joined says so by itself, unless
+     *  the plan is known to refuse again: the sessions woken first may have spent the new window. */
+    fun serves(session: StoppedSession, note: SessionNote, standing: HeadStanding): Boolean =
+        !session.limited || when (standing) {
+            HeadStanding.SERVES -> true
+            HeadStanding.HELD -> false
+            HeadStanding.UNKNOWN -> note != SessionNote.FREED
+        }
 
-    private fun another(session: StoppedSession, note: SessionNote, handledAtMs: Long): Boolean = when {
-        !session.limited || note == SessionNote.NEW_LOGIN -> session.ending.atMs > handledAtMs
-        (session.stop?.answeredAtMs ?: 0L) > handledAtMs -> true
-        else -> note == SessionNote.RESET && (session.ending.resetMs ?: 0L) > handledAtMs
+    /** Once per stop; a send that got no answer is not done yet. A refusal that followed a wake is the same stop until
+     *  the session has answered again, another login joined, a reset later than that wake has passed, or the plan was
+     *  seen refusing after that stop ([refusedStop], the stop it was last seen refusing at) and serves again: a wake
+     *  that only meets the limit again never loops. */
+    fun unhandled(session: StoppedSession, note: SessionNote, last: WakeLine?, refusedStop: Long?): Boolean = when {
+        last == null -> true
+        last.stoppedAtMs == session.ending.atMs -> last.unanswered(session.ending.atMs)
+        else -> another(session, note, last.atMs, refusedStop == session.ending.atMs)
     }
+
+    private fun another(session: StoppedSession, note: SessionNote, handledAtMs: Long, refusedSince: Boolean): Boolean {
+        val newer = session.ending.atMs > handledAtMs
+        return when {
+            !session.limited || note == SessionNote.NEW_LOGIN -> newer
+            answeredSince(session, handledAtMs) -> true
+            newer && refusedSince && note == SessionNote.FREED -> true
+            else -> resetSince(session.ending, handledAtMs)
+        }
+    }
+
+    private fun answeredSince(session: StoppedSession, handledAtMs: Long): Boolean =
+        (session.stop?.answeredAtMs ?: 0L) > handledAtMs
+
+    private fun resetSince(ending: SessionEnding, handledAtMs: Long): Boolean =
+        ending.resetMs?.let { it > handledAtMs && it <= clock() } == true
 
     private fun waiting(ending: SessionEnding): Boolean =
         ending.resumeAtMs != null || ending.resetMs != null || ending.outcome in WAITING_ENDINGS

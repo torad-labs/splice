@@ -2,7 +2,6 @@ package splice.app.control.wake
 
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import splice.sessions.peercontrol.SeatdCommandRunner
 import splice.sessions.peercontrol.SeatdExecResult
@@ -34,12 +33,22 @@ class SeatdWakeSenderTest {
 
     @Test
     fun `a wake goes to the seat's inbox once under its key, as a program's message`() = runTest {
-        assertNull(sender(0, """{"ok":true}""").send("work-1", "key-1", "Continue."))
+        assertEquals(WakeAnswer.Taken, sender(0, """{"ok":true}""").send("work-1", "key-1", "Continue."))
         assertEquals(
             listOf("--json", "inbox", "send", "work-1", "--id", "key-1", "--from", "splice", "--program", "Continue."),
             asked.last(),
         )
-        val lost = sender(5, """{"ok":false,"error":"the receipt was lost"}""")
-        assertEquals("the receipt was lost", lost.send("work-1", "key-2", "Continue."))
+    }
+
+    @Test
+    fun `only the inbox's own refusal says that nothing was typed`() = runTest {
+        suspend fun sent(exit: Int, stdout: String, stderr: String = "") =
+            sender(exit, stdout, stderr).send("work-1", "key-1", "Continue.")
+        val refused = """{"ok":false,"error":"REFUSED","reason":"store-failed"}"""
+        assertEquals(WakeAnswer.Refused("store-failed"), sent(4, refused))
+        assertEquals(WakeAnswer.Unsure("seat-gone"), sent(5, """{"ok":false,"error":"REFUSED","reason":"seat-gone"}"""))
+        val closed = """{"ok":false,"error":"UNREACHABLE","reason":"inbox closed before answering"}"""
+        assertEquals(WakeAnswer.Unsure("inbox closed before answering"), sent(4, closed))
+        assertEquals(WakeAnswer.Unsure("seatd timed out"), sent(-1, "", "seatd timed out"))
     }
 }

@@ -20,6 +20,8 @@ import splice.core.util.LogSink
 import splice.sessions.http.TranscriptRoots
 import splice.storage.config.ConfigService
 import splice.storage.config.StatePaths
+import java.io.IOException
+import java.nio.file.AccessDeniedException
 import java.nio.file.Path
 
 private const val LIMIT = "API error: You've hit your limit · resets 3am (UTC)"
@@ -30,6 +32,8 @@ class LimitTailTest {
     lateinit var dir: Path
 
     private var reads = 0
+    private var fault: IOException? = null
+    private val logged = mutableListOf<String>()
 
     private fun said(vararg messages: Pair<TranscriptRole, String>): List<TranscriptMessage> =
         messages.mapIndexed { index, (role, text) ->
@@ -43,7 +47,7 @@ class LimitTailTest {
                 TranscriptLookup.Found(TranscriptPage(sessionId, "test", messages, null, emptyMap())).also { reads++ }
 
             override fun pageBefore(sessionId: String, roots: List<Path>, before: String?, limit: Int, cwd: String?) =
-                page(sessionId, roots, before, limit, cwd)
+                fault?.let { throw it } ?: page(sessionId, roots, before, limit, cwd)
 
             override fun stamp(sessionId: String, roots: List<Path>, cwd: String?) = "unchanged"
 
@@ -51,7 +55,7 @@ class LimitTailTest {
                 SentTexts(null, emptyMap(), ids)
         }
         val config = ConfigService(StatePaths(baseOverride = dir), envReader = EnvReader { null }, log = LogSink {})
-        val tail = LimitTail(config, source, TranscriptRoots(vanilla = dir))
+        val tail = LimitTail(config, source, TranscriptRoots(vanilla = dir), LogSink { logged += it })
         repeat(times - 1) { tail.read(WakeRig.session("a")) }
         return tail.read(WakeRig.session("a"))
     }
@@ -67,7 +71,6 @@ class LimitTailTest {
         )?.stop
         assertEquals(3_000L, stop?.atMs)
         assertTrue(requireNotNull(stop).midWork)
-        assertFalse(stop.gemini)
     }
 
     @Test
@@ -99,10 +102,10 @@ class LimitTailTest {
     }
 
     @Test
-    fun `Gemini's limit is its model's own message`() {
+    fun `a Gemini session begun before the update still says its limit in its model's own message`() {
         val end = end(said(TranscriptRole.TOOL to "ran the tests", TranscriptRole.ASSISTANT to QUOTA))
         val stop = requireNotNull(end?.stop)
-        assertTrue(stop.gemini && stop.midWork)
+        assertTrue(stop.midWork)
         assertEquals("made-up", stop.model)
         assertEquals(2_000L + 3_723_000L, stop.words.resetMs)
         assertNull(end.answered)
@@ -125,7 +128,7 @@ class LimitTailTest {
     }
 
     @Test
-    fun `a conversation that went on, was stopped by its person or met another error has no limit stop`() {
+    fun `a conversation that went on or was stopped by its person has no stop, and another error is none by itself`() {
         val limited = said(TranscriptRole.USER to "Build it", TranscriptRole.SYSTEM to LIMIT)
         fun with(role: TranscriptRole, text: String, ts: Long?, kind: String? = null) =
             end(limited + TranscriptMessage(9, role, ts, text, source = TranscriptSource(kind = kind)))?.stop
@@ -133,9 +136,17 @@ class LimitTailTest {
         assertNull(with(TranscriptRole.USER, "never mind", 9_000))
         assertNull(with(TranscriptRole.USER, "never mind", null))
         assertNull(with(TranscriptRole.SYSTEM, "stopped", 9_000, KIND_INTERRUPTED))
-        assertNull(with(TranscriptRole.SYSTEM, "API error: the server had an error", 9_000))
+        val other = "API error: the server had an error"
+        assertEquals(other, with(TranscriptRole.SYSTEM, other, 9_000)?.unknown, "only a request row can say it is one")
         assertNotNull(with(TranscriptRole.USER, "Build it", 1_000), "the client writes the stopped prompt back")
         assertNotNull(with(TranscriptRole.SYSTEM, "continuing automatically", 9_000))
+    }
+
+    @Test
+    fun `a conversation that cannot be read says nothing, is logged once and is tried again`() {
+        fault = AccessDeniedException("made-up")
+        assertNull(end(said(TranscriptRole.SYSTEM to LIMIT), times = 5))
+        assertEquals(1, logged.size)
     }
 
     @Test

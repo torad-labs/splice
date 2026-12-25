@@ -12,6 +12,11 @@ private const val SEATD_TIMEOUT_MS = 20_000L
 /** seatd's two definite answers that it cannot write to a session: no seat holds it, or its seat has no inbox. */
 private val NO_WAY_IN = setOf("session-not-held", "no-inbox")
 
+/** How `seatd inbox send` ends when the seat's inbox itself turned the message down. An uncertain delivery ends with
+ *  another code, and a connection that broke off with another error. */
+private const val REFUSED_EXIT = 4
+private const val INBOX_REFUSED = "REFUSED"
+
 /** Whether a session can be written to. */
 internal sealed class Seat {
     data class Found(val name: String) : Seat()
@@ -23,12 +28,23 @@ internal sealed class Seat {
     data class Unknown(val reason: String) : Seat()
 }
 
+/** What became of a message handed to a seat. */
+internal sealed class WakeAnswer {
+    data object Taken : WakeAnswer()
+
+    /** seatd said no, and nothing of the message was typed. */
+    data class Refused(val reason: String) : WakeAnswer()
+
+    /** No clear answer came: the message may have arrived. */
+    data class Unsure(val reason: String) : WakeAnswer()
+}
+
 /** The way a wake reaches a session. */
 internal interface WakeSender {
     suspend fun seat(session: String): Seat
 
-    /** Sends [text] once under [key]; null when it was taken, else why not. */
-    suspend fun send(seat: String, key: String, text: String): String?
+    /** Sends [text] once under [key], however often it is asked to. */
+    suspend fun send(seat: String, key: String, text: String): WakeAnswer
 }
 
 /** Wakes through seatd's turn inbox, which holds a message while a draft or a dialog is open and starts a turn with
@@ -46,10 +62,16 @@ internal class SeatdWakeSender(private val runner: SeatdCommandRunner) : WakeSen
         }
     }
 
-    override suspend fun send(seat: String, key: String, text: String): String? {
+    override suspend fun send(seat: String, key: String, text: String): WakeAnswer {
         val args = listOf("--json", "inbox", "send", seat, "--id", key, "--from", "splice", "--program", text)
         val exec = runner.run(args, SEATD_TIMEOUT_MS)
-        return if (exec.exitCode == 0) null else reason(exec, answer(exec))
+        val answer = answer(exec)
+        return when {
+            exec.exitCode == 0 -> WakeAnswer.Taken
+            exec.exitCode == REFUSED_EXIT && JsonScalars.str(answer, "error") == INBOX_REFUSED ->
+                WakeAnswer.Refused(reason(exec, answer))
+            else -> WakeAnswer.Unsure(reason(exec, answer))
+        }
     }
 
     private fun answer(exec: SeatdExecResult): JsonObject? =

@@ -38,17 +38,21 @@ internal class FakeSeatd : WakeSender {
     val keys = mutableListOf<String>()
     val seats = mutableMapOf<String, Seat>()
     val whileAsked = mutableMapOf<String, Runnable>()
-    var refusal: String? = null
+    var answer: WakeAnswer = WakeAnswer.Taken
+
+    /** Every message handed over, taken or not. */
+    val texts = mutableListOf<Pair<String, String>>()
 
     override suspend fun seat(session: String): Seat {
         whileAsked[session]?.run()
         return seats[session] ?: Seat.Found(session)
     }
 
-    override suspend fun send(seat: String, key: String, text: String): String? {
+    override suspend fun send(seat: String, key: String, text: String): WakeAnswer {
         keys += key
-        if (refusal == null) sent += seat to text
-        return refusal
+        texts += seat to text
+        if (answer == WakeAnswer.Taken) sent += seat to text
+        return answer
     }
 }
 
@@ -70,13 +74,23 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
     val logged = mutableListOf<String>()
     val endings = mutableMapOf<String, SessionEnding>()
     val listed = mutableListOf<SessionRecord>()
+
+    /** Sessions whose head has a login for them, and those whose head says it has none. It cannot say for others. */
     val serving = mutableSetOf<String>()
+    val refusing = mutableSetOf<String>()
     var setting = KnobWords.WAKE_ON
     var untouched = SessionTurnEnded { _, _ -> true }
     var pooled = SessionHeadPooled { true }
     var observers = SessionWakeObservers { emptyList() }
 
     val woken: List<String> get() = seatd.sent.map { it.first }
+
+    /** What the ledger says was done, in order. */
+    fun actions(): List<String> = if (Files.notExists(ledger)) {
+        emptyList()
+    } else {
+        Files.readAllLines(ledger).map { it.substringAfter("\"action\":\"").substringBefore('"') }
+    }
 
     /** Stops with the test's scope: a look that outlived a failed assertion would run in virtual time for ever. */
     fun wake(scope: CoroutineScope): SessionWake = built(scope).also { wake ->
@@ -91,7 +105,14 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
             },
             SessionEndingOf { endings[it] },
             conversations,
-            HeadServes { session, _ -> session in serving },
+            HeadServes { session, _ ->
+                when (session) {
+                    in serving -> HeadStanding.SERVES
+                    in refusing -> HeadStanding.HELD
+                    else -> HeadStanding.UNKNOWN
+                }
+            },
+            clock,
         ),
         SessionWakeOut(seatd, WakeLedger(ledger), SessionWakeSetting { setting }),
         scope,
@@ -122,6 +143,6 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
             SessionEnding(OutcomeTag.PLAN_LIMIT.wire, "one", resetMs, atMs, HEAD)
 
         fun stop(atMs: Long = STOPPED, midWork: Boolean = false, asks: Boolean = false, answeredAtMs: Long? = null) =
-            LimitStop(atMs, LimitWords(null), gemini = false, model = null, midWork, asks, answeredAtMs)
+            LimitStop(atMs, LimitWords(null), model = null, midWork, asks, answeredAtMs)
     }
 }

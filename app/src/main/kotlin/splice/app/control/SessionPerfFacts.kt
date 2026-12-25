@@ -3,6 +3,8 @@
 // count and how the newest request ended, for /api/sessions rows.
 package splice.app.control
 
+import splice.accounts.pool.HeadAccountView
+import splice.app.control.wake.HeadStanding
 import splice.client.resume.ModelMoves
 import splice.core.perf.OutcomeTag
 import splice.core.perf.OutcomeTags
@@ -119,15 +121,24 @@ internal class SessionPerfFacts(
         )
     }
 
-    /** Whether a login of the head that turned [session] away can take it up now: one that is available, reads no
-     *  window full, and is not held for the model the session was refused. A head without a pool cannot say. */
-    fun serves(session: String, ending: SessionEnding): Boolean {
+    /** Whether a login of the head that turned [session] away can take it up now. A head without a pool cannot say. */
+    fun standing(session: String, ending: SessionEnding): HeadStanding {
         val head = ending.head?.let(heads::get)
         val model = (head?.sources?.perf as? PerfStatsSource)?.sessionEndings?.endingFor(session)?.model
-        return head?.authSurface?.accountPool?.view(session)?.accounts.orEmpty().any { login ->
-            login.available && login.quota.readsFull == null && login.quota.holds.models.none { it.model == model }
+        val logins = head?.authSurface?.accountPool?.view(session)?.accounts.orEmpty()
+        return when {
+            logins.isEmpty() -> HeadStanding.UNKNOWN
+            logins.any { serves(it, model) } -> HeadStanding.SERVES
+            else -> HeadStanding.HELD
         }
     }
+
+    /** One that is available, reads no window full, is not held for the model the session was refused, and is not
+     *  blocked until its owner acts: a block outlasts the hold that keeps the login out of selection, so such a login
+     *  reads as available again while its provider still refuses it. */
+    private fun serves(login: HeadAccountView, model: String?): Boolean =
+        login.available && login.credential.ownerBlock == null &&
+            login.quota.readsFull == null && login.quota.holds.models.none { it.model == model }
 
     /** Each head's published endings, with the same head name and account projection the row reads. */
     fun observe(listener: SessionWakeEvent): List<AutoCloseable> = heads.mapNotNull { (head, managed) ->

@@ -13,12 +13,15 @@ import java.util.concurrent.TimeUnit
 /** A plan limit as a client wrote it into its conversation. */
 internal data class LimitWords(val resetMs: Long?)
 
-/** Gemini's client ends the turn with its limit as an ordinary reply, so its exact opening is the only evidence. */
-private val GEMINI = Regex("""^\W*Individual quota reached\.""")
+/** How the clients and splice's own lines name a plan limit. A burst rate limit or an unpaid balance is neither. */
+private val PLAN_LIMIT = Regex(
+    """\b((usage|weekly|session|\d+-hour|hit your( (?!spend)\w+)?) limit|quota reached)\b""",
+    RegexOption.IGNORE_CASE,
+)
 
-/** Claude, Codex and splice's own lines name a plan limit. A burst rate limit or an unpaid balance is neither. */
-private val PLAN_LIMIT =
-    Regex("""\b(usage|weekly|session|\d+-hour|hit your( (?!spend)\w+)?) limit\b""", RegexOption.IGNORE_CASE)
+/** A Gemini session that was already running when splice was updated still writes its limit as an ordinary reply, not
+ *  as the error splice's own translator writes now. Goes with the release after this one. */
+private val OLD_REPLY = Regex("""^\W*Individual quota reached\.""")
 
 private val EPOCH = Regex("""limit reached\|(\d{10})\b""")
 private val RELATIVE = Regex("""(?:resets?|try again) in ((?:\d+\s*[a-z]+[\s,]*(?:and )?)+)""", RegexOption.IGNORE_CASE)
@@ -30,22 +33,22 @@ private val CLOCK = Regex(
 private val ZONE = Regex("""\(([A-Za-z]+/[A-Za-z_/]+)\)""")
 
 // why: an ordinary reply that merely discusses a limit is longer than the client's own one or two sentences.
-private const val MAX_GEMINI_CHARS = 400
+private const val MAX_OLD_REPLY_CHARS = 400
 private const val HALF_DAY = 12
 
 /** The hour's place among the groups of [CLOCK], after the month and the day. */
 private const val HOUR_GROUP = 3
 
-/** Recognises the limit sentences of Claude, Codex and Gemini, and the reset they name. */
+/** Recognises the sentences a client ends a turn with at a plan limit, and the reset they name. */
 internal class LimitText(private val zone: ZoneId = ZoneId.systemDefault()) {
-    /** An ordinary assistant reply that is Gemini's limit and nothing else. */
+    /** An ordinary assistant reply that is a limit and nothing else ([OLD_REPLY]). */
     fun reply(text: String, atMs: Long): LimitWords? =
-        text.takeIf { it.length <= MAX_GEMINI_CHARS && GEMINI.containsMatchIn(it) }?.let { LimitWords(reset(it, atMs)) }
+        text.takeIf { it.length <= MAX_OLD_REPLY_CHARS && OLD_REPLY.containsMatchIn(it) }
+            ?.let { LimitWords(reset(it, atMs)) }
 
     /** The text of an error record the client itself marked as one. */
     fun error(text: String, atMs: Long): LimitWords? =
-        text.takeIf { PLAN_LIMIT.containsMatchIn(it) || GEMINI.containsMatchIn(it) }
-            ?.let { LimitWords(reset(it, atMs)) }
+        text.takeIf { PLAN_LIMIT.containsMatchIn(it) }?.let { LimitWords(reset(it, atMs)) }
 
     private fun reset(text: String, atMs: Long): Long? =
         EPOCH.find(text)?.let { TimeUnit.SECONDS.toMillis(it.groupValues[1].toLong()) }

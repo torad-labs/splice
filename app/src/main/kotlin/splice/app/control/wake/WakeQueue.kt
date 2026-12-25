@@ -48,10 +48,17 @@ internal class WakeQueue(
         first
     }
 
+    /** However it ends, the next [offer] can start it again. */
     private suspend fun drain() {
-        while (true) {
-            val ask = next() ?: return
-            if (now.wake(ask)) waiter.wait(WAKE_GAP_MS)
+        var emptied = false
+        try {
+            while (!emptied) {
+                val ask = next()
+                emptied = ask == null
+                if (ask != null && now.wake(ask)) waiter.wait(WAKE_GAP_MS)
+            }
+        } finally {
+            if (!emptied) synchronized(waiting) { draining = false }
         }
     }
 }

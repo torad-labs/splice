@@ -5,10 +5,11 @@
 ### Added
 - **Splice wakes the sessions a plan limit stopped.** Once the limit is over, or another login can take over, each
   stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work first, and
-  once per stop. A session that went on, was stopped by its person or waits for its person's answer is left alone. As
-  installed, splice only writes down whom it would wake, in `session-wakes.jsonl` in its state folder; set
-  `sessionWake = "on"`, or **Sessions stopped by a limit** under Settings → Usage alerts, to send the wakes. This also
-  works for Claude Desktop sessions, which the note at a new login never reached.
+  once per stop. A session that went on, was stopped by its person or waits for its person's answer is left alone, and
+  when the limit is back before a session's turn comes, it waits for the next time. As installed, splice only writes
+  down whom it would wake, in `session-wakes.jsonl` in its state folder; set `sessionWake = "on"`, or **Sessions
+  stopped by a limit** under Settings → Usage alerts, to send the wakes. This also works for Claude Desktop sessions,
+  which the note at a new login never reached.
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the
@@ -19,6 +20,13 @@
   Antigravity and Codex and connect each app to them. Changed files are backed up, and `~/.claude.json` is left as it is.
 
 ### Changed
+- **The note that told waiting sessions to continue now follows `sessionWake`, and is off until you set it to `"on"`.**
+  Since 0.4.0 the sessions a plan limit stopped continued by themselves when you added an account, and so did the ones
+  waiting across a splice restart. As installed, neither is told anything now. With `"on"` the note goes through seatd,
+  so a session in a terminal outside a seatd seat is only listed as one that could not be woken.
+- **A Gemini session in Claude Desktop records a spent quota as an error, not as something the model said.** The words
+  are the same, and the console shows it as it shows Claude's own limits. A session that is already running does so
+  after its restart.
 - **The daemon spends less CPU collecting garbage, and its heap no longer shrinks below 1.5 GB.** As its live data
   shrank, Java held the heap near 600 MB and collected it every few seconds, up to a fifth of the daemon's CPU. The
   daemon now uses up to about 1 GB more memory. A machine with less than about 22 GB keeps the old minimum, 512 MB.

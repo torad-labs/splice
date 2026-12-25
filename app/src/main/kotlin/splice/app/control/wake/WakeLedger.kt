@@ -32,7 +32,11 @@ internal data class WakeLine(
     val atMs: Long,
     val action: WakeAction,
     val note: String,
-)
+) {
+    /** Sent for this very stop, with no word of what became of it: it may have arrived, or never left. */
+    fun unanswered(stoppedAtMs: Long): Boolean =
+        action == WakeAction.SENDING && this.stoppedAtMs == stoppedAtMs
+}
 
 /** The stops already acted on, kept on disk so a daemon restart never wakes a session twice for one stop. Only the
  *  wake queue's one coroutine adds lines. */

@@ -1,0 +1,79 @@
+package splice.app.control.wake
+
+import splice.app.control.SessionWakeOut
+import splice.core.config.KnobWords
+import splice.core.failure.HeadVoice
+import splice.core.util.LogSafe
+import splice.core.util.LogSink
+import splice.core.util.WallClock
+
+/** Reads the session again and returns its wake as it stands now, or null when it no longer needs one. */
+internal fun interface StillDue {
+    fun check(ask: WakeAsk): WakeAsk?
+}
+
+/** Takes one due wake to its session's seat and writes down what became of it. One that did not get through stays
+ *  open for the next look: seatd types a message once however often it is sent under one key. */
+internal class WakeDelivery(
+    private val out: SessionWakeOut,
+    private val clock: WallClock,
+    private val log: LogSink,
+) {
+    private val open = OpenWakes(clock)
+
+    /** The wakes that did not get through yet. */
+    fun unfinished(): List<WakeAsk> = open.asks()
+
+    fun drop(session: String) = open.close(session)
+
+    /** Asking seatd takes time, so [due] is asked once more right before the send. True when the session was started,
+     *  or may have been, and the next one waits its turn. */
+    suspend fun take(ask: WakeAsk, due: StillDue): Boolean = when (val seat = out.sender.seat(ask.session)) {
+        is Seat.Found -> due.check(ask)?.let { deliver(it, seat.name) } ?: false
+        is Seat.None -> unreached(ask, seat.reason, noWayIn = true)
+        is Seat.Unknown -> unreached(ask, seat.reason, noWayIn = false)
+    }
+
+    private suspend fun deliver(ask: WakeAsk, seat: String): Boolean {
+        // a send that got no clear answer is repeated in its own words: seatd refuses other words under the same key
+        val begun = out.ledger.last(ask.session)?.takeIf { it.unanswered(ask.stoppedAtMs) }
+        val text = begun?.note ?: HeadVoice(ask.head, loginCommand = null).anyTurn.note(ask.note).text
+        if (out.setting.word() != KnobWords.WAKE_ON) return done(ask, WakeAction.WOULD_WAKE, "would wake", text)
+        // written before it is sent, so a daemon that dies in between repeats this send and never makes a second one
+        if (begun == null) write(ask, WakeAction.SENDING, text)
+        return when (val sent = out.sender.send(seat, "splice-wake-${ask.session}-${ask.stoppedAtMs}", text)) {
+            WakeAnswer.Taken -> done(ask, WakeAction.WOKEN, "released", text)
+            is WakeAnswer.Refused -> unreached(ask, sent.reason, noWayIn = false)
+            is WakeAnswer.Unsure -> {
+                unreached(ask, sent.reason, noWayIn = false)
+                true
+            }
+        }
+    }
+
+    private fun done(ask: WakeAsk, action: WakeAction, word: String, text: String): Boolean {
+        write(ask, action, text)
+        open.close(ask.session)
+        log("[session-wake] ${LogSafe.str(word)} ${LogSafe.str(ask.session)} on ${LogSafe.str(ask.head)}")
+        return true
+    }
+
+    /** Nothing was started, so the next session need not wait. */
+    private fun unreached(ask: WakeAsk, reason: String, noWayIn: Boolean): Boolean {
+        when (open.keep(ask, reason, noWayIn)) {
+            OpenWakes.Kept.GIVEN_UP -> {
+                write(ask, WakeAction.UNREACHABLE, reason)
+                open.close(ask.session)
+                log("[session-wake] could not wake ${LogSafe.str(ask.session)}: ${LogSafe.str(reason)}")
+            }
+            OpenWakes.Kept.NEW ->
+                log("[session-wake] ${LogSafe.str(ask.session)} waits for seatd: ${LogSafe.str(reason)}")
+            OpenWakes.Kept.AGAIN -> Unit
+        }
+        return false
+    }
+
+    private fun write(ask: WakeAsk, action: WakeAction, note: String) {
+        out.ledger.add(WakeLine(ask.session, ask.head, ask.stoppedAtMs, ask.midWork, clock(), action, note))
+    }
+}

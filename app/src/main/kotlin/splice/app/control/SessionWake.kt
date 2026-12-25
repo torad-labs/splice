@@ -5,21 +5,21 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.app.control.mount.BoundResource
-import splice.app.control.wake.Seat
+import splice.app.control.wake.HeadStanding
 import splice.app.control.wake.SessionResetWake
 import splice.app.control.wake.SessionWakePolicy
 import splice.app.control.wake.SessionWakeTimers
+import splice.app.control.wake.StillDue
+import splice.app.control.wake.StoppedNow
 import splice.app.control.wake.StoppedSession
 import splice.app.control.wake.StoppedSessions
-import splice.app.control.wake.WakeAction
 import splice.app.control.wake.WakeAsk
+import splice.app.control.wake.WakeDelivery
 import splice.app.control.wake.WakeLedger
-import splice.app.control.wake.WakeLine
 import splice.app.control.wake.WakeNow
 import splice.app.control.wake.WakeQueue
 import splice.app.control.wake.WakeSender
 import splice.core.config.KnobWords
-import splice.core.failure.HeadVoice
 import splice.core.failure.SessionNote
 import splice.core.util.Cancellables
 import splice.core.util.LogSafe
@@ -76,14 +76,21 @@ internal class SessionWake(
     private val work = LifecycleScope(scope.coroutineContext)
     private val timers = SessionWakeTimers(work, policy.clock, SessionResetWake(::reset))
     private val queue = WakeQueue(work, waiter, WakeNow(::wake))
+    private val delivery = WakeDelivery(out, policy.clock, log)
     private val acted = ConcurrentHashMap<String, Long>()
+
+    /** The stop at which a look last found no login serving the session, by session. */
+    private val refused = ConcurrentHashMap<String, Long>()
+
+    /** What was last logged about a session or a step, so a lasting fault is one line and not one a minute. */
+    private val said = ConcurrentHashMap<String, String>()
     private var subscriptions: List<AutoCloseable> = emptyList()
 
     override fun start() {
         subscriptions = observers.observe(SessionWakeEvent(timers::record))
         work.launch {
             while (isActive) {
-                Cancellables.runCatchingCancellable { look() }.onFailure { failed("the look at stopped sessions", it) }
+                guarded("the look at stopped sessions") { look() }
                 waiter.wait(LOOK_EVERY_MS)
             }
         }
@@ -103,18 +110,32 @@ internal class SessionWake(
     /** A single-login client's long sleep cannot notice a login until this note wakes it. */
     fun joined(head: String) {
         work.launch {
-            queue.offer(stopped.all().filter { it.ending.head == head }.map { ask(it, SessionNote.NEW_LOGIN) })
+            guarded("the new login on $head") {
+                queue.offer(stopped.all().filter { it.ending.head == head }.map { ask(it, SessionNote.NEW_LOGIN) })
+            }
         }
     }
 
     /** Arms the reset of every stop, those no request row announced among them, and offers the ones whose limit is
-     *  over: a head that serves again, or a reset that passed while seatd did not answer. */
+     *  over: a head that serves again, a reset that passed, or a wake that did not get through before. */
     private fun look() {
         if (out.setting.word() == KnobWords.WAKE_OFF) return
         val now = stopped.look()
-        now.all.forEach { timers.record(it.record.sessionId.orEmpty(), it.ending) }
-        val over = now.all.map { it to if (it in now.freed) SessionNote.FREED else passed(it.ending) }
-        queue.offer(over.filter { (session, note) -> due(session, note) }.map { (session, note) -> ask(session, note) })
+        now.forEach { (session, standing) ->
+            timers.record(session.id, session.ending)
+            if (standing != HeadStanding.SERVES) refused[session.id] = session.ending.atMs
+            session.stop?.unknown?.let { words -> once("the words ${session.id} stopped with", words) }
+        }
+        refused.keys.retainAll(now.mapTo(HashSet()) { it.session.id })
+        val due = now.mapNotNull { stop -> guarded("the look at ${stop.session.id}") { due(stop) } }
+        queue.offer(delivery.unfinished() + due)
+    }
+
+    private fun due(stop: StoppedNow): WakeAsk? {
+        val (session, standing) = stop
+        val freed = session.limited && standing == HeadStanding.SERVES
+        val ask = ask(session, if (freed) SessionNote.FREED else passed(session.ending))
+        return ask.takeIf { over(it, session, standing) && policy.held(session, it.note, it.head) == null }
     }
 
     private fun passed(ending: SessionEnding): SessionNote =
@@ -122,86 +143,55 @@ internal class SessionWake(
 
     /** The timer's deadline came; the queue reads the newest ending and the live registry again before it acts. */
     private suspend fun reset(session: String, expected: SessionEnding) {
-        val now = stopped.of(session) ?: return
-        if (now.ending.atMs != expected.atMs || now.ending.head != expected.head) return
-        queue.offer(listOf(ask(now, passed(now.ending))))
+        guarded("the reset of $session") {
+            val now = stopped.of(session)?.takeIf {
+                it.ending.atMs == expected.atMs && it.ending.head == expected.head
+            }
+            if (now != null) queue.offer(listOf(ask(now, passed(now.ending))))
+        }
     }
 
     private fun ask(session: StoppedSession, note: SessionNote) = WakeAsk(
-        session = session.record.sessionId.orEmpty(),
+        session = session.id,
         head = session.ending.head.orEmpty(),
         note = note,
         stoppedAtMs = session.ending.atMs,
         midWork = session.stop?.midWork == true,
     )
 
-    private fun due(session: StoppedSession, note: SessionNote): Boolean {
-        val id = session.record.sessionId.orEmpty()
-        val head = session.ending.head.orEmpty()
-        return policy.ready(head, session.record, session.ending, note, acted[id] ?: 0L) &&
-            policy.unhandled(session, note, out.ledger.last(id)) && policy.held(session, note, head) == null
-    }
+    /** Whether the limit [ask] is about is over for [session], and this stop has not been acted on yet. */
+    private fun over(ask: WakeAsk, session: StoppedSession, standing: HeadStanding): Boolean =
+        policy.ready(ask.head, session.record, session.ending, ask.note, acted[ask.session] ?: 0L) &&
+            policy.serves(session, ask.note, standing) &&
+            policy.unhandled(session, ask.note, out.ledger.last(ask.session), refused[ask.session])
 
-    private suspend fun wake(ask: WakeAsk): Boolean =
-        Cancellables.runCatchingCancellable { release(ask) }.getOrElse {
-            failed("${ask.session} on ${ask.head}", it)
-            false
-        }
+    private suspend fun wake(ask: WakeAsk): Boolean = guarded(ask.session) {
+        val due = stillDue(ask)
+        if (due == null) delivery.drop(ask.session)
+        due != null && delivery.take(due, StillDue(::stillDue))
+    } ?: false
 
-    /** Asking seatd takes time, so the session is checked before it and once more right before the send. */
-    private suspend fun release(ask: WakeAsk): Boolean {
-        val asked = stillDue(ask) ?: return false
-        return when (val seat = out.sender.seat(ask.session)) {
-            is Seat.Found -> stillDue(ask)?.let { deliver(it, seat.name) } ?: false
-            is Seat.None -> unreached(asked, seat.reason)
-            is Seat.Unknown -> {
-                // seatd did not answer: the stop stays open and the next look tries again
-                log("[session-wake] ${LogSafe.str(ask.session)} waits for seatd: ${LogSafe.str(seat.reason)}")
-                false
-            }
-        }
-    }
-
-    /** Everything is read again here: the setting, the registration, the ending and the conversation. */
+    /** Everything is read again here: the setting, the registration, the ending, the conversation, and whether the head
+     *  still serves, because the sessions woken before this one may have spent what it had. One that no longer does is
+     *  left without a line in the ledger, and a later look offers the session again. */
     private fun stillDue(ask: WakeAsk): WakeAsk? {
         val now = stopped.of(ask.session)?.takeIf { out.setting.word() != KnobWords.WAKE_OFF } ?: return null
-        val ready = policy.ready(ask.head, now.record, now.ending, ask.note, acted[ask.session] ?: 0L)
-        if (!ready || !policy.unhandled(now, ask.note, out.ledger.last(ask.session))) return null
+        if (!over(ask, now, stopped.standing(now))) return null
         val holder = policy.held(now, ask.note, ask.head) ?: return ask(now, ask.note)
         log("[session-wake] left ${LogSafe.str(ask.session)} to ${LogSafe.str(holder)} on ${LogSafe.str(ask.head)}")
         return null
     }
 
-    private suspend fun deliver(ask: WakeAsk, seat: String): Boolean {
-        val text = HeadVoice(ask.head, loginCommand = null).anyTurn.note(ask.note).text
-        if (out.setting.word() != KnobWords.WAKE_ON) {
-            write(ask, WakeAction.WOULD_WAKE, text)
-            log("[session-wake] would wake ${LogSafe.str(ask.session)} on ${LogSafe.str(ask.head)}")
-            return true
-        }
-        // written before it is sent: a daemon that dies in between leaves the session stopped, never woken twice
-        write(ask, WakeAction.SENDING, text)
-        val failure = out.sender.send(seat, "splice-wake-${ask.session}-${ask.stoppedAtMs}", text)
-        if (failure != null) return unreached(ask, failure)
-        write(ask, WakeAction.WOKEN, text)
-        log("[session-wake] released ${LogSafe.str(ask.session)} on ${LogSafe.str(ask.head)}")
-        return true
-    }
+    /** One session's fault, whatever it is, never ends the look or the queue for the others. */
+    private inline fun <R> guarded(what: String, step: () -> R): R? =
+        Cancellables.runCatchingBestEffort(step)
+            .onSuccess { said.remove(what) }
+            .getOrElse { failure ->
+                once(what, "failed: ${SafeFailureText.render(failure)}")
+                null
+            }
 
-    /** Listed, and never tried again for this stop. Nothing was started, so the next session need not wait. */
-    private fun unreached(ask: WakeAsk, reason: String): Boolean {
-        write(ask, WakeAction.UNREACHABLE, reason)
-        log("[session-wake] could not wake ${LogSafe.str(ask.session)}: ${LogSafe.str(reason)}")
-        return false
-    }
-
-    private fun write(ask: WakeAsk, action: WakeAction, note: String) {
-        out.ledger.add(
-            WakeLine(ask.session, ask.head, ask.stoppedAtMs, ask.midWork, policy.clock(), action, note),
-        )
-    }
-
-    private fun failed(what: String, failure: Throwable) {
-        log("[session-wake] ${LogSafe.str(what)} failed: ${LogSafe.str(SafeFailureText.render(failure))}")
+    private fun once(what: String, words: String) {
+        if (said.put(what, words) != words) log("[session-wake] ${LogSafe.str(what)}: ${LogSafe.str(words)}")
     }
 }

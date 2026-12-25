@@ -30,8 +30,9 @@ public fun interface HeadModelsSource {
      *  credential. */
     public fun presenting(key: String, provider: ProviderConfig): String? = null
 
-    /** One-way request cache keys for [key] and [provider], so keys sending the exact same request share one kept
-     *  list on disk. Empty for a test fake that sends no HTTP request, which falls back to per-key storage. */
+    /** The one-way key [key]'s kept list is filed under, so keys asking one endpoint as one account share one kept list
+     *  on disk; a renewed token keeps the same key. Empty for a test fake that sends no HTTP request, which falls back
+     *  to per-key storage. */
     public fun cacheKeys(key: String, provider: ProviderConfig): List<String> = emptyList()
 
     /** Null leaves the endpoint in charge. An authoritative empty roster still replaces any kept list. */

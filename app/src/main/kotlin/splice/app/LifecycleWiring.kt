@@ -80,11 +80,7 @@ internal object LifecycleWiring {
             checks = checks,
         )
         val sockets = InstallWiring.listenerSockets(env)
-        return if (sockets == null) {
-            command.restart(expectedVersion, waitForCompactions, now = now, waitAll = waitAll)
-        } else {
-            command.restart(expectedVersion, waitForCompactions, sockets, now = now, waitAll = waitAll)
-        }
+        return command.restart(expectedVersion, waitForCompactions, sockets, now = now, waitAll = waitAll)
     }
 
     internal enum class RestartTarget { CURRENT_BUILD, UPGRADE }

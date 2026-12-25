@@ -23,7 +23,8 @@ internal class PerfEvidencePageRead(
         private set
 
     fun read(files: PerfCursorFiles, offset: Long): PerfEvidencePage {
-        val candidates = inventory.candidates(request.query.head).associateBy { it.fileName.toString() }
+        val candidates = inventory.candidates(request.query.head, request.query.fromMs)
+            .associateBy { it.fileName.toString() }
         val paths = manifest.segments.map {
             candidates[it.fileName] ?: throw PerfReadRefusal(PerfReadIssue.CURSOR_SEGMENT_EXPIRED)
         }

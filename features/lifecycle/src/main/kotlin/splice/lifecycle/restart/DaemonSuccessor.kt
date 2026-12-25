@@ -71,6 +71,8 @@ public class DetachedDaemonSuccessor(
         )
     }
 
+    /** The successor runs on this daemon's own Java: the one the launcher chose need not be on PATH, and one that is
+     *  there may be too old for splice or only macOS's stub. */
     internal fun command(jar: Path): List<String> = listOf(
         "sh",
         "-c",
@@ -78,6 +80,7 @@ public class DetachedDaemonSuccessor(
         "sh",
         parentPid.toString(),
         jar.toString(),
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
     )
 
     internal fun selectors(jar: Path): Map<String, String> = buildMap {
@@ -114,7 +117,7 @@ public class DetachedDaemonSuccessor(
 private const val WAIT_FOR_EXIT =
     "while kill -0 \"\$1\" 2>/dev/null; do " +
         "case \$(ps -o stat= -p \"\$1\" 2>/dev/null) in *Z*) break;; esac; " +
-        "sleep 0.25; done; exec java -jar \"\$2\" restart --now"
+        "sleep 0.25; done; exec \"\$3\" -jar \"\$2\" restart --now"
 
 /** The install the successor starts in: this daemon's home, config, state directory and bound control port. They
  *  select one install together, so the successor reads them as one answer. */

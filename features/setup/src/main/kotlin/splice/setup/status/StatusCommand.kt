@@ -1,6 +1,7 @@
 // NEW: `splice status` — the "is it working / what can I use" view a user reaches for. Nov 30, 2026 (0.7.0): what is
-// served is the running daemon's lineup (GET /api/gateway), one row per provider; with the daemon stopped it says that
-// is unknown rather than guessing from splice.toml. The install's own facts (the config, the jar, prices) are read here.
+// served is the running daemon's lineup (GET /api/gateway), one row per provider; with the daemon stopped, or
+// running another version, it says that is unknown rather than guessing from splice.toml. The install's own facts (the
+// config, the jar, prices) are read here.
 
 package splice.setup.status
 
@@ -14,8 +15,9 @@ import splice.core.topology.CLAUDE_COMMAND
 import splice.core.topology.CLAUDE_SPLICE_COMMAND
 import splice.core.topology.Topology
 import splice.core.util.EnvReader
-import splice.daemonclient.DaemonHealth
+import splice.daemonclient.DaemonProbe
 import splice.daemonclient.DaemonSettings
+import splice.daemonclient.HealthProbe
 import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayRead
@@ -31,9 +33,9 @@ import splice.storage.config.RunningJar
 import splice.topology.TopologyLoader
 import splice.topology.TopologyStatePaths
 
-/** The daemon's /health view for a control port, or null when nothing answers. */
+/** What listens on a control port, as its /health says. */
 internal fun interface StatusHealthProbe {
-    operator fun invoke(port: Int): HealthView?
+    operator fun invoke(port: Int): HealthProbe
 }
 
 /** The `status` verb (Kotlin style law, 2026-08-15: main sources carry no top-level functions). The printed table
@@ -42,7 +44,7 @@ internal class StatusCommand(
     private val out: TerminalOutput,
     private val err: TerminalOutput,
     jar: RunningJar,
-    private val healthProbe: StatusHealthProbe = StatusHealthProbe { port -> DaemonHealth().healthView(port) },
+    private val healthProbe: StatusHealthProbe = StatusHealthProbe(DaemonProbe::healthProbe),
     private val accountPools: AccountPoolRead = JdkAccountPoolRead(),
     private val localRuntimes: LocalRuntimeReach = LocalRuntimeReach(),
     private val gateway: GatewaySource = LoopbackGateway(),
@@ -54,24 +56,24 @@ internal class StatusCommand(
     internal fun status(envReader: EnvReader) {
         val topology = TopologyLoader.loadOrMaterialize(TopologyLoader.configPath(envReader))
         val port = DaemonSettings(err).controlPort(envReader)
-        val health = healthProbe(port)
-        val up = health?.version == GATEWAY_VERSION
+        val probe = healthProbe(port)
+        val health = (probe as? HealthProbe.Up)?.view
+        val daemon = StatusDaemon(probe, port)
         // ONE palette per call, from the env this call was handed — the same env every row reads, so NO_COLOR set
         // there reaches the output.
         val palette = CliPalette(ColorDepthProbe(envReader).depth())
 
         // The daemon's state rides on the wordmark line rather than taking a labelled row of its own: it is one fact,
         // and a row per fact pushed the answer below the fold on a short terminal.
-        val daemonLine = if (up) {
-            palette.paint(palette.live, "daemon running on $port")
-        } else {
-            palette.paint(palette.strain, "daemon stopped") +
-                palette.paint(palette.quiet, " (starts on first launch)")
-        }
-        out.line("  " + palette.paint(palette.strong, "splice $GATEWAY_VERSION") + "     " + daemonLine)
+        out.line("  " + palette.paint(palette.strong, "splice $GATEWAY_VERSION") + "     " + daemon.line(palette))
         clientVersionWarning(health)?.let { out.line("  " + palette.paint(palette.strain, "! $it")) }
         out.line("")
-        val lineup = lineup(health?.takeIf { up }, port, topology, envReader, palette)
+        val lineup = if (health != null && daemon.up) {
+            lineup(health, port, topology, envReader, palette)
+        } else {
+            sayUnknown(daemon.unread(launchCommand(envReader)), palette)
+            null
+        }
         out.line("")
         val readiness = GatewayReadiness(topology, lineup)
         val next = if (readiness.state == GatewayState.MODELS) {
@@ -83,7 +85,7 @@ internal class StatusCommand(
         if (lineup != null) extras.printAccounts(port, envReader, lineup)
         extras.printCapabilities(topology)
         // The modes the door adds (modes/README.md), as the running daemon has them.
-        if (up) modes(port, envReader)
+        if (daemon.up) modes(port, envReader)
         out.line("")
         val paths = TopologyStatePaths(envReader).of(topology)
         // Paths sink below the table: they are reference, not the answer.
@@ -103,32 +105,35 @@ internal class StatusCommand(
 
     internal fun clientVersionWarning(health: HealthView?): String? = health?.client?.versionWarning
 
-    /** What the gateway serves, as a table, and the lineup it was read from. That is the daemon's to say: with it
-     *  stopped ([health] null), or not answering, it is unknown, and status says so rather than reading splice.toml
-     *  and credential files as if they were the answer. */
+    /** What the gateway serves is the daemon's to say: where it can't, status says so and [why] rather than reading
+     *  splice.toml and credential files as if they were the answer. */
+    private fun sayUnknown(why: String, palette: CliPalette) =
+        out.line("  " + palette.paint(palette.strain, "what the gateway serves is unknown: $why"))
+
+    /** What the gateway serves, as a table, and the lineup it was read from; null when it can't be read. */
     private fun lineup(
-        health: HealthView?,
+        health: HealthView,
         port: Int,
         topology: Topology,
         envReader: EnvReader,
         palette: CliPalette,
     ): GatewayLineup? {
-        val stopped = "the daemon is not running; `${launchCommand(envReader)}` starts it"
-        val read = if (health != null) gateway.read(port, envReader) else GatewayRead.Unknown(stopped)
-        if (read is GatewayRead.Unknown) {
-            out.line("  " + palette.paint(palette.strain, "what the gateway serves is unknown: ${read.reason}"))
+        val lineup = when (val read = gateway.read(port, envReader)) {
+            is GatewayRead.Unknown -> {
+                sayUnknown(read.reason, palette)
+                return null
+            }
+            is GatewayRead.Read -> read.lineup
         }
-        val lineup = (read as? GatewayRead.Read)?.lineup ?: return null
-        val view = health ?: return lineup
-        val quota = view.quota
+        val quota = health.quota
         // V4-415: a local runtime is the operator's own process, so its silence is asked of it directly, at the
         // address its provider names.
         val readings = StatusReadings(
             quota.refusedUntil,
             localRuntimes.notAnswering(topology.providers, envReader),
             quota.full,
-            view.held,
-            view.turns.refusing,
+            health.held,
+            health.turns.refusing,
         )
         if (lineup.providers.isNotEmpty() || lineup.unbuilt.isNotEmpty()) {
             StatusTable(palette).lines(lineup, readings).forEach(out::line)

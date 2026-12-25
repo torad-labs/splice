@@ -9,7 +9,7 @@ The main change is that splice is now **one gateway with one model list**. Every
 ## What's new in 0.7.0
 
 - **One door for every client.** Claude Code, Claude Desktop, the LAN door and a team server read one model list, served at `/door/v1`; see [Door and launchers](door-and-launchers.md#claude-on-splices-door).
-- **The newest models by default, and a Gateway page to change that.** Each provider lists the newest model of each of its families plus the models you configured; a model left out still runs when you name it. The console's Gateway page switches a provider to `all` or to a list of your own; see [Which models a provider lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom).
+- **The newest models by default, and a Gateway page to change that.** Each provider lists the newest model of each of its families plus the models you configured; a model left out still runs when you name it. The console's Gateway page switches a provider to `all` or `none` and single models on or off; see [Which models a provider lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-none).
 - **`seatd` ships with the release.** The `seatd` 0.1.0 runtime bundle is republished beside the jar, checked against a pinned hash, and installed only with your consent; see [The seatd runtime](getting-started.md#the-seatd-runtime).
 - **Managed Claude Code policy for Desktop.** `splice desktop wrapper --install` merges the `processWrapper` and `parentSettingsBehavior` keys Desktop's Code tab needs, with a backup; see [Claude Desktop](claude-desktop.md#managed-code-tab-launcher).
 - **Peers over sockets, and seatd-backed sessions.** `splice peer` gives any session or program a named mailbox, and `splice launch claude` starts a named `seatd` seat that `splice session list|read|screen|stop|resume` inspects and controls; see [Peers and harnesses](peers-and-harnesses.md#named-peers) and [Door and launchers](door-and-launchers.md).
@@ -98,7 +98,7 @@ From 0.7.0 on, `splice upgrade` works as shown below. It has `--wait`, it offers
 
 | Form | What it does |
 | --- | --- |
-| `splice upgrade` | Hands over at once under splice's systemd unit. Answers and compactions already arriving finish on the old daemon while the new one takes every new request. It still waits for compactions the restart would cut: on a provider that stops whole (Muse), on a local runtime with `slot_affinity` on, or on a daemon running outside the unit. |
+| `splice upgrade` | Hands over at once under splice's systemd unit. Answers and compactions already arriving finish on the old daemon while the new one takes every new request. It still waits for compactions the restart would cut: on a provider that stops whole (Muse), on a local runtime with `slot_affinity` on, or on a daemon running outside the unit. A release with a new launcher version restarts the unit whole: that waits for every compaction and ends the other turns still running, unless you use `--wait`. |
 | `splice upgrade --wait` | Waits for in-flight work on every command before restarting, up to the daemon's whole-turn cap (30 minutes by default). |
 | `splice upgrade --now` | Still accepted; prints that it is no longer needed and upgrades without waiting. `--now` and `--wait` together are refused. |
 | `splice upgrade --to vX.Y.Z` | Installs one version, including one listed in `upgrade-rejected`. |
@@ -146,7 +146,7 @@ A head's `pinned_model` and its display and trace settings stay on the head. `mo
 
 The fix session checks a move before offering it. It offers `[m]` only when the result passes the same strict check boot uses. A standing prompt moves as one unit, and only if the provider has no prompt of its own and every head on that provider is served the same prompt, so one head's `append` never becomes another's `replace`. When a move isn't safe, including when sibling heads disagree, the warning says why and no `[m]` is offered. A key that isn't on offer, or a bare Enter, is answered with the keys that are, and the warning is not repeated. Multi-line strings move whole with their comments, and Windows line endings are kept.
 
-Boot still refuses a provider `context_window` of zero or less, and a provider that sets both `system_prompt` and `system_prompt_file`. A retired knob saved in splice's state is cleared at daemon start after a copy to `config-backups/`. A retired knob set in your environment must be unset where you export it (a shell profile or a systemd unit).
+Boot still refuses a provider `context_window` of zero or less, a provider that sets both `system_prompt` and `system_prompt_file`, and one whose `system_prompt_file` cannot be read. A retired knob saved in splice's state is cleared at daemon start after a copy to `config-backups/`. A retired knob set in your environment must be unset where you export it (a shell profile or a systemd unit).
 
 ### When the daemon refuses your configuration
 

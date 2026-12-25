@@ -123,10 +123,10 @@ public class TeamStart(
 
     public fun stop(teamId: String, slotId: String): JsonReply = onSession(teamId, slotId) { drive.stop(it) }
 
-    /** Answer the question the member is waiting on as the person would; [label], the words the page drew, must
-     *  still be that choice's on the screen (SessionDrive.answer). */
-    public fun answer(teamId: String, slotId: String, choice: Int, label: String? = null): JsonReply =
-        onSession(teamId, slotId) { drive.answer(it, choice, label) }
+    /** Answer the question the member is waiting on as the person would, from POST .../answer's body, read the one way
+     *  every session's answer is (SessionDrive.answerJson): the choice, and the words and prompt the page showed. */
+    public fun answerJson(teamId: String, slotId: String, body: String): JsonReply =
+        onSession(teamId, slotId) { drive.answerJson(it, body) }
 
     /** [act] on the member's session, or the reply that says there is no such member or it holds no session. */
     private inline fun onSession(teamId: String, slotId: String, act: (String) -> JsonReply): JsonReply {
@@ -155,13 +155,14 @@ public class TeamStart(
     /** Why this slot cannot be started now, or null when it can. */
     private fun refusalToStart(team: Team, slot: TeamSlot): JsonReply? = when {
         team.archived -> Refusals.reply(HttpStatusCode.Conflict, "${team.name} is archived; restore it before starting")
-        slot.session != null && live(slot.session) ->
+        slot.session != null && running(slot.session) ->
             Refusals.reply(HttpStatusCode.Conflict, "${slot.id} already has a running session")
         else -> null
     }
 
-    private fun live(session: String): Boolean =
-        registry?.read().orEmpty().any { it.sessionId == session && it.availability == SessionAvailability.LIVE }
+    /** Whether [session]'s client still runs: one quiet past the stale window is still open, and holds its slot. */
+    private fun running(session: String): Boolean =
+        registry?.read().orEmpty().any { it.sessionId == session && it.availability != SessionAvailability.GONE }
 
     private suspend fun launch(
         store: TeamStore,

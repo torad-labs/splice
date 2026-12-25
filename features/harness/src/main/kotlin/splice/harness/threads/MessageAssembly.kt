@@ -20,6 +20,22 @@ internal class MessageAssembly(private val hidden: Set<String>) {
     /** The blocks the typed verbs wrote, in the order they opened; a block written whole has a key of its own. */
     private val typed = LinkedHashMap<Any, Building>()
 
+    private var settledBlocks: Map<Int, Building> = emptyMap()
+    private var settledTyped = 0
+
+    /** A round begins: [discard] returns to what stands now. */
+    fun roundBegins() {
+        settledBlocks = blocks.toMap()
+        settledTyped = typed.size
+    }
+
+    /** Forgets what a torn attempt wrote. */
+    fun discard() {
+        blocks.clear()
+        blocks.putAll(settledBlocks)
+        typed.keys.removeAll(typed.keys.drop(settledTyped).toSet())
+    }
+
     /** Takes one frame of the provider's stream. */
     fun accept(event: JsonObject) {
         val index = JsonScalars.int(event, INDEX) ?: return

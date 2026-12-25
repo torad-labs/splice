@@ -1,6 +1,9 @@
 package splice.provider.antigravity.door
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -121,6 +124,75 @@ class DoorAgyRecoveryAndStopReasonTest {
         }
 
     @Test
+    fun `a chat goes on in its own agy session only while the request matches what that session heard`() = runBlocking {
+        val promptLog = tempDir.resolve("chats.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn"))
+        AntigravityDoorEngine(this, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            suspend fun ask(vararg said: String): List<String> {
+                engine.serve(chat(said.toList()), "gem-4-neon", NoopSink)
+                return promptTexts(Files.readAllLines(promptLog).last())
+            }
+            // The scripted agy answers every prompt with "partial".
+            assertEquals(listOf("hi"), ask("hi"))
+            assertEquals(listOf("about ALPHA"), ask("hi", "partial", "about ALPHA"), "the same chat needs no replay")
+
+            // Another chat opens with the same words, and the first is taken up again.
+            assertEquals(listOf("hi"), ask("hi"))
+            val back = ask("hi", "partial", "about ALPHA", "partial", "and then?")
+            assertTrue("about ALPHA" in back.first() && back.last() == "and then?", "$back")
+
+            // The same words, but an answer this agy never gave: another chat, or a turn another model answered.
+            assertEquals(listOf("hi"), ask("hi"))
+            val foreign = ask("hi", "BETA answered", "and then?")
+            assertTrue("BETA answered" in foreign.first() && foreign.last() == "and then?", "$foreign")
+        }
+    }
+
+    @Test
+    fun `a chat whose agy ended between turns goes on in a fresh one, history included`() = runBlocking {
+        val promptLog = tempDir.resolve("ended.jsonl")
+        val script = writeFakeAgy(recordingAgyScript(promptLog, "end_turn", afterTurn = "exit 0"))
+        val agyOutputs = Job()
+        val scope = CoroutineScope(agyOutputs)
+        AntigravityDoorEngine(scope, Dispatchers.IO, LogSink {}, agy = listOf(script.toString())).use { engine ->
+            val answered = DoorAgyTurnResult.Completed(false, false, 10, 5)
+            assertEquals(answered, engine.serve(chat(listOf("hi")), "gem-4-neon", NoopSink))
+            // The one thing running in the scope reads agy's output, and it finishes once agy has ended.
+            agyOutputs.children.toList().joinAll()
+
+            val followUp = chat(listOf("hi", "partial", "and then?"))
+            assertEquals(answered, engine.serve(followUp, "gem-4-neon", NoopSink))
+        }
+        val second = promptTexts(Files.readAllLines(promptLog).last())
+        assertTrue("partial" in second.first() && second.last() == "and then?", "$second")
+    }
+
+    /** A chat of [said], the person and the assistant by turns, the last message carrying a cache mark. */
+    private fun chat(said: List<String>): JsonObject = buildJsonObject {
+        put("model", "gem-4-neon")
+        putJsonArray("messages") {
+            said.forEachIndexed { at, text ->
+                add(
+                    buildJsonObject {
+                        put("role", if (at % 2 == 0) "user" else "assistant")
+                        putJsonArray("content") {
+                            add(
+                                buildJsonObject {
+                                    put("type", "text")
+                                    put("text", text)
+                                    if (at == said.lastIndex) {
+                                        putJsonObject("cache_control") { put("type", "ephemeral") }
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    @Test
     fun `stopReason classification honors L3 across clean, truncated, interrupted, refused, missing, and unknown`() =
         runBlocking {
             assertEquals(
@@ -223,7 +295,8 @@ class DoorAgyRecoveryAndStopReasonTest {
         }
     }
 
-    private fun recordingAgyScript(promptLog: Path, stopReason: String?): String {
+    /** An agy that logs each prompt, answers it with "partial" and [stopReason], then runs [afterTurn]. */
+    private fun recordingAgyScript(promptLog: Path, stopReason: String?, afterTurn: String = ":"): String {
         val stopField = if (stopReason == null) "" else """\"stopReason\":\"$stopReason\","""
         return """
             #!/usr/bin/env bash
@@ -243,6 +316,7 @@ class DoorAgyRecoveryAndStopReasonTest {
                 id=${'$'}(echo "${'$'}line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
                 echo "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"sess-rec\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"partial\"}}}}"
                 echo "{\"jsonrpc\":\"2.0\",\"id\":${'$'}id,\"result\":{$stopField\"usage\":{\"inputTokens\":10,\"outputTokens\":5}}}"
+                $afterTurn
               fi
             done
         """.trimIndent()

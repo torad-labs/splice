@@ -4,8 +4,10 @@ package splice.usage.sources
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -83,6 +85,21 @@ class PerfRowFactsTest {
         val window = PerfRowsFileSource(file).window(0)
         assertEquals(work.size, window.rows.size)
         assertEquals(0, window.skipped, "excluded probes are not corrupt rows")
+    }
+
+    @Test
+    fun `a row only the tree reader takes is no failure, and a damaged line is one`(@TempDir dir: Path) {
+        val file = dir.resolve("head-perf.jsonl")
+        Files.writeString(file, """{"ts":1000,"model":"","outcome":"ok","req_bytes":31}""" + "\n")
+        HandledFailures.clearForTests()
+        val legacy = PerfRowsFileSource(file).window(0)
+        assertEquals(listOf(1000L), legacy.rows.map { it.ts })
+        assertEquals(0, legacy.skipped)
+        assertEquals(emptyList<String>(), HandledFailures.recent().map { it.operation })
+
+        Files.writeString(file, "\u0000".repeat(64) + "\n")
+        assertEquals(1, PerfRowsFileSource(file).window(0).skipped)
+        assertTrue(HandledFailures.recent().any { it.operation == "perf_line_decoder.unread_line" })
     }
 
     @Test

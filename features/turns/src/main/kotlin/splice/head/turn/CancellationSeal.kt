@@ -47,7 +47,7 @@ internal class CancellationSeal(
      *  cleanup error is retained on [original], while the caller still rethrows that exact cancellation. */
     suspend fun stampAndSeal(drive: TurnDrive, seal: Boolean, original: CancellationException) {
         try {
-            usageStamp.stampKnownOnCancellation(drive)
+            usageStamp.stampKnown(drive)
         } catch (cleanup: CancellationException) {
             retainCleanup(original, cleanup)
         } catch (cleanup: IOException) {

@@ -15,9 +15,10 @@ internal class BudgetLines {
         return TextTable(COLUMNS.keys.toList()).of(rows.map { row -> COLUMNS.values.map { cell(row, it) } })
     }
 
-    /** The budget just set, in a line. */
+    /** The budget just set or removed, in a line. */
     fun budget(reply: JsonObject): String {
         val of = { heading: String -> cell(reply, COLUMNS.getValue(heading)) }
+        if ("removed" in reply) return "${of("SCOPE")} ${of("NAME")}: budget removed"
         return "${of("SCOPE")} ${of("NAME")}: daily ${of("DAILY")}, monthly ${of("MONTHLY")} USD, " +
             "${of("ACTION")} when reached; spent today ${of("TODAY")}, this month ${of("MONTH")} USD (${of("STATE")})"
     }

@@ -52,6 +52,7 @@ import splice.desktop.setup.DesktopPolicyOverrides
 import splice.desktop.setup.DesktopPolicyTarget
 import splice.storage.config.MgmtKey
 import splice.storage.config.StatePaths
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -65,9 +66,15 @@ private class LibraryTarget(
         GatewayModel("claude-codex--gpt-6.2-sol", "GPT-6.2 Sol", "codex"),
     ),
 ) : DesktopPolicyTarget {
+    /** The library file a publication can't write, while a test names one. */
+    var unwritable: Path? = null
+
     override val policyLayers: DesktopPolicyLayers get() = library.layers
 
-    override suspend fun publishPolicy(reset: Set<String>): Int = if (library.publish(door, reset = reset)) 1 else 0
+    override suspend fun publishPolicy(reset: Set<String>): Int {
+        unwritable?.let { throw FileSystemException("$it") }
+        return if (library.publish(door, reset = reset)) 1 else 0
+    }
 
     override fun restartPending(): Boolean? = null
 
@@ -83,6 +90,7 @@ class DesktopPolicyRoutesTest {
     private lateinit var baseUrl: String
     private lateinit var mgmtKey: String
     private lateinit var library: DesktopAppLibrary
+    private lateinit var target: LibraryTarget
     private lateinit var config: DesktopAppConfig
     private lateinit var overrides: Path
     private lateinit var home: Path
@@ -99,7 +107,7 @@ class DesktopPolicyRoutesTest {
         val keys = MgmtKey(paths)
         mgmtKey = keys.get()
         val guard = ControlAuth(keys, log = {}).guard()
-        val target = LibraryTarget(library, door)
+        target = LibraryTarget(library, door)
         val link = ClaudeLink(DaemonWrap { null })
         val routes = DesktopRoutes(FixturePorts(), guard, link, PolicyTargetSource { target })
         server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
@@ -499,6 +507,21 @@ class DesktopPolicyRoutesTest {
         assertEquals("true", restored.str("artifactsDesignEnabled"))
         assertEquals("true", restored.str("artifactsSlidesEnabled"))
         assertFalse("artifactsDesignSystemPlugins" in restored)
+    }
+
+    @Test
+    fun `a saved policy Desktop could not be given says the file splice could not write`() = runBlocking {
+        val file = config.file(SPLICE_ID)
+        target.unwritable = file
+        val answer = try {
+            patch("""{"mcpToolTimeoutSec":600}""")
+        } finally {
+            target.unwritable = null
+        }
+        assertEquals(HttpStatusCode.InternalServerError, answer.status)
+        val said = json.parseToJsonElement(answer.bodyAsText()).jsonObject.str("error")
+        assertTrue("$file" in said, said)
+        assertEquals("600", json.parseToJsonElement(Files.readString(overrides)).jsonObject.str("mcpToolTimeoutSec"))
     }
 
     private suspend fun get(): HttpResponse =

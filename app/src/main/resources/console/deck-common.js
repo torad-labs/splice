@@ -93,7 +93,6 @@ window.SPLICE = (() => {
     }
     return 'var(--proj-' + ((hash >>> 0) % PROJ_SLOTS) + ')';
   }
-  const MODES = [['ask', 'Ask first', 'default'], ['act', 'Act on its own', '']];
   const why = res => (res.status === 0 ? 'splice is not answering' : (res.body && (res.body.error || res.body.reason)) || 'splice answered ' + res.status);
   /* The manager, the one session that runs splice for him: its state (GET /api/manager), and a message to it, typed into
      its session (POST /api/sessions/{id}/say), started first when it is not running (POST /api/manager/start), as the
@@ -125,5 +124,5 @@ window.SPLICE = (() => {
     });
     return f;
   };
-  return { providers, refresh: read, sentence, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, MODES, ready, manager };
+  return { providers, refresh: read, sentence, modelName, providerOf, providerOfModel, label, projectKey, projectAccent, ready, manager };
 })();

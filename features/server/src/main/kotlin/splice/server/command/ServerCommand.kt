@@ -13,12 +13,13 @@ import splice.daemonclient.command.VerbExit
 public const val SERVER_USAGE: String =
     "key create --person <owner-id> [--name <name>] [--expires <duration>] [--json] | " +
         "key list [--person <owner-id>] [--json] | key revoke <prefix> | key revoke-person <owner-id> | " +
-        "person set <owner-id> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] " +
-        "[--commands a,b|all] | team set <team> --commands a,b | " +
+        "person set <owner-id> [--inflight N|default] [--rpm N|default] [--tpm N|default] [--upstream NAME] " +
+        "[--team NAME] [--commands a,b|all|default] | team set <team> --commands a,b|default | " +
         "usage rows [--since D | --from T --to T] [--person <owner-id>] [--json] | usage export --now | " +
         "usage report [--by person|team|current-team|day|model|device] [--since D | --from T --to T] " +
-        "[--format json|csv|md] | budget set --person <owner-id>|--team <name> [--daily-usd N] [--monthly-usd N] " +
-        "[--action block|warn] | budget list [--json] | audit [--tail N] [--json] | backup --now [--json]"
+        "[--format json|csv|md] | budget set --person <owner-id>|--team <name> [--daily-usd N|none] " +
+        "[--monthly-usd N|none] [--action block|warn] | budget remove --person <owner-id>|--team <name> | " +
+        "budget list [--json] | audit [--tail N] [--json] | backup --now [--json]"
 
 internal const val SERVER_HOSTED_SUBSCRIPTION_WARNING =
     "WARNING: Don't use your subscriptions with a hosted Splice server. If you run Splice server in a data " +
@@ -59,6 +60,7 @@ public class ServerCommand(
         "usage report" to ServerVerb(usage::report),
         "usage export" to ServerVerb(usage::export),
         "budget set" to ServerVerb(budgets::set),
+        "budget remove" to ServerVerb(budgets::remove),
         "budget list" to ServerVerb(budgets::list),
     )
 

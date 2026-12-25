@@ -31,7 +31,7 @@ private const val TOP_P = "top_p"
 private const val TOP_K = "top_k"
 
 // Fields the specialized scrubs own (skipped by the verbatim copy); output_config is owned
-// by the thinking mapping, so a client-sent one is dropped.
+// by the thinking mapping, which writes its own effort there and keeps the client's format.
 private val HANDLED_KEYS = setOf(
     MODEL,
     STREAM,

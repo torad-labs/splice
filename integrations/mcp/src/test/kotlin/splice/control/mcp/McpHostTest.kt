@@ -86,11 +86,11 @@ class McpHostTest : McpHostFixture() {
             val b = init()
             val streamB = checkNotNull(host.openStream("fake", b))
             val streamA = checkNotNull(host.openStream("fake", a))
-            // The child's hold op writes its ready file on RECEIVING request 7 and then stays in
-            // flight for 1 s: the file's creation is the event that 7 is live at the child, so the
-            // cancels below are timed from it rather than from a 300 ms guess (V4-139).
+            // The child writes its ready file on RECEIVING request 7 and never answers it: the file's creation
+            // is the event that 7 is live at the child, so the cancels below are timed from it rather than from a
+            // 300 ms guess (V4-139), and no answer races the cancel.
             val ready = dir.resolve("request-7-live")
-            val slow = async(Dispatchers.IO) { call(a, 7, "hold", ready.toString()) }
+            val slow = async(Dispatchers.IO) { call(a, 7, "unanswered", ready.toString()) }
             awaitFile(ready)
             val cancel = """{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}"""
             // B has no request 7: the cancel must not reach the child under A's host id.
@@ -101,7 +101,8 @@ class McpHostTest : McpHostFixture() {
             assertEquals(202, host.post("fake", a, cancel).status)
             val seen = withTimeout(MCP_HOST_STREAM_WAIT_MS) { streamA.receive() }
             assertTrue(seen.contains("cancelled=") && !seen.contains("cancelled=7"), seen)
-            slow.await()
+            // The cancel also ends A's own wait, since a server that keeps MCP's rule never answers the call.
+            assertTrue(slow.await().toString().contains("the client cancelled this request"))
             host.closeStream("fake", a)
             host.closeStream("fake", b)
         }

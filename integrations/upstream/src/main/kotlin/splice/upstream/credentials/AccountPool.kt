@@ -393,6 +393,14 @@ public class AccountPool(
         pins.unpin(sessionId)
     }
 
+    /** Drops what the person set on [label], its pins and its place in the order, as they remove that login. The label
+     *  is free again, so the next login added may be given it, and nobody pinned or ordered that login. A login that is
+     *  only absent keeps both. The caller saves [savedPins] and the order. */
+    public fun forget(label: String) {
+        pins.forget(label)
+        orderedLabels.updateAndGet { labels -> labels - label }
+    }
+
     /** Retain pins for temporarily absent logins. Selection skips them until the login returns. */
     public val savedPins: SavedPins get() = pins.saved()
 

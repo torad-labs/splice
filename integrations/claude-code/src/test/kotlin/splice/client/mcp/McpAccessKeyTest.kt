@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
+import java.nio.file.Files
 import java.nio.file.Path
 
 class McpAccessKeyTest {
@@ -42,5 +44,22 @@ class McpAccessKeyTest {
         val next = McpAccessKey(stateDir = state) { management }
         assertFalse(next.matchesBearer("Bearer $old"))
         assertTrue(next.matchesBearer("Bearer ${next()}"))
+    }
+
+    @Test
+    fun `a missing key or fence is normal, reports no failure and never restores a revoked key`(@TempDir state: Path) {
+        HandledFailures.clearForTests()
+        val key = { McpAccessKey(stateDir = state) { "synthetic-management-secret" } }
+        val bootstrap = key()()
+        val rotated = key().rotate(bootstrap)
+        // Only the fence beside the management key is left: the state after mcp-hub was cleared.
+        Files.list(state.resolve("mcp-hub")).use { files -> files.toList() }.forEach(Files::delete)
+
+        val fresh = key()()
+
+        assertNotEquals(bootstrap, fresh, "the revoked bootstrap key came back")
+        assertNotEquals(rotated, fresh)
+        val reported = HandledFailures.recent().map { it.operation }
+        assertTrue(reported.none { it.startsWith("mcp_access_publication") }, "$reported")
     }
 }

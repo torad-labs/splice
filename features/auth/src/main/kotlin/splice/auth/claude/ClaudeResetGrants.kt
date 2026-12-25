@@ -92,11 +92,11 @@ internal data class ResetGrant(
 
 @Serializable
 @JsonIgnoreUnknownKeys
-internal data class OrgProfile(public val organization: OrgId? = null)
+internal data class OrgProfile(public val account: ProfileId? = null, public val organization: ProfileId? = null)
 
 @Serializable
 @JsonIgnoreUnknownKeys
-internal data class OrgId(public val uuid: String? = null)
+internal data class ProfileId(public val uuid: String? = null)
 
 /** Anthropic's answer to a spend, as ClaudeLimitResets reads it field by field: [reason] is one word, or null. */
 internal data class SpendAnswer(

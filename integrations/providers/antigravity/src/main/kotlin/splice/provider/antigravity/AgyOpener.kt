@@ -64,7 +64,7 @@ internal class AgyOpener(
     }
 
     /** Opens [resume] or a new session with [mcpServers]; if agy refuses the MCP servers, logs [serverNames] and
-     *  retries with an empty list so the session still runs. */
+     *  the ACP code, and retries with an empty list so the session still runs. */
     suspend fun openSession(
         resume: String?,
         hello: AgyHello,
@@ -88,17 +88,13 @@ internal class AgyOpener(
         log: LogSink,
     ): Pair<OpenAttempt, Boolean> {
         val first = openAttempt(resume, mcpServers)
-        val answer = first.answer
-        if (mcpServers.isNotEmpty() && isMcpRefusal(answer)) {
-            val message = (answer as? AcpAnswer.Refused)?.message.orEmpty()
-            val names = serverNames.joinToString(", ")
-            log("[antigravity] agy refused MCP servers ($names): $message; retrying without\n")
-            return openAttempt(resume, JsonArray(emptyList())) to true
-        }
-        return first to false
+        val refused = (first.answer as? AcpAnswer.Refused)?.takeIf { it.code != AUTH_REQUIRED }
+        if (mcpServers.isEmpty() || refused == null) return first to false
+        // The code alone: agy's own words can quote a server's command, headers or environment back.
+        val names = serverNames.joinToString(", ")
+        log("[antigravity] agy refused MCP servers ($names) (ACP code ${refused.code}); retrying without\n")
+        return openAttempt(resume, JsonArray(emptyList())) to true
     }
-
-    private fun isMcpRefusal(answer: AcpAnswer): Boolean = answer is AcpAnswer.Refused && answer.code != AUTH_REQUIRED
 
     /** agy's answer to `initialize`. */
     suspend fun hello(): AcpAnswer = asked("initialize", requests.initialize())

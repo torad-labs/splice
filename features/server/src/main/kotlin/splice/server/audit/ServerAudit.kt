@@ -1,6 +1,8 @@
 // NEW: server mode (docs/specs/server-mode.md, F16). Append-only audit log of every administrative action on the
 // server (who created, revoked or changed what, and when), kept at `<state>/server/audit.jsonl` via JsonlSink and
-// readable through `/server/api/audit`, `/api/server/audit`, and `splice server audit`.
+// readable through `/server/api/audit`, `/api/server/audit`, and `splice server audit`. Which service ran a turn for
+// whom is one row a turn, so it is kept beside it, in `delegated-turns.jsonl`, where it buries no admin action. Neither
+// file is ever rolled.
 package splice.server.audit
 
 import io.ktor.http.HttpStatusCode
@@ -26,6 +28,8 @@ public class ServerAudit(
     private val io: CoroutineDispatcher,
     private val clock: Clock = Clock.systemUTC(),
 ) {
+    private val delegations = file.resolveSibling(DELEGATED_TURNS_FILE)
+
     /** Records an action from the local control API; [actor] is its existing operator label. */
     public suspend fun record(
         actor: String,
@@ -42,7 +46,9 @@ public class ServerAudit(
         action: String,
         target: String,
         details: JsonObject = JsonObject(emptyMap()),
-    ) {
+    ): Unit = append(file, actor, action, target, details)
+
+    private suspend fun append(to: Path, actor: AuditActor, action: String, target: String, details: JsonObject) {
         val row = buildJsonObject {
             put("ts", Instant.ofEpochMilli(clock.millis()).toString())
             put("actor", actor.id)
@@ -52,14 +58,15 @@ public class ServerAudit(
             if (details.isNotEmpty()) put("details", details)
         }
         withContext(io) {
-            file.parent?.let(Files::createDirectories)
-            JsonlSink.appendLine(file, row.toString())
+            to.parent?.let(Files::createDirectories)
+            JsonlSink.appendLine(to, row.toString(), Long.MAX_VALUE)
         }
     }
 
     /** A verified delegated principal, recorded before any model work and kept out of usage exports. */
     internal suspend fun delegated(principal: TurnPrincipal.Delegated, turnId: String, command: String) {
-        record(
+        append(
+            delegations,
             AuditActor.Service(principal.actor.person),
             "turn.delegate",
             principal.person,
@@ -71,7 +78,7 @@ public class ServerAudit(
         )
     }
 
-    /** The newest [tail] audit entries (clamped to 1..MAX_AUDIT_TAIL), oldest-first within the slice. */
+    /** The newest [tail] administrative actions (clamped to 1..MAX_AUDIT_TAIL), oldest-first within the slice. */
     public suspend fun list(tail: Int = DEFAULT_AUDIT_TAIL): ServerAnswer {
         val count = tail.coerceIn(1, MAX_AUDIT_TAIL)
         val lines = withContext(io) {
@@ -96,6 +103,9 @@ public class ServerAudit(
         null
     }
 }
+
+/** Which service ran each delegated turn for whom, beside the audit log. */
+internal const val DELEGATED_TURNS_FILE: String = "delegated-turns.jsonl"
 
 internal const val CONTROL_ACTOR: String = "control"
 

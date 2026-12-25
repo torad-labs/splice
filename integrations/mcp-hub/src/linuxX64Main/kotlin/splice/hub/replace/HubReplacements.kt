@@ -97,6 +97,13 @@ internal class HubReplacements(
         finish()
     }
 
+    /** Drops the routes of ended launches that no [bound] session, replacement drain, retained call or waiting
+     *  initialize still needs. */
+    fun pruneRoutes(bound: Set<RouteKey>) {
+        val drained = holders.replacements.all().flatMap { it.moved + it.key() }
+        routes.prune(bound + drained + ownerPins.asking, relay.busy + holders.awaited)
+    }
+
     private fun replayRetirement(route: Route, drain: HolderDrain, candidate: ReplacementCandidate) {
         val holder = holders.remember(drain.socket)
         val quiet = relay.inFlight(drain.socket) == 0 && holder.link?.hasPendingOutput() != true

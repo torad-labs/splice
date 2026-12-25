@@ -92,7 +92,7 @@ internal class SealedDrive(
         val login = drive.account?.account?.label
         return forbidden.block?.takeIf { login != null }?.let { block ->
             val cause = forbidden.copy(block = block.copy(login = login))
-            UpstreamFailed(cause, failed.evidence, failed.layers, failed.planLimit, failed.native)
+            UpstreamFailed(cause, failed.evidence, failed.layers, failed.planLimit)
         } ?: ended
     }
 }

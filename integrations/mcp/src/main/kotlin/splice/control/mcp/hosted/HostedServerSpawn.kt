@@ -5,9 +5,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import splice.control.mcp.CHILD_FRAME_MIB
 import splice.control.mcp.HostedServer
 import splice.control.mcp.HostedServerRequests
 import splice.control.mcp.JsonRpcCodec
+import splice.control.mcp.McpChildFrame
 import splice.control.mcp.McpChildHistory
 import splice.control.mcp.McpChildLines
 import splice.control.mcp.McpChildWriter
@@ -15,7 +17,9 @@ import splice.control.mcp.McpHostConfig
 import splice.control.mcp.McpResult
 import splice.control.mcp.McpStderr
 import splice.control.mcp.Pending
+import splice.control.mcp.RPC_SERVER_ERROR
 import splice.core.mcp.McpServerSpec
+import splice.core.util.LogSafe
 import splice.core.util.LogSink
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -126,22 +130,40 @@ internal class HostedServerSpawn(
     }
 
     internal class ChildPump(
+        private val name: String,
         private val codec: JsonRpcCodec,
         private val dispatcher: HostedServerRequests.Dispatcher,
         private val failures: HostedServerLifecycle.TransportFailure,
+        private val log: LogSink,
     ) {
         fun pump(process: Process) {
             val reader = McpChildLines(process.inputStream.reader())
             val reason = try {
                 generateSequence { reader.next() }
-                    .filter { it.isNotBlank() }
-                    .mapNotNull(codec::parse)
+                    .mapNotNull(::message)
                     .forEach { dispatcher.dispatch(process, it) }
                 "stdout closed"
             } catch (error: IOException) {
                 "read failed: ${error.message}"
             }
             failures.failed(process, reason)
+        }
+
+        private fun message(frame: McpChildFrame): JsonObject? = when (frame) {
+            is McpChildFrame.Line -> frame.text.takeIf { it.isNotBlank() }?.let(codec::parse)
+            is McpChildFrame.Oversized -> tooLarge(frame)
+        }
+
+        /** An answer past the limit fails the one call it was for; the server and its other calls go on. */
+        private fun tooLarge(frame: McpChildFrame.Oversized): JsonObject? {
+            log("[mcp-host] ${LogSafe.str(name)}: dropped an output line over the size limit\n")
+            return frame.answered()?.let { id ->
+                codec.error(
+                    JsonPrimitive(id),
+                    RPC_SERVER_ERROR,
+                    "hosted MCP server '$name' answered with more than splice's limit of $CHILD_FRAME_MIB MiB",
+                )
+            }
         }
     }
 

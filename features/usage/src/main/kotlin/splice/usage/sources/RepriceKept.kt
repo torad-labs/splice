@@ -32,8 +32,8 @@ private val PRICING_CLASSES = listOf(
     "splice/core/perf/",
     "splice/head/usage/",
     "splice/usage/perf/",
-    "splice/app/sources/Economics",
-    "splice/app/sources/Reprice",
+    "splice/usage/sources/Economics",
+    "splice/usage/sources/Reprice",
 )
 
 /** One settled hour: the rollup figures it answered, and its repriced cost (null when its rows are not its turns). */
@@ -103,7 +103,8 @@ public object RunningBuild {
 
     public fun id(): String = made
 
-    private fun of(path: Path): String =
+    /** What the class path entry at [path] says of the build: a digest for a jar, the entry's own facts otherwise. */
+    internal fun of(path: Path): String =
         path.takeIf { it.fileName?.toString()?.endsWith(".jar") == true }?.let(::pricing) ?: mark(path)
 
     /** The digest of the pricing classes in the jar at [path], names and bytes in name order; null when unreadable. */

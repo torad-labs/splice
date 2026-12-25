@@ -49,11 +49,12 @@ public class SessionContinue(
     /** Where a move that came back is kept, with what it left, read before it leaves, and which session has a move in
      *  flight: one ledger under every Continue on, so a session moves once at a time from any of them. */
     private val ledger: MoveLedger,
-    /** The model and the command each running session was started with: what a relaunch starts it on again. */
+    /** The model and the command each running session was started with: what a relaunch starts it on again, and what a
+     *  door session goes back to when its move does not come back. */
     relaunches: SessionRelaunches = NoRelaunches,
 ) {
     /** Where a move ends: back on the command he picked, or on the one it left. */
-    private val arrival = MoveArrival(commands, handover, ledger, registry)
+    private val arrival = MoveArrival(handover, ledger, registry)
     private val planner = MovePlanner(drive, commands, registry, home, ledger, relaunches)
     private val resume = ResumeLauncher(drive, arrival)
     private val executor = HandoverExecutor(drive, handover, resume, registry)

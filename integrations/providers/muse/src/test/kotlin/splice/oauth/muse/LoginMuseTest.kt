@@ -76,6 +76,27 @@ class LoginMuseTest {
     }
 
     @Test
+    fun `signing in as another account drops the old account's key even when the mint grants none`(
+        @TempDir tmp: Path,
+    ) {
+        val path = tmp.resolve("muse.json")
+        Files.writeString(
+            path,
+            """{"access_token":"old-account","api_key":"old-key","is_subs_active":true,"subs_tier_name":"Old",
+                "subs_usage":{"weekly":{"used_percent":90}},"vendor_field":"kept"}""",
+        )
+        val spec = LoginMuse(TerminalOutput {}) { _, _ -> MuseMintAttempt.RateLimited() }.spec("claude-muse", path)
+        val signedIn = spec.tokenEndpoint.toAuthJson("""{"access_token":"new-account"}""")
+
+        assertTrue(runBlocking { loginIo.persist(path, signedIn, spec.account) })
+        runBlocking { spec.afterPersist(path, spec.account) }
+
+        val onDisk = Json.parseToJsonElement(Files.readString(path)).jsonObject
+        assertEquals(setOf("access_token", "vendor_field"), onDisk.keys)
+        assertEquals("new-account", onDisk.getValue("access_token").jsonPrimitive.content)
+    }
+
+    @Test
     fun `muse labels reserve like kimi`(@TempDir tmp: Path) {
         val primary = tmp.resolve("muse.json")
         Files.writeString(primary, "{}")
@@ -126,11 +147,29 @@ class LoginMuseTest {
             modes += mode
             MuseMintAttempt.Denied("held")
         }.spec("claude-muse", path)
-        assertTrue(
-            runBlocking { loginIo.persist(path, """{"access_token":"acct-token-fake"}""", spec.account) },
-        )
+        val signedIn = spec.tokenEndpoint.toAuthJson("""{"access_token":"acct-token-fake"}""")
+        assertTrue(runBlocking { loginIo.persist(path, signedIn, spec.account) })
         kotlinx.coroutines.runBlocking { spec.afterPersist(path, spec.account) }
         assertEquals(listOf(MuseMintMode.ONBOARD), modes)
+    }
+
+    @Test
+    fun `a key a turn minted for the new login first is kept, not minted over`(@TempDir tmp: Path) {
+        val path = tmp.resolve("muse.json")
+        val modes = mutableListOf<MuseMintMode>()
+        val spec = LoginMuse(TerminalOutput {}) { _, mode ->
+            modes += mode
+            MuseMintAttempt.Granted(MuseSubscriptionKey("second-key", buildJsonObject { }))
+        }.spec("claude-muse", path)
+        val signedIn = spec.tokenEndpoint.toAuthJson("""{"access_token":"acct-token-fake"}""")
+        assertTrue(runBlocking { loginIo.persist(path, signedIn, spec.account) })
+        val minted = """{"access_token":"acct-token-fake","api_key":"turn-key"}"""
+        Files.writeString(path, minted)
+
+        runBlocking { spec.afterPersist(path, spec.account) }
+
+        assertEquals(emptyList<MuseMintMode>(), modes)
+        assertEquals(minted, Files.readString(path))
     }
 
     @Test

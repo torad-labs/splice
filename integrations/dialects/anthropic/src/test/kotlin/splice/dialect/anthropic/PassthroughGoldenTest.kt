@@ -132,7 +132,7 @@ private val MFJS_FIXTURE = """
    "required":["tuple"]}}]}
 """
 
-/** thinking budget -> adaptive + output_config.effort ladder; a client output_config is dropped. */
+/** thinking budget -> adaptive + output_config.effort ladder; a client's own effort name is read, never copied. */
 private const val THINKING_FIXTURE = """
 {"model":"m","messages":[{"role":"user","content":"think"}],
  "thinking":{"type":"enabled","budget_tokens":30000},

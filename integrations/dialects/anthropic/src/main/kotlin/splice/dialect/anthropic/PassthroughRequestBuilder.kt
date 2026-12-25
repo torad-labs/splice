@@ -82,7 +82,7 @@ internal class PassthroughRequestBuilder(
             tools.sanitizeTools(raw[TOOLS], typed.stream, raw[MESSAGES], policy)
                 ?.let { put(TOOLS, it) }
             raw[TOOL_CHOICE]?.let { put(TOOL_CHOICE, cache.stripCacheControl(it)) }
-            thinking.putThinking(this, typed, raw[THINKING], effort)
+            thinking.putThinking(this, typed, raw, effort)
         }
 
         val meta = turnMeta.turnMeta(typed, compact, originalModel, upstreamModel, effort)

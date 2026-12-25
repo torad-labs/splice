@@ -168,9 +168,18 @@ internal class DesktopSession(
         state.turn = agyTurn
         state.questions = AgyQuestions(built.frames, built.out, agyTurn)
         state.look = current
+        if (res.modelRefusal != null) runsAnotherModel(res.modelRefusal)
         if (!lifecycle.open(built, resolvedId, fresh = claude.resume == null)) return built
         if (claude.resume != null) state.pendingHandoff = LiveHandoff().of(built.transcript.file, res.resumed)
         return built
+    }
+
+    /** agy did not take the model Desktop started with ([refusal]): the session names the model agy says it runs
+     *  instead, and its first turn tells the person. */
+    private fun runsAnotherModel(refusal: String) {
+        val running = state.session?.desktopModel ?: return
+        syncLook(model = running)
+        state.notice = "$refusal; this session runs on $running instead."
     }
 
     override fun syncLook(model: String?, mode: String?) {
@@ -180,7 +189,10 @@ internal class DesktopSession(
             permissionMode = mode ?: base.permissionMode,
             mcpServers = mcpState.initServers(),
         )
-        if (model != null) state.turn?.draw?.model = model
+        if (model != null) {
+            state.turn?.draw?.model = model
+            state.notice = null
+        }
     }
 
     override fun announce() {
@@ -297,6 +309,8 @@ internal class DesktopSession(
         if (state.announced?.copy(mcpServers = now.mcpServers) != now) announce()
         state.announced = null
         p.record.write(busy = true)
+        state.notice?.let { state.turn?.say(it) }
+        state.notice = null
     }
 
     /** The session as `system/init` says it now: its model and mode, the merged commands, the local skills and the

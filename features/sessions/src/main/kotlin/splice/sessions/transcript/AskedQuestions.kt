@@ -27,7 +27,8 @@ private const val MAX_OPTIONS = 4
 private const val QUESTION_CHARS = 500
 
 // why: an option is a short label (the schema asks for one to five words); its description stays in the terminal.
-private const val LABEL_CHARS = 80
+// A label cut here is all a page has to answer with, so the screen is held to its first characters (ScreenOffer.moved).
+internal const val ASKED_LABEL_CHARS = 80
 
 internal object AskedQuestions {
     const val TOOL: String = "AskUserQuestion"
@@ -56,7 +57,7 @@ internal object AskedQuestions {
     }
 
     private fun labels(options: JsonElement?): List<String> = (options as? JsonArray).orEmpty().take(MAX_OPTIONS)
-        .mapNotNull { option -> text((option as? JsonObject)?.get("label"))?.take(LABEL_CHARS) }
+        .mapNotNull { option -> text((option as? JsonObject)?.get("label"))?.take(ASKED_LABEL_CHARS) }
 
     private fun text(element: JsonElement?): String? =
         (element as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf { it.isNotEmpty() }

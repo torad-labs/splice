@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
 import splice.core.SHIM_VERSION
 import splice.core.terminal.TerminalOutput
+import splice.core.topology.ServerAddress
 import splice.core.util.EnvReader
 import splice.daemonclient.DaemonSettings
 import splice.lifecycle.start.DaemonColdStart
@@ -23,6 +24,8 @@ import splice.lifecycle.start.SupervisedStart
 import splice.lifecycle.start.Systemctl
 import splice.lifecycle.start.SystemdUnitDaemon
 import splice.lifecycle.start.UnitActiveState
+import splice.lifecycle.units.ListenerSocketTarget
+import splice.lifecycle.units.RestartSockets
 import splice.storage.config.RunningJar
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -35,6 +38,9 @@ private const val OLD = "old-version"
 private const val NEW = "new-version"
 private const val SHORT_STARTUP_POLLS = 8
 private const val LEGACY_STATE = ".claude-codex/state"
+private const val NO_HEADS = "[]"
+private const val COMPACTING_HEAD =
+    """[{"key":"claudex","hands_over":true,"gate":{"inflight":1,"live":[{"compact":true,"age_ms":1000}]}}]"""
 
 /** `systemctl is-active` for a unit that is not running. */
 private const val INACTIVE = 3
@@ -57,6 +63,9 @@ internal open class UnitRestartRig {
 
         @Volatile var onHeads: () -> Unit = {}
 
+        /** The heads /api/heads lists. */
+        @Volatile var heads: String = NO_HEADS
+
         @Volatile var onShutdown: (() -> Unit)? = null
 
         @Volatile var replacedAtPost = false
@@ -72,7 +81,7 @@ internal open class UnitRestartRig {
             }
             createContext("/api/heads") { ex ->
                 onHeads()
-                ex.reply("""{"heads":[]}""")
+                ex.reply("""{"heads":$heads}""")
             }
             createContext("/api/daemon/shutdown") { ex ->
                 val declined = shutdownStatus
@@ -478,6 +487,87 @@ internal class EnsureLaunchTest : UnitRestartRig() {
 }
 
 internal class RestartThroughUnitTest : UnitRestartRig() {
+    /** Handing the ports to systemd stops the daemon whole, so this restart cuts what a hand-over would have kept. */
+    @Test
+    fun `a restart that hands the ports to systemd first waits for every compaction`(@TempDir tmp: Path) {
+        val reads = AtomicInteger()
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101,"launcher":"$SHIM_VERSION""""
+            heads = COMPACTING_HEAD
+            onHeads = { if (reads.incrementAndGet() > 1) heads = NO_HEADS }
+        }
+        val headsAtStop = CopyOnWriteArrayList<String>()
+        val sockets = object : RestartSockets {
+            override fun refusal(unit: String, server: ServerAddress?): String? = null
+            override fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>) = true
+            override fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>) {
+                headsAtStop += daemon.heads
+            }
+        }
+        val ctl = FakeSystemctl(
+            active = true,
+            onSignal = {
+                daemon.process = ""","pid":202,"launcher":"$SHIM_VERSION""""
+                daemon.version = NEW
+            },
+        )
+        try {
+            assertTrue(command(tmp, daemon.port, ctl).restart(NEW, sockets = sockets), lines.toString())
+            assertEquals(listOf(NO_HEADS), headsAtStop, "the daemon was stopped over a compaction:\n$lines")
+        } finally {
+            daemon.close()
+        }
+    }
+
+    /** The default wait leaves a compaction to the hand-over; when no next daemon comes, the unit's restart cuts it. */
+    @Test
+    fun `a restart whose next daemon never takes over waits for every compaction before the unit restarts whole`(
+        @TempDir tmp: Path,
+    ) {
+        val reads = AtomicInteger()
+        val daemon = FakeDaemon(OLD).apply {
+            process = ""","pid":101,"launcher":"$SHIM_VERSION""""
+            heads = COMPACTING_HEAD
+            onHeads = { if (reads.incrementAndGet() > 2) heads = NO_HEADS }
+        }
+        val headsAtRestart = CopyOnWriteArrayList<String>()
+        val ctl = FakeSystemctl(
+            active = true,
+            onRestart = {
+                headsAtRestart += daemon.heads
+                daemon.version = NEW
+            },
+        )
+        try {
+            assertTrue(command(tmp, daemon.port, ctl).restart(NEW), lines.toString())
+            assertEquals(listOf(NO_HEADS), headsAtRestart, "the unit restarted over a compaction:\n$lines")
+        } finally {
+            daemon.close()
+        }
+    }
+
+    /** Such a restart would only end with the healthy daemon stopped and every start after it refused. */
+    @Test
+    fun `a restart the sockets refuse signals and stops nothing`(@TempDir tmp: Path) {
+        val daemon = FakeDaemon(OLD).apply { process = ""","pid":101,"launcher":"$SHIM_VERSION"""" }
+        val sockets = object : RestartSockets {
+            override fun refusal(unit: String, server: ServerAddress?) = "[server] listen names another address"
+            override fun stopsDaemon(unit: String, listeners: Map<String, ListenerSocketTarget>) = false
+            override fun prepare(unit: String, listeners: Map<String, ListenerSocketTarget>) {
+                error("a refused restart must not touch the sockets")
+            }
+        }
+        val ctl = FakeSystemctl(active = true, onRestart = { daemon.version = NEW })
+        try {
+            assertFalse(command(tmp, daemon.port, ctl).restart(NEW, sockets = sockets), lines.toString())
+            assertFalse(ctl.calls.any { it[0] == "kill" || it[0] == "restart" }, ctl.calls.toString())
+            assertTrue(lines.any { "[server] listen names another address" in it }, lines.toString())
+            assertEquals(OLD, daemon.version)
+        } finally {
+            daemon.close()
+        }
+    }
+
     @Test
     fun `matching the unit's state does not authorize a different home or endpoint`(@TempDir tmp: Path) {
         val state = Files.createDirectories(tmp.resolve(LEGACY_STATE))

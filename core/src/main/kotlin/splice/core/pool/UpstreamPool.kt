@@ -158,6 +158,12 @@ public class UpstreamPool(
         return UpstreamDiff(added = added, removed = removed, changed = true)
     }
 
+    /** Each server takes at most [most] turns at once from now; 0 takes any number. */
+    @Synchronized
+    public fun capEach(most: Int) {
+        each = most
+    }
+
     /** A place for the turn server mode names [turn], with each server taking at most [most] turns at once from now
      *  (`inflight_per_upstream`, #791): true when the healthy servers' room, less the places already reserved, has one
      *  left, which is then this turn's until its first lease ([lease]) or [unreserve]. False refuses the turn. With

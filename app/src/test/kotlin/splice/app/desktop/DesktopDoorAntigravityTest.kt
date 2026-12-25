@@ -177,11 +177,7 @@ class DesktopDoorAntigravityTest {
                 buildHarness().close()
                 val script = tempDir.resolve("test-agent")
                 val signedIn = Files.readString(script)
-                Files.writeString(
-                    script,
-                    "#!/bin/sh\nread -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1," +
-                        "\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}'\n",
-                )
+                signOut(script)
                 val log = StringBuilder()
                 val config = ConfigService(StatePaths(baseOverride = tempDir.resolve("state")))
                 val door = ServingProviders { emptyList() }
@@ -206,6 +202,38 @@ class DesktopDoorAntigravityTest {
                 }
             }
         }
+
+    @Test
+    fun `a chat turn of a signed-out agy says the command that signs it in`() =
+        UserHome.within(tempDir.resolve("home-signed-out")) {
+            testApplication {
+                buildHarness().use { harness ->
+                    harness.providers.publish()
+                    routing { post("/door/v1/messages") { harness.door.messages(call) } }
+                    signOut(tempDir.resolve("test-agent"))
+
+                    val reply = client.post("/door/v1/messages") {
+                        header(HttpHeaders.Authorization, "Bearer ${harness.desktopKey.get()}")
+                        contentType(ContentType.Application.Json)
+                        setBody(
+                            """{"model":"claude-antigravity--gem-4-neon","max_tokens":128,""" +
+                                """"stream":true,"messages":[{"role":"user","content":"hi"}]}""",
+                        )
+                    }.bodyAsText()
+
+                    assertTrue("Run agy acp --login, then send the message again." in reply, reply)
+                }
+            }
+        }
+
+    /** Makes the agy at [script] answer the handshake as one signed in to no Google account does. */
+    private fun signOut(script: Path) {
+        Files.writeString(
+            script,
+            "#!/bin/sh\nread -r line\necho '{\"jsonrpc\":\"2.0\",\"id\":1," +
+                "\"error\":{\"code\":-32000,\"message\":\"Authentication required\"}}'\n",
+        )
+    }
 
     private suspend fun assertCompanionRefusal(response: HttpResponse) {
         assertEquals(HttpStatusCode.BadRequest, response.status)

@@ -5,6 +5,8 @@
 // ConfigFixOffer.fixAll). upgrade-compat (Nov 23, 2026): what boot serves past is printed as warnings, and exits 0.
 package splice.app.daemon
 
+import splice.app.Handoff
+import splice.app.SocketHandoff
 import splice.core.terminal.TerminalOutput
 import splice.core.topology.Topology
 import splice.core.topology.TopologyFinding
@@ -14,6 +16,7 @@ import splice.core.util.TopologyRefusal
 import splice.topology.ConfigFindings
 import splice.topology.ConfigRead
 import splice.topology.TopologyLoader
+import splice.topology.TopologyStatePaths
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -43,9 +46,23 @@ internal class ConfigPreflight(
         return 0
     }
 
-    /** Null when splice.toml is absent or clean; the refusal sentence otherwise (shared by `check-config` and
-     *  `POST /api/daemon/restart` so a bad config never reaches the launcher). */
-    fun refusal(): String? = inspect().refusal
+    /** Null when a daemon started now would boot; why it would not otherwise, asked by `POST /api/daemon/restart` in
+     *  the running daemon. The next daemon is handed the same sockets this one was, so they are checked as its boot
+     *  will check them. */
+    fun refusal(): String? {
+        val seen = inspect()
+        return seen.refusal ?: seen.topology?.let(::socketsRefusal)
+    }
+
+    private fun socketsRefusal(topology: Topology): String? {
+        val controlPort = TopologyStatePaths(env).controlPort(topology)
+        return when (val handoff = SocketHandoff(env).resolve(topology, controlPort)) {
+            is Handoff.Accepted -> null
+            is Handoff.Refused ->
+                "the next daemon would refuse the sockets systemd holds for it, so this one was left running. Run " +
+                    "`splice restart` from a terminal, which lays them again from splice.toml:\n${handoff.listed()}"
+        }
+    }
 
     fun inspect(): Inspected {
         val path = TopologyLoader.configPath(env)

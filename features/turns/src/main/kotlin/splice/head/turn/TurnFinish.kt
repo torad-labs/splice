@@ -37,8 +37,8 @@ internal class TurnFinish(
         // Catch-stamp-rethrow, never reorder. The conn-reset surface that catches the rethrow
         // keeps owning the row tag and health (recordPerf below is skipped on the throw path
         // exactly as before — the counts stamped here ride that row via the shared TurnPerf).
-        // Cancellation still skips the stamps (runCatchingCancellable rethrows immediately):
-        // a cancellation seal is the documented no-bill case, unchanged.
+        // Cancellation skips the stamps here (runCatchingCancellable rethrows immediately): the
+        // rounds the turn's drive recorded are stamped as the turn unwinds (TurnRoundRun).
         // The conn-reset surface records this same perf snapshot if the terminal write throws.
         markCodeMode(drive, outcome)
         val streamed = Cancellables.runCatchingCancellable {

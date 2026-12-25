@@ -59,8 +59,8 @@ internal class PerfUsageBehaviorTest {
             assertEquals("good", output.scope.outcome)
             assertEquals(2.0, output.sum)
             assertEquals(1.0, fixture.total("requests_finished"))
-            assertTrue(snapshot.coverage.issues.any { it.code == "late_observation" })
-            assertTrue(snapshot.coverage.issues.none { it.code == "clock_discontinuity" })
+            // The late value is in its own minute, so nothing is missing from the answer.
+            assertTrue(snapshot.coverage.issues.isEmpty(), snapshot.coverage.issues.toString())
             assertTrue(original.points.none { it.metric == OUTPUT_TOKENS })
         }
     }

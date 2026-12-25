@@ -1,7 +1,7 @@
-// The front's in-place upgrade. On SIGUSR2 it stops admitting new operations, lets every call in flight finish, writes what
-// each open descriptor is, and execs the binary now at its own path, which an install has replaced. The pid, the
-// listening socket, every session's connection and stream, and every holder link carry over, so no session sees a
-// close. A request that arrives meanwhile waits in the kernel and is read by the new code.
+// The front's in-place upgrade. After SIGUSR2 it goes on serving until no call is in flight, then writes what each open
+// descriptor is and execs the binary now at its own path, which an install has replaced. The pid, the listening socket,
+// every session's connection and stream, and every holder link carry over, so no session sees a close. A request that
+// arrives during the exec waits in the kernel and is read by the new code.
 @file:OptIn(ExperimentalForeignApi::class, ExperimentalEncodingApi::class)
 
 package splice.hub.lifecycle

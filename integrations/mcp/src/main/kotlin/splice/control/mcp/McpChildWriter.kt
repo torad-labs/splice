@@ -223,6 +223,11 @@ internal class McpChildWriter(
     suspend fun notify(msg: JsonObject, expected: Process? = null, budget: Duration): Boolean =
         submit(msg, McpWriteAddress(), expected, budget)?.completed?.await() ?: false
 
+    /** Queues a notification without waiting for the child to read it; false when it was refused unsent. An accepted
+     *  one either reaches the child or fails this whole generation. */
+    fun post(msg: JsonObject, expected: Process, budget: Duration): Boolean =
+        submit(msg, McpWriteAddress(), expected, budget) != null
+
     /** A known unqueued reply stays retained for this exact live generation until a later stdin slot accepts it. */
     fun reply(msg: JsonObject, requestId: Long, child: Process, budget: Duration): Boolean {
         if (submit(msg, McpWriteAddress(serverRequest = requestId), child, budget) != null) return true

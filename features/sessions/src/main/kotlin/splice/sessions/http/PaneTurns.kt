@@ -32,8 +32,9 @@ internal class PaneTurns(
 
     /** Each pane `/exit` was typed into, with the session and client process it was typed for: what lands after the
      *  client goes lands in whatever it leaves in front, a shell that would run it. The mark goes once the client is
-     *  seen leaving. A wait that ran out or was cancelled keeps it, since the client may still be going (PR #247's
-     *  fourth review), until a later act finds that process gone, the way a client resumed in the same pane is
+     *  seen leaving, or stopped at a question it asks before it goes ([Exit.asks]), which only an answer typed there
+     *  gets it past. Any other wait that ran out, or was cancelled, keeps it, since the client may still be going (PR
+     *  #247's fourth review), until a later act finds that process gone, the way a client resumed in the same pane is
      *  reached again (fifth review). A mark with no process known stays until an End or a move sees it leave. */
     private val leaving = ConcurrentHashMap<String, Leaver>()
 
@@ -92,9 +93,12 @@ internal class PaneTurns(
                 exit.keys()
             }
         }?.let { return it }
-        if (!exit.left()) return exit.stayed()
-        leaving.remove(pane.id, mark)
-        return null
+        if (exit.left()) {
+            leaving.remove(pane.id, mark)
+            return null
+        }
+        if (exit.asks()) leaving.remove(pane.id, mark)
+        return exit.stayed()
     }
 
     /** [act] in [pane]'s turn once [again] still finds [session] there; [beingLeft] instead while the pane is being
@@ -159,6 +163,9 @@ internal class PaneTurns(
 
         /** Whether the client left the pane within the route's wait. */
         suspend fun left(): Boolean
+
+        /** Whether a client that did not leave is stopped at a question on its screen. */
+        fun asks(): Boolean
 
         /** The answer when it did not. */
         fun stayed(): JsonReply

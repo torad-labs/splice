@@ -21,6 +21,7 @@ import splice.core.GATEWAY_VERSION
 import splice.core.config.UserHome
 import splice.core.util.EnvReader
 import splice.daemonclient.HealthHeads
+import splice.daemonclient.HealthProbe
 import splice.daemonclient.HealthView
 import splice.daemonclient.gateway.GatewayLineup
 import splice.daemonclient.gateway.GatewayProvider
@@ -73,7 +74,7 @@ class StatusAccountsLineTest {
             TestHost.out,
             TestHost.err,
             TestHost.jar,
-            healthProbe = StatusHealthProbe { HealthView(GATEWAY_VERSION, heads = noHeads) },
+            healthProbe = StatusHealthProbe { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = noHeads)) },
             accountPools = accounts(view),
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,
@@ -108,7 +109,7 @@ class StatusAccountsLineTest {
             TestHost.out,
             TestHost.err,
             TestHost.jar,
-            healthProbe = StatusHealthProbe { HealthView(GATEWAY_VERSION, heads = noHeads) },
+            healthProbe = StatusHealthProbe { HealthProbe.Up(HealthView(GATEWAY_VERSION, heads = noHeads)) },
             accountPools = accounts(view),
             localRuntimes = LocalRuntimeReach(LocalHttp { _, _, _ -> null }),
             gateway = gateway,

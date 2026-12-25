@@ -23,6 +23,9 @@ private const val VERSION_KEY = "jsonrpc"
 private const val VERSION = "2.0"
 private const val RPC_METHOD_NOT_FOUND = -32601
 
+/** The notification that says a request is no longer wanted; a server that keeps MCP's rule sends no answer to it. */
+internal const val CANCELLED_NOTIFICATION = "notifications/cancelled"
+
 /** What a parsed message is; the host branches on this once and never re-inspects the object. */
 internal enum class RpcKind { REQUEST, NOTIFICATION, RESPONSE, INVALID }
 
@@ -55,6 +58,17 @@ internal class JsonRpcCodec(private val json: Json = SpliceJson.ignoreUnknown) {
         msg.forEach { (k, v) -> if (k != ID) put(k, v) }
         put(ID, id)
     }
+
+    /** The cancel splice sends itself, for a request it stopped waiting for. */
+    fun timedOutCancel(id: JsonElement): JsonObject = cancel(id, "no answer in time")
+
+    fun cancel(id: JsonElement, reason: String): JsonObject = notification(
+        CANCELLED_NOTIFICATION,
+        buildJsonObject {
+            put("requestId", id)
+            put("reason", reason)
+        },
+    )
 
     /** `notifications/cancelled` carries the request id inside params; it must travel remapped too. */
     fun withCancelledRequestId(msg: JsonObject, id: JsonElement): JsonObject {

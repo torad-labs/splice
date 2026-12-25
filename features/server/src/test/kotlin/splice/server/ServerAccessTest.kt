@@ -6,6 +6,7 @@ package splice.server
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -149,6 +150,22 @@ internal class ServerAccessTest {
         assertInstanceOf(ServerAnswer.Refused::class.java, person)
         val eve = rig.keyFor("eve@team.example")
         assertEquals(200, turn(OWN, eve).statusCode())
+    }
+
+    @Test
+    fun `commands taken back leave a person to their team's, and a team's people to every command`() {
+        val none = buildJsonObject { put("commands", JsonNull) }
+        setTeam("core", TEAM)
+        setPerson("gus@team.example", buildJsonObject { put("commands", "all") })
+        val gus = rig.keyFor("gus@team.example")
+        assertEquals(200, turn(OWN, gus).statusCode())
+
+        assertInstanceOf(ServerAnswer.Done::class.java, setPerson("gus@team.example", none))
+        assertForbidden(OWN, turn(OWN, gus), reached.get())
+
+        val cleared = runBlocking { mode.teamApi.set("core", none) }
+        assertEquals(JsonNull, assertInstanceOf(ServerAnswer.Done::class.java, cleared).body.getValue("commands"))
+        assertEquals(200, turn(OWN, gus).statusCode())
     }
 
     @Test

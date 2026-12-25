@@ -238,16 +238,13 @@ internal class HostedServerLifecycle(private val host: HostedServer) {
         }
     }
 
-    fun failPending(message: String, sessionId: String? = null) {
-        host.pending.entries
-            .filter { sessionId == null || it.value.sessionId == sessionId }
-            .map { it.key }
-            .forEach { id ->
-                host.pending.remove(id)?.let { slot ->
-                    host.reservations.remove(HostedClientCalls.RequestId(slot.sessionId, slot.clientId), slot)
-                    slot.fail(host.codec, message)
-                }
+    fun failPending(message: String) {
+        host.pending.keys.toList().forEach { id ->
+            host.pending.remove(id)?.let { slot ->
+                host.reservations.remove(HostedClientCalls.RequestId(slot.sessionId, slot.clientId), slot)
+                slot.fail(host.codec, message)
             }
+        }
     }
 
     fun enqueueIfOwned(child: Process, enqueue: NotificationEnqueue) = synchronized(host.stateLock) {

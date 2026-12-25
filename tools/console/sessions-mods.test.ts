@@ -1,6 +1,6 @@
 // The real Sessions page against a daemon with a review under a task under a session.
 // Only the dedicated surface returns these rows; the team board still reads the legacy listing.
-import { afterAll, beforeAll, test } from "bun:test";
+import { afterAll, beforeAll, expect as bunExpect, test } from "bun:test";
 import { expect, type Browser, type Page } from "@playwright/test";
 import { launch, served, stub } from "./deck-stub.ts";
 
@@ -37,7 +37,7 @@ const unavailable = (name: string) => ({
 });
 
 function fixture() {
-  const state = { enabled: true, revision: 1, unavailable: false, verdict: "", notice: "", served: reviews.served };
+  const state = { enabled: true, revision: 1, unavailable: false, verdict: "", notice: "", served: reviews.served, rows: rows as unknown[] };
   const server = stub({
     ...served(),
     "/api/mods/ui/revision": () => ({ revision: state.revision }),
@@ -54,7 +54,7 @@ function fixture() {
       if (state.unavailable) return Response.json({ error: "Board offline" }, { status: 503 });
       // The daemon promotes an orphan to the root and records why in the installed catalog.
       state.notice = state.verdict ? "" : "Mod reviews: row reviews:old's parent lost was not found";
-      return { rows: state.verdict ? [] : rows, revision: state.revision };
+      return { rows: state.verdict ? [] : state.rows, revision: state.revision };
     },
     "POST /api/mods/reviews/action": (_u: URL, body: { tool: string; arguments: Record<string, string> }) => {
       const args = body.arguments;
@@ -137,6 +137,54 @@ test("Sessions keeps its teams, nests Mod work and offers only running Console s
     await expect(frame(page).locator("p")).toContainText("row: reviews:r1 · dark");
     await page.keyboard.press("Escape");
     await expect(button(page, "View review")).toBeFocused();
+  } finally { await page.close(); }
+}, 30_000);
+
+test("a folded parent stays folded across revisions and says what waits inside it", async () => {
+  const { page, state } = await open();
+  try {
+    const mods = page.getByRole("region", { name: "Mods" });
+    const toggle = button(page, "1 item in Login checks");
+    const task = mods.getByRole("listitem").filter({ has: page.getByText("Login checks", { exact: true }) }).last();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(task.getByText("1 waiting", { exact: true })).toBeHidden();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(button(page, "Approve")).toBeHidden();
+    await expect(task.getByText("1 waiting", { exact: true })).toBeVisible();
+    state.rows = rows.map((r) => (r.id === review.parent ? { ...r, progress: { done: 2, total: 3 } } : r));
+    state.revision++;
+    await button(page, "Refresh Mods").click();
+    await expect(task).toContainText("2 of 3");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(button(page, "Approve")).toBeHidden();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("1 Mod item needs you");
+    await toggle.press("Enter");
+    await expect(button(page, "Approve")).toBeVisible();
+    await button(page, "1 item in Fix login").click();
+    await expect(toggle).toBeHidden();
+    await expect(mods.getByText("1 waiting", { exact: true }).locator("visible=true")).toHaveCount(2);
+  } finally { await page.close(); }
+}, 30_000);
+
+test("a card keeps its own height beside a taller one, and finished work does not look like work still going", async () => {
+  const { page, state } = await open(3600);
+  try {
+    const card = (title: string) => page.locator("#modRows > li", { has: page.getByText(title, { exact: true }) });
+    const branch = (await card("Fix login").boundingBox())!, alone = (await card("Old checks").boundingBox())!;
+    bunExpect(alone.y).toBe(branch.y);
+    bunExpect(alone.height).toBeLessThan(branch.height);
+    state.rows = [...rows,
+      { id: "reviews:going", mod: "reviews", kind: "task", title: "Going checks", status: "working", progress: { done: 3, total: 3 } },
+      { id: "reviews:over", mod: "reviews", kind: "task", title: "Finished checks", status: "done", progress: { done: 3, total: 3 } },
+    ];
+    state.revision++;
+    await button(page, "Refresh Mods").click();
+    await expect(card("Finished checks")).toBeVisible();
+    const ground = (title: string, part: string) => card(title).locator(part).first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    const badges = await Promise.all(["Going checks", "Finished checks", "Old checks"].map((title) => ground(title, ".mod-state")));
+    bunExpect(new Set(badges).size).toBe(3);
+    bunExpect(await ground("Finished checks", ".meter i")).not.toBe(await ground("Going checks", ".meter i"));
   } finally { await page.close(); }
 }, 30_000);
 

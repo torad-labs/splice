@@ -10,14 +10,15 @@ import splice.modes.api.ModeCall
 import splice.modes.api.ModeRoute
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Clock
 
 private const val TOOL_SPAWN = "spawn_task"
 private const val TOOL_DISMISS = "dismiss_task"
 private const val TOOL_CHAPTER = "mark_chapter"
 
-internal class CcdSessionMode : Mode {
+internal class CcdSessionMode(clock: Clock = Clock.systemUTC()) : Mode {
     private val codec = CcdSessionCodec()
-    private val store = CcdSessionStore(codec)
+    private val store = CcdSessionStore(codec, clock)
     private val routeSet = CcdSessionRoutes(store, codec)
 
     override fun answer(call: ModeCall): ModeAnswer = when (call.tool) {
@@ -44,7 +45,7 @@ internal class CcdSessionMode : Mode {
         val pendingText = result.pending.joinToString(", ") { formatPendingItem(it) }
         return ModeAnswer.Text(
             "Queued suggested task ${result.task.taskId} at position ${result.position}. " +
-                "The user can start it in a new session, run it here, or dismiss it. " +
+                "The user can run it in this session or dismiss it. " +
                 "Call dismiss_task with ${result.task.taskId} if this suggestion becomes stale. " +
                 "${evictedNote}Pending queue: $pendingText. Continue with your current task.",
         )

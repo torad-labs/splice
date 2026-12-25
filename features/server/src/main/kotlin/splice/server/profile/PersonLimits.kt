@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableJob
 import splice.core.topology.ServerLimits
 import splice.core.topology.ServerTeams
 import splice.core.wire.HttpStatus
+import splice.server.load.OccupiedPlaces
 import splice.server.load.ServerLoad
 import splice.server.pool.PoolModelTurn
 import splice.server.relay.ServedCommand
@@ -25,13 +26,13 @@ internal class TurnSlot(
     private val person: PersonUse,
     private val server: ServerLoad.Place,
     private val answered: CompletableJob,
-) {
+) : OccupiedPlaces {
     private val released = AtomicBoolean()
 
     fun reserve(command: ServedCommand, model: PoolModelTurn?, turn: String): LimitVerdict.Refused? =
         server.reserve(command, model, turn)
 
-    fun release() {
+    override fun release() {
         if (released.compareAndSet(false, true)) {
             answered.complete()
             person.ended()
@@ -44,7 +45,7 @@ internal class TurnSlot(
 internal class HeldPlaces(
     private val person: PersonUse,
     private val server: ServerLoad.Place,
-) {
+) : OccupiedPlaces {
     private val claimed = AtomicBoolean()
 
     fun intoSlot(answered: CompletableJob): TurnSlot {
@@ -52,7 +53,7 @@ internal class HeldPlaces(
         return TurnSlot(person, server, answered)
     }
 
-    fun release() {
+    override fun release() {
         if (claimed.compareAndSet(false, true)) {
             person.ended()
             server.giveBack()

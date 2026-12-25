@@ -67,7 +67,7 @@ Each path lists pages in the order that makes sense for that reader. Every page 
 | Clear the old commands | [Door and launchers](door-and-launchers.md#clear-old-commands) |
 | Put Claude Desktop on splice | [Claude Desktop](claude-desktop.md) |
 | See usage, set a daily budget, compare models | [Console and sessions](console-and-sessions.md) |
-| Choose which of a provider's models are listed | [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
+| Choose which of a provider's models are listed | [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) |
 | Share my MCP servers across sessions and harnesses | [MCP hub and sync](mcp-hub-and-sync.md) |
 | Have two models review each other's work | [Peers and harnesses](peers-and-harnesses.md) |
 | Start, read or stop a session from a script | [Peers and harnesses](peers-and-harnesses.md#sessions-as-seats-splice-session-and-splice-launch) |
@@ -204,7 +204,7 @@ Terms the pages use, each with the page that explains it.
 | **Remote** | Another machine's door that this machine launches against, added with `splice remote add`. [Door and launchers](door-and-launchers.md#use-one-machines-door-from-another) |
 | **Seat, `seatd`** | `seatd` is the required runtime that runs a session in a seat: a terminal you can read, message and stop. `splice session`, seat launches and Claude Desktop's gateway mode use it. [Getting started](getting-started.md#the-seatd-runtime) |
 | **Selector** | A model id that names its provider, `claude-<provider>--<model id>`. A trailing window hint such as `[1m]` is for the client and is stripped before the request leaves. [Door and launchers](door-and-launchers.md#model-ids-suffixes-and-the-context-window) |
-| **Serving mode** | Which of a provider's models the gateway lists: `latest` (the default: the newest of each family plus the ones you configured), `all`, or `custom`. A model left out still runs when named. Set on the console's Gateway page. [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) |
+| **Serving mode** | Which of a provider's models the gateway lists: `latest` (the default: the newest of each family plus the ones you configured), `all`, or `none`, with single models switched on or off. A model left out still runs when named. Set on the console's Gateway page. [Door and launchers](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) |
 | **Standing prompt** | Text splice adds to the system prompt for a provider, for a project, or for one provider within a project. [Configuration reference](configuration-reference.md#standing-system-prompts) |
 | **Team server** | A keyed listener that serves the door to other people, with a key per person, budgets and an audit log. [Team server mode](team-server-mode.md) |
 | **Tier alias** | Claude Code's `opus`, `sonnet`, `haiku` and `fable` names, which a provider maps to its own models with `model_slots`. [Door and launchers](door-and-launchers.md#one-model-list-and-tier-aliases) |

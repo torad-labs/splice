@@ -29,7 +29,7 @@ best zero-config starter.
 The door puts every provider's models in one list ([below](#models-without-a-head); Antigravity's in Claude Desktop's
 alone), and each provider has a serving mode that decides which of its models the pickers show. The default, `latest`, shows the newest model of each family plus the models you configured; a model it
 leaves out still runs when a request names it. See [Which models a provider
-lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) to change it on the console's Gateway
+lists](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) to change it on the console's Gateway
 page.
 
 ### Provider kinds and how each authenticates
@@ -71,8 +71,8 @@ without a head.
 New in 0.7.0: every list (terminal `/model`, Claude Desktop's picker, door discovery and `splice claude`) reads one
 catalog, `model-catalog.json` in the state folder, rebuilt at daemon start and on sign-in, sign-out or a provider-list
 change. `GET /door/v1/models` serves it. The catalog holds every model; the lists show each provider's models through
-its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom) (`latest`, `all` or
-`custom`; `latest` by default), and routing ignores the mode, so an ID left out of the lists still runs. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
+its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-none) (`latest`, `all` or
+`none`; `latest` by default), and routing ignores the mode, so an ID left out of the lists still runs. To let a provider's `claude-<tier>-*` IDs run on its own models, map the tiers
 with `model_slots` on the provider table (`opus`, `sonnet`, `haiku`, `fable`); a named Claude model on an unmapped tier
 is refused by name, except haiku, which Claude Code uses for side calls. See
 [How the door works](door-and-launchers.md#how-the-door-works) for the routing rules and [configuration-reference.md](configuration-reference.md#providers-models-and-prices)
@@ -224,7 +224,7 @@ In 0.7.0 every sign-in path leads to the console's Accounts page:
 | You run | What happens |
 | --- | --- |
 | `splice login` (no target) | Opens the console's Accounts page through `splice console`. `--no-browser` prints the single-use launch page instead; on Linux with neither `DISPLAY` nor `WAYLAND_DISPLAY` set it prints rather than opening a browser. |
-| `splice login <head> [--label <name>]` | The head's own sign-in, as before. On a Claude head without `--label` it runs the same Claude Code sign-in the console runs. |
+| `splice login <head> [--label <name>]` | The head's own sign-in, as before. On a Claude provider it runs the same Claude Code sign-in the console runs and adds an account, under the label you give or the next free one. |
 | `/login` or `/splice:login` in a `claude` session on the door | Runs `splice console` and stops the turn before it reaches the model. |
 | `/login` in an Antigravity session in Claude Desktop | Intercepted before agy; opens Console Accounts. |
 | An API-key head with no key | The model is told to send you to Console Accounts (`/login` or `splice console`) and not to ask for a key in chat; a bare key pasted into the prompt is caught and blocked. |
@@ -449,7 +449,7 @@ saved order, then the primary; with no saved order, to the login whose weekly wi
 
 A Claude head can hold multiple subscriptions. `POST /api/auth/<head>/login` on the control plane adds one through Claude
 Code's own browser sign-in into a new folder under `~/.splice/state/claude-accounts/<head>/<label>/`, never replacing
-another login. Once filed, it can join a running head through membership publication. The pool is per head, and uses
+another login; `splice login <head> [--label <name>]` runs the same sign-in from a terminal. Once filed, it can join a running head through membership publication. The pool is per head, and uses
 the same pin, saved order, sticky default selection and same-turn hand-off on a refusal described above. Claude Code's
 own login, the one in `~/.claude`, is one selectable login on `claude`, whichever command started the session: splice
 reads its live access token without refreshing or replacing its credential during selection. It can refresh an added
@@ -467,40 +467,6 @@ between a command's own login and an added account with the same name. Removing 
 splice: splice stops serving turns on it and stops listing it, and leaves Claude Code's own login file as it is, so a
 `claude` started outside splice stays signed in. The removal is kept by account, so the login stays removed when Claude
 Code renews its token, and a different account signed in at that place shows as usual.
-
-#### Labelled copies for a Claude command of your own
-
-The labelled-copy CLI is separate from automatic pool selection, and it is for a second Claude command you declare
-yourself: a head with `auth = "client"` under a name other than `claude`, which keeps a Claude Code config directory of
-its own, `~/.claude-<head>/`, with one login at a time. `splice login <head> --label <name>` saves or switches copies of
-that login. On `claude` it changes nothing and says where to sign in, since that command runs on Claude Code's own login
-and its other accounts are added on the Accounts page.
-
-- **Save.** With a login the label has never seen, it saves the head's live login under `<name>` and selects it. With
-  the label the head already holds, it saves the newer copy over the old.
-- **Switch.** With another saved label, it first saves the head's live login under its own label, then puts `<name>`'s
-  copy in the head. The next session of that command signs in with it.
-- **Add an account.** With a new label while the head's login is already saved under another, it saves that one and
-  signs the head out. Start the command, `/login` with the new account, exit, and run the same command again.
-
-A saved login can become stale after the head refreshes it. A launch never copies a saved login into the head, and
-`splice login` changes the head's login only under four rules:
-
-1. **Save before switching.** The login being replaced is saved under its own label first, so every saved copy is its
-   account's newest. If that save fails, nothing is switched.
-2. **Never under a running session.** While any session of the head runs, or while splice cannot tell, it changes
-   nothing and names the session.
-3. **Filed by account.** Each label records its account's id and email from the head's `.claude.json`, never a token;
-   this labelled-copy operation copies the credential file byte for byte and never calls Anthropic with it. A login is
-   filed only under the label of its own account. A `/login` to another account inside the head is refused under the
-   selected label, which the refusal names without naming either account: save it under a new label, or add `--discard`
-   to a switch to drop it.
-4. **Fail closed.** If splice cannot read whose login the head holds, it changes nothing.
-
-A saved copy that may be older than its account's last refresh is never put back. That covers a label whose login left
-the head without being saved first (a `/login` to another account, or a `/logout`), and a copy saved before splice
-recorded accounts. Re-save it from a live login: sign in to that account with `/login` in the command, then run
-`splice login <head> --label <name>`.
 
 ## Live account availability
 

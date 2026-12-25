@@ -112,6 +112,7 @@ internal class TurnDriveFactory(
             route = provider.route(meta),
             retry = retry.retry,
             holdServed = retry.holdServed,
+            loginLeft = retry.loginLeft,
             sourceRoundStarted = retry.sourceRoundStarted,
         )
         return TurnDrive(
@@ -129,14 +130,15 @@ internal class TurnDriveFactory(
         }
     }
 
-    /** What the turn.s retry ledger, hold-served notice and source-round hook are, built together. */
+    /** What the turn's retry ledger, hold-served and login-left notices and source-round hook are, built together. */
     private data class RetryWiring(
         val retry: TurnRetry,
         val holdServed: Runnable,
+        val loginLeft: Runnable,
         val sourceRoundStarted: TurnDrive.SourceRoundStarted,
     )
 
-    /** A turn.s retained wait owns its slot, watchdog, wire and request memory together. */
+    /** A turn's retained wait owns its slot, watchdog, wire and request memory together. */
     private fun retryWiring(
         inputs: TurnInputs,
         emitter: TurnTerminal,
@@ -146,9 +148,11 @@ internal class TurnDriveFactory(
     ): RetryWiring {
         val built = inputs.built
         val waiter = deps.traffic.upstream.retryWaiter
+        val holds = deps.traffic.liveTurns.holds
+        val held = HeldTurn(holds, waiter, deps.traffic.upstream.retryWall)
+            .also { turn -> inputs.slot.held.onRelease { holds.leave(turn) } }
         val hold = TurnHold(
-            HeldTurn(deps.traffic.liveTurns.holds, waiter, deps.traffic.upstream.retryWall)
-                .also { held -> inputs.slot.held.onRelease { deps.traffic.liveTurns.holds.leave(held) } },
+            held,
             HoldSurfaces(
                 emitter,
                 inputs.slot.held,
@@ -160,13 +164,14 @@ internal class TurnDriveFactory(
             holdWall,
             deps.traffic.upstream.retryWall,
         ) { built.requestBody.toString().length.toLong() }
-        val ledger = RetryLedger(deps.traffic.liveTurns.holds)
+        val ledger = RetryLedger(holds)
         return RetryWiring(
             retry = TurnRetry(ledger, TurnWaitsAtHead(waiter, emitter, hold, inputs.noHold)),
             holdServed = Runnable {
-                deps.traffic.liveTurns.holds.served(ledger.login)
+                holds.served(ledger.login)
                 ledger.served()
             },
+            loginLeft = Runnable { holds.leave(held) },
             sourceRoundStarted = TurnDrive.SourceRoundStarted { job ->
                 deps.traffic.liveTurns.driving(inputs.slot.held, job)
             },

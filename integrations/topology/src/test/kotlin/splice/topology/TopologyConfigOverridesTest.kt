@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
 import splice.core.GATEWAY_VERSION
 import splice.core.client.SPLICE_CLIENT_HEADER
@@ -36,6 +37,23 @@ class TopologyConfigOverridesTest {
             val invalid = Json.decodeFromString<QuirksConfig>("""{"code_mode_memory_mb":0}""")
             error("Accepted an invalid memory budget: ${invalid.codeModeMemoryMb}")
         }
+    }
+
+    @Test
+    fun `code mode settings that leave no room for a script are refused, and the smallest that fit are taken`() {
+        val refused = listOf(
+            """{"code_mode_heap":12288}""",
+            """{"code_mode_memory_mb":1024}""",
+            """{"code_mode_heap":0}""",
+            """{"code_mode_workers":0}""",
+        )
+        for (quirks in refused) {
+            val decode = Executable { val _ = Json.decodeFromString<QuirksConfig>(quirks) }
+            assertThrows(IllegalArgumentException::class.java, decode, quirks)
+        }
+        assertEquals(1216L, Json.decodeFromString<QuirksConfig>("""{"code_mode_memory_mb":1216}""").codeModeMemoryMb)
+        val large = Json.decodeFromString<QuirksConfig>("""{"code_mode_heap":12288,"code_mode_memory_mb":24768}""")
+        assertEquals(12288, large.codeModeHeapMb)
     }
 
     private val topology = Topology(

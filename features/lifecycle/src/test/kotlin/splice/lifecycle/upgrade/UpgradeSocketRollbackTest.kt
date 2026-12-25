@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.lifecycle.units.DAEMON_UNIT_NAME
 import splice.lifecycle.units.DaemonUnit
+import splice.lifecycle.units.ListenerSocketTarget
 import splice.lifecycle.units.ListenerSockets
 import splice.lifecycle.units.SpliceUnits
 import splice.lifecycle.units.UserManagerStandIn
@@ -199,6 +200,57 @@ internal class UpgradeSocketRollbackTest : UpgradeRig() {
         assertEquals(listeners.keys + DAEMON_UNIT_NAME, manager.running(), said)
         assertFalse(startLimited, said)
         assertIntact(intact)
+    }
+
+    /** Every boot refuses a `server` socket on another address than `[server] listen`, so an upgrade that restarted
+     *  the daemon there would leave none serving, and would blame the release for it. */
+    @Test
+    fun `a server address moved since systemd took its port refuses the upgrade before anything changes`() {
+        install()
+        movedServer(held = "127.0.0.1")
+
+        val (ok, said) = upgrade()
+
+        assertFalse(ok, said)
+        assertTrue("[server] listen names 0.0.0.0" in said && "`splice restart`" in said, said)
+        assertEquals(INSTALLED, serving, said)
+        assertEquals(INSTALLED, link(home, "current"))
+        assertFalse(UpgradeLayout(env(home, "")).rejected.has(reportedVersion), said)
+    }
+
+    @Test
+    fun `a server socket the next daemon would accept does not refuse the upgrade`() {
+        install()
+        movedServer(held = "::")
+
+        val (ok, said) = upgrade()
+
+        assertTrue(ok, said)
+        assertEquals(reportedVersion, serving, said)
+    }
+
+    /** The sockets belong to splice.service's install, and no daemon of another one is handed them. */
+    @Test
+    fun `another install's server socket does not refuse this install's upgrade`() {
+        install()
+        movedServer(held = "127.0.0.1")
+        Files.writeString(service, "[Service]\nExecStart=$home/other/bin/splice daemon\n")
+
+        val (_, said) = upgrade()
+
+        assertFalse("[server] listen names" in said, said)
+        assertEquals(reportedVersion, link(home, "current"), said)
+    }
+
+    /** systemd holds the team server's port on [held], and splice.toml now names 0.0.0.0. */
+    private fun movedServer(held: String) {
+        val server = sockets.templatesFor(mapOf("server" to ListenerSocketTarget(3443, held)))
+        units.lay(server)
+        server.keys.forEach(manager::activate)
+        Files.writeString(
+            home.resolve(".config/splice/splice.toml"),
+            "[daemon]\ncontrol_port = 1\n\n[server]\nlisten = \"0.0.0.0:3443\"\ncommands = [\"one\"]\n",
+        )
     }
 
     private fun install(managed: Boolean = false, withSockets: Boolean = true): Map<Path, ByteArray> {

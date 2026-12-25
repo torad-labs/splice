@@ -61,6 +61,34 @@ class DetachedSuccessorRestartTest {
         assertEquals(1, launches, "systemd is the only supervisor of its daemon")
     }
 
+    /** A console save takes its restart here, never through POST /api/daemon/restart. */
+    @Test
+    fun `a restart the next daemon could not boot after is refused before a successor is armed or a drain asked`() {
+        var launches = 0
+        val restarts = DaemonRestarts(
+            RestartAfterCompactions(
+                CompactionsInFlight { emptyList() },
+                CoroutineScope(Dispatchers.Default),
+                LogSink {},
+            ),
+            DaemonSuccessor {
+                launches++
+                true
+            },
+            configCheck = RestartConfigCheck { "the next daemon would refuse the sockets" },
+        )
+        for (supervised in listOf(true, false)) {
+            val shutdown = ShutdownDaemon { error("a refused restart must not drain") }
+            val taken = restarts.take(false, shutdown, DaemonSupervised { supervised })
+            assertEquals(
+                RestartTaken.Refused("the next daemon would refuse the sockets", RestartRefusal.NEXT_WOULD_NOT_BOOT),
+                taken,
+            )
+        }
+        assertEquals(0, launches)
+        assertEquals(RestartPhase.Idle, restarts.phase())
+    }
+
     @Test
     fun `the detached launcher can actually start its shell`(@TempDir home: Path) {
         val jar = home.resolve("fake.jar")
@@ -75,6 +103,24 @@ class DetachedSuccessorRestartTest {
             Long.MAX_VALUE,
         )
         assertTrue(successor.start(), failures.toString())
+    }
+
+    @Test
+    fun `the successor runs on this daemon's own Java, not the one on PATH`(@TempDir home: Path) {
+        val bin = Files.createDirectories(home.resolve("bin"))
+        val other = Files.writeString(bin.resolve("java"), "#!/bin/sh\necho the java on PATH\n")
+        assertTrue(other.toFile().setExecutable(true))
+        val jar = Files.writeString(home.resolve("fake.jar"), "not a jar")
+        val install = SuccessorInstall(home, null, home.resolve("state"), TestPorts.reserve())
+        val successor = DetachedDaemonSuccessor(jar, install, home.resolve("logs"), LogSink {}, Long.MAX_VALUE)
+        val shell = ProcessBuilder(successor.command(jar)).redirectErrorStream(true)
+            .apply { environment()["PATH"] = "$bin:/usr/bin:/bin" }
+            .start()
+
+        val said = shell.inputStream.bufferedReader().use { it.readText() }
+
+        assertTrue(jar.toString() in said, "a real Java must have opened the jar: $said")
+        assertTrue("the java on PATH" !in said, said)
     }
 
     @Test

@@ -25,7 +25,12 @@ const ROWS = [
 ];
 // this hour, which is today wherever the browser is (bun test runs in UTC, the browser in the machine's zone)
 const thisHour = Math.floor(NOW / HOUR) * HOUR;
-let torn = false, refuseOrder = false;
+// the provider's hourly totals under its own key; a daemon that has just started answers with none and read_pending
+const hourly = (turns: number, over: Record<string, unknown> = {}) => ({
+  key: "anthropic", buckets: [{ hour: thisHour, turns, cost_usd: 1.25, plan_value_usd: 3 }], not_read_hours: [], ...over,
+});
+let today = hourly(7);
+let refuseOrder = false;
 
 let s: Stub;
 let browser: Browser;
@@ -35,10 +40,7 @@ beforeAll(async () => {
     "/api/accounts": { accounts: ROWS },
     "/api/auth/claude/order": () => ({ order: ["harbor", "dock", "pier", "quay"], effective_order: ["harbor", "dock", "pier", "quay"], next_target: "dock", following_target: "pier" }),
     "PUT /api/auth/claude/order": () => (refuseOrder ? Response.json({ error: "order is locked" }, { status: 409 }) : { ok: true }),
-    // today's requests on the provider's own key; a read that did not reach back to midnight comes back truncated
-    "/api/perf/turns": (u: URL) => ({
-      heads: u.searchParams.get("head") === "anthropic" ? [{ key: "anthropic", truncated: torn, rows: Array.from({ length: 7 }, (_, i) => ({ ts: thisHour + i * 1000, cost_usd: i ? 0.2 : 0.05, plan_value_usd: i ? 0.5 : 0 })) }] : [],
-    }),
+    "/api/economics": () => ({ heads: [today] }),
     "/api/sessions": { sessions: [] },
     "/api/keys": { keys: [] },
   });
@@ -164,20 +166,71 @@ test("Sign out signs the login out on its one press", async () => {
   }
 }, 30_000);
 
-// Nov 21, 2026: the page's words for a day splice read only in part are "Part of today's history could not be read";
-// this test still looked for "Not read", which the page stopped saying before the lane was merged. Nov 30, 2026: today
-// is read from the provider's requests (/api/perf/turns by its key), which /api/economics never kept.
-test("today on Claude counts the day's requests, and says part of the day could not be read when splice could not read an hour", async () => {
-  let page = await at();
+// A door session is on no head, so splice names the provider its login is listed under beside the login (account_provider).
+test("a session on the door counts on the login that serves it, listed under its provider", async () => {
+  const on = stub({
+    ...s.answers,
+    ...servedFamilies([
+      { key: "claude", family: "anthropic", authKind: "client", models: [["made-up-1", "Made up 1"]] },
+      { key: "codex", family: "openai", provider: "codex", authKind: "codex-oauth", models: [["made-up-2", "Made up 2"]] },
+    ]),
+    "/api/accounts": { accounts: [...ROWS, {
+      provider: "codex", heads: [], gateway_labels: { codex: "primary" }, account_labels: {}, kind: "codex-oauth", label: null,
+      display_name: "Quill login", email: "quill@made-up.invalid", ref: null, credential_present: true, available: true, selected: true,
+    }] },
+    "/api/sessions": { sessions: [{ session_id: "s-door", name: "tide-reader", head: "door", route: "door", account: "primary", account_provider: "codex", availability: "live" }] },
+  });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   try {
-    await expect(page.locator("#today .big")).toHaveText("7");
-    await page.close();
-    torn = true;
-    page = await at();
-    await expect(page.locator("#today .big")).toHaveText("—");
-    await expect(page.locator("#today")).toContainText("history could not be read");
+    await page.goto(`${on.url}/accounts.html`);
+    await page.locator(".rail-r .acct", { hasText: "Quill login" }).click({ timeout: 10_000 });
+    const glass = page.locator(".lens:not([hidden])");
+    await expect(glass).toContainText("Sessions on it · 1");
+    await expect(glass).toContainText("tide-reader");
   } finally {
-    torn = false;
     await page.close();
+    on.stop();
   }
 }, 30_000);
+
+// Nov 21, 2026: the page's words for a day splice read only in part are "Part of today's history could not be read";
+// this test still looked for "Not read", which the page stopped saying before the lane was merged. Dec 24, 2026: today is
+// the daemon's hourly totals (/api/economics, which has kept them per provider since Nov 30). The page counted the rows of
+// /api/perf/turns, which answers 2,000 at most, so a busier day read as a day that could not be read.
+// Dec 25, 2026: the chart under the figure drew the hours splice had not read as hours without a request.
+test("today on Claude is the whole day however busy, and says when splice is still reading it or could not read an hour", async () => {
+  try {
+    for (const [answer, figure, words] of [
+      [hourly(7), "7", "$1.25 spent"],
+      [hourly(12_957), "12,957", "$1.25 spent"],
+      [hourly(7, { not_read_hours: [thisHour] }), "—", "history could not be read"],
+      [hourly(0, { buckets: [], read_pending: true, unavailable: "Reading saved request history." }), "—", "still loading"],
+    ] as const) {
+      today = answer;
+      const page = await at();
+      try {
+        await expect(page.locator("#today .big")).toHaveText(figure);
+        await expect(page.locator("#today")).toContainText(words);
+        const chart = page.locator("#today").getByRole("img", { name: "Requests by hour" }), counted = chart.locator("i:not(.is-unread)");
+        if (figure === "—") {
+          await expect(chart).toHaveAttribute("aria-label", /read/);
+          bunExpect(await counted.evaluateAll((bars) => bars.filter((b) => b.getBoundingClientRect().height > 2).length)).toBe(0);
+        } else {
+          await expect(chart).toHaveAttribute("aria-label", "Requests by hour");
+          await expect(counted.last()).toHaveAttribute("style", /--v: 1/);
+        }
+        if ("read_pending" in answer) {
+          // the page asks again by itself and draws the day once splice has read it
+          today = hourly(7);
+          await expect(page.locator("#today .big")).toHaveText("7", { timeout: 10_000 });
+          await expect(page.locator("#today")).toContainText("$1.25 spent");
+          await expect(counted.last()).toHaveAttribute("style", /--v: 1/);
+        }
+      } finally {
+        await page.close();
+      }
+    }
+  } finally {
+    today = hourly(7);
+  }
+}, 60_000);

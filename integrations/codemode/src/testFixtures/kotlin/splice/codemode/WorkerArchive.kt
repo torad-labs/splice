@@ -10,24 +10,10 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicReference
 import java.util.jar.JarFile
 import java.util.zip.ZipException
 
-/** Process-wide pins are captured synchronously before prewarm and reused across runtime replacements. */
-public object WorkerArtifacts {
-    private val archive = WorkerArchive(
-        "splice/codemode/NativeCodeModeRuntime.class",
-        WorkerArchiveStamp.entries(),
-        WorkerArchiveStamp.fingerprint(),
-    )
-
-    public fun selectProcessState(stateDir: Path): Unit = archive.selectProcessState(stateDir)
-
-    public fun pinAtBoot(): Unit = archive.pinAtBoot()
-}
-
-/** The native runtime and qualification worker pin the archive that owns their own compiled classes. */
+/** The qualification worker pins the archive that owns its own compiled classes. */
 internal class WorkerArchive(
     private val resourceName: String,
     private val entries: Array<String>,
@@ -36,10 +22,7 @@ internal class WorkerArchive(
     // why: a pin lives as long as this process, so it is kept in the process's own state folder. A daemon a test boots
     // inside a home it lends the process pinned there, the test deleted the home when it ended, and every later worker
     // in that JVM started from a jar that was gone (Oct 26, 2026).
-    private val daemonState = AtomicReference<Path>()
-    private val pins by lazy {
-        WorkerArtifactPins(daemonState.get() ?: StatePaths(homeDir = UserHome.processDir()).stateDir)
-    }
+    private val pins by lazy { WorkerArtifactPins(StatePaths(homeDir = UserHome.processDir()).stateDir) }
     private val running by lazy {
         val resource = ClassLoader.getSystemResource(resourceName)
         if (resource?.protocol == "jar") {
@@ -52,20 +35,15 @@ internal class WorkerArchive(
         }
     }
 
-    /** Only a process boot owns its state for the JVM lifetime. Embedded daemons can borrow temporary homes. */
-    public fun selectProcessState(stateDir: Path) {
-        val _ = daemonState.compareAndSet(null, stateDir)
-    }
-
-    /** Capture before daemon heads start, rather than when their first script constructs a runtime. */
-    public fun pinAtBoot() {
+    /** Capture before the first script constructs a runtime. */
+    fun pinAtBoot() {
         check(runningClasspath().isNotBlank()) { "Worker archive classpath is required" }
     }
 
-    internal fun runningClasspath(): String = running
+    fun runningClasspath(): String = running
 
     /** Development directories stay intact; explicit archive fixtures pin the archive owning the worker. */
-    internal fun pinClasspath(classpath: String): String =
+    fun pinClasspath(classpath: String): String =
         classpath.split(File.pathSeparator).joinToString(File.pathSeparator, transform = ::pinEntry)
 
     private fun pinEntry(entry: String): String {

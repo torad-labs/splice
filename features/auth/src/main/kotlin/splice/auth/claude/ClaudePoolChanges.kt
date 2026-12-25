@@ -23,6 +23,9 @@ public fun interface ClaudePoolChange {
 
     /** [publish], for a sign-in the person just finished as [label]. */
     public fun signedIn(label: String): Unit = publish()
+
+    /** The login [label] is about to leave [source], a head this pool follows. */
+    public fun sourceWithdraws(source: String, label: String) {}
 }
 
 /** What the daemon does when a login joins a head. */
@@ -84,7 +87,9 @@ public class ClaudePoolChanges(private val onJoined: LoginJoined = LoginJoined {
     }
 
     public fun withdraw(head: String, label: String) {
-        heads[head]?.withdraw(label)
+        val primary = heads[head]
+        followersOf(head, primary).forEach { it.sourceWithdraws(head, label) }
+        primary?.withdraw(label)
     }
 
     public fun completeWithdrawal(head: String, label: String) {
@@ -109,9 +114,9 @@ public class ClaudePoolChanges(private val onJoined: LoginJoined = LoginJoined {
     }
 
     private fun notifyFollowers(sourceHead: String, primary: ClaudePoolChange?) {
-        followers[sourceHead].orEmpty().forEach { followerKey ->
-            val target = heads[followerKey]
-            if (target != null && target !== primary) target.publish()
-        }
+        followersOf(sourceHead, primary).forEach(ClaudePoolChange::publish)
     }
+
+    private fun followersOf(sourceHead: String, primary: ClaudePoolChange?): List<ClaudePoolChange> =
+        followers[sourceHead].orEmpty().mapNotNull(heads::get).filter { it !== primary }
 }

@@ -138,6 +138,11 @@ class McpInventoryTest {
                 written(hostedNow, "exa").replace("Bearer KEY", "Bearer OLD"),
                 hostedNow,
             ),
+            "hosted, the copy predates the call timeout" to headCopy(
+                "exa",
+                JsonObject(entry(written(hostedNow, "exa")) - "timeout").toString(),
+                hostedNow,
+            ),
         )
         cases.forEach { (case, d) ->
             assertEquals(McpDisposition.EXCLUDED, d.disposition, case)

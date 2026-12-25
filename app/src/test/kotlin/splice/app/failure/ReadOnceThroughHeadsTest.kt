@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import splice.app.provider.HeadReplies
+import splice.dialect.responses.ResponsesReplies
 import splice.head.scripted.ClientAnswer
 import splice.head.scripted.ClientRequest
 import splice.head.scripted.HeadSays
@@ -28,6 +29,8 @@ import splice.head.scripted.ScriptedLogin
 import splice.head.scripted.VirtualTime
 import splice.head.scripted.reply
 import splice.head.scripted.withScriptedHeads
+import splice.provider.codex.failure.CodexReplies
+import splice.upstream.failure.Replies
 import java.nio.file.Path
 import java.time.Instant
 
@@ -213,7 +216,7 @@ class ReadOnceThroughHeadsTest {
     ) = runTest {
         withScriptedHeads(tmp) {
             provider.script(reply { status(429); body(CODEX_WEEKLY_LIMIT) })
-            val codex = responses(replies = HeadReplies.codex)
+            val codex = responses(replies = Replies(ResponsesReplies, CodexReplies))
 
             val answer = codex.client.send()
 

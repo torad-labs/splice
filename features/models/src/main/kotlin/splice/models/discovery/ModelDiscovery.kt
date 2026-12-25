@@ -67,12 +67,12 @@ public class ModelDiscovery(credentials: ModelCredentialSource) {
         return answer(probe.probe(key, provider, env, round))
     }
 
-    /** The one-way request cache keys [discover] would send for [key] and [provider], so an offline start reads the
-     *  single kept list shared by every key that sends the same request. */
+    /** The one-way key [discover] files [key]'s list under, so an offline start reads the single kept list shared by
+     *  every key that asks one endpoint as one account; none for a provider that is not asked. */
     public fun cacheKeys(key: String, provider: ProviderConfig, env: EnvReader): List<String> {
         if (provider.isLocal && !provider.discovery.enabled(provider)) return emptyList()
         if (provider.baseUrl.isBlank() && provider.modelsUrl.isNullOrBlank()) return emptyList()
-        return probe.cacheKeys(key, provider, env)
+        return listOf(probe.cacheKey(key, provider, env))
     }
 
     /** What one probe's answer means for a catalog — the whole decision, apart from the socket. */

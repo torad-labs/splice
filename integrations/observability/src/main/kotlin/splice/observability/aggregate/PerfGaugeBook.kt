@@ -28,6 +28,12 @@ internal class PerfGaugeBook(private val cells: PerfCells, private val memory: P
         set(metric, scope, (previous + delta).coerceAtLeast(0.0), at)
     }
 
+    /** Ends every reading where the clock's [gap] begins and takes it up again where the gap ends. */
+    fun skip(gap: PerfClockSpan) {
+        preview(cells, gap.fromMs)
+        readings.replaceAll { _, reading -> reading.copy(at = gap.untilMs) }
+    }
+
     fun preview(target: PerfCells, until: Long) {
         readings.forEach { (key, reading) -> target.integrate(key, reading.at, until, reading.value) }
     }

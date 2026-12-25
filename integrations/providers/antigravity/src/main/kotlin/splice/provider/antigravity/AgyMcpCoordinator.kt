@@ -42,12 +42,14 @@ internal data class CoordinatorIo(
     val scope: CoroutineScope,
 )
 
-/** Result of lazily opening the agy session once Desktop sends `initialize` (or its first user message). */
+/** Result of lazily opening the agy session once Desktop sends `initialize` (or its first user message);
+ *  [modelRefusal] is why agy does not run the model Desktop started with, null when it does. */
 internal data class LiveOpenResult(
     val session: AgySession?,
     val resumed: Boolean,
     val mcpApplied: Boolean,
     val unusable: String?,
+    val modelRefusal: String?,
 )
 
 /** Owns MCP server merging, bridge registration, and concurrent pumping while agy opens or updates MCP servers. */
@@ -72,7 +74,7 @@ internal class AgyMcpCoordinator(
         val conn = io.started.connection
         val hello = io.hello
         if (conn == null || hello == null) {
-            return LiveOpenResult(null, false, false, io.helloFailure ?: io.started.reason)
+            return LiveOpenResult(null, false, false, io.helloFailure ?: io.started.reason, modelRefusal = null)
         }
         val merged = mergeSpecs(files.load(target.strictMcp), desktopSpecs)
         registerSdk(merged)
@@ -85,12 +87,10 @@ internal class AgyMcpCoordinator(
         }
         val opened = awaitWhilePumping(openJob, conn, onAgy)
         val agySession = (opened.open as? AgyOpen.Ready)?.session
-        if (agySession != null) {
-            awaitWhilePumping(io.scope.async { prepare(agySession) }, conn, onAgy)
-        }
+        val modelRefusal = agySession?.let { awaitWhilePumping(io.scope.async { prepare(it) }, conn, onAgy) }
         mcpState.setInitial(merged, opened.mcpApplied)
         val unusable = (opened.open as? AgyOpen.Unusable)?.reason
-        return LiveOpenResult(agySession, opened.resumed, opened.mcpApplied, unusable)
+        return LiveOpenResult(agySession, opened.resumed, opened.mcpApplied, unusable, modelRefusal)
     }
 
     /** Handles `mcp_set_servers`: adds any new servers via `session/resume` while reporting dropped servers as errors
@@ -130,13 +130,17 @@ internal class AgyMcpCoordinator(
         if (sdkNames.isNotEmpty()) bridge.register(sdkNames)
     }
 
-    private suspend fun prepare(session: AgySession) {
+    /** Gives [session] the model, effort and mode Desktop started with, logging each agy did not take; the model's
+     *  refusal is returned too, since the person is told which model answers instead. */
+    private suspend fun prepare(session: AgySession): String? {
+        val modelRefusal = target.claude.model?.let { session.model(it) }
         val refusals = listOfNotNull(
-            target.claude.model?.let { session.model(it) },
+            modelRefusal,
             target.claude.effort?.let { session.effort(it) },
             session.mode(target.claude.permissionMode),
         )
         refusals.forEach { target.log("[antigravity] $it\n") }
+        return modelRefusal
     }
 
     /** Awaits [job] while pumping Desktop `control_response` lines into [bridge] (so `mcp_message` works while

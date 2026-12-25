@@ -3,6 +3,17 @@
 // others, is handed none of them.
 package splice.launch.recipe
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.request.forms.submitForm
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.netty.Netty
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.buildJsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -10,16 +21,24 @@ import org.junit.jupiter.api.io.TempDir
 import splice.client.ClaudeConfigMaterializer
 import splice.client.ClaudePolicy
 import splice.client.mcp.OwnMcpLaunch
+import splice.client.wrap.ClaudeToRun
+import splice.client.wrap.WrapStateRead
 import splice.core.mcp.DirectoryProbe
 import splice.core.mcp.McpSharing
 import splice.core.util.LogSink
+import splice.http.JsonBody
 import splice.launch.GatewayBearer
 import splice.launch.HeadTrees
+import splice.launch.LaunchAudit
 import splice.launch.LaunchGateway
+import splice.launch.LaunchHead
 import splice.launch.LaunchModels
 import splice.launch.LaunchOutcome
 import splice.launch.LaunchSignIn
 import splice.launch.LaunchSpec
+import splice.launch.absentAuth
+import splice.launch.launchHeadsOf
+import splice.launch.runningHead
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -74,5 +93,49 @@ class OwnMcpHeadLaunchTest(@param:TempDir private val tmp: Path) {
     @Test
     fun `a head's own launch that passes --strict-mcp-config is handed no mode's server`() {
         assertEquals(emptyList<String>(), modeFiles("--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}"))
+    }
+
+    /** What the daemon adds to a finished recipe asks which head runs: a project's archives can be off for one. */
+    @Test
+    fun `what is added to a recipe is told the head the launch runs, and none for claude on the door`() = runTest {
+        val door = object : ClaudeDoor {
+            override suspend fun launch() = DoorLaunchSpec(emptyMap(), emptyList(), "{}", 200_000)
+            override fun onDoor() = true
+        }
+        val audit = object : LaunchAudit {
+            override fun launched(key: String, argv: List<String>) = Unit
+            override fun warned(message: String) = Unit
+            override fun refused(key: String, reason: String) = Unit
+        }
+        val asked = mutableListOf<String>()
+        val route = LaunchRoutes(
+            launchHeadsOf(LaunchHead(runningHead(HEAD), absentAuth("test"), spec)),
+            LaunchService(
+                ClaudeConfigMaterializer(tmp),
+                wrapState = WrapStateRead { ClaudeToRun.ThroughPath },
+                plugins = LaunchPlugins(door = door),
+            ),
+            audit,
+            JsonBody(),
+            peerLaunch = LaunchService.PeerLaunch { caller, recipe ->
+                asked += caller.head
+                recipe
+            },
+        )
+        val server = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
+            routing { post("/launch/{head}") { route.launch(call) } }
+        }.start()
+        try {
+            val port = server.engine.resolvedConnectors().single().port
+            HttpClient(CIO).use { client ->
+                for (command in listOf(HEAD, "claude")) {
+                    val reply = client.submitForm("http://127.0.0.1:$port/launch/$command", Parameters.Empty)
+                    assertEquals(HttpStatusCode.OK, reply.status, reply.bodyAsText())
+                }
+            }
+        } finally {
+            server.stop()
+        }
+        assertEquals(listOf(HEAD, ""), asked)
     }
 }

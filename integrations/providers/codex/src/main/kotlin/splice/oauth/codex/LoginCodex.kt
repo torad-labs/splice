@@ -24,6 +24,9 @@ import splice.provider.codex.auth.CodexOAuthEndpoints
 import java.nio.file.Path
 import java.time.Instant
 
+private const val ACCESS_TOKEN_KEY = "access_token"
+private const val ID_TOKEN_KEY = "id_token"
+
 public class LoginCodex {
 
     private val oauth = CodexOAuth()
@@ -39,7 +42,7 @@ public class LoginCodex {
             authPath,
             label,
             OAuthAccountLabel(::defaultLabel),
-            OAuthAccountIdentity(::accountId),
+            OAuthAccountIdentity(::signedInPerson),
         )
         return LoginSpec(
             head = head,
@@ -65,11 +68,11 @@ public class LoginCodex {
 
     private fun authJson(body: String): AuthJsonResult {
         val obj = json.parseToJsonElement(body).jsonObject
-        val access = JsonScalars.str(obj, "access_token")
+        val access = JsonScalars.str(obj, ACCESS_TOKEN_KEY)
             ?: return AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
         return AuthJsonResult.Credential(
             oauth.authJsonFromTokens(
-                idToken = JsonScalars.str(obj, "id_token"),
+                idToken = JsonScalars.str(obj, ID_TOKEN_KEY),
                 accessToken = access,
                 refreshToken = JsonScalars.str(obj, "refresh_token"),
                 apiKey = null,
@@ -80,8 +83,8 @@ public class LoginCodex {
 
     private fun defaultLabel(authJson: JsonObject?): String? {
         val tokens = authJson?.get("tokens") as? JsonObject ?: return null
-        val accessToken = JsonScalars.str(tokens, "access_token")
-        val idToken = JsonScalars.str(tokens, "id_token")
+        val accessToken = JsonScalars.str(tokens, ACCESS_TOKEN_KEY)
+        val idToken = JsonScalars.str(tokens, ID_TOKEN_KEY)
         val plan = oauth.planTypeFromToken(accessToken) ?: oauth.planTypeFromToken(idToken)
         return accountId(authJson)?.let { OAuthAccountLabels.chatGpt(plan, it) }
     }
@@ -89,7 +92,17 @@ public class LoginCodex {
     private fun accountId(authJson: JsonObject): String? {
         val tokens = authJson["tokens"] as? JsonObject ?: return null
         return JsonScalars.str(tokens, "account_id")
-            ?: oauth.accountIdFromToken(JsonScalars.str(tokens, "access_token"))
-            ?: oauth.accountIdFromToken(JsonScalars.str(tokens, "id_token"))
+            ?: oauth.accountIdFromToken(JsonScalars.str(tokens, ACCESS_TOKEN_KEY))
+            ?: oauth.accountIdFromToken(JsonScalars.str(tokens, ID_TOKEN_KEY))
+    }
+
+    /** Who signed in: the person within the workspace. The account id names the workspace, which every member of a Team
+     *  or Business plan shares, so alone it would take a colleague's login for this one. */
+    private fun signedInPerson(authJson: JsonObject): String? {
+        val account = accountId(authJson) ?: return null
+        val tokens = authJson["tokens"] as? JsonObject
+        val user = oauth.userIdFromToken(JsonScalars.str(tokens, ACCESS_TOKEN_KEY))
+            ?: oauth.userIdFromToken(JsonScalars.str(tokens, ID_TOKEN_KEY))
+        return if (user == null) account else "$account/$user"
     }
 }

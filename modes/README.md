@@ -200,6 +200,7 @@ worker = { kind = "http", url = "http://127.0.0.1:9100/hook", auth_env = "HOOK_K
 - **Order.** Every mode's hooks of one moment run in the order their manifests' `order` decides, ties by mode name.
 - **Kept.** What a session-start hook places or chooses is recorded before the turn goes upstream, and placed again
   byte for byte on every later request of the session. A compaction that replaces the first message ends it.
+  So does a month in which no request of the session came.
 - **What it is not.** A request hook shapes what the provider sees; it cannot run a tool for the harness. The harness
   still runs its own tools, on its own machine, with its own permissions.
 

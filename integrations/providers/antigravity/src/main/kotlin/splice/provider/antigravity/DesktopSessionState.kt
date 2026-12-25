@@ -11,6 +11,9 @@ internal class DesktopSessionState(initialUsage: JsonObject) {
     var questions: AgyQuestions? = null
     var session: AgySession? = null
     var unusable: String? = null
+
+    /** What the next turn says in the conversation before agy's own answer. */
+    var notice: String? = null
     var opened = false
     var look: SessionLook? = null
     var startedAt = 0L

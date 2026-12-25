@@ -175,6 +175,24 @@ class ModelDiscoveryTest {
         assertEquals(KeptRoster.None, cache.read("other-head", remote), "each head keeps its own list")
     }
 
+    @Test
+    fun `only the lists the providers are asked with now stay on disk`(@TempDir tmp: Path) {
+        val paths = StatePaths(baseOverride = tmp)
+        val cache = RosterCache(paths)
+        val found = Discovery.Found(LIST_URL, listOf(DiscoveredModel("m-chat")))
+        val current = discovery.cacheKeys("test", remote, env).single()
+        val orphan = discovery.cacheKeys("test", remote.copy(modelsUrl = "https://removed.test/models"), env).single()
+        listOf(current, orphan, "test").forEach { cache.write(it, found) }
+        Files.writeString(tmp.resolve("gateway-models.json"), "{}")
+
+        cache.retain(setOf(current))
+        val left = Files.list(tmp).use { files ->
+            files.map { it.fileName.toString() }.filter { it.endsWith("-models.json") }.sorted().toList()
+        }
+        val expected = listOf(current, "test").map { paths.modelRosterFile(it).fileName.toString() }
+        assertEquals((expected + "gateway-models.json").sorted(), left, "per-head lists and other state files stay")
+    }
+
     // V4-438: the card the endpoint lists rides the same answer, so the catalog can price the model.
     @Test
     fun `a listed price reaches the discovered model, and a model with no price stays without a card`() {

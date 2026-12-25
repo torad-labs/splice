@@ -131,14 +131,21 @@ function makeFixture() {
 let s: Stub;
 let browser: Browser;
 let fixture = makeFixture();
+// how long the stub holds a model save; a read takes the state as it is asked for and answers after two saves would
+let saveMs = 0;
 
 beforeAll(async () => {
   fixture = makeFixture();
   s = stub({
-    "GET /api/gateway": () => fixture.state,
+    "GET /api/gateway": async () => {
+      const answer = structuredClone(fixture.state);
+      await Bun.sleep(saveMs * 4);
+      return answer;
+    },
     // slow enough that the filter below is typed in before the answer redraws the page
     "POST /api/gateway/refresh": async () => { await Bun.sleep(400); return { ...fixture.state, refreshed: true }; },
-    "PATCH /api/gateway/models": (_url: URL, body: unknown) => {
+    "PATCH /api/gateway/models": async (_url: URL, body: unknown) => {
+      await Bun.sleep(saveMs);
       const b = (body || {}) as Record<string, unknown>;
       if (b.preset === "all") {
         for (const p of fixture.state.providers) {
@@ -255,6 +262,33 @@ test("gateway.html defaults to Latest only, switches modes, toggles custom model
     await page.close();
   }
 }, 40_000);
+
+test("a second model switch waits for the first save, and an older read never draws over what was saved", async () => {
+  fixture = makeFixture();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  try {
+    await page.goto(`${s.url}/gateway.html`);
+    const claude = page.locator('[data-provider="claude"]');
+    const hideOpus = claude.getByRole("switch", { name: "Hide Claude Opus 5.5" });
+    await expect(hideOpus).toBeVisible();
+    saveMs = 600;
+    // a read that leaves before the first save and answers after it
+    await page.evaluate(() => dispatchEvent(new Event("splice:signed-in")));
+    await hideOpus.click();
+    const hideSonnet = claude.getByRole("switch", { name: "Hide Claude Sonnet 5.5" });
+    await expect(hideSonnet).toBeDisabled();
+    await hideSonnet.click();
+    await expect(claude).toContainText("0 / 3 served");
+    await expect(claude.getByRole("switch", { name: "Serve Claude Opus 5.5" })).toBeVisible();
+    await page.waitForTimeout(saveMs * 3);
+    await expect(claude).toContainText("0 / 3 served");
+    bunExpect(fixture.state.providers[0]!.models.filter((m) => m.served)).toEqual([]);
+  } finally {
+    saveMs = 0;
+    fixture = makeFixture();
+    await page.close();
+  }
+}, 30_000);
 
 test("gateway.html shows standalone PATH seatd and wrapper states accurately and hides wrapper pill when Desktop is Off", async () => {
   const prevDesktop = { ...fixture.state.desktop };

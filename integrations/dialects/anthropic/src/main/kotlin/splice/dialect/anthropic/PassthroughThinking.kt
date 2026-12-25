@@ -6,6 +6,7 @@ package splice.dialect.anthropic
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -43,31 +44,49 @@ internal class PassthroughThinking(
     // KIMI BYTE-IDENTITY: [sink] is the former `JsonObjectBuilder` receiver, moved to the first
     // parameter by HD-20. Every emission below keeps its position and order, and the sole call site
     // still runs LAST inside build()'s buildJsonObject, so `thinking` / `output_config` land in the
-    // same place in the serialized object as before.
+    // same place in the serialized object as before. The JSON format a client asks its answer in is no part of
+    // thinking, so it rides whether the turn thinks or not.
     fun putThinking(
         sink: JsonObjectBuilder,
         typed: AnthropicRequest,
-        rawThinking: JsonElement?,
+        raw: JsonObject,
         effort: String,
     ) {
-        val thinking = typed.thinking ?: return // absent -> omit both keys
+        val thinking = typed.thinking
         if (!quirks.thinking.mapThinkingToAdaptive) {
             // Neutral surface: forward the raw thinking config verbatim (cache_control scrubbed) —
             // INCLUDING an explicit type:"disabled" (DR-120). Dropping the disable used to run
             // first, so a vendor whose models default thinking ON silently ran thinking anyway
             // (behavior AND cost change). Only the adaptive rewrite below owns omit-on-disabled.
-            rawThinking?.let { sink.put(THINKING, cache.stripCacheControl(it)) }
+            raw[THINKING]?.takeIf { thinking != null }?.let { sink.put(THINKING, cache.stripCacheControl(it)) }
             return
         }
-        if (thinking.disabled) return // disabled -> OMIT thinking (never send type:"disabled" to kimi)
-        sink.put(
-            THINKING,
-            buildJsonObject {
-                put("type", "adaptive")
-                put("display", "summarized")
-            },
-        )
-        sink.put(OUTPUT_CONFIG, buildJsonObject { put("effort", effort) })
+        // absent or disabled -> OMIT thinking and its effort (never send type:"disabled" to kimi)
+        val thinks = thinking != null && !thinking.disabled
+        if (thinks) {
+            sink.put(
+                THINKING,
+                buildJsonObject {
+                    put("type", "adaptive")
+                    put("display", "summarized")
+                },
+            )
+        }
+        val config = buildJsonObject {
+            if (thinks) put("effort", effort)
+            outputFormat(raw)?.let { put(CONFIG_FORMAT, it) }
+        }
+        if (config.isNotEmpty()) sink.put(OUTPUT_CONFIG, config)
+    }
+
+    /** The answer format the client's output_config names, its schema in the vendor's own form where the vendor takes
+     *  tool schemas only in that form. */
+    private fun outputFormat(raw: JsonObject): JsonElement? {
+        val config = raw[OUTPUT_CONFIG] as? JsonObject
+        val format = config?.get(CONFIG_FORMAT)?.takeUnless { it is JsonNull } ?: return null
+        if (format !is JsonObject || !quirks.request.mfjsSanitize) return format
+        val schema = format[FORMAT_SCHEMA] as? JsonObject ?: return format
+        return JsonObject(format + (FORMAT_SCHEMA to MfjsSanitizer.sanitize(schema)))
     }
 
     /** Effort for TurnMeta when thinking is absent, and the wire rung when thinking is present.
@@ -77,7 +96,7 @@ internal class PassthroughThinking(
      *
      *  PT-002: a turn with NO thinking config AT ALL — the common shape of a Claude Code compaction
      *  call — falls back through [PassthroughEffortLadder.fallbackEffort]. That value can only ever
-     *  inform TurnMeta.effort: [putThinking] omits BOTH thinking and output_config when thinking is
+     *  inform TurnMeta.effort: [putThinking] omits both thinking and its effort when thinking is
      *  absent, so it never reaches the wire. When quirks.thinking.effortRungs is null there is no vendor
      *  ladder: the trimmed config token rides (or MAX if absent). When rungs are set, an unrecognized
      *  configEffort falls to the cheapest rung (SCH-006), never silently to MAX.
@@ -110,3 +129,6 @@ internal class PassthroughThinking(
         (((element as? JsonObject)?.get(OUTPUT_CONFIG) as? JsonObject)?.get("effort") as? JsonPrimitive)
             ?.takeIf { it.isString }?.content
 }
+
+private const val CONFIG_FORMAT = "format"
+private const val FORMAT_SCHEMA = "schema"

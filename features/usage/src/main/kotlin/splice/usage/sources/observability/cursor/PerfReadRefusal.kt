@@ -34,5 +34,4 @@ internal enum class PerfReadIssue(val code: String) {
     EVIDENCE_PROOF_SEGMENT_CHANGED("evidence_proof_segment_changed"),
     EVIDENCE_PROOF_SEGMENT_INVALID("evidence_proof_segment_invalid"),
     EVIDENCE_PROOF_SEGMENT_MISSING("evidence_proof_segment_missing"),
-    EVIDENCE_SEGMENT_CHANGED("evidence_segment_changed"),
 }

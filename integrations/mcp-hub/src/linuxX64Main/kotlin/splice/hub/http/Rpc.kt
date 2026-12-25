@@ -18,6 +18,7 @@ object Rpc {
     const val RESULT = "result"
     const val PROTOCOL = "protocolVersion"
     const val TOOLS_LIST = "tools/list"
+    const val TOOLS_CALL = "tools/call"
 
     /** The protocol versions the front answers in, newest first. */
     val VERSIONS = listOf("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -46,6 +47,10 @@ object Rpc {
                 put("error", buildJsonObject { put("code", INTERNAL); put("message", words) })
             },
         )
+
+    /** Whether [msg] asks for the tool list from its start; one with a cursor asks for a later page. */
+    fun listsTools(msg: JsonObject): Boolean =
+        str(msg, METHOD) == TOOLS_LIST && (msg[PARAMS] as? JsonObject)?.get("cursor") == null
 
     fun str(o: JsonObject?, key: String): String? = (o?.get(key) as? JsonPrimitive)?.contentOrNull
 

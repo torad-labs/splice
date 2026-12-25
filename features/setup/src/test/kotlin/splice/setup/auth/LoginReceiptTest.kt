@@ -47,7 +47,7 @@ class LoginReceiptTest {
                 TestHost.out,
                 TestHost.err,
                 TestHost.env,
-            ).outcomeText("claudex", failed).contains("claudex login"),
+            ).outcomeText("claudex", failed).contains("splice login claudex"),
         )
     }
 

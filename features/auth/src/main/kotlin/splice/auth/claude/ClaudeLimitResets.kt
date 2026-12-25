@@ -77,8 +77,11 @@ private const val NO_ORGANIZATION = "Anthropic's profile of this login names no 
 // why: the sentence for a login whose token Anthropic refused, said wherever a read or a spend meets it.
 private const val TOKEN_REFUSED = "Anthropic refused this login's token; sign it in again."
 
-/** A spend sent or about to be sent: its organization, grant and request id, kept until an answer confirms it. */
-private data class PendingSpend(val org: String, val grant: String, val requestId: String)
+/** Whose resets a token spends: its account, and the organization the spend is made under. */
+private data class ResetHolder(val account: String?, val org: String)
+
+/** A spend sent or about to be sent: its holder, grant and request id, kept until an answer confirms it. */
+private data class PendingSpend(val holder: ResetHolder, val grant: String, val requestId: String)
 
 /** One login's resets as Anthropic answered, or the sentence that says why they could not be read. */
 private sealed class ResetRead {
@@ -114,7 +117,7 @@ public class ClaudeLimitResets(
     /** Spends one reset of [kind] on [token]'s login, when it has one it can use now. */
     public suspend fun spend(label: String, token: String, kind: String): LoginResetSpend = spending.withLock {
         val asked = LoginResetSpend(label, kind, RESET_UNCONFIRMED, "")
-        val pending = unconfirmed["$label:$kind"]
+        val pending = pending("$label:$kind", token)
         when {
             pending != null -> claim(asked, token, pending)
             else -> when (val read = fetch(token)) {
@@ -124,17 +127,28 @@ public class ClaudeLimitResets(
         }
     }
 
+    /** The unconfirmed spend under [key], while [token] is still its holder's. A label can pass to another account,
+     *  which can neither spend that grant nor settle it, so that account starts afresh. A holder that cannot be read
+     *  now keeps the spend: dropping it could spend a second reset. */
+    private suspend fun pending(key: String, token: String): PendingSpend? {
+        val sent = unconfirmed[key] ?: return null
+        val holder = holder(token)
+        if (holder == null || holder == sent.holder) return sent
+        unconfirmed.remove(key)
+        return null
+    }
+
     private suspend fun spendFrom(asked: LoginResetSpend, token: String, block: ResetsBlock): LoginResetSpend {
         val (label, kind) = asked
         val grants = block.grants.filter { it.offered && it.kind == kind }
         val target = grants.firstOrNull { it.usable(clock()) }
-        val org = if (block.eligible && target != null) organization(token) else null
+        val holder = if (block.eligible && target != null) holder(token) else null
         return when {
             !block.eligible -> LoginResetSpend(label, kind, "ineligible", ResetWords.notOffered(block.ineligibleReason))
             target == null ->
                 LoginResetSpend(label, kind, "not_now", ResetWords.notNow(kind, grants, block.cooldownUntil, clock()))
-            org == null -> LoginResetSpend(label, kind, "refused", NO_ORGANIZATION)
-            else -> claim(asked, token, PendingSpend(org, target.id, UUID.randomUUID().toString()))
+            holder == null -> LoginResetSpend(label, kind, "refused", NO_ORGANIZATION)
+            else -> claim(asked, token, PendingSpend(holder, target.id, UUID.randomUUID().toString()))
         }
     }
 
@@ -181,11 +195,12 @@ public class ClaudeLimitResets(
         else -> ResetRead.Refused("failed", "Anthropic answered HTTP ${status.value} when its resets were read.")
     }
 
-    private suspend fun organization(token: String): String? = Cancellables.runCatchingCancellable {
+    private suspend fun holder(token: String): ResetHolder? = Cancellables.runCatchingCancellable {
         client.open().use { http ->
             val response = http.get(CLAUDE_PROFILE_URL) { signed(this, token, beta = false) }
             if (response.status != HttpStatusCode.OK) return@use null
-            json.decodeFromString<OrgProfile>(response.bodyAsText()).organization?.uuid?.takeIf(String::isNotBlank)
+            val profile = json.decodeFromString<OrgProfile>(response.bodyAsText())
+            profile.organization?.uuid?.takeIf(String::isNotBlank)?.let { ResetHolder(profile.account?.uuid, it) }
         }
     }.getOrElse { failure ->
         log("[resets] reading a login's organization failed (${failure::class.simpleName})\n")
@@ -195,7 +210,7 @@ public class ClaudeLimitResets(
     /** Spends [pending] for the login and kind [asked] names, held as unconfirmed until an answer confirms it. */
     private suspend fun claim(asked: LoginResetSpend, token: String, pending: PendingSpend): LoginResetSpend {
         val key = "${asked.label}:${asked.kind}"
-        unconfirmed[key] = pending
+        val askedBefore = unconfirmed.put(key, pending) != null
         val body = buildJsonObject {
             put("program", CLAUDE_RESET_PROGRAM)
             put("grant_id", pending.grant)
@@ -203,7 +218,7 @@ public class ClaudeLimitResets(
         }.toString()
         val answer = Cancellables.runCatchingCancellable {
             client.open().use { http ->
-                val response = http.post(CLAUDE_RESET_ORGS_URL + pending.org + CLAUDE_RESET_SPEND_PATH) {
+                val response = http.post(CLAUDE_RESET_ORGS_URL + pending.holder.org + CLAUDE_RESET_SPEND_PATH) {
                     signed(this, token, beta = true)
                     contentType(ContentType.Application.Json)
                     setBody(body)
@@ -217,7 +232,10 @@ public class ClaudeLimitResets(
             null
         }
         val spend = spent(asked, answer)
-        if (spend.outcome != RESET_UNCONFIRMED) unconfirmed.remove(key)
+        // A refusal to take this ask (401, 403, 429) settles nothing about an earlier send of it that got no answer:
+        // that one may have been spent, so its id is kept until Anthropic says what became of it.
+        val settled = spend.outcome in answered || (!askedBefore && spend.outcome != RESET_UNCONFIRMED)
+        if (settled) unconfirmed.remove(key)
         return spend
     }
 

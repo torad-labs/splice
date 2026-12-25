@@ -47,10 +47,10 @@ What a project gets, and how it differs from global:
   `mcp__project_<server>__<tool>`, from both TypeScript mods and archives (door and `mcp`
   kinds). While the project is served, its mods and `kind = "mcp"` archives are also listed as
   MCP servers under their clean `<name>` (or a readable `<name>-<repo-slug>` when a global
-  mod, mode, person's MCP server or another repository holds that name) in a launch's MCP list
-  and in Desktop's `claude_desktop_config.json` (its connectors), as a global one is; Desktop
-  reads that file when it starts. Linked git worktrees share their main checkout's project, so
-  one repository is one connector. Splice checks a session's folder when it offers it the tools.
+  mod, mode, person's MCP server or another repository holds that name) in the MCP list of a
+  launch in that repository and in Desktop's `claude_desktop_config.json` (its connectors);
+  Desktop reads that file when it starts. Linked git worktrees share their main checkout's
+  project, so one repository is one connector. Splice checks a session's folder when it offers it the tools.
   A call of an offered tool is refused only when the folder's trust is gone, and the daemon's log
   then has `[mods] refused <tool>`.
 - **Hooks:** a project TypeScript mod hears its own project's sessions and turns only. An

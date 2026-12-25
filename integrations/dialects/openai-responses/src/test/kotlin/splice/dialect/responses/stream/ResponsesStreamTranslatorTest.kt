@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.failure.ClientWire
@@ -1133,6 +1134,74 @@ class ResponsesToolArgsValidationTest {
         val failure = outcome as TurnOutcome.Failure
         assertEquals(ErrorType.API_ERROR, ClientWire.ownType(failure.cause))
         assertTrue(failure.evidence.message.contains("malformed JSON"), failure.evidence.message)
+    }
+
+    // Goal: a turn the output cap ended says so, whichever way the backend closed the call it cut. It was read as
+    // corrupt JSON, so the client was told to retry a request that meets the same cap.
+    @Test
+    fun `max_output_tokens inside a tool call ends the turn on the cap, not at tool_use or an error`() = runTest {
+        val added = ev(
+            """{"type":"response.output_item.added","output_index":1,
+               "item":{"type":"function_call","call_id":"toolu_1","name":"run"}}""",
+        )
+        val half = ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"c\":"}""")
+        val rest = ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"1}"}""")
+        val argsDone = ev("""{"type":"response.function_call_arguments.done","output_index":1}""")
+        val itemDone = ev(
+            """{"type":"response.output_item.done","output_index":1,
+               "item":{"type":"function_call","call_id":"toolu_1","name":"run","arguments":"{\"c\":"}}""",
+        )
+        val capped = ev(
+            """{"type":"response.incomplete","response":{"status":"incomplete",
+               "incomplete_details":{"reason":"max_output_tokens"}}}""",
+        )
+        val closed = listOf(argsDone, itemDone).map { listOf(added, half, it) }
+        val cuts = listOf(listOf(added), listOf(added, half)) + closed
+        for (events in cuts) {
+            val outcome = ResponsesStreamTranslator(ctx()).driveTurn((events + capped).asFlow(), RecordingSink())
+            val cut = assertInstanceOf(TurnOutcome.Success::class.java, outcome, "${events.size} events")
+            assertTrue(cut.incomplete)
+            assertFalse(cut.hasToolUse)
+            assertTrue(cut.shape.callCut)
+        }
+        val whole = ResponsesStreamTranslator(ctx())
+            .driveTurn(listOf(added, half, rest, argsDone, capped).asFlow(), RecordingSink()) as TurnOutcome.Success
+        assertTrue(whole.hasToolUse, "a call whose arguments completed before the cap still runs")
+        assertFalse(whole.shape.callCut)
+    }
+
+    // Goal: nothing the client could run follows the call the cap cut. A script finished beside that call was still
+    // handed on, so the client got it, and tool_use, after half a call.
+    @Test
+    fun `a script beside a call the output cap cut is not handed to the client`() = runTest {
+        val exec = """{"type":"custom_tool_call","id":"ct_1","call_id":"exec_1","name":"exec","input":"text(1)"}"""
+        val streamed = listOf("added", "done").map {
+            ev("""{"type":"response.output_item.$it","output_index":0,"item":$exec}""")
+        }
+        val cutSkill = listOf(
+            ev(
+                """{"type":"response.output_item.added","output_index":1,
+                   "item":{"type":"function_call","call_id":"toolu_1","name":"Skill"}}""",
+            ),
+            ev("""{"type":"response.function_call_arguments.delta","output_index":1,"delta":"{\"skill\":"}"""),
+        )
+        fun capped(output: String) = ev(
+            """{"type":"response.incomplete","response":{"status":"incomplete","output":$output,
+               "incomplete_details":{"reason":"max_output_tokens"}}}""",
+        )
+        val codeMode = ctx().copy(reasoningCapture = ReasoningCapture(codeMode = true))
+        suspend fun cut(events: List<JsonObject>): TurnOutcome.Success {
+            val outcome = ResponsesStreamTranslator(codeMode).driveTurn(events.asFlow(), RecordingSink())
+            return assertInstanceOf(TurnOutcome.Success::class.java, outcome).also {
+                assertTrue(it.incomplete)
+                assertFalse(it.hasToolUse)
+                assertTrue(it.handoffs.customCalls.isEmpty())
+            }
+        }
+        val running = cut(streamed + cutSkill + capped("[]"))
+        assertEquals(listOf(ev(exec)), running.handoffs.nativeOutput, "a running script keeps its sealed items")
+        val unstarted = cut(cutSkill + capped("[$exec]"))
+        assertNull(unstarted.handoffs.nativeOutput, "a call nobody answers is no finished history")
     }
 
     @Test

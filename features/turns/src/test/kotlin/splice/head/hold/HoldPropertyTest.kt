@@ -4,10 +4,10 @@
 // client closes. The model is this file's own reading of the design, written apart from HoldRegistry and HeldTurn:
 // a held turn goes on at the first of its stated reset (2 s after, and 1 s later for each turn held longer on the
 // login), a probe of its login (only the turn held longest probes: firm hourly, soft at 15 s, unstated at 1 minute,
-// credit at 5 minutes, never at or past a stated reset), the console's try-now, another turn's 2xx on its login (a
-// second apart, oldest first), a quota reading turned allowed (a limit's hold, not a credit hold), or a login joining.
-// It ends at once when its client closes, at the session's wall and at seven days. Every expected value comes from
-// that reading, never from a run.
+// credit at 5 minutes, never at or past a stated reset), the console's try-now (the turn waiting longest, whether or
+// not an older one is sending), another turn's 2xx on its login (a second apart, oldest first), a quota reading turned
+// allowed (a limit's hold, not a credit hold), or a login joining. It ends at once when its client closes, at the
+// session's wall and at seven days. Every expected value comes from that reading, never from a run.
 package splice.head.hold
 
 import kotlinx.coroutines.CompletableDeferred
@@ -124,7 +124,7 @@ private object Model {
 
     private fun apply(s: Scenario, act: Act, waiting: List<Int>, ended: Array<Ended?>) {
         when (act) {
-            is Act.TryNow -> resumeOldest(act.atMs, waiting, ended)
+            is Act.TryNow -> waiting.firstOrNull()?.let { ended[it] = Ended(act.atMs, HoldEnd.RESUME) }
             is Act.Allowed -> if (s.kind != Kind.CREDIT) resumeOldest(act.atMs, waiting, ended)
             is Act.Served -> served(act, waiting, ended)
             is Act.Joined -> waiting.forEach { ended[it] = Ended(act.atMs, HoldEnd.LOGIN_JOINED) }

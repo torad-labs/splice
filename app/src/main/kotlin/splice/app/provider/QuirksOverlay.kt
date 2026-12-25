@@ -139,6 +139,10 @@ internal class QuirksOverlay {
         val overlaid = base.withReasoningEffortToml(providerCfg.quirks.reasoningEffort).withStreamUsageToml(usage)
             .withReplayReasoning(replay)
         return overlaid.copy(
+            capabilities = overlaid.capabilities.copy(
+                supportsSampling = providerCfg.quirks.stripSamplingParams?.not()
+                    ?: overlaid.capabilities.supportsSampling,
+            ),
             reasoning = overlaid.reasoning.copy(effortVocabulary = vocabulary ?: base.reasoning.effortVocabulary),
         )
     }

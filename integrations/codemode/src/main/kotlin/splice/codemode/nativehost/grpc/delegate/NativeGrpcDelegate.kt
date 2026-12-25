@@ -114,10 +114,10 @@ internal class NativeGrpcDelegateCompletions(
         } catch (error: StatusRuntimeException) {
             delegate.span?.outcome("bad")
             // Only cancellation makes a missing invocation benign; an uncancelled failure closes its session.
-            if (!delegate.isCancelled()) sink.failed(delegate.session, error)
+            if (!delegate.isCancelled()) sink.invalidate(delegate.session, error)
         } catch (error: NativeGrpcProtocolException) {
             delegate.span?.outcome("bad")
-            if (!delegate.isCancelled()) sink.failed(delegate.session, error)
+            if (!delegate.isCancelled()) sink.invalidate(delegate.session, error)
         }
     }
 

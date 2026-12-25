@@ -1,11 +1,10 @@
 // NEW: door-default (docs/specs/door-default.md, decision 3). Claude Desktop as a caller of the door
 // (docs/specs/desktop-door.md, desktop-full.md): its desktop key, its switch (`splice desktop on` and `off`), its own
-// default model, the window each of its requests holds, and what the door has seen of it, kept for `splice desktop`:
-// the last turn, when an app-mode request last came (which says whether Desktop has been reopened since splice changed
-// its configuration) and the rows its last discovery was answered with (which say whether the picker changed since).
+// default model, and what the door has seen of it, kept for `splice desktop`: the last turn, when a request last came
+// from a Desktop that had loaded the configuration splice wrote last (which says whether Desktop has been reopened
+// since) and the rows its last discovery was answered with (which say whether the picker changed since).
 package splice.desktop
 
-import splice.core.model.ClientWindow
 import splice.core.storage.RecordChange
 import splice.core.turn.DESKTOP_DOOR
 import splice.core.util.Cancellables
@@ -34,8 +33,6 @@ public class DesktopCaller(
 
     override fun default(lineup: DesktopLineup): String? = records.get().defaultModel
 
-    override fun requestWindowOf(ask: DoorAsk): ClientWindow? = ask.appWindow
-
     override val noHead: String = "no provider is in the door; `splice desktop` says why"
 
     override val notInDoor: String = "is not in the door; `splice desktop` lists the models it serves"
@@ -48,24 +45,25 @@ public class DesktopCaller(
     /** The last door turn, kept for `splice desktop`. */
     override fun sending(turn: DesktopLastTurn): Unit = kept("the last door turn") { it.copy(lastTurn = turn) }
 
-    /** An app-mode request: Desktop has been reopened since splice changed its configuration. Recorded once after each
-     *  change, so a turn writes nothing while the record already says so. */
     override fun asked(ask: DoorAsk) {
-        if (ask.appMode) appSeen()
+        if (ask.appMode) appSeen(ask.appRevision)
     }
 
-    /** A request of Desktop's app mode came, here or at the relay to another machine's door (RemoteDoorRelay). */
-    public fun appSeen() {
-        if (records.get().seenSinceWritten()) return
+    /** A request of Desktop's app mode came, here or at the relay to another machine's door (RemoteDoorRelay), from a
+     *  Desktop that loaded the [revision] of splice's configuration. Only the revision splice wrote last says Desktop
+     *  has been reopened since: the Desktop that was open before goes on sending the one it loaded. Recorded once
+     *  after each change, so a turn writes nothing while the record already says so. */
+    public fun appSeen(revision: String?) {
+        val record = records.get()
+        if (record.seenSinceWritten() || revision != record.configRevision) return
         kept("Claude Desktop's request") { it.copy(appSeenAt = now()) }
     }
 
     /** An app-mode discovery answered with [rows]: what Desktop's picker now lists. */
-    override fun discovered(rows: List<DesktopPickerRow>) {
-        val record = records.get()
-        if (record.pickerRead?.rows == rows && record.seenSinceWritten()) return
-        val at = now()
-        kept("the picker Claude Desktop read") { it.copy(appSeenAt = at, pickerRead = DesktopPickerRead(at, rows)) }
+    override fun discovered(rows: List<DesktopPickerRow>, revision: String?) {
+        appSeen(revision)
+        if (records.get().pickerRead?.rows == rows) return
+        kept("the picker Claude Desktop read") { it.copy(pickerRead = DesktopPickerRead(now(), rows)) }
     }
 
     /** [change] kept in the record. A record the disk refuses is said in the log, and the request goes on: what it is

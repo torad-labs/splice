@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.core.util.HandledFailures
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -83,6 +84,28 @@ class WrapGuardTest {
             assertTrue(waitFor { lines.any { line -> "cannot watch $missing" in line } }, "no line named it: $lines")
         }
     }
+
+    /** Every stop and hand-over closes the guard, and each one used to log its own close as a failure. */
+    @Test
+    fun `closing a watching guard reports no failure`(@TempDir home: Path) {
+        val rig = WrapRig(home).also { it.linkCmdToReal() }
+        for (binDir in listOf(rig.bin, home.resolve("no-bin-yet"))) {
+            val before = guardFailures()
+            val running = guardThreads()
+            val guard = WrapGuard(rig.head, binDir, { lines += it }, TICK_SECONDS)
+            guard.start()
+            assertTrue(waitFor { (guardThreads() - running).any { it.state == Thread.State.TIMED_WAITING } })
+
+            guard.close()
+
+            assertTrue(waitFor { (guardThreads() - running).isEmpty() }, "the guard is still running")
+            assertEquals(before, guardFailures(), "closing the guard on $binDir reported a failure")
+        }
+    }
+
+    private fun guardThreads(): Set<Thread> = Thread.getAllStackTraces().keys.filter { it.name == "wrap-guard" }.toSet()
+
+    private fun guardFailures(): Int = HandledFailures.recent().count { it.operation.startsWith("wrap_guard.") }
 
     private fun wrapped(rig: WrapRig): Boolean = rig.cmd.toRealPath() == rig.shim.toRealPath()
 

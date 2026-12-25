@@ -687,8 +687,7 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     "integrations/claude-code/src/main/kotlin/splice/client/MaterializeFiles.kt" to mapOf(
         "Files.move(" to 1,
     ),
-    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 5),
-    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLogins.kt" to mapOf("writeAtomic0600(" to 2),
+    "integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt" to mapOf("writeAtomic0600(" to 3),
     // splice's /login, the one file it lays in the person's Claude folder: created only where nothing is there, and
     // one of splice's own written again (door-default, decision 5).
     "integrations/claude-code/src/main/kotlin/splice/client/login/DoorLogin.kt" to mapOf(
@@ -775,13 +774,6 @@ private val SHIPPED_SITES: Map<String, Map<String, Int>> = mapOf(
     ),
     "integrations/claude-code/src/main/kotlin/splice/client/wrap/WrapStateStore.kt" to mapOf(
         "writeAtomic0600(" to 2,
-    ),
-    // Daemon-owned archive hardlink, or a verified copy from its already-open source on link failure/race.
-    "integrations/codemode/src/main/kotlin/splice/codemode/WorkerArtifactPins.kt" to mapOf(
-        "Files.copy(" to 1,
-        "Files.createLink(" to 1,
-        "Files.createTempFile(" to 1,
-        "Files.move(" to 1,
     ),
     "integrations/dialects/openai-responses/src/main/kotlin/splice/dialect/responses/" +
         "reasoning/ReasoningCacheFiles.kt" to mapOf(

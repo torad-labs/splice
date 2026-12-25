@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import splice.core.auth.AuthDescription
 import splice.core.auth.Credentials
 import splice.core.auth.RefreshableAuthProvider
+import splice.core.auth.SavedPins
 import splice.core.failure.AccountBlock
 import splice.core.failure.OwnerStep
 import splice.core.util.ElapsedClock
@@ -57,6 +58,40 @@ class AccountPoolMembershipTest {
         held.releaseCredentialProbe()
         assertFalse(pool.pin("backup"))
         assertEquals(listOf("primary"), pool.order)
+    }
+
+    // Removing a login frees its label, and the next login added is given the lowest free one.
+    @Test
+    fun `a login added under a removed login's label inherits neither its pins nor its place in the order`() {
+        val primary = account("primary", primary = true)
+        val pool = AccountPool(listOf(primary, account("account-2")), WallClock { 1_000_000L })
+        pool.order = listOf("account-2", "primary")
+        assertTrue(pool.pin("account-2"))
+        assertTrue(pool.pin("account-2", "own"))
+
+        pool.forget("account-2")
+        pool.members = listOf(primary)
+        pool.members = listOf(primary, account("account-2"))
+
+        assertEquals(SavedPins(), pool.savedPins)
+        assertEquals(listOf("primary"), pool.order)
+        assertSame(primary, chosen(pool, "own").account, "nobody pinned the login that was just added")
+        assertSame(primary, chosen(pool, "new").account)
+    }
+
+    @Test
+    fun `a login that is only absent keeps its pin and its place until it is back`() {
+        val primary = account("primary", primary = true)
+        val backup = account("account-2")
+        val pool = AccountPool(listOf(primary, backup), WallClock { 1_000_000L })
+        pool.order = listOf("account-2", "primary")
+        assertTrue(pool.pin("account-2"))
+
+        pool.members = listOf(primary)
+        pool.members = listOf(primary, backup)
+
+        assertEquals("account-2", pool.pinned())
+        assertEquals(listOf("account-2", "primary"), pool.order)
     }
 
     @Test

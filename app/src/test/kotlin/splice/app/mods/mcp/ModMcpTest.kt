@@ -23,8 +23,15 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import splice.app.control.engine.ControlRouteClaims
+import splice.app.modes.PersonMcpNames
+import splice.app.modes.modJar
+import splice.client.mcp.OwnMcpLaunch
 import splice.core.client.FOREGROUND_OWNER_ENV
+import splice.core.mode.ModeSetting
 import splice.core.model.DesktopRosterRefresh
+import splice.core.util.LogSink
+import splice.desktop.ProjectRegistration
 import splice.desktop.setup.DesktopOwnMcp
 import splice.launch.LaunchModSettings
 import splice.launch.LaunchNotice
@@ -34,12 +41,17 @@ import splice.modes.api.FoundMode
 import splice.modes.api.Mode
 import splice.modes.api.ModeAnswer
 import splice.modes.api.ModeCall
+import splice.modes.api.ModeCaller
 import splice.modes.api.ModeCatalog
 import splice.modes.api.ModeKind
 import splice.modes.api.ModeManifest
 import splice.modes.api.ModeOffer
 import splice.modes.api.ModeTool
 import splice.modeshost.DaemonModes
+import splice.modeshost.ModeBoot
+import splice.modeshost.ProjectTools
+import splice.mods.ModProjects
+import splice.mods.run.ModRunner
 import splice.mods.sessions.ModLaunches
 import splice.storage.config.MgmtKey
 import java.nio.file.Files
@@ -323,6 +335,64 @@ class ModMcpTest {
         } finally {
             runner.stop()
         }
+    }
+
+    @Test
+    fun `a project's archives are named to launches in that repository as their switches say, and to Desktop`() {
+        val ownHome = Files.createDirectories(home.resolve("archive-home")).toRealPath()
+        Files.setPosixFilePermissions(ownHome, PosixFilePermissions.fromString("rwx------"))
+        val (repoA, repoB) = listOf("repo-a", "repo-b").map { name ->
+            Files.createDirectories(ownHome.resolve(name).resolve(".git")).parent
+        }
+        val folder = Files.createDirectories(repoA.resolve(".splice/mods"))
+        Files.write(folder.resolve("demo.jar"), modJar(kind = "mcp"))
+        val offHeads = "[callers]\noff = [\"head\"]"
+        Files.write(folder.resolve("quay.jar"), modJar(name = "quay", kind = "mcp", offer = offHeads))
+        val trusts = listOf(repoA, repoB).joinToString(",") { "\"$it\":{\"hasTrustDialogAccepted\":true}" }
+        val claudeJson = Files.writeString(ownHome.resolve(".claude.json"), """{"projects":{$trusts}}""")
+        Files.setPosixFilePermissions(claudeJson, PosixFilePermissions.fromString("rw-------"))
+        val fixture = ModMcpRig(ownHome)
+        val paths = fixture.rig.paths
+        val projects = ModProjects(paths, {}, ProjectRegistration(ownHome), ownHome)
+        val runner = ModRunner(paths, fixture.rig.mods, {}, projects = projects)
+        val boot = ModeBoot(claimsFactory = ::ControlRouteClaims)
+        val on = mapOf(
+            "demo" to ModeSetting(on = true, heads = mapOf("acme" to false)),
+            "quay" to ModeSetting(on = true),
+        )
+        val tools = ProjectTools(paths, boot, runner, LogSink {})
+        val modes = DaemonModes(boot.fixed, on, emptyList(), paths.stateDir, projects = tools)
+        val servers = ModMcp(runner, PersonMcpNames(ownHome, paths)) { modes }
+        val launches = ModLaunches(paths.modsDir, {}, fixture.rig.mods, projects = projects)
+        val mods = ModMcpLaunch(servers, launches, fixture.sharing, paths.stateDir, log = {})
+        val everywhere = OwnMcpLaunch(servers.jars, fixture.sharing, paths.stateDir, LogSink {})
+
+        // What a launch names: the servers every folder gets, then its own project's.
+        fun launched(
+            cwd: Path,
+            head: String = "",
+            caller: ModeCaller = ModeCaller.DOOR,
+        ): List<Pair<String, JsonObject>> {
+            val owner = "${cwd.fileName}"
+            launches.launched(LaunchNotice(owner, null, "$cwd", LaunchModSettings()))
+            val argv = everywhere.added(listOf("claude"), head, caller.wire, emptyList())
+            val recipe = LaunchRecipe(mapOf(FOREGROUND_OWNER_ENV to owner), emptyList(), argv)
+            val files = mods.added(recipe, head, caller).argv.filter { it.startsWith("--mcp-config=") }
+            return files.flatMap { word ->
+                val file = Files.readString(Path.of(word.substringAfter('=')))
+                val listed = Json.parseToJsonElement(file).jsonObject.getValue("mcpServers").jsonObject
+                listed.map { (name, entry) -> name to entry.jsonObject.getValue("headers").jsonObject }
+            }.sortedBy { it.first }
+        }
+        assertEquals(listOf("ext_demo", "ext_quay"), launched(repoA).map { it.first })
+        assertEquals(emptyList<String>(), launched(repoB).map { it.first })
+        assertEquals(emptyList<String>(), launched(repoA, "acme", ModeCaller.HEAD).map { it.first })
+        val (server, headers) = launched(repoA, "kimi", ModeCaller.HEAD).single()
+        assertEquals(
+            listOf("ext_demo", "kimi", "head"),
+            listOf(server, headers.text("X-Splice-Head"), headers.text("X-Splice-Caller")),
+        )
+        assertTrue(servers.names("", "desktop").containsAll(listOf("ext_demo", "ext_quay")))
     }
 
     private fun jarMode(on: Boolean): DaemonModes {

@@ -9,10 +9,8 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import splice.app.control.ManagedHead
 import splice.app.control.SessionPorts
-import splice.core.util.JsonScalars
 import splice.sessions.end.SessionEnd
 import splice.sessions.end.TeamEnd
 import splice.sessions.http.ActivitySource
@@ -128,12 +126,7 @@ internal class TeamsMount(
             guard.guarded(call) { starts.stop(id(call), slot(call)).send(call) }
         }
         route.post("/api/teams/{id}/slots/{slot}/answer") {
-            guard.guarded(call) {
-                // the label is the words the page drew under the click, so a screen that changed is refused
-                val body = call.receiveText()
-                val label = JsonScalars.objectOrNull(Json, body)?.let { JsonScalars.str(it, "label") }
-                starts.answer(id(call), slot(call), choice(body), label).send(call)
-            }
+            guard.guarded(call) { starts.answerJson(id(call), slot(call), call.receiveText()).send(call) }
         }
         // The choices a member is showing, as its own client drew them (ScreenChoices): the card draws Allow /
         // Always allow / Deny because they are on the screen, never because splice keeps a list of them.
@@ -145,10 +138,4 @@ internal class TeamsMount(
     private fun id(call: ApplicationCall): String = call.parameters["id"].orEmpty()
 
     private fun slot(call: ApplicationCall): String = call.parameters["slot"].orEmpty()
-
-    /** The numbered choice a body names. A body that names none answers 0, which the route refuses in words. */
-    private fun choice(body: String): Int {
-        val asked = JsonScalars.objectOrNull(Json, body) ?: return 0
-        return JsonScalars.long(asked, "choice")?.toInt() ?: 0
-    }
 }

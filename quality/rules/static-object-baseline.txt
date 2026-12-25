@@ -408,10 +408,6 @@ integrations/claude-code/src/main/kotlin/splice/client/ClaudeArgv.kt::ClaudeArgv
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeHomes.kt::HomeListFailure
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeHomes.kt::PluginWalkFailure
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeLauncherText.kt::ClaudeLauncherText
-integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginFiles.kt::HeadLogin
-integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Refusals
-integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Said
-integrations/claude-code/src/main/kotlin/splice/client/ClaudeLoginSentences.kt::Words
 integrations/claude-code/src/main/kotlin/splice/client/ClaudeModelLists.kt::ClaudeModelLists
 integrations/claude-code/src/main/kotlin/splice/client/HeadFolderLayout.kt::HeadFolderLayout
 integrations/claude-code/src/main/kotlin/splice/client/HookSettings.kt::HookSettings
@@ -531,8 +527,6 @@ integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModePari
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeParityText.kt::CodeModeParityText
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/CodeModeProbeControlServer.kt::CodeModeProbeControlServer
 integrations/codemode-probes/src/main/kotlin/splice/codemode/probes/current/catalog/CodeModeGatewayMcpSearch.kt::CodeModeGatewayMcpSearch
-integrations/codemode/src/main/kotlin/splice/codemode/CodeModeHeap.kt::CodeModeHeap
-integrations/codemode/src/main/kotlin/splice/codemode/WorkerArtifacts.kt::WorkerArtifacts
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeFrames.kt::NativeFrames
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeHostLaunch.kt::NativeHostLaunch
 integrations/codemode/src/main/kotlin/splice/codemode/nativehost/NativeOutput.kt::NativeOutput

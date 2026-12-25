@@ -7,7 +7,9 @@
 // head's server. The caller's own key stays at the door and goes no further.
 //
 // The window (decision 5): a caller's Claude Code holds one window for the whole session, the one its door declared.
-// The provider scales a turn's counts, and a `count_tokens` answer, to the window the turn names.
+// The provider scales a turn's counts, and a `count_tokens` answer, to the window the turn names. A request of Claude
+// Desktop's app mode says its own window (DoorAppWindows), whichever caller it is answered as: another machine's
+// Desktop comes in as that machine (NetworkCaller), whose terminal sessions' window is none of Desktop's.
 package splice.desktop
 
 import io.ktor.server.application.ApplicationCall
@@ -46,8 +48,8 @@ internal class DoorRelay(
         val turn = GatewayTurn(
             JsonWire.bytes(request),
             caller.named,
-            ask.admission?.window ?: caller.window(),
-            read = GatewayRead(askedModel, caller.requestWindowOf(ask), request, ask.admission?.project),
+            sessionWindow(caller, ask),
+            read = GatewayRead(askedModel, ask.appWindow, request, ask.admission?.project),
         )
         if (counting) return route.provider.countTokens(call, turn)
         val at = Instant.ofEpochMilli(clock()).toString()
@@ -58,6 +60,10 @@ internal class DoorRelay(
         }
         route.provider.serve(call, turn)
     }
+
+    /** The window [caller]'s sessions hold; none for a request of Claude Desktop's app mode, which says its own. */
+    private fun sessionWindow(caller: DoorCaller, ask: DoorAsk): Long? =
+        if (ask.appMode) null else ask.admission?.window ?: caller.window()
 
     private fun bodySessionId(raw: JsonObject): String? {
         val text = JsonScalars.str((raw["metadata"] as? JsonObject)?.get("user_id")) ?: return null

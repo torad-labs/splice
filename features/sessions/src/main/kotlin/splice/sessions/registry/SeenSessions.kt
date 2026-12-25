@@ -49,7 +49,7 @@ private const val MAX_SEEN_BYTES = 8L shl 10
 // why: 32 estimates fixed overhead for an escaped list; its records have separate ownership tickets.
 private const val SEEN_LIST_BYTES = 32L
 
-// The door a gone door session ran on, kept beside its head.
+// The door a gone door session ran on, kept in place of a head.
 private const val DOOR_COMMAND = "door_command"
 private const val DOOR_ADDRESS = "door_address"
 private const val DOOR_MACHINE = "door_machine"
@@ -140,15 +140,25 @@ public class SeenSessions(
         val at = listOfNotNull(record.process.updatedAt, record.status.updatedAt, record.process.startedAt).maxOrNull()
             ?: return null
         val earlier = held[id] ?: recorded(id)
+        val (head, door) = place(record, earlier)
         return SeenSession(
             sessionId = id,
             name = record.name ?: earlier?.name,
             cwd = record.process.cwd ?: earlier?.cwd,
-            head = record.head ?: earlier?.head,
+            head = head,
             lastActivityMs = maxOf(at, earlier?.lastActivityMs ?: at),
-            door = (record.route as? SessionRoute.Door)?.door ?: earlier?.door,
+            door = door,
         )
     }
+
+    /** Where [record] runs, its head or its door and never both: a session resumed on a door left the head it was on,
+     *  and the reverse. A record that names neither keeps what [earlier] named. */
+    private fun place(record: SessionRecord, earlier: SeenSession?): Pair<String?, LaunchDoor?> =
+        when (val route = record.route) {
+            is SessionRoute.Head -> route.key to null
+            is SessionRoute.Door -> null to route.door
+            SessionRoute.Direct, SessionRoute.Unknown -> earlier?.head to earlier?.door
+        }
 
     private fun write(seen: SeenSession) {
         val file = dir.resolve("${seen.sessionId}.json")

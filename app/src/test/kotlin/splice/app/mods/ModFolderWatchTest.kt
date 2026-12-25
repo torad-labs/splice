@@ -2,8 +2,10 @@ package splice.app.mods
 
 import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -172,6 +174,46 @@ class ModFolderWatchTest {
                 rig.runner.surfaces().takeIf { surfaces -> surfaces.map(ModSurface::name).toSet() == expected }
             }
             live.forEach { assertEquals(JsonPrimitive(ORIGINAL), answer(it)) }
+        } finally {
+            rig.runner.stop()
+        }
+    }
+
+    @Test
+    fun `copies a killed daemon left are deleted once every earlier mod has ended`() = runBlocking {
+        val earlier = RunnerTestRig(home)
+        move(fixture(earlier, READER), READER)
+        val later = RunnerTestRig(home)
+        val copies = home.resolve("state/mods/generations")
+        earlier.runner.start()
+        val surface = live(earlier)
+        val left = Files.createDirectories(copies.resolve(".generation-left/hooks"))
+        Files.writeString(left.resolve("register.ts"), "")
+        Files.setPosixFilePermissions(left, PosixFilePermissions.fromString("r-x------"))
+        try {
+            later.runner.start()
+            assertEquals(JsonPrimitive(ORIGINAL), answer(surface))
+            assertTrue(Files.exists(left), "nothing is deleted while a mod of the earlier daemon runs")
+            earlier.runner.stop()
+            later.eventually { true.takeIf { Files.notExists(left.parent) } }
+            assertEquals(JsonPrimitive(ORIGINAL), answer(live(later)), "this daemon's own copy stays")
+        } finally {
+            earlier.runner.stop()
+            later.runner.stop()
+        }
+    }
+
+    @Test
+    fun `copies a killed daemon left are deleted while no mod is installed`() = runBlocking {
+        val rig = RunnerTestRig(home)
+        val left = Files.createDirectories(home.resolve("state/mods/generations/.generation-left"))
+        val runs = Files.createDirectories(home.resolve("state/mods/run"))
+        val ended = """{"pid":${ProcessHandle.current().pid()},"birth":"2020-01-01T00:00:00Z"}"""
+        Files.writeString(runs.resolve("$READER.json"), ended)
+        try {
+            // Sessions are recovered only once a mod is installed, so this job never completes.
+            rig.runner.start(recoveredSessions = Job())
+            assertTrue(rig.eventually { true.takeIf { Files.notExists(left) } })
         } finally {
             rig.runner.stop()
         }

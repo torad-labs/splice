@@ -17,6 +17,7 @@ import splice.core.util.JsonScalars
 import splice.core.util.SafeFailureText
 import splice.storage.io.SecureFile
 import splice.upstream.credentials.CredentialLock
+import splice.upstream.credentials.CredentialRefresh
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -211,33 +212,34 @@ internal class LoginIo(
         result: AuthJsonResult,
         account: OAuthLoginAccount? = null,
     ): Boolean {
-        val parsed = when (result) {
+        val signedIn = when (result) {
             is AuthJsonResult.Refused -> {
                 failed(account, result.reason)
                 null
             }
-            is AuthJsonResult.Credential -> result.json.takeUnless {
-                accessTokenOf(it, account).isNullOrBlank()
+            is AuthJsonResult.Credential -> result.takeUnless {
+                accessTokenOf(it.json, account).isNullOrBlank()
             } ?: run {
                 failed(account, "token endpoint returned no access token; NOT signed in, nothing written")
                 null
             }
         } ?: return false
-        val target = writeSignedIn(path, parsed, account) ?: return false
+        val target = writeSignedIn(path, signedIn, account) ?: return false
         output.line("splice: signed in; credentials written to $target")
         return true
     }
 
-    private suspend fun writeSignedIn(path: Path, parsed: JsonObject, account: OAuthLoginAccount?): Path? =
+    private suspend fun writeSignedIn(
+        path: Path,
+        signedIn: AuthJsonResult.Credential,
+        account: OAuthLoginAccount?,
+    ): Path? =
         Cancellables.runCatchingCancellable {
             if (account == null || account.primary) {
-                // Under the lock a refresh of this file holds, so a refresh granted during the sign-in persists first
-                // and the sign-in lands over it. The lock file sits beside the credential, so its folder comes first.
-                Files.createDirectories(path.toAbsolutePath().parent)
-                CredentialLock.withLock(path) { writeCredentialFile(path, mergedOntoDisk(path, parsed)) }
+                underRefreshLock(path) { writeCredentialFile(path, mergedOntoDisk(path, signedIn)) }
                 path
             } else {
-                persistLabeled(path, account, parsed)
+                persistLabeled(path, account, signedIn.json)
             }
         }.getOrElse { failure ->
             val refused = failure as? OAuthAccountRefused
@@ -245,6 +247,13 @@ internal class LoginIo(
             failed(account, reason, kind = refused?.kind ?: OAuthLoginRefusal.DISK)
             null
         }
+
+    /** Runs [write] under the lock a refresh of [credential] holds, so a refresh granted during the sign-in persists
+     *  first and the sign-in lands over it. The lock file sits beside the credential, so its folder comes first. */
+    private suspend fun <T> underRefreshLock(credential: Path, write: CredentialRefresh<T>): T {
+        Files.createDirectories(credential.toAbsolutePath().parent)
+        return CredentialLock.withLock(credential, block = write)
+    }
 
     internal suspend fun persistIfSignedIn(
         path: Path,
@@ -256,16 +265,18 @@ internal class LoginIo(
         }.onFailure {
             output.line("splice: token endpoint body did not parse (${SafeFailureText.render(it)})")
         }.getOrNull()
-        val result = parsed?.let(AuthJsonResult::Credential)
+        val result = parsed?.let { AuthJsonResult.Credential(it) }
             ?: AuthJsonResult.Refused("token endpoint returned no access token; NOT signed in, nothing written")
         return persistIfSignedIn(path, result, account)
     }
 
     /** V4-298: the primary file is often the vendor CLI's own (auth.file), so a sign-in merges onto it as a
      *  refresh does (SH-10). The fields the CLI stores beside ours survive, and each key the sign-in writes
-     *  replaces the old identity's whole, codex's and grok's nested `tokens` object included. A file that
-     *  does not parse is said and replaced; an absent one is the first sign-in. */
-    private fun mergedOntoDisk(path: Path, signedIn: JsonObject): String {
+     *  replaces the old identity's whole, codex's and grok's nested `tokens` object included. What the old
+     *  identity's sign-in derived from its account and this one names no value for goes with it
+     *  ([AuthJsonResult.Credential.drops]). A file that does not parse is said and replaced; an absent one is
+     *  the first sign-in. */
+    private fun mergedOntoDisk(path: Path, signedIn: AuthJsonResult.Credential): String {
         val onDisk = Cancellables.runCatchingCancellable {
             loginJson.parseToJsonElement(Files.readString(path)) as? JsonObject
         }.fold(
@@ -280,38 +291,69 @@ internal class LoginIo(
                 null
             },
         )
-        return loginJson.encodeToString(JsonObject.serializer(), CredentialJson.mergedCredentialJson(onDisk, signedIn))
+        val kept = onDisk?.let { JsonObject(it - signedIn.drops) }
+        val merged = CredentialJson.mergedCredentialJson(kept, signedIn.json)
+        return loginJson.encodeToString(JsonObject.serializer(), merged)
     }
 
-    private fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {
+    private suspend fun persistLabeled(path: Path, account: OAuthLoginAccount, parsed: JsonObject): Path? {
         val label = account.resolvedLabel(parsed)
         if (label.isNullOrBlank()) {
             failed(account, "token endpoint returned no stable account id; NOT signed in, nothing written")
             return null
         }
         val files = OAuthAccountFiles(loginJson)
-        val target = if (!account.tokenDerivedLabel) {
-            val written = files.writeLabeledRenewal(account.kind, path, label, parsed)
-            account.recordSetAsideQuota(written.setAsideQuota)
-            written.setAsideQuota?.let { archive ->
+        val renewed = files.renewedLabel(account, path, label, parsed)
+        val target = when {
+            !account.tokenDerivedLabel -> writeLabeled(files, path, account, label, parsed)
+            renewed == null -> writeTokenDerived(files, path, account, label, parsed)
+            else -> writeLabeled(files, path, account, renewed, parsed).also {
                 output.line(
-                    "splice: renewed '$label'; old usage record set aside as ${archive.fileName}; " +
-                        "usage is read again on the next request",
+                    "splice: that account was already added as '$renewed', so its login was renewed; " +
+                        "saved credentials as ${it.fileName}",
                 )
             }
-            written.file
-        } else {
-            val written = files.writeTokenDerived(account.kind, path, label, parsed, account.identity)
-            written.retainedQuota?.let { quota ->
-                output.line(
-                    "splice: retained quota in ${quota.fileName}; saved credentials as ${written.file.fileName}",
-                )
-            }
-            written.file
         }
         account.recordPersistedLabel(target.fileName.toString().removeSuffix(".json"))
         account.releaseReservation()
         return target
+    }
+
+    /** Writes the sign-in as the added login [label], a new one or one signed in again. */
+    private suspend fun writeLabeled(
+        files: OAuthAccountFiles,
+        path: Path,
+        account: OAuthLoginAccount,
+        label: String,
+        parsed: JsonObject,
+    ): Path {
+        val credential = files.poolDir(account.kind, path).resolve("$label$JSON_SUFFIX")
+        val written = underRefreshLock(credential) { files.writeLabeledRenewal(account.kind, path, label, parsed) }
+        account.recordSetAsideQuota(written.setAsideQuota)
+        written.setAsideQuota?.let { archive ->
+            output.line(
+                "splice: renewed '$label'; old usage record set aside as ${archive.fileName}; " +
+                    "usage is read again on the next request",
+            )
+        }
+        return written.file
+    }
+
+    /** Files a new login under its token-derived label. No refresh can be in flight for it, so it takes no lock. */
+    private fun writeTokenDerived(
+        files: OAuthAccountFiles,
+        path: Path,
+        account: OAuthLoginAccount,
+        label: String,
+        parsed: JsonObject,
+    ): Path {
+        val written = files.writeTokenDerived(account.kind, path, label, parsed)
+        written.retainedQuota?.let { quota ->
+            output.line(
+                "splice: retained quota in ${quota.fileName}; saved credentials as ${written.file.fileName}",
+            )
+        }
+        return written.file
     }
 
     /** Reads the access token through the account's [splice.upstream.credentials.CredentialShape.material]

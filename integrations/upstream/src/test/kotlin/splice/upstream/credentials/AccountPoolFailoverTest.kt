@@ -20,7 +20,6 @@ import splice.core.usage.PlanLimit
 import splice.core.usage.QuotaSnapshot
 import splice.core.util.ElapsedClock
 import splice.core.util.WallClock
-import splice.core.wire.NativeReply
 import splice.upstream.retry.FileProviderHoldStore
 import splice.upstream.retry.MAX_RATE_LIMIT_COOLDOWN_MS
 import splice.upstream.retry.RateLimitCooldown
@@ -57,20 +56,14 @@ class AccountPoolFailoverTest {
         account.cooldown.planHold.hold(week) {}
     }
 
-    private fun reply(label: String): NativeReply = NativeReply(
-        """{"type":"error","error":{"type":"rate_limit_error","message":"limit reached for $label"}}""",
-        mapOf("anthropic-ratelimit-unified-status" to listOf("rejected")),
-    )
-
-    /** What RetryRules.rateLimitFailure does with a native 429 whose headers name a spent plan window. */
+    /** What a turn leaves on a login refused by a native 429 whose headers name a spent plan window. */
     private fun limitNatively(account: PoolAccount, resetInSeconds: Long) {
         val cooldown = account.cooldown
-        cooldown.rateLimitReply = reply(account.label)
         val planned = cooldown.planHold.hold(PlanLimit("five_hour", wallSeconds() + resetInSeconds)) {}
         cooldown.arm(checkNotNull(planned))
     }
 
-    /** What it does with a translated provider's 429 whose body names the window: a held refusal, no native reply. */
+    /** And by a translated provider's 429 whose body names the window. */
     private fun holdRefusal(account: PoolAccount, resetInSeconds: Long) {
         val planned = account.cooldown.planHold.hold(PlanLimit("seven_day", wallSeconds() + resetInSeconds)) {}
         account.cooldown.arm(checkNotNull(planned))
@@ -93,7 +86,7 @@ class AccountPoolFailoverTest {
         fixture.advanceElapsed(MAX_RATE_LIMIT_COOLDOWN_MS + 1)
         assertEquals("two", pool.chosen(), "the horizon lifted; the plan the provider named is still spent")
         assertFalse(pool.view(SESSION).accounts.single { it.label == "one" }.available)
-        assertEquals(reply("one"), one.cooldown.rateLimitReply, "the refused login stays held")
+        assertTrue(one.cooldown.planHold.live() != null, "the refused login stays held")
     }
 
     @Test
@@ -260,7 +253,7 @@ class AccountPoolFailoverTest {
         assertEquals(3, horizons.size, "all three provider holds remain published")
         assertEquals(horizons.values.minOrNull(), horizons["two"])
         assertTrue(pool.view(SESSION).accounts.none { it.available }, "selection does not clear a provider hold")
-        assertEquals(reply("two"), two.cooldown.rateLimitReply)
+        assertTrue(two.cooldown.planHold.live() != null, "nor does it end the chosen login's")
         assertEquals("two", pool.nextTargetLabel(SESSION))
         fixture.advanceElapsed(MAX_RATE_LIMIT_COOLDOWN_MS + 1)
         assertEquals("two", pool.chosen(), "once the horizon lifts, the nearest reset is the one probed")
@@ -291,7 +284,6 @@ class AccountPoolFailoverTest {
         val after = logins()
 
         assertEquals("two", pool(after).chosen(), "the held login is still held after the restart")
-        assertEquals(reply("one"), after.first().cooldown.rateLimitReply)
     }
 
     private object SyntheticAuth : RefreshableAuthProvider {

@@ -92,6 +92,7 @@ class McpSharingTest {
         val exa = out.getValue("exa").jsonObject
         assertEquals("http", exa.getValue("type").jsonPrimitive.content)
         assertEquals("http://127.0.0.1:3096/mcp/exa", exa.getValue("url").jsonPrimitive.content)
+        assertEquals("1800000", exa.getValue("timeout").jsonPrimitive.content, "as long as splice gives a call")
         assertEquals("Bearer KEY", exa.getValue("headers").jsonObject.getValue("Authorization").jsonPrimitive.content)
         for (name in global.keys - "exa") assertEquals(global[name], out[name], name)
         assertEquals(global.keys.toList(), out.keys.toList(), "order preserved")

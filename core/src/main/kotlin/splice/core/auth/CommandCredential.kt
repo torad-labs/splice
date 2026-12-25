@@ -4,14 +4,17 @@
 //
 // When it runs: when no key is held, when the held key expires within five minutes (the window the ChatGPT sign-in
 // renews in), and once after the provider answers 401 (the retry engine's refused-login path, exchange), one run at a
-// time per provider. The key is held in this object's memory alone: never in a file, a log line, splice's state, the
-// environment of any process splice starts (the command runs with the daemon's own environment, to which nothing is
-// added), or an answer of the control plane; describe() names its state and expiry, never the key.
+// time per provider. A run that fails before the held key's expiry leaves that key in use, as the ChatGPT sign-in does.
+// The key is held in this object's memory alone: never in a file, a log line, splice's state, the environment of any
+// process splice starts (the command runs with the daemon's own environment, to which nothing is added), or an answer
+// of the control plane; describe() names its state and expiry, never the key.
 package splice.core.auth
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import splice.core.topology.COMMAND_AUTH_WIRE
+import splice.core.util.DaemonLog
+import splice.core.util.LogSink
 import splice.core.util.WallClock
 import java.time.Instant
 
@@ -67,6 +70,7 @@ public fun interface CredentialRuns {
 public class CommandCredential(
     private val run: CredentialRun,
     private val clock: WallClock = WallClock(System::currentTimeMillis),
+    private val log: LogSink = LogSink(DaemonLog::write),
 ) : RefreshableAuthProvider {
     private val lock = Mutex()
 
@@ -84,25 +88,26 @@ public class CommandCredential(
     override suspend fun answer(): LoginAnswer =
         credentials()?.let(LoginAnswer::Granted) ?: LoginAnswer.Unavailable(why())
 
-    override suspend fun refresh(): Credentials? = lock.withLock { runLocked() }?.let { Credentials.ApiKey(it.token) }
+    /** A renewal somebody asked for: the held key is replaced or dropped, so [state] says how the command ended, which
+     *  is what `splice login` reads after a sign-in. */
+    override suspend fun refresh(): Credentials? = lock.withLock {
+        held = null
+        runLocked()
+    }?.let { Credentials.ApiKey(it.token) }
 
     /** After a 401: a key another turn already renewed since [refused] was sent is adopted; else the command runs. */
     override suspend fun exchange(refused: Credentials?): RefreshOutcome = lock.withLock {
-        val current = held
         val sent = (refused as? Credentials.ApiKey)?.key
-        val adopted = current?.takeIf { sent != null && it.token != sent && fresh(it) }
-        val renewed = adopted ?: runLocked()
-        renewed?.let { RefreshOutcome.Refreshed(Credentials.ApiKey(it.token)) } ?: RefreshOutcome.Rejected(why())
+        if (sent == null || held?.token == sent) held = null
+        usableLocked()?.let { RefreshOutcome.Refreshed(Credentials.ApiKey(it.token)) }
+            ?: RefreshOutcome.Rejected(why())
     }
 
     override suspend fun exchange(): RefreshOutcome = exchange(null)
 
     /** A sign-in that just finished: the held key is dropped and the command runs once more now. */
     public suspend fun renewNow(): CommandCredentialState {
-        lock.withLock {
-            held = null
-            runLocked()
-        }
+        refresh()
         return last
     }
 
@@ -118,8 +123,12 @@ public class CommandCredential(
 
     private suspend fun usable(): HeldKey? {
         held?.takeIf(::fresh)?.let { return it }
-        return lock.withLock { held?.takeIf(::fresh) ?: runLocked() }
+        return lock.withLock { usableLocked() }
     }
+
+    /** The held key while it is fresh, else a new one, else the held one again: [runLocked] leaves only a key that has
+     *  not expired. */
+    private suspend fun usableLocked(): HeldKey? = held?.takeIf(::fresh) ?: runLocked() ?: held
 
     private fun fresh(key: HeldKey): Boolean {
         return freshUntil(key.expiresAt)
@@ -130,14 +139,25 @@ public class CommandCredential(
         return expires.toEpochMilli() - clock() > RENEW_BEFORE_MS
     }
 
+    private fun expired(key: HeldKey): Boolean = key.expiresAt != null && key.expiresAt.toEpochMilli() <= clock()
+
+    /** One run's new key, or null when it failed. A failed run drops the held key only once that key has expired. Until
+     *  then the state stays held, so the log line is what tells of the failure. */
     private suspend fun runLocked(): HeldKey? = when (val ran = run()) {
         is CredentialRunResult.Key -> HeldKey(ran.token, ran.expiresAt).also {
             held = it
             last = CommandCredentialState.Held(ran.expiresAt)
         }
         is CredentialRunResult.Failed -> {
-            held = null
-            last = CommandCredentialState.Failed(ran.words, ran.said)
+            val kept = held?.takeUnless(::expired)
+            if (kept == null) {
+                held = null
+                last = CommandCredentialState.Failed(ran.words, ran.said)
+            } else {
+                // The command's own words may hold a key, so they stay out of the log; splice's own words do not.
+                val why = if (ran.said) "the command printed an error" else ran.words
+                log("[auth] credential_command failed ($why); the held key is used until ${kept.expiresAt}\n")
+            }
             null
         }
     }

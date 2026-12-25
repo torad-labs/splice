@@ -7,9 +7,10 @@ import splice.core.head.ProviderAnswer
 
 internal enum class DoctorAuthScheme { OAUTH, CLIENT, COMMAND, API_KEY }
 
+/** [launch] is what starts Claude Code on it: a head's own command, or the gateway's for a provider no head runs. */
 internal data class DoctorHeadAuth(
     val key: String,
-    val command: String,
+    val launch: String,
     val envVar: String?,
     val scheme: DoctorAuthScheme,
     val present: Boolean,

@@ -68,7 +68,7 @@ internal class JvmCodeModeRuntime(
         CodeModeHostStart(launcher::open),
         now,
         ticker,
-        CodeModePoolTimes(limits.idleTimeoutMs, launch.startTimeoutMs),
+        CodeModePoolTimes(CodeModeHeap.idleTimeoutMs, launch.startTimeoutMs),
         LogSink { hostLifecycleLog(it) },
     )
     private val cells = CodeModeCellStarts(pool, closed)

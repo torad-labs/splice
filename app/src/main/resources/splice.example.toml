@@ -610,7 +610,8 @@ model_slots = { opus = "k3[1m]", sonnet = "k3-256k", haiku = "kimi-for-coding" }
 quirks = { mfjs = true, strip_cache_control = true, synthesize_signatures = true, map_thinking_adaptive = true, block_allowlist = ["text", "image", "thinking", "tool_use", "tool_result", "server_tool_use", "web_search_tool_result"] }
 # strip_sampling_params (default absent — the sampling knobs ride): drop temperature/top_p/top_k
 # from the request when a live probe shows the endpoint rejects them. Kimi accepts them, so it is
-# NOT set here; declare it for a passthrough upstream that 400s on the shape.
+# NOT set here; declare it for a passthrough or Chat Completions upstream that
+# 400s on the shape.
 # strip_sampling_params = true
 # Static vendor headers, pure TOML. Kimi's /coding endpoint 403s unrecognized user agents (this
 # exact UA is proven-accepted), and the Anthropic wire needs its version header on every request.
@@ -1220,6 +1221,10 @@ context_window = 1000000
 #                           Setting it by hand does not create a unit; it only makes the route
 #                           believe one will restart it — which is why it is documented here
 #                           rather than offered as a knob.
+#   SYSTEMD_EXEC_PID        SET BY SYSTEMD (248 and later), never by an operator: the process it started for the
+#                           unit. INVOCATION_ID counts only when this names the daemon itself, or the launcher that
+#                           runs it, so a daemon started from a desktop terminal, which inherits both, is not taken
+#                           for one its unit brings back. Unset, INVOCATION_ID alone answers
 #   SPLICE_MCP_HUB_PORT     overrides the loopback MCP hub front port (default 3095; valid 1..65535)
 #   SPLICE_PRICES_URL       overrides the URL fetched for published-rates.tsv (HTTPS, or HTTP on loopback only)
 #   SPLICE_RELEASE_URL      overrides the download site root for `splice upgrade` and `releases.json` (HTTPS, or HTTP on loopback only; SPLICE_RELEASE_BASE_URL overrides the exact release directory and takes precedence)

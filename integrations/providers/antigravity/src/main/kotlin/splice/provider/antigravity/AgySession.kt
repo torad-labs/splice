@@ -34,6 +34,13 @@ internal class AgySession(private val agy: AcpConnection, val id: String, privat
     /** The catalog Desktop's model names map through; null when agy listed no model splice lists. */
     val catalog: ModelCatalog? get() = setup.catalog
 
+    /** The model agy is running, under the name Desktop knows it by; null when agy named none. */
+    val desktopModel: String?
+        get() = current(MODEL_OPTION)?.let { catalog?.names?.nameOf(it) ?: (ANTIGRAVITY_MODEL_PREFIX + it) }
+
+    /** Whether agy has ended, so that this session takes no more prompts. */
+    val ended: Boolean get() = agy.ended
+
     /** agy's messages: its updates, its own requests, and the answers to prompts. */
     val incoming get() = agy.incoming
 

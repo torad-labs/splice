@@ -291,15 +291,23 @@ private class TopologyChecks(
 
     /** V4-36 and V4-124: a standing prompt the head build would refuse is a finding here, built the way
      *  HeadServerFactory builds it, so a table setting both keys, an unreadable file, a relative project root or a
-     *  bad strip pattern refuses boot with every other finding instead of throwing when the head starts. */
+     *  bad strip pattern refuses boot with every other finding instead of throwing when the head starts. A provider's
+     *  prompt is checked on its own table: the gateway builds the provider with it, and would leave it out. */
     private fun prompts(): List<TopologyFinding> {
         val dir = configDir ?: return emptyList()
-        val heads = topology.heads.mapNotNull { (key, head) ->
-            val field = if (head.systemPromptFile != null) "system_prompt_file" else "system_prompt"
-            refusal {
-                head.systemPromptFor(key, dir, readFile = promptReader).resolve()
-            }?.let { TopologyFinding("heads.$key.$field", it) }
+        val gateway = topology.providers.mapValues { (key, provider) ->
+            ServingSelection.Gateway(key, provider, "", "")
         }
+        val promptRefusal = { table: String, served: ServingSelection, key: String ->
+            val field = if (served.systemPromptFile != null) "system_prompt_file" else "system_prompt"
+            refusal {
+                served.systemPromptFor(key, dir, readFile = promptReader).resolve()
+            }?.let { TopologyFinding("$table.$field", it) }
+        }
+        // GatewayMoveChecks refuses a provider that sets both keys, so only the others are built here.
+        val written = topology.heads.mapNotNull { (key, head) -> promptRefusal(headTable(key), head, key) } +
+            gateway.filterValues { it.systemPrompt == null || it.systemPromptFile == null }
+                .mapNotNull { (key, served) -> promptRefusal(providerTable(key), served, key) }
         // A strip key the head build would refuse (both set, an unreadable file, no pattern, a bad regex). A provider's
         // serves the gateway and every head on it that sets none, so it is checked on the provider's table.
         val stripRefusal = { table: String, served: ServingSelection, key: String ->
@@ -308,31 +316,35 @@ private class TopologyChecks(
                 served.systemPromptStripFor(key, dir, readFile = promptReader)?.resolve()
             }?.let { TopologyFinding("$table.$field", it) }
         }
-        val strips = topology.heads.mapNotNull { (key, head) -> stripRefusal("heads.$key", head, key) } +
-            topology.providers.mapNotNull { (key, provider) ->
-                stripRefusal("providers.$key", ServingSelection.Gateway(key, provider, "", ""), key)
-            }
-        val projects = topology.projects.flatMap { (root, project) ->
-            val own =
-                refusal { SystemPromptLayers(HeadSystemPrompt(), mapOf(root to project), readFile = promptReader) }
-            val perHead = if (own != null) {
-                emptyList()
-            } else {
-                project.heads.keys.mapNotNull { key ->
-                    refusal {
-                        SystemPromptLayers(
-                            HeadSystemPrompt(),
-                            mapOf(root to project),
-                            key,
-                            readFile = promptReader,
-                        )
-                    }
-                        ?.let { TopologyFinding("projects.$root.heads.$key", it) }
+        val strips = topology.heads.mapNotNull { (key, head) -> stripRefusal(headTable(key), head, key) } +
+            gateway.mapNotNull { (key, served) -> stripRefusal(providerTable(key), served, key) }
+        return written + strips + projectPrompts()
+    }
+
+    private fun headTable(key: String): String = "heads.$key"
+
+    private fun providerTable(key: String): String = "providers.$key"
+
+    /** A project's prompt and each it sets for a head, built as a turn in that project layers them. */
+    private fun projectPrompts(): List<TopologyFinding> = topology.projects.flatMap { (root, project) ->
+        val own =
+            refusal { SystemPromptLayers(HeadSystemPrompt(), mapOf(root to project), readFile = promptReader) }
+        val perHead = if (own != null) {
+            emptyList()
+        } else {
+            project.heads.keys.mapNotNull { key ->
+                refusal {
+                    SystemPromptLayers(
+                        HeadSystemPrompt(),
+                        mapOf(root to project),
+                        key,
+                        readFile = promptReader,
+                    )
                 }
+                    ?.let { TopologyFinding("projects.$root.heads.$key", it) }
             }
-            listOfNotNull(own?.let { TopologyFinding("projects.$root", it) }) + perHead
         }
-        return heads + strips + projects
+        listOfNotNull(own?.let { TopologyFinding("projects.$root", it) }) + perHead
     }
 
     /** Section 7 under the fail-closed law: the [compaction] table built the way the daemon builds it, so a table its

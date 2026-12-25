@@ -76,7 +76,6 @@ public fun interface RestartConfigCheck {
 public class DaemonRoutes(
     private val restarts: DaemonRestarts,
     private val drainMs: Long? = null,
-    private val configCheck: RestartConfigCheck = RestartConfigCheck { null },
 ) {
 
     /** [shutdown] and [supervised] ARRIVE AT CALL TIME: the routing lambda reads the server's own
@@ -94,14 +93,14 @@ public class DaemonRoutes(
             refuse(call, "cannot combine now and wait on /api/daemon/restart", HttpStatusCode.BadRequest)
             return
         }
-        configCheck.refusal()?.let { why ->
-            refuse(call, why, HttpStatusCode.UnprocessableEntity)
-            return
-        }
         // DaemonRestarts arms the detached successor before accepting an unsupervised drain.
         when (val taken = restarts.take(now, shutdown, supervised, waitAll = wait, handsOver = handsOver)) {
             is RestartTaken.Refused -> {
-                val status = if (taken.unwired) HttpStatusCode.ServiceUnavailable else HttpStatusCode.Conflict
+                val status = when (taken.why) {
+                    RestartRefusal.NEXT_WOULD_NOT_BOOT -> HttpStatusCode.UnprocessableEntity
+                    RestartRefusal.UNWIRED -> HttpStatusCode.ServiceUnavailable
+                    RestartRefusal.STAYS_DOWN -> HttpStatusCode.Conflict
+                }
                 refuse(call, taken.reason, status)
             }
             is RestartTaken.Accepted -> {

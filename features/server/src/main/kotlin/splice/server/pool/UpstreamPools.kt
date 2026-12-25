@@ -99,11 +99,13 @@ public class UpstreamPools(
         observations.configureDirectoryProviders(dynamic)
     }
 
-    /** Each server of every pool made from now takes at most [most] turns at once, server mode's
+    /** Each server of every pool takes at most [most] turns at once from now, 0 any number: server mode's
      *  `inflight_per_upstream` (#791). The daemon says it as it wires server mode, before any head, and so before any
-     *  pool, is built: a pool holds its cap from its first turn, whoever sends it. */
+     *  pool, is built, so a pool holds its cap from its first turn, whoever sends it; and again at a live start, whose
+     *  cap the pools already made take too. */
     public fun capEach(most: Int) {
         each = most
+        pools.values.forEach { it.capEach(most) }
     }
 
     /** The pool of the provider [key], or null when it lists no upstreams, `single_url` does not name it, and no

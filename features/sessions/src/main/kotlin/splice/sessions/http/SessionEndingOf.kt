@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import splice.core.perf.OutcomeTag
 import splice.sessions.registry.SessionRecord
+import splice.sessions.registry.SessionRoute
 
 /** How the session's newest request ended, when that ending holds it back: the outcome tag, the account it was on,
  *  when the spent window comes back (null when the provider named none), when it ended, and the head that turned it
@@ -54,8 +55,9 @@ public fun interface SessionEndingOf {
     /** `ended_by`, or nothing. */
     public fun write(record: SessionRecord, target: JsonObjectBuilder) {
         val ending = record.sessionId?.let { endingOf(it) } ?: return
-        // a head's limit holds the session only while it runs there: moved onto another command, it is that one's
-        if (record.head != (ending.head ?: record.head)) return
+        // a head's limit holds the session only while it runs there: moved onto another command, it is that one's.
+        // A door session names no head, so the provider its newest ending names is the one it waits on.
+        if (record.route !is SessionRoute.Door && record.head != (ending.head ?: record.head)) return
         target.put("ended_by", ending.json())
     }
 }

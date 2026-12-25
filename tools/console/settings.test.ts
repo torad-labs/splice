@@ -90,6 +90,20 @@ test("Settings offers the daemon's effort choices in order and can restore Minim
   } finally { await page.close(); }
 });
 
+test("Projects shows how many splice found, and no count when splice did not say", async () => {
+  const found = s.answers["/api/projects"];
+  try {
+    for (const [answer, words] of [[found, ["2", "Project folders: 1"]], [() => Response.json({ error: "busy" }, { status: 500 }), ["—", "Not read"]]] as const) {
+      s.answers["/api/projects"] = answer;
+      const page = await at();
+      try {
+        await expect(page.locator('[data-part="projects"] .pt-fig')).toHaveText(words[0]);
+        await expect(page.locator('[data-part="projects"]')).toContainText(words[1]);
+      } finally { await page.close(); }
+    }
+  } finally { s.answers["/api/projects"] = found; }
+}, 30_000);
+
 test("every live daemon setting has an enabled control in a Settings panel", async () => {
   s.answers["GET /api/config"] = { effective: { ...effective, ...live, quotaPoll: "auto" }, knobs: { effort: { words: effortWords } } };
   const page = await at();

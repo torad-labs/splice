@@ -163,6 +163,44 @@ internal class LatestModelSelectorTest {
         )
     }
 
+    // The IDs and `created` dates of OpenRouter's own list, Dec 2026.
+    @Test
+    fun `a provider's own dates order the versions its numbers cannot`() {
+        val grok = mapOf(
+            "x-ai/grok-4.3" to 1_777_591_821L,
+            "x-ai/grok-4.7" to 1_790_007_541L,
+            "x-ai/grok-4.20" to 1_774_979_019L,
+            "x-ai/grok-4.6" to 1_786_548_957L,
+        )
+        assertEquals(setOf("x-ai/grok-4.7"), selector.select(grok.keys.toList(), grok))
+        val undatedRow = grok - "x-ai/grok-4.3"
+        assertEquals(
+            setOf("x-ai/grok-4.20"),
+            selector.select(grok.keys.toList(), undatedRow),
+            "a version the provider does not date leaves the numbers to decide",
+        )
+        // A later snapshot of an older version does not make that version the newest, nor outrank its own alias.
+        val snapshots = mapOf("gpt-5" to 100L, "gpt-5-2025-08-07" to 300L, "gpt-5.5" to 200L)
+        assertEquals(setOf("gpt-5.5"), selector.select(snapshots.keys.toList(), snapshots))
+        val oneVersion = snapshots - "gpt-5.5"
+        assertEquals(setOf("gpt-5"), selector.select(oneVersion.keys.toList(), oneVersion))
+    }
+
+    @Test
+    fun `a date in an ID is never read as its version, however it is written`() {
+        val newest = mapOf(
+            listOf("mistral-large-2512", "mistral-large-4-0", "mistral-large-2411") to "mistral-large-4-0",
+            listOf("mistral-medium-2505", "mistral-medium-2508") to "mistral-medium-2508",
+            listOf("qwen3.5-plus-02-15", "qwen3.5-plus-20260420") to "qwen3.5-plus-20260420",
+            listOf("gpt-4o-2024-05-13", "gpt-4o-2024-11-20", "gpt-4o") to "gpt-4o",
+            listOf("gpt-4o-2024-05-13", "gpt-4o-2024-11-20") to "gpt-4o-2024-11-20",
+            listOf("gpt-5-2025-08-07", "gpt-5.5") to "gpt-5.5",
+            listOf("command-r-08-2024", "command-r-03-2025") to "command-r-03-2025",
+            listOf("qwen-max-0923", "qwen-max") to "qwen-max",
+        )
+        newest.forEach { (listed, expected) -> assertEquals(setOf(expected), selector.select(listed)) }
+    }
+
     @Test
     fun `handles empty input and dated-only snapshots deterministically`() {
         assertEquals(emptySet<String>(), selector.select(emptyList()))

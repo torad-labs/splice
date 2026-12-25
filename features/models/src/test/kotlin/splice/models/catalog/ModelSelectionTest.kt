@@ -1,6 +1,9 @@
 package splice.models.catalog
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -62,6 +65,20 @@ internal class ModelSelectionTest {
             setOf("gpt-6.2", "gpt-6.2-codex"),
             ModelSelection(resetPolicy.forProvider("codex"), candidates).servedIds,
         )
+    }
+
+    @Test
+    fun `latest follows the dates a provider publishes, read from its own rows`() {
+        val rows = mapOf("grok-4.20" to 1_774_979_019L, "grok-4.7" to 1_790_007_541L).map { (id, created) ->
+            CatalogModel("openrouter", id, id, source = buildJsonObject { put("created", created) })
+        }
+        val selection = ModelSelection(
+            policy = ProviderModelPolicy(),
+            candidateIds = rows.map { it.id },
+            created = rows.associate { it.id to checkNotNull(it.created) },
+        )
+        assertEquals(setOf("grok-4.7"), selection.servedIds)
+        assertNull(CatalogModel("openrouter", "undated", "Undated").created)
     }
 
     @Test

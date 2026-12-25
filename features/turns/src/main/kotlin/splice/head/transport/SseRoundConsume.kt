@@ -123,7 +123,12 @@ internal class SseRoundConsume(
             val events = tearAwareEvents.run(drive, body, capture, inputs.frameEmittedThisRound, end)
             val rawOutcome = translator.driveTurn(events, end.gate(inputs.sink))
             // An attempt that ended early has no outcome of its own to mark, classify or report.
-            end.early()?.let { return it }
+            end.early()?.let { early ->
+                // The request is sent again onto this same sink, so what the torn attempt wrote must not stand beside
+                // the answer that replaces it (WsRoundDriver drops a re-served round's draft the same way).
+                if (early is StreamRead.Torn) inputs.sink.discard()
+                return early
+            }
             streamEnded(drive, resp, rawOutcome)
             val classified = zeroEvent.classify(
                 drive,

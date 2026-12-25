@@ -26,10 +26,14 @@ import splice.core.auth.AuthDescription
 import splice.core.auth.AuthProvider
 import splice.core.head.Head
 import splice.core.head.HeadHealth
+import splice.core.model.TurnPrice
+import splice.core.perf.PerfKeys
+import splice.core.topology.LaunchDoor
 import splice.diagnostics.logs.HeadLogSource
 import splice.head.compact.CompactView
 import splice.head.compact.HeadCompactSource
 import splice.head.perf.PerfStats
+import splice.head.perf.SessionTotals
 import splice.sessions.registry.SessionRegistry
 import splice.sessions.registry.SessionRoute
 import splice.storage.config.ConfigService
@@ -45,6 +49,7 @@ import java.nio.file.Path
 private const val LIMITED = "a1a1a1a1-0000-4000-8000-000000000001"
 private const val LIMIT_CLEARED = "b2b2b2b2-0000-4000-8000-000000000002"
 private const val WENT_THROUGH = "c3c3c3c3-0000-4000-8000-000000000003"
+private val DOOR = LaunchDoor("claude", "http://127.0.0.1:3096/door", machine = null)
 private const val NOW_MS = 1_791_690_000_000L
 private const val HOUR_S = 3_600L
 private const val WAIT_MS = 30_000L
@@ -69,7 +74,13 @@ class SessionLimitSurvivesRestartTest {
         append("}")
     }
 
-    private fun listing(rowsBeforeRestart: List<String>): Map<String, JsonObject> {
+    /** The listing over [rowsBeforeRestart]: the sessions run on the head, or with [onDoor] on the gateway's door in a
+     *  daemon with no heads, where the rows are its provider's. */
+    private fun listing(
+        rowsBeforeRestart: List<String>,
+        onDoor: Boolean = false,
+        totals: SessionTotals? = null,
+    ): Map<String, JsonObject> {
         val perf = tmp.resolve("claudex-perf.jsonl")
         Files.writeString(perf, rowsBeforeRestart.joinToString("\n", postfix = "\n"))
         val sessions = Files.createDirectories(tmp.resolve("sessions"))
@@ -80,20 +91,22 @@ class SessionLimitSurvivesRestartTest {
         val paths = StatePaths(baseOverride = tmp.resolve("state"))
         val mgmt = MgmtKey(paths)
         // the restart: a fresh PerfStats over the file the earlier daemon left, with nothing noted in memory
+        val books = mapOf("claudex" to managed(PerfStatsSource(PerfStats(perf, totals = totals))))
         val control = controlServerFor(
             port = 0,
-            heads = mapOf("claudex" to managed(PerfStatsSource(PerfStats(perf)))),
+            heads = if (onDoor) emptyMap() else books,
             config = ConfigService(paths),
             runtime = ControlRuntime(
                 sessions = SessionRegistry(
                     sessionsDir = sessions,
-                    routeOf = { SessionRoute.Head("claudex") },
+                    routeOf = { if (onDoor) SessionRoute.Door(DOOR) else SessionRoute.Head("claudex") },
                     pidAlive = { true },
                     clock = { NOW_MS },
                 ),
             ),
             auth = ControlAuth(mgmtKey = mgmt, log = { }),
         )
+        if (onDoor) control.fixture.gatewayBooks = providerBooks(books)
         runBlocking { control.start() }
         val client = HttpClient(CIO)
         try {
@@ -159,6 +172,35 @@ class SessionLimitSurvivesRestartTest {
         assertNull(listed.getValue(WENT_THROUGH)["ended_by"], "a request that went through after it clears it")
     }
 
+    @Test
+    fun `a door session says its login, turns and served model with no head configured`() {
+        val now = System.currentTimeMillis()
+        val totals = SessionTotals(tmp.resolve("claudex-session-totals.json"), TurnPrice(null))
+        val spent = mapOf(PerfKeys.IN_TOKENS to 100L, PerfKeys.OUT_TOKENS to 10L)
+        repeat(2) { totals.add(LIMITED.take(8), "gpt-5.6-sol", spent, now - 60_000) }
+        try {
+            val listed = listing(listOf(row(LIMITED, "ok", now - 60_000)), onDoor = true, totals = totals)
+
+            val read = listOf("head", "account", "account_provider", "turns", "served_model")
+                .map { listed.getValue(LIMITED).getValue(it).jsonPrimitive.content }
+            assertEquals(listOf("door", "primary", "claudex", "2", "gpt-5.6-sol"), read)
+            assertNull(listed.getValue(WENT_THROUGH)["account_provider"], "the gateway served it nothing")
+        } finally {
+            totals.flushNow()
+        }
+    }
+
+    @Test
+    fun `a door session at its provider's limit reads At limit with no head configured`() {
+        val now = System.currentTimeMillis()
+        val resetS = now / 1_000 + HOUR_S
+        val listed = listing(listOf(row(LIMITED, "error:plan-limit", now - 60_000, resetS)), onDoor = true)
+
+        val ended = listed.getValue(LIMITED).getValue("ended_by").jsonObject
+        assertEquals("error:plan-limit", ended.getValue("outcome").jsonPrimitive.content)
+        assertEquals(resetS * 1_000, ended.getValue("reset_ms").jsonPrimitive.longOrNull)
+    }
+
     private fun managed(perf: PerfStatsSource): ManagedHead = ManagedHead(
         head = object : Head {
             override val key = "claudex"
@@ -184,5 +226,6 @@ class SessionLimitSurvivesRestartTest {
             perf = perf,
         ),
         usageWarning = UsageWarningSource { UsageWarning(warnPct = 80, warnTokens5h = 0) },
+        authSurface = HeadAuthSurface(authKind = "chatgpt-oauth"),
     )
 }

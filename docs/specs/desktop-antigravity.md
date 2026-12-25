@@ -33,7 +33,7 @@ Two distinct paths run unmodified `agy acp`, and both uphold the same core bound
     never `session/resume`) is the bounded local skill index (see "Local skills").
   - **Desktop Chat HTTP Door (`AntigravityDoorEngine` / `DoorAgyRequest.kt`):** passes `append = null` to `AgyOpener`
     (nothing is appended via `_meta.antigravity.systemPrompt.append`). Instead, on a fresh or recovered ACP session
-    (`processedMessages == 0`), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's top-level `system`
+    (one that has completed no turn yet), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's top-level `system`
     prompt / Project instructions (`SYSTEM_PREFIX = "System instructions:\n"`) and prior conversation history
     (`HISTORY_PREFIX = "Conversation so far:\n\n"`) to the opening `session/prompt` user message. All built-in `agy`
     shell/filesystem permissions are denied by `DoorToolPermission`; only one-time (`allow_once`) calls to registered
@@ -175,9 +175,12 @@ to `/door/v1/messages` and `/door/v1/messages/count_tokens` over HTTP using Desk
   bounded pool (default 8 sessions, 10-minute idle TTL) of unmodified `agy acp` processes, each in an empty scratch
   directory (`AgyFolders().make()`). `AgyOpener` receives `append = null` (nothing appended to `agy`'s system prompt via
   `_meta.antigravity.systemPrompt.append`). On the opening prompt of a fresh or evicted ACP session
-  (`processedMessages == 0`), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's `system` prompt /
+  (one that has completed no turn yet), `DoorAgyRequestParser.buildOpeningPrefix` prepends Desktop Chat's `system` prompt /
   Project instructions (`System instructions:\n...`) and any earlier conversation turns (`Conversation so far:\n\n...`)
-  to the user prompt text.
+  to the user prompt text. A session is reused only when the request repeats exactly what it already heard and answered
+  (system prompt, every message and agy's own answer, compared by digest in `DoorAgyTranscript`) plus one new message,
+  and only while its agy process still runs; any other request gets a fresh session with the full opening prefix. A
+  model agy does not offer fails the turn, and so does a signed-out agy, each with its reason.
 - **Strict tool isolation (`DoorToolPermission` + `DoorToolBridge`):** denies every built-in `agy` shell/filesystem
   tool, colliding native tool name, foreign MCP server, and request lacking a one-time `allow_once` option. Only
   registered Desktop Chat tools (`mcp_chat_<tool>`) exposed over the session's virtual loopback MCP server are approved

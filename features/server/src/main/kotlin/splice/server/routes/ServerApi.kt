@@ -23,7 +23,6 @@ import splice.server.keys.KeyImport
 import splice.server.keys.KeyImportReader
 import splice.server.keys.ServiceGrantReader
 import splice.server.profile.KeyRequest
-import splice.server.profile.PersonSettings
 import splice.server.profile.SIGNIN_SOURCE
 import splice.server.profile.ServerKey
 import splice.server.profile.ServerKeys
@@ -104,7 +103,7 @@ public class KeyApi(
     private suspend fun keepImport(asked: KeyImport, actor: AuditActor): ServerAnswer {
         val row = keys.importKey(asked)
             ?: return ServerAnswer.Refused(HttpStatusCode.Conflict, "that key hash or prefix already exists")
-        asked.team?.let { team -> people?.set(row.person, PersonSettings(team = team)) }
+        asked.team?.let { team -> people?.set(row.person) { it.copy(team = team) } }
         audit?.record(
             actor,
             "key.import",

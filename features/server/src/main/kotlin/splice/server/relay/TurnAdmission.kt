@@ -99,6 +99,8 @@ internal class TurnAdmission(
             }
         }
         val slot = held.intoSlot(turn.answered)
+        // Before the body is read: a turn refused for its body gives its places back in time as well.
+        parts.limits.load.answers.frees(call, slot)
         try {
             val prepared = relay.prepare() ?: return
             val refused = slot.reserve(turn.command, prepared.model, turn.id) ?: parts.limits.charge(turn.person)
@@ -114,7 +116,7 @@ internal class TurnAdmission(
     suspend fun beforeDoor(call: ApplicationCall, key: ServerKey): HeldPlaces? {
         val principal = TurnIdentity.of(call, key)
         return when (val asked = takePlaces(principal.person)) {
-            is LimitVerdict.Admitted -> asked.place
+            is LimitVerdict.Admitted -> asked.place.also { parts.limits.load.answers.frees(call, it) }
             is LimitVerdict.Refused -> {
                 val turn = parts.books.turns.arrived(principal, UnroutedDoor, ROUTE_MESSAGES)
                 try {

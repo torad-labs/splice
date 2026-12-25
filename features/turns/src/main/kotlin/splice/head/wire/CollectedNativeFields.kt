@@ -45,6 +45,13 @@ internal class CollectedNativeFields {
         keep(index, native.extensions(event, "type", "index"))
     }
 
+    /** Forgets the fields of every block from [first] on, whose blocks were dropped. */
+    internal fun dropFrom(first: Int) {
+        val dropped = blocks.filterKeys { it >= first }
+        retainedBytes -= dropped.values.sumOf { HeapJson.bytes(it) }
+        blocks.keys.removeAll(dropped.keys)
+    }
+
     internal fun delta(index: WireBlockIndex) {
         val event = native.current("content_block_delta") ?: return
         keep(index, native.extensions(event, "type", "index", "delta"))

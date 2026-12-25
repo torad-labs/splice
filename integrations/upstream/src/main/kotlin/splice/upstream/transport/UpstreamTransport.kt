@@ -36,8 +36,6 @@ import okhttp3.Dispatcher
 import okhttp3.Protocol
 import splice.core.util.LogSink
 import splice.upstream.ProviderProbe
-import splice.upstream.RetryBackoff
-import splice.upstream.Waiter
 import splice.upstream.observability.UpstreamHttpRuntime
 import splice.upstream.observability.UpstreamHttpRuntimeSource
 import java.util.concurrent.ExecutorService
@@ -114,8 +112,9 @@ public class UpstreamTransport(private val trust: X509TrustManager? = null) {
                 this.dispatcher = threads.asCoroutineDispatcher()
                 config {
                     // HTTP/1.1 only — parity with the CIO and JDK lineages (undici allowH2:false):
-                    // one stream per connection, cancel-safe; the app-level retry loop already
-                    // owns connect retries. The JDK engine this replaced was chosen over ktor CIO
+                    // one stream per connection, cancel-safe; the app-level retry loop
+                    // owns every re-send (RequestSendState keeps OkHttp from making its own).
+                    // The JDK engine this replaced was chosen over ktor CIO
                     // because CIO's socket writer busy-spun on a non-writable upstream socket
                     // (macOS/kqueue, 2026-07-18); OkHttp blocks a virtual thread per call instead,
                     // and the 1000-stream load test is the gate that says it scales.
@@ -191,10 +190,6 @@ public class UpstreamTransport(private val trust: X509TrustManager? = null) {
             maxRequestsPerHost = UPSTREAM_MAX_REQUESTS
         }
 
-    /** [defaultBackoff] over a curve read at every sleep, so a widened cap or base governs the next attempt. */
-    public fun liveBackoff(waiter: Waiter, curve: LiveRetryCurve): RetryBackoff =
-        LiveUpstreamBackoff(waiter, curve).backoff()
-
     public fun reachabilityProbe(
         url: String,
         timeoutMs: Long = REACHABILITY_PROBE_TIMEOUT_MS,
@@ -228,31 +223,6 @@ private const val CONNECT_TIMEOUT_MS = 10_000L
 // The same, for an http:// upstream with no port (a gateway on the LAN): dialing 443 there is refused, which the
 // probe reads as a dead path and ends a model that is thinking in silence on a live one.
 
-// V4-100: these five numbers are the single source, which is the point rather than a widening.
-// UpstreamClient next door re-typed them as its own private consts, because it budgets a curve
-// before sleeping it and could not read these; a re-typed number is one that can drift, and the
-// drift would be silent in exactly the wrong direction — UpstreamClient would approve a wait the
-// curve then exceeds. It reads THESE now, so the budget check and the sleep read one number.
-//
-// V4-122 item 9: INTERNAL, which is that same single-sourcing seen from the other side. The one
-// reader is UpstreamClient in THIS module, so `public` declared a surface no other module consumes —
-// exactly what checks/public-surface.py reds as unjustified, and the first remedy it names is this
-// one. Narrowing was checked before it was made: the only match for any of the five outside
-// :upstream is HostedServer.kt's own private BACKOFF_BASE_MS = 5_000L, a different declaration
-// with a different value, so no consumer is cut off. Single-sourcing is untouched either way.
-//
-// V4-210 read the generic curve's three from the retryBackoff* knobs' defaults; those knobs retired in 0.4.0
-// (failure-handling slice 4), so the numbers are consts here again: 200 ms, doubling to a 10 s cap, ±10% jitter, the
-// curve an unpredicted failure fell onto. RetryEngine now names every wait from what failed (RetryBudgets).
-// why: the generic curve's first wait, which each later attempt doubles.
-internal const val DEFAULT_BACKOFF_BASE_MS: Long = 200L
-
-// why: the generic curve's ceiling, so a long run of failures never waits past 10 s between two of them.
-internal const val DEFAULT_BACKOFF_CAP_MS: Long = 10_000L
-
-// why: ±10% around each wait, so many clients that failed together do not all retry in the same instant.
-internal const val DEFAULT_JITTER_PCT: Int = 10
-
 // V4-141: the in-flight ceiling for OkHttp's Dispatcher, total and per host — the same number the
 // load test drives (1000 streams against one mock host), with headroom. It replaces a default of 5
 // per host that no test would have caught short of the load test, which is why it is pinned.
@@ -263,7 +233,7 @@ internal const val UPSTREAM_MAX_REQUESTS: Int = 4096
 // KeepaliveSocketFactory now SETS it, with the keepalive timings, on every socket before it connects,
 // and the once-per-JVM line reports what is set rather than what cannot be read. Still a JVM-wide
 // guard so N heads sharing one daemon log it once, not N times each time a head is assembled;
-// injectable like the backoff seams above (and UpstreamClient's clock seam), so a test can pin its
+// injectable like RetryPacing's waiter (and UpstreamClient's clock seam), so a test can pin its
 // own guard instead of sharing process-wide state with every other direct defaultClient() caller
 // (UpstreamClientConnectTimeoutTest calls it too, for its own real-socket connect-timeout probe).
 // FILE SCOPE ON PURPOSE: the guard is JVM-wide BY CONTRACT — as an UpstreamTransport field, every

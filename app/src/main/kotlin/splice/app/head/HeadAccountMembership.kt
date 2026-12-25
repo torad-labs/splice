@@ -81,6 +81,16 @@ internal class HeadAccountMembership(
             pool.members = pool.members.filter { it.label != label }.ifEmpty { listOf(fallback) }
             publishAccounts(wired.liveAccounts.filter { it.label != label })
         }
+        if (!isFollower) sharedPools.forgetPolicy(key, pool, label)
+    }
+
+    /** Another head's login may carry the same label, so the pin and order go only when the login leaving is one
+     *  this pool holds. */
+    override fun sourceWithdraws(source: String, label: String) {
+        val leaving = assembly.claudeAccounts(source, wired.auth).firstOrNull { it.label == label } ?: return
+        if (pool.members.any { it.label == label && it.auth === leaving.auth }) {
+            sharedPools.forgetPolicy(key, pool, label)
+        }
     }
 
     override fun publish() = update()

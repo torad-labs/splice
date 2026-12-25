@@ -42,6 +42,47 @@ export const launchArms: readonly Arm[] = [
     },
   },
   {
+    // curl gives 127.0.0.1 no exemption from the proxy variables. A shell behind a company proxy failed the handshake
+    // with a healthy daemon, and `splice peer mcp`, which goes on to its ping without one, sent the management key to
+    // the proxy in clear text. A proxy named in ~/.curlrc is the same mistake.
+    name: "a proxy in the environment or in ~/.curlrc never gets the launcher's requests to the daemon",
+    run: async (ctx) => {
+      let proxied = "";
+      const proxy = Bun.listen({
+        hostname: "127.0.0.1",
+        port: 0,
+        socket: {
+          data(socket, chunk) {
+            proxied += chunk.toString();
+            socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+          },
+        },
+      });
+      const url = `http://127.0.0.1:${proxy.port}`;
+      const curlrc = join(ctx.env.HOME!, ".curlrc");
+      const verbs: readonly (readonly [string, readonly string[]])[] = [["test", []], ["splice", ["peer", "mcp"]]];
+      try {
+        for (const source of ["environment", "curlrc"]) {
+          if (source === "curlrc") writeFileSync(curlrc, `proxy = "${url}"\n`);
+          const env = source === "environment" ? { http_proxy: url, ALL_PROXY: url } : {};
+          for (const [head, argv] of verbs) {
+            ctx.daemon.forget();
+            const run = await ctx.launch({ ...ctx.harness, ...env, SPLICE_HEAD: head }, argv);
+            const label = `${head} ${argv.join(" ")} with a proxy in its ${source}`;
+            if (proxied !== "") return `${label} sent the proxy ${JSON.stringify(proxied)}`;
+            if (run.code !== 0) return `${label} failed: ${run.output}`;
+            const received = head === "test" ? ctx.daemon.lastLaunch : ctx.daemon.lastRelay;
+            if (received?.authorization !== "Bearer test-key") return `${label} never reached the daemon: ${run.output}`;
+          }
+        }
+        return null;
+      } finally {
+        proxy.stop(true);
+        rmSync(curlrc, { force: true });
+      }
+    },
+  },
+  {
     // The recipe is read with `read`, one record per line, and a value's backslash, newline and carriage return are
     // written \\, \n and \r (LaunchRecipeLines.kt). An empty word, a trailing newline, a word that curl would read as
     // a file name and a word with spaces at both ends are the ones a shell loses first.

@@ -233,13 +233,20 @@ internal class ResponsesStreamTranslator(
      *  each pinned by a neighbor: a stream with no completed response is the TEAR path
      *  (ToolSalvage owns it — latching here nulled the poison-tear partial), and a completed
      *  block that never saw an args event keeps its pre-fix Success (the undeclared-tool capture
-     *  pin; the .done paths still latch {} when a done event arrives). */
+     *  pin; the .done paths still latch {} when a done event arrives).
+     *
+     *  A response that stopped on max_output_tokens cut its arguments: they are not the backend's corrupt
+     *  JSON, whichever close path met them first, and a re-send meets the same cap. The turn ends on the
+     *  cap instead, as the passthrough twin's does. */
     private fun latchSweptToolBlocks(state: ResponsesTurnState) {
-        if (state.finalResponse == null || state.toolArgsInvalid != null) return
+        if (state.finalResponse == null) return
+        val capped = state.incomplete && !state.contentFiltered
         val frames = ResponsesFrameParse()
-        state.toolArgsInvalid = state.blocks.values.firstNotNullOfOrNull { block ->
-            if (block.tool && block.sawDelta) frames.invalidToolArgsReason(block.args.toString()) else null
-        }
+        val invalid = state.toolArgsInvalid ?: state.blocks.values
+            .filter { it.tool && (it.sawDelta || capped) }
+            .firstNotNullOfOrNull { frames.invalidToolArgsReason(it.args.toString()) }
+        state.callCut = capped && invalid != null
+        state.toolArgsInvalid = invalid.takeUnless { capped }
     }
 
     /** RC-1 capture: only a SUCCESSFUL tool-use round seeds the reasoning cache — the client

@@ -33,10 +33,11 @@ internal enum class Refusal(val key: String) {
      *  their say-so. */
     DRAFT("draft"),
 
-    /** The screen no longer shows the choice the page drew under the click, so nothing was pressed. */
+    /** The screen no longer shows the choice or the prompt the page drew under the click, so nothing was pressed. */
     SCREEN_MOVED("screen_moved"),
 
-    /** A turn is running, which ending the session would cut: shown to the person, ended only on their say-so. */
+    /** A turn or background work is running, which ending the session would cut: shown to the person, ended only on
+     *  their say-so. */
     WORKING("working"),
 
     /** The manager (ManagerSession): no head named, or none splice runs by that key. */

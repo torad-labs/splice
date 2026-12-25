@@ -3,15 +3,15 @@
   "properties": {
     "title": {
       "type": "string",
-      "description": "Short imperative action label under 60 characters for the suggested task chip and spawned session title."
+      "description": "Short imperative action label under 60 characters for the suggested task card."
     },
     "prompt": {
       "type": "string",
-      "description": "Self-contained initial prompt for the spawned session, including file paths and enough context to act independently."
+      "description": "Self-contained prompt for the follow-up, including file paths and enough context to act independently."
     },
     "tldr": {
       "type": "string",
-      "description": "One or two plain-English sentences explaining what was noticed in this session and what the follow-up session will do, without file paths or code."
+      "description": "One or two plain-English sentences explaining what was noticed in this session and what the follow-up will do, without file paths or code."
     },
     "cwd": {
       "type": "string",

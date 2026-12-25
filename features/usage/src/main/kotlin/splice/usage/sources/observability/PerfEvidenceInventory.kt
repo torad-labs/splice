@@ -6,10 +6,7 @@ import splice.core.util.HandledFailures
 import splice.head.perf.RequestEvidenceFormat
 import splice.head.perf.RequestEvidenceProofFormat
 import splice.head.perf.RequestEvidenceRetention
-import splice.usage.perf.history.PerfEvidenceCoverageProof
 import splice.usage.sources.observability.cursor.PerfCursorInventory
-import splice.usage.sources.observability.cursor.PerfCursorSegment
-import splice.usage.sources.observability.cursor.PerfCursorWork
 import splice.usage.sources.observability.cursor.PerfReadIssue
 import splice.usage.sources.observability.cursor.PerfReadRefusal
 import java.io.IOException
@@ -22,7 +19,18 @@ import java.nio.file.Path
 internal class PerfEvidenceInventory(private val directory: Path) {
     val fingerprints = PerfCursorInventory(directory.resolve("evidence"), null)
 
-    fun candidates(head: String?): List<Path> {
+    /** The retained segments that can hold an event from [sinceMs] on. */
+    fun candidates(head: String?, sinceMs: Long): List<Path> = retained(head).filter { reaches(it, sinceMs) }
+
+    fun resolve(fileName: String): Path = directory.resolve(fileName)
+
+    /** Whether [path] can hold an event from [sinceMs] on: every event in it is older than its last write. */
+    fun reaches(path: Path, sinceMs: Long): Boolean {
+        val written = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis()
+        return RequestEvidenceFormat.eventsBefore(written) > sinceMs
+    }
+
+    private fun retained(head: String?): List<Path> {
         if (!Files.exists(directory)) return emptyList()
         return try {
             val files = Files.newDirectoryStream(directory).use { entries ->
@@ -45,49 +53,30 @@ internal class PerfEvidenceInventory(private val directory: Path) {
         }
     }
 
-    fun certified(proof: PerfEvidenceCoverageProof, work: PerfCursorWork): List<Pair<Path, PerfCursorSegment>> =
-        proof.prefixes.map { prefix ->
-            if (RequestEvidenceFormat.headOf(
-                    prefix.fileName,
-                ) == null
-            ) {
-                throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_INVALID)
-            }
-            val path = directory.resolve(prefix.fileName)
-            if (!Files.isRegularFile(
-                    path,
-                    LinkOption.NOFOLLOW_LINKS,
-                )
-            ) {
-                throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_MISSING)
-            }
-            if (fingerprints.digest(
-                    path,
-                    prefix.end,
-                    work,
-                ) != prefix.digest
-            ) {
-                throw PerfReadRefusal(PerfReadIssue.EVIDENCE_PROOF_SEGMENT_CHANGED)
-            }
-            path to PerfCursorSegment(prefix.digest, prefix.fileName, null, prefix.end, prefix.digest)
-        }
+    /** The time before which expiry has deleted events, or null when the writer has recorded none. */
+    fun expiredBeforeMs(): Long? = retention().kept?.expiredBeforeWriteMs?.let(RequestEvidenceFormat::eventsBefore)
 
     fun issues(): List<PerfIssue> {
+        val read = retention()
+        return read.kept?.let(::retentionIssues) ?: listOf(PerfIssue(checkNotNull(read.issue), EVIDENCE_SOURCE))
+    }
+
+    private fun retention(): PerfRetentionRead {
         val path = directory.resolve(RequestEvidenceFormat.RETENTION_FILE)
-        if (!Files.exists(path)) return listOf(PerfIssue("evidence_retention_unknown", EVIDENCE_SOURCE))
+        if (!Files.exists(path)) return PerfRetentionRead(issue = RETENTION_UNKNOWN)
         return try {
             val bytes = Files.newInputStream(path).use { it.readNBytes(MAX_RETENTION_BYTES + 1) }
             if (bytes.size > MAX_RETENTION_BYTES) throw IOException("evidence retention metadata limit")
-            retentionIssues(Json.decodeFromString<RequestEvidenceRetention>(bytes.toString(Charsets.UTF_8)))
+            PerfRetentionRead(Json.decodeFromString<RequestEvidenceRetention>(bytes.toString(Charsets.UTF_8)))
         } catch (failure: NoSuchFileException) {
             HandledFailures.record("perf_evidence_inventory.retention_missing", failure)
-            listOf(PerfIssue("evidence_retention_unknown", EVIDENCE_SOURCE))
+            PerfRetentionRead(issue = RETENTION_UNKNOWN)
         } catch (failure: IOException) {
             HandledFailures.record("perf_evidence_inventory.retention_io", failure)
-            listOf(PerfIssue("evidence_retention_read_error", EVIDENCE_SOURCE))
+            PerfRetentionRead(issue = "evidence_retention_read_error")
         } catch (failure: IllegalArgumentException) {
             HandledFailures.record("perf_evidence_inventory.retention_malformed", failure)
-            listOf(PerfIssue("evidence_retention_malformed", EVIDENCE_SOURCE))
+            PerfRetentionRead(issue = "evidence_retention_malformed")
         }
     }
 
@@ -111,7 +100,11 @@ internal class PerfEvidenceInventory(private val directory: Path) {
     }
 }
 
+/** The retention manifest, or why it could not be read. */
+private data class PerfRetentionRead(val kept: RequestEvidenceRetention? = null, val issue: String? = null)
+
 internal const val EVIDENCE_SOURCE = "request_evidence"
+private const val RETENTION_UNKNOWN = "evidence_retention_unknown"
 
 // Read at most 4 KiB of scalar retention counters before decoding the evidence-loss manifest.
 private const val MAX_RETENTION_BYTES = 4_096

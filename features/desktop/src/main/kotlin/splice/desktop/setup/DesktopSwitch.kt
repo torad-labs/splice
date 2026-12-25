@@ -78,10 +78,10 @@ public class DesktopSwitch(
             "Claude Desktop is set up on splice: all of it (Chat, Cowork and the Code tab) runs on the door " +
                 "at $door, with nothing to paste.$replaced $REOPEN$tidied"
         } else {
-            app.putInIsolated(door)
+            val open = app.putInIsolated(door)
             records.update { it.copy(on = true, defaultModel = chosen, replaced = null, remoteDoor = null) }
             app.publish(door, lineup, chosen)
-            "$ISOLATED_ON_SAID$tidied"
+            "Claude (Splice) gateway mode is on. $open; your regular Claude Desktop stays untouched$tidied"
         }
         DesktopAct.Done(said, "$chosen ($why)")
     }
@@ -242,11 +242,6 @@ private const val NOT_CURRENT = "Claude Desktop's configuration could not be kep
 
 // What `off` says of a door an older splice opened through Desktop's environment variables.
 private const val OFF_OLD = "Desktop is off: the door refuses the Code tab's turns."
-
-// What default `splice desktop on` says once isolated Claude (Splice) gateway mode is configured.
-private const val ISOLATED_ON_SAID =
-    "Claude (Splice) gateway mode is on. Open Claude (Splice) in Applications (or `splice launch claude-desktop`); " +
-        "your regular Claude Desktop stays untouched"
 
 // Why `on --door` is refused beside --replace-default: another machine's door is for Claude (Splice) alone.
 public const val REMOTE_BESIDE_ONLY: String = "--door puts Claude (Splice) on another machine's door and leaves your " +

@@ -106,7 +106,7 @@ class ClaudeLivePoolMembershipTest {
         ClaudeCredentialProfiles(paths.stateDir, {}).observed(key, ClaudeAccountIdentity("account-$label", null))
     }
 
-    private fun added(label: String) {
+    private suspend fun added(label: String) {
         val pending = folders.pending(HEAD, label)
         write(pending.directory, label)
         assertTrue(folders.land(pending) is ClaudeAccountLanding.Added)

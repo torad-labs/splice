@@ -101,11 +101,12 @@ internal class HolderSettlement(
         barrier = null
     }
 
+    /** A cancellation settles the request it names once the server has it: MCP lets the server leave it unanswered. */
     private fun queueForward(line: String, recorded: Boolean) {
         val key = HolderProtocol.forward(line)?.takeIf { recorded }
         when {
             !room(line) -> notices.fail()
-            key == null -> appendServer(line, null)
+            key == null -> appendServer(line, HolderProtocol.cancelled(line))
             else -> when (evidence.admit(key)) {
                 ForwardRetention.ADMITTED -> appendServer(line, null)
                 ForwardRetention.DUPLICATE -> evidence.terminal(key)?.let { notices.add(HolderControlWire.settled(it)) }

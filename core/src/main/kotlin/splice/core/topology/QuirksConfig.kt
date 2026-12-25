@@ -19,6 +19,21 @@ package splice.core.topology
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+// why: the heap one script is given when code_mode_heap is unset.
+public const val CODE_MODE_HEAP_MB: Int = 512
+
+// why: the budget for all scripts when code_mode_memory_mb is unset.
+public const val CODE_MODE_MEMORY_MB: Long = 24_576
+
+// why: protocol buffers, native metadata and thread stacks of the host process.
+public const val CODE_MODE_HOST_RESERVE_MB: Long = 128
+
+// why: one script is charged its heap and one more heap-sized collection or copy allocation.
+public const val CODE_MODE_HEAPS_PER_CELL: Long = 2
+
+// why: native metadata and execution stacks of one script, outside its heap.
+public const val CODE_MODE_CELL_RESERVE_MB: Long = 64
+
 /** The finite quirk surface of the openai dialects — everything a vendor varies without code. */
 @Serializable
 public data class QuirksConfig(
@@ -134,7 +149,8 @@ public data class QuirksConfig(
     /** Remap Anthropic thinking config into Kimi's adaptive-thinking + output_config.effort ladder.
      *  OFF forwards the client's `thinking` verbatim and leaves `output_config` to the client. */
     @SerialName("map_thinking_adaptive") val mapThinkingAdaptive: Boolean? = null,
-    /** Drop temperature/top_p/top_k when a live probe shows the endpoint rejects them. */
+    /** Drop temperature/top_p/top_k when a live probe shows the endpoint rejects them. Read by the passthrough and
+     *  chat dialects; a chat request never carries top_k. */
     @SerialName("strip_sampling_params") val stripSamplingParams: Boolean? = null,
     /** V4-41: may a mid-stream re-anchor resume this upstream by APPENDING the salvaged answer as a
      *  trailing assistant message? A VENDOR FACT, so it is measured per provider and never assumed:
@@ -178,6 +194,21 @@ public data class QuirksConfig(
             throw TopologyRuleViolation(
                 "code_mode_memory_mb",
                 "[providers.*.quirks] code_mode_memory_mb must be positive",
+            )
+        }
+        if (codeModeWorkers != null && codeModeWorkers <= 0) {
+            throw TopologyRuleViolation("code_mode_workers", "[providers.*.quirks] code_mode_workers must be positive")
+        }
+        if (codeModeHeapMb != null && codeModeHeapMb <= 0) {
+            throw TopologyRuleViolation("code_mode_heap", "[providers.*.quirks] code_mode_heap must be positive")
+        }
+        val heapMb = codeModeHeapMb ?: CODE_MODE_HEAP_MB
+        val smallestMb = CODE_MODE_HOST_RESERVE_MB + CODE_MODE_HEAPS_PER_CELL * heapMb + CODE_MODE_CELL_RESERVE_MB
+        if ((codeModeMemoryMb ?: CODE_MODE_MEMORY_MB) < smallestMb) {
+            throw TopologyRuleViolation(
+                if (codeModeMemoryMb != null) "code_mode_memory_mb" else "code_mode_heap",
+                "[providers.*.quirks] code mode cannot run any script: code_mode_heap = $heapMb needs " +
+                    "code_mode_memory_mb of at least $smallestMb",
             )
         }
         if (compactEffort != null) {

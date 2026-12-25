@@ -100,8 +100,7 @@ internal class LaunchPrep(
         // V4-276: a launch never writes a head's .credentials.json. V4-129 copied the selected stored
         // login over it here, and Claude Code's refresh tokens rotate, so every launch put back a
         // superseded token and upstream revoked the login (V4-237, V4-250). The live login is
-        // Claude Code's own; `splice login <claude-head> --label` (ClaudeLogins.login) is the one
-        // place a stored login is put back, with the head idle and the live one saved first.
+        // Claude Code's own, and nothing puts a stored one back.
         // V4-115 AFTER the materialize, never before: the materializer is what guarantees
         // <configDir>/projects is a REAL head-owned directory (ProjectsLink un-links one an earlier
         // launch pointed elsewhere). Copying first would write through the very link this row removes.

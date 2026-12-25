@@ -30,6 +30,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import splice.core.config.Knob
 import splice.core.util.SafeFailureText
 import java.io.IOException
 
@@ -95,9 +96,11 @@ public class McpSharing(
     private val rootsBound: McpRootsVerdicts? = null,
     /** The setup answer (hub step 3), `[daemon] mcp_share`, read at every plan. */
     private val shareByDefault: McpShareChoice = McpShareChoice { true },
+    /** Every entry written for a server splice runs carries it, the hub's launch files included. */
+    public val callTimeout: McpCallTimeout = McpCallTimeout(Knob.MCP_REQUEST_TIMEOUT_MS::count),
 ) {
     /** Where a client reaches a server this daemon answers, hosted as a process or answered by the daemon itself. */
-    public val endpoint: McpEndpoint = McpEndpoint(endpointPrefix, bearer)
+    public val endpoint: McpEndpoint = McpEndpoint(endpointPrefix, bearer, callTimeout)
 
     /** A hosted server asked its client for roots, so it depends on them: no later plan shares its launch tuple,
      *  and every session from the next on starts its own copy, as for a server that names a project directory. */

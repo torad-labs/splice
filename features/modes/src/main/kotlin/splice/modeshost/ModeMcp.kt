@@ -24,6 +24,7 @@ import splice.modes.api.ModeKind
 import splice.modes.api.ModeSession
 import splice.modes.api.ModeStore
 import splice.upstream.codemode.ProcessDispatchers
+import java.nio.file.Path
 
 /** The modes the daemon holds now, or null before boot assigned them and in a daemon that carries none. */
 public fun interface ModesNow {
@@ -44,20 +45,22 @@ public class ModeMcp(private val modes: ModesNow) : InProcessMcp, OwnMcpServers 
         }.filterNot(held::taken)
     }
 
-    /** The servers of the mcp modes on for [head] and offered to [caller], by name: the global ones and each served
-     *  project's own archives under their clean or repo-slugged name. */
+    /** The servers of the mcp modes on for [head] and offered to [caller], by name. Claude Desktop runs in no folder,
+     *  so it lists every served project's archives too. A launch gets its own project's alone (ModMcpLaunch). */
     override fun names(head: String, caller: String): List<String> {
         val global = on(head, caller).map { it.manifest.server }
-        val project = modes.held()?.let { daemon ->
-            ModeSessions.caller(caller)?.let { asking ->
-                daemon.projectModes?.let { jars ->
-                    jars.served()
-                        .filter { (_, mode) -> servesMcp(mode) && daemon.state(mode, head, asking).on }
-                        .map { (root, mode) -> jars.store(root, mode.manifest.server) }
-                }
-            }
-        }.orEmpty()
-        return global + project
+        if (caller != ModeCaller.DESKTOP.wire) return global
+        return global + projects(head, ModeCaller.DESKTOP).map { it.second }
+    }
+
+    /** Each served project's mcp archives on for [head] and offered to [caller]: the project's folder, and the clean
+     *  or repo-slugged name the archive is served under. */
+    public fun projects(head: String, caller: ModeCaller): List<Pair<Path, String>> {
+        val held = modes.held() ?: return emptyList()
+        val jars = held.projectModes ?: return emptyList()
+        return jars.served()
+            .filter { (_, mode) -> servesMcp(mode) && held.state(mode, head, caller).on }
+            .map { (root, mode) -> root to jars.store(root, mode.manifest.server) }
     }
 
     /** Even an off mode retains its server name: a Mod cannot take over a session's existing tool names. */

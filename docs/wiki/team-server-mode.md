@@ -185,11 +185,11 @@ drain_seconds = 90
 
 Starting and stopping the listener happens inside the running daemon, on the control plane, with no restart of splice and no change to the heads. The daemon serves the new `[server]` as soon as the reply says `started`.
 
-- **Start** (the **Start Server** button, `POST /api/server/start`; **Configure & Start Server** does the same after its save) reads `splice.toml` again, checks `[server]` as boot does, and opens the listener on `listen` with the daemon's running heads. If a server is already running, it is stopped first, the same way a stop is (it drains), and started again from the file. That is what **Restart server** does, and it is how a hand edit to a `[server]` key, such as `[server.limits]` or `[server.budgets]`, takes effect without restarting splice.
+- **Start** (the **Start Server** button, `POST /api/server/start`; **Configure & Start Server** does the same after its save) reads `splice.toml` again, checks `[server]` as boot does, and opens the listener on `listen` with the daemon's running heads. If a server is already running, it is stopped first, the same way a stop is (it drains), and started again from the file. That is what **Restart server** does, and it is how a hand edit to a `[server]` key, such as `[server.limits]` or `[server.budgets]`, takes effect without restarting splice. Two are read only when splice boots: `[server.probe]`, and a `[server.upstreams.<provider>]` table added or removed. Run `splice restart` after you change either: a start that finds one changed since the daemon booted serves, and its reply says so with `restart_required` true.
 - **Stop** (**Stop server**, `POST /api/server/stop`) closes the listener the way the daemon's own stop does: new keyed requests get the drain's 503, `GET /health` says `draining`, and answers already begun get up to `drain_seconds` to finish ([Drain at stop](#drain-at-stop)). The reply comes after the listener is closed. The rest of the daemon keeps running. A stop is not saved: `[server]` stays in `splice.toml`, so the next time the daemon boots, it serves again. To keep it off, remove `[server]` (or set `[share]`, which a server cannot run beside).
 - A live start binds `listen` itself. It does not take over a systemd socket and it does not lay one. The zero-cut arrangement in [Restarting without cutting turns](#restarting-without-cutting-turns) comes from `splice restart` as before.
 - A live start reuses the heads the daemon is already running. After you add or change a head or provider, run `splice restart` before you serve it.
-- Only in the moments of the daemon's own boot, before its heads are up, a start answers `restart splice to start team server mode` with `restart_required` true.
+- In the moments of the daemon's own boot, before its heads are up, a start answers `restart splice to start team server mode` with `restart_required` true.
 - If the listener cannot open (the address is in use, a PEM is unreadable), the reply says `server mode did not start on <listen>: <why>`, the daemon log carries `[server] not serving on <listen>: <why>`, and the rest of the daemon keeps serving ([What refuses to start](#what-refuses-to-start)). The form's save has already happened by then; fix the cause and press **Start Server**.
 
 #### Lifecycle routes on the control plane
@@ -345,7 +345,7 @@ WantedBy=sockets.target
 
 For `listen = "[::]:3443"` the line is `ListenStream=[::]:3443`. A `listen` written as a host name gets no socket unit and binds its own port, since systemd's `ListenStream=` takes an address. The daemon's unit carries the other half: `ExecReload=/bin/kill -HUP $MAINPID` tells its launcher to start the next daemon beside the running one on the same sockets, and `KillMode=mixed` leaves a stopping daemon its drain. `splice restart`, `splice upgrade` and the console's Restart take this road, and so does `systemctl --user reload splice.service`.
 
-The first `splice restart` after you add or move `[server] listen` hands the ports to systemd, and that restart stops the daemon first, so it cuts the turns in flight once:
+The first `splice restart` after you add or move `[server] listen` hands the ports to systemd, and that restart stops the daemon first, so it cuts the turns in flight once. It waits for running compactions before it does:
 
 ```text
 splice: handing splice's ports to systemd, so a restart's requests wait for the next daemon; this restart stops the daemon first
@@ -383,7 +383,7 @@ Service=splice.service
 WantedBy=sockets.target
 ```
 
-The control port is `[daemon] control_port` (3096 by default) and must match the socket. A head's socket is named `head-<key>`; a head with no socket binds its own port. A socket whose name `splice.toml` no longer has, or whose port it moved, stays with systemd and the listener binds the port the file names. The daemon refuses to boot on a hand-off it cannot trust (a name passed twice, a descriptor that is no listening TCP socket, a `server` socket on another address than `[server] listen`), listing every reason and binding nothing.
+The control port is `[daemon] control_port` (3096 by default) and must match the socket. A head's socket is named `head-<key>`; a head with no socket binds its own port. A socket whose name `splice.toml` no longer has, or whose port it moved, stays with systemd and the listener binds the port the file names. The daemon refuses to boot on a hand-off it cannot trust (a name passed twice, a descriptor that is no listening TCP socket, a `server` socket on another address than `[server] listen`), listing every reason and binding nothing. It checks the hand-off before it asks a running daemon to hand over, so a refused start leaves that daemon serving. After you move `[server] listen` to another address, the console's Restart, the restart after a console save, `splice upgrade` and a `splice restart` started inside `splice.service` are refused until `splice restart` in a terminal has laid the socket again; a reboot before that finds the old socket, and no daemon starts until you run it.
 
 ### How the old and new daemon hand over
 
@@ -416,7 +416,7 @@ splice restart
 [daemon] socket-activation: inherited=2 self-bound=0
 ```
 
-`inherited` counts the listeners served from a handed socket and `self-bound` the ones that opened their own port. A hand-off the daemon refused is logged as `[daemon] socket activation refused; nothing was bound:` with each reason, and the daemon exits 1.
+`inherited` counts the listeners served from a handed socket and `self-bound` the ones that opened their own port. A hand-off the daemon refused is logged as `[daemon] socket activation refused; nothing was bound:` with each reason, and the daemon exits 78, which the launcher does not count as a crash of the release.
 
 ## Give each person a key
 
@@ -445,7 +445,7 @@ ANTHROPIC_BASE_URL=https://gateway.team.example:3443/claude-team ANTHROPIC_API_K
 | A command the person may not use | 403 naming it. Someone neither a team nor their own setting names may use every command |
 | A splice older than `[server.client] minimum` | Answered in the conversation with the version it runs, the minimum and `splice upgrade`; reaches no model. A chat completion and a turn at the door meet the same minimum |
 
-The server keeps each key only as its SHA-256, bound to the owner ID (see [Disk and privacy](disk-and-privacy.md#credentials-and-keys)). A key's name is one line of at most 64 characters; `--expires` takes a whole number and `s`, `m`, `h`, `d` or `w`. The caps `person set` takes are whole numbers: `--inflight` and `--rpm` at 0 are no cap, and `--tpm` is above 0. They hold from the person's next turn. An admin's key also manages keys over the listener at `/server/api/keys`.
+The server keeps each key only as its SHA-256, bound to the owner ID (see [Disk and privacy](disk-and-privacy.md#credentials-and-keys)). A key's name is one line of at most 64 characters; `--expires` takes a whole number and `s`, `m`, `h`, `d` or `w`. The caps `person set` takes are whole numbers: `--inflight` and `--rpm` at 0 are no cap, and `--tpm` is above 0. `default` in place of a cap or of `--commands` takes the person's own setting back. They hold from the person's next turn. An admin's key also manages keys over the listener at `/server/api/keys`.
 
 A team whose own launcher wraps Claude Code can point the minimum at that launcher instead:
 
@@ -837,7 +837,7 @@ Each read is bounded: a file, URL answer or command output over 16 KiB, or a rea
   "last_error": null, "last_checked": "2026-11-29T10:15:00Z"}}
 ```
 
-Unless the provider opts out with `discovery = { exclude = ["*"] }`, the daemon asks each member for its ordered OpenAI model rows when it first passes a check, then waits 60 seconds between samples (each has a 5-second deadline). This runs in the background; model and readiness requests do not poll the upstream. A failed `/models` fetch keeps the last successful roster of that member's uninterrupted checked-healthy period, or stays unknown if none has succeeded. A successful empty list replaces it. Replacing a member's address or losing health invalidates that evidence; the replacement or recovered member needs a fresh successful fetch.
+Unless the provider opts out with `discovery = { exclude = ["*"] }`, the daemon asks each member for its ordered OpenAI model rows when it first passes a check, then waits 60 seconds between samples, or 5 seconds until the first list lands (each has a 5-second deadline). This runs in the background; model and readiness requests do not poll the upstream. A failed `/models` fetch keeps the last successful roster of that member's uninterrupted checked-healthy period, or stays unknown if none has succeeded. A successful empty list replaces it. Replacing a member's address or losing health invalidates that evidence; the replacement or recovered member needs a fresh successful fetch.
 
 Use `[server.probe]` to check whether members of an `openai-chat` pool, or a provider on a single `base_url`, can
 actually complete a request rather than just answer `/health`.
@@ -957,7 +957,7 @@ Set the OpenAI client's base URL to `http://127.0.0.1:3443/v1` and supply its te
 | Broken-off answer | A stream ends, after the chunks already relayed, with one `data: {"error": {…}}` event and no `[DONE]` (the OpenAI SDKs raise it); a non-streamed answer is a 502 with an error body. The log names the server that broke off |
 | Refusals | OpenAI's error shape: 401 without a live key, 429 with `Retry-After` at a cap, 503 naming the upstreams when none is up |
 | Keepalive | With `keepalive_seconds`, as a streamed turn: when the answer hasn't started within a second the stream opens and gets SSE comments, which the OpenAI SDKs skip; it ends with `data: [DONE]`. A refusal or failure after that arrives as one error event, the model server's own where it gave one. A non-streamed completion gets one JSON body and no keepalive |
-| Models | Read from the model catalog the door serves, never from the provider's own list: the provider's models after its declared rows, its `discovery` filter and its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-custom), each by the provider's own model ID, which is the ID a completion on this route sends on. A pool lists the ones a checked-healthy member lists now, as below. Requests carrying `anthropic-version` do not use these native model routes |
+| Models | Read from the model catalog the door serves, never from the provider's own list: the provider's models after its declared rows, its `discovery` filter and its [serving mode](door-and-launchers.md#which-models-a-provider-lists-latest-all-none), each by the provider's own model ID, which is the ID a completion on this route sends on. A pool lists the ones a checked-healthy member lists now, as below. Requests carrying `anthropic-version` do not use these native model routes |
 | Caps | A chat completion counts against its owner's caps like any turn. A pool applies capacity limits to the members eligible for that model |
 
 ### Native OpenAI models in a pool
@@ -977,9 +977,10 @@ splice server key create --person ann@team.example --name laptop --expires 90d [
 splice server key list [--person ann@team.example] [--json]
 splice server key revoke <prefix>
 splice server key revoke-person <owner-id>
-splice server person set <email> [--inflight N] [--rpm N] [--tpm N] [--upstream NAME] [--team NAME] [--commands a,b|all]
-splice server team set <team> --commands a,b
-splice server budget set --person <email> | --team <name> [--daily-usd N] [--monthly-usd N] [--action block|warn]
+splice server person set <email> [--inflight N|default] [--rpm N|default] [--tpm N|default] [--upstream NAME] [--team NAME] [--commands a,b|all|default]
+splice server team set <team> --commands a,b|default
+splice server budget set --person <email> | --team <name> [--daily-usd N|none] [--monthly-usd N|none] [--action block|warn]
+splice server budget remove --person <email> | --team <name>
 splice server budget list [--json]
 splice server usage rows [--since 7d | --from T --to T] [--person <email>] [--json]
 splice server usage report [--by person|team|current-team|day|model|command|device] [--since 7d | --from T --to T] [--format json|csv|md]
@@ -1113,7 +1114,7 @@ admin_cidrs = ["192.0.2.0/24"]
 
 With `admin_cidrs` set, every admin route on the listener (`/server/api/*` and `GET /server/metrics`) needs an admin key **and** a client address in one of the prefixes; it also decides whether a forward-auth caller gets the admin role. Behind a proxy, the client address comes from `X-Forwarded-For` only when the proxy is in `trusted_proxies`; a missing or invalid address is a 403. The loopback control plane is unaffected.
 
-Every administrative action is appended to `~/.splice/state/server/audit.jsonl` as `{ts, actor, action, target, details?}`, never with a key secret. Actions: `key.create`, `key.import`, `key.revoke`, `key.revoke_person`, `person.set`, `team.set`, `budget.set`. The actor is the admin's owner ID over the listener, or `control` for the control plane and CLI.
+Every administrative action is appended to `~/.splice/state/server/audit.jsonl` as `{ts, actor, action, target, details?}`, never with a key secret. Actions: `key.create`, `key.import`, `key.revoke`, `key.revoke_person`, `person.set`, `team.set`, `budget.set`, `budget.remove`. The actor is the admin's owner ID over the listener, or `control` for the control plane and CLI. The file is never rolled. Turns a [service key](#let-a-service-act-for-specific-owners) ran for someone are recorded beside it, one row each with the action `turn.delegate`, in `delegated-turns.jsonl`; `splice server audit` does not list them.
 
 ```bash
 splice server audit --tail 50          # ts  actor  action  target
@@ -1152,6 +1153,7 @@ The server's state is plain JSON and JSONL files in `~/.splice/state/server/`; t
 | `budgets.json` | The budgets set with `splice server budget set` |
 | `ledger.jsonl` | One row per request |
 | `audit.jsonl` | The admin audit log |
+| `delegated-turns.jsonl` | Which service ran each delegated turn, and for whom |
 | `cost-meters.jsonl` | Confirmed running intervals of the [external cost meters](#external-hourly-cost-meters) |
 
 Each key's last-used time is held in memory and written with the next change or once a minute, and at every stop and hand-over, so a restart loses none of it.
@@ -1199,8 +1201,9 @@ secret_key_env = "BACKUP_S3_SECRET"
 every = "1h"                          # <n> then s, m, h, d or w
 ```
 
-- A snapshot is one JSON bundle of the state files, `{version: 1, taken_at, files: {name: text}}`.
-- Snapshots `keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl` and `cost-meters.jsonl` from `~/.splice/state/server/` to `splice-state/YYYY/MM/DD/HH.json` (UTC) and `splice-state/latest.json` under the target. Keys are stored only as hashes, so no secret is in a snapshot. A folder target (`file:///dir`) writes owner-only files; a bucket target is signed with SigV4.
+- A snapshot is one JSON bundle of the state files, `{version: 2, taken_at, files: {name: text}, segments: {name: [sha256]}}`. The files that only grow (the `.jsonl` ones) are cut into segments of about 8 MiB. Each segment is uploaded once, to `splice-state/segments/<sha256>.jsonl`, and the bundle names it and holds only the lines after the last one, so a snapshot stays small however long the server runs. Every snapshot needs its segments to restore: don't expire or delete that folder. Snapshots in the older `version: 1` form still restore.
+- The first snapshot is taken as soon as the newest one in the target is `every` old, or at once when there is none, so restarts don't put backups off.
+- Snapshots `keys.json`, `people.json`, `budgets.json`, `ledger.jsonl`, `audit.jsonl`, `delegated-turns.jsonl` and `cost-meters.jsonl` from `~/.splice/state/server/` to `splice-state/YYYY/MM/DD/HH.json` (UTC) and `splice-state/latest.json` under the target. Keys are stored only as hashes, so no secret is in a snapshot. A folder target (`file:///dir`) writes owner-only files; a bucket target is signed with SigV4.
 - **Restore on a fresh disk:** when the server folder holds none of those files and `[server.backup]` is set, startup fetches `latest.json` and restores it. If the store can't be reached or authenticated, or the snapshot is corrupt, server mode refuses to start rather than start empty; the rest of the daemon keeps running. A store that has no snapshot yet starts fresh. A restore that was interrupted leaves a `.restore-in-progress` marker in the folder: the next start finishes it or refuses, and no snapshot is taken while the marker is there.
 - `splice server backup --now` (or `POST /api/server/backup`, or `POST /server/api/backup` for an admin) takes one now and prints `backed up N state file(s) to <to> (<key>)`: 409 with no `to`, 502 when the write fails.
 
@@ -1231,7 +1234,7 @@ Below it, four counts and six panels:
 | --- | --- | --- |
 | Counts | **Live keys** (keys not revoked), **Healthy upstreams** (`healthy/total` from `GET /api/server/upstreams`), **7d spend** and **Budgets over** | Read only |
 | **Keys** | Every key: lamp, person, prefix, then its name, device, source, last use and `active` or `revoked`. The source is `operator`, `signin`, `browser` or `import` | **Mint key** (person email, optional label, optional expiry such as `90d`): the key appears once in a banner with **Copy** and **Dismiss**; it is never shown again. **Import key** swaps the form for the import form ([above](#importing-a-key-from-the-page)). **Revoke** on a live key |
-| **People & Teams** | The people who hold keys, with how many are active | **Set person**: email plus any of team, upstream, in-flight, RPM and TPM; only filled fields are sent, so the others stay. **Set team**: a name and comma-separated commands. **Offboard** revokes every key of a person. Neither Revoke nor Offboard asks first |
+| **People & Teams** | The people who hold keys, with how many are active | **Set person**: email plus any of team, upstream, in-flight, RPM and TPM; only filled fields are sent, so the others stay. **Set team**: a name and comma-separated commands. **Offboard** revokes every key of a person. Neither Revoke nor Offboard asks first; when splice refuses one, the panel says so with the reason |
 | **Budgets** | Each budget with today's and this month's spend against its limits, its action and a meter, marked **Within** or **Over** | **Set budget**: scope (person or team), the email or team, daily and monthly USD (one is enough) and **block** or **warn** ([Budgets and usage](#budgets-and-usage)) |
 | **Upstreams & Availability** | The external `[server.state]` reading (`up`, `starting` or `off`, with its end time and message or last error) when one is set, a `Dynamic: <providers>` badge for each `[server.upstreams.<provider>]` source, and each pooled upstream with its health lamp, `provider / name`, URL and requests in flight. With no pool the panel says `No pooled upstreams configured (serving single provider URLs directly).` | Read only |
 | **Usage · 7 d** | The last seven days, grouped by the switch at the top: **person**, **team**, **model** or **command**. Each row names its group (the report's `key`), its requests, prompt plus completion tokens with the cached part, and its cost | Switch the grouping |

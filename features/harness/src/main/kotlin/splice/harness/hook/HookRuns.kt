@@ -2,6 +2,9 @@
 // manifests decide, each under its own time limit, and a failure lets the turn go on unless its manifest says closed.
 package splice.harness.hook
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +39,8 @@ internal class HookRuns(
     private val port: ModeHookPort,
     private val http: HttpWorker,
     private val mcp: McpWorker,
+    /** The scope a mode's own hook runs in, which outlives the turn that called it: the head's harness's own. */
+    private val scope: CoroutineScope,
     private val log: LogSink,
 ) {
     private val wire = HookWire()
@@ -94,7 +99,7 @@ internal class HookRuns(
         body: JsonObject,
         call: HookCall,
     ): HookWireAnswer = when (val worker = spec.worker) {
-        is HookWorker.InProcess -> HookWireAnswer.Parsed(worker.run.run(call))
+        is HookWorker.InProcess -> HookWireAnswer.Parsed(inProcess(worker.run, call))
         is HookWorker.Http -> {
             val target = CapabilityWorker.Http(worker.url, worker.authEnv)
             ended(http.call(target, payload(moment, session, body), WorkerProgress { }), spec.mode)
@@ -104,6 +109,17 @@ internal class HookRuns(
             val tool = McpToolCall(payload(moment, session, body), meta(moment, session, spec.mode))
             val answered = mcp.call(target, head, session.folder?.let(Path::of), tool, WorkerProgress { })
             ended(answered, spec.mode)
+        }
+    }
+
+    /** A mode's own code may block past its limit, and need not heed the interrupt it then gets: the turn waits for it
+     *  from outside, so it goes on at the limit whether or not the code has stopped. */
+    private suspend fun inProcess(run: HookRun, call: HookCall): HookAnswer {
+        val work = scope.async { runInterruptible { run.run(call) } }
+        return try {
+            work.await()
+        } finally {
+            work.cancel()
         }
     }
 

@@ -145,9 +145,10 @@ public class AskRound {
     }
 }
 
-/** One-way cache key for a model-list request: the asked URL, the headers sent (case-insensitive, credential
- *  included) and the dialect's reading. Keys that send one endpoint the same request share one kept list on disk,
- *  and no credential ever appears in a filename or log line. */
+/** One-way key a kept model list is filed under: the asked URL, the headers that identify the request
+ *  (case-insensitive; a renewable token is named by its login, ModelsProbe.keptAs) and the dialect's reading. Keys that
+ *  ask one endpoint as one account share one kept list on disk, and no credential ever appears in a filename or log
+ *  line. */
 internal object RosterRequestKey {
     fun of(url: String, headers: Map<String, String>, dialect: Dialect): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -160,7 +161,7 @@ internal object RosterRequestKey {
                 update(digest, name)
                 update(digest, value)
             }
-        return "request-${HexFormat.of().formatHex(digest.digest()).take(REQUEST_KEY_HEX)}"
+        return "$REQUEST_KEY_PREFIX${HexFormat.of().formatHex(digest.digest()).take(REQUEST_KEY_HEX)}"
     }
 
     private fun update(digest: MessageDigest, field: String) {
@@ -168,6 +169,9 @@ internal object RosterRequestKey {
         digest.update(0.toByte())
     }
 }
+
+/** What every request key starts with, so the lists filed under one are told from the older per-head ones. */
+internal const val REQUEST_KEY_PREFIX: String = "request-"
 
 // why: 24 hex characters (96 bits) of SHA-256 keep request-keyed roster cache filenames compact and collision-free.
 private const val REQUEST_KEY_HEX = 24

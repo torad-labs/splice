@@ -27,6 +27,13 @@ internal data class ModRunOwner(val guardian: ModIdentity, val group: ModIdentit
 internal class ModRunFiles(modsDir: Path) {
     val directory: Path = modsDir.resolve("run")
 
+    fun names(): List<String> {
+        if (!Files.isDirectory(directory)) return emptyList()
+        return Files.newDirectoryStream(directory, "*.json").use { files ->
+            files.map { it.fileName.toString().removeSuffix(".json") }
+        }
+    }
+
     fun read(name: String): ModRunOwner? {
         val path = directory.resolve("$name.json")
         if (!Files.exists(path)) return null

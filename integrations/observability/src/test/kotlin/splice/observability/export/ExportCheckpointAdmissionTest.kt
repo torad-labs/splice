@@ -5,14 +5,17 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import splice.core.perf.observation.PerfTotalsSource
 import splice.observability.runtime.PerfWorkPhase
 import java.net.InetSocketAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -43,6 +46,23 @@ class ExportCheckpointAdmissionTest {
         } finally {
             checkpoint.close()
             exports.close()
+        }
+    }
+
+    @Test
+    fun `an explicit flush waits for the checkpoint that holds the phase`() {
+        PerfExports(
+            PerfExportConfig(prometheus = true),
+            ExportFixtures.identity,
+            PerfTotalsSource { ExportFixtures.snapshot(count = 3) },
+        ).use { exports ->
+            assertTrue(exports.flush())
+            requireNotNull(PerfWorkPhase.tryCheckpoint()).use { checkpoint ->
+                val flushed = CompletableFuture.supplyAsync { exports.flush() }
+                assertThrows(TimeoutException::class.java) { flushed.get(250, TimeUnit.MILLISECONDS) }
+                checkpoint.close()
+                assertTrue(flushed.get(5, TimeUnit.SECONDS))
+            }
         }
     }
 

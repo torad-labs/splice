@@ -2,6 +2,7 @@
 // newline-delimited JSON of a holder's socket. Only what MCP's streamable HTTP and the daemon's endpoints need.
 package splice.hub.http
 
+import kotlinx.serialization.json.JsonElement
 import splice.hub.io.Bytes
 import splice.hub.io.Clock
 import splice.hub.io.IN
@@ -11,12 +12,16 @@ import splice.hub.io.Sys
 import splice.hub.io.Watched
 
 /** One request a session sent. Header names are lower case. */
-data class Request(val method: String, val path: String, val headers: Map<String, String>, val body: String)
+data class Request(val method: String, val path: String, val headers: Map<String, String>, val body: String) {
+    /** Whether the client reads an answer that comes as an event stream. */
+    val takesStream: Boolean get() = headers["accept"]?.contains("text/event-stream", ignoreCase = true) == true
+}
 
 /** A session's connection. One request at a time: the next is read only once this one is answered, or once it has
- *  become a stream, which then holds the connection until it closes. A request whose head does not pass [admits] is
- *  answered 401 and the connection closed before its body is read, so only a caller holding the bearer can make the
- *  front buffer a body. A request not whole within [REQUEST_TIMEOUT_MS] of the connection waiting for it is closed. */
+ *  become the session's stream, which then holds the connection until it closes. A request whose head does not pass
+ *  [admits] is answered 401 and the connection closed before its body is read, so only a caller holding the bearer can
+ *  make the front buffer a body. A request not whole within [REQUEST_TIMEOUT_MS] of the connection waiting for it is
+ *  closed. */
 class HttpConn(
     fd: Int,
     private val sys: Sys,
@@ -34,6 +39,16 @@ class HttpConn(
         private set
     var streaming = false
         private set
+
+    /** Whether the request in hand is being answered as an event stream, which [reply] ends. The connection stays
+     *  [busy] all the while, so an in-place upgrade waits for it as for any other answer. */
+    val answering: Boolean get() = answeredId != null
+
+    /** The id of the request whose answer has begun as an event stream. */
+    private var answeredId: JsonElement? = null
+
+    /** The monotonic time by which the answer in hand says again that it is still coming. */
+    private var keepAliveAt = 0L
     var onGone: (() -> Unit)? = null
 
     /** The session whose stream this is, kept for an in-place upgrade. */
@@ -56,9 +71,20 @@ class HttpConn(
 
     override fun events(): Int = (if (busy) 0 else IN) or (if (outbox.size > 0) OUT else 0)
 
-    override fun deadline(): Long? = if (idle) requestBy else null
+    override fun deadline(): Long? = when {
+        answering -> keepAliveAt
+        idle -> requestBy
+        else -> null
+    }
 
-    override fun due() = close()
+    override fun due() {
+        if (answering) {
+            keepAliveAt = clock.now() + ANSWER_KEEPALIVE_MS
+            push(": keepalive\n\n")
+        } else {
+            close()
+        }
+    }
 
     override fun ready(revents: Int) {
         if (revents and OUT != 0) {
@@ -109,17 +135,18 @@ class HttpConn(
         }
     }
 
-    /** Answers the request in hand, then reads the next. */
+    /** Answers the request in hand, then reads the next. An answer already begun as a stream has sent its status, so
+     *  [body] is its last event, and an empty one ends the stream with no event. */
     fun reply(status: Int, body: String = "", extra: Map<String, String> = emptyMap()) {
         if (closed) return
-        val bytes = body.encodeToByteArray()
-        val headers = head(status, bytes.size, extra).encodeToByteArray()
-        if (outbox.size.toLong() + headers.size + bytes.size > MAX_QUEUED_HTTP_OUTPUT_BYTES) {
-            close()
-            return
+        val parts = if (answering) {
+            lastEvent(body)
+        } else {
+            val bytes = body.encodeToByteArray()
+            listOf(head(status, bytes.size, extra).encodeToByteArray(), bytes)
         }
-        outbox.append(headers)
-        outbox.append(bytes)
+        if (!queue(parts, MAX_QUEUED_HTTP_OUTPUT_BYTES)) return
+        answeredId = null
         busy = false
         requestBy = clock.now() + REQUEST_TIMEOUT_MS
         when {
@@ -132,9 +159,28 @@ class HttpConn(
     /** Turns the request in hand into an event stream that holds this connection. */
     fun stream() {
         streaming = true
+        openStream()
+    }
+
+    /** Begins the answer to the request in hand now, as an event stream that says every [ANSWER_KEEPALIVE_MS] it is
+     *  still coming, for a client that waits only so long to hear anything. [message] adds an event and [reply] ends
+     *  it. [id] is the request's own. */
+    fun answerAsStream(id: JsonElement) {
+        answeredId = id
+        keepAliveAt = clock.now() + ANSWER_KEEPALIVE_MS
+        openStream()
+    }
+
+    /** Ends an answer begun as a stream with the error [reason]. A client that has read the headers takes a connection
+     *  that just closes for a call still running, and waits out its own timeout. */
+    fun failAnswer(reason: String) {
+        answeredId?.let { reply(OK, Rpc.error(it, reason)) }
+    }
+
+    private fun openStream() {
         outbox.append(
             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n" +
-                "Transfer-Encoding: chunked\r\n\r\n",
+                (if (closing) CLOSE_HEADER else "") + "Transfer-Encoding: chunked\r\n\r\n",
         )
         push(": stream open\n\n")
     }
@@ -142,26 +188,40 @@ class HttpConn(
     /** One chunk on the stream: an event, or a comment that keeps it alive. A slow client is disconnected once
      *  buffering its next complete event would exceed the stream budget. */
     fun push(event: String): Boolean {
-        if (closed) return false
-        val bytes = event.encodeToByteArray()
-        val chunkBytes = bytes.size.toLong() + bytes.size.toString(HEX).length + CHUNK_DELIMITERS
-        if (outbox.size.toLong() + chunkBytes > MAX_QUEUED_STREAM_OUTPUT_BYTES) {
-            close()
-            return false
-        }
-        outbox.append("${bytes.size.toString(HEX)}\r\n")
-        outbox.append(bytes)
-        outbox.append("\r\n")
+        if (closed || !queue(chunk(event), MAX_QUEUED_STREAM_OUTPUT_BYTES)) return false
         return sys.flush(fd, outbox).also { flushed -> if (!flushed) close() }
     }
 
-    fun message(json: String): Boolean = push("event: message\ndata: $json\n\n")
+    fun message(json: String): Boolean = push(messageEvent(json))
+
+    private fun messageEvent(json: String): String = "event: message\ndata: $json\n\n"
+
+    private fun lastEvent(json: String): List<ByteArray> {
+        val last = LAST_CHUNK.encodeToByteArray()
+        return if (json.isEmpty()) listOf(last) else chunk(messageEvent(json)) + last
+    }
+
+    private fun chunk(event: String): List<ByteArray> {
+        val bytes = event.encodeToByteArray()
+        return listOf("${bytes.size.toString(HEX)}\r\n".encodeToByteArray(), bytes, "\r\n".encodeToByteArray())
+    }
+
+    /** Queues all of [parts], or closes the connection of a client that has left too much unread for them to fit in
+     *  [limit]. */
+    private fun queue(parts: List<ByteArray>, limit: Long): Boolean {
+        if (outbox.size.toLong() + parts.sumOf { it.size.toLong() } > limit) {
+            close()
+            return false
+        }
+        parts.forEach { outbox.append(it) }
+        return true
+    }
 
     private fun head(status: Int, size: Int, extra: Map<String, String>): String {
         val head = StringBuilder("HTTP/1.1 $status ${REASONS[status] ?: "Status"}\r\n")
         if (size > 0) head.append("Content-Type: application/json\r\n")
         extra.forEach { (k, v) -> head.append("$k: $v\r\n") }
-        if (closing) head.append("Connection: close\r\n")
+        if (closing) head.append(CLOSE_HEADER)
         head.append("Content-Length: $size\r\n\r\n")
         return head.toString()
     }
@@ -527,7 +587,11 @@ private const val MAX_HEADERS = 64 * 1024
 private const val MAX_BODY = 64 * 1024 * 1024
 private const val MAX_DAEMON_RESPONSE_BYTES = MAX_HEADERS + MAX_BODY + 4
 private const val MAX_QUEUED_STREAM_OUTPUT_BYTES = 1024 * 1024L
-private const val CHUNK_DELIMITERS = 4L
+private const val LAST_CHUNK = "0\r\n\r\n"
+private const val CLOSE_HEADER = "Connection: close\r\n"
+
+// Well inside the 60 seconds Claude Code waits to hear anything, and as often as the daemon's own streams say it.
+private const val ANSWER_KEEPALIVE_MS = 15_000L
 private const val HTTP_VERSION_PREFIX = 9
 private const val STATUS_CODE_LENGTH = 3
 private const val MIN_HTTP_STATUS = 100

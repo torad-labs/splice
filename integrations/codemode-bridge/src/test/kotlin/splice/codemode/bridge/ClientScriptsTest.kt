@@ -1,6 +1,9 @@
 package splice.codemode.bridge
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -16,6 +19,7 @@ import org.junit.jupiter.api.Test
 import splice.codemode.bridge.clientscripts.CLIENT_SCRIPT_TOOL
 import splice.codemode.bridge.clientscripts.ClientScriptRequest
 import splice.codemode.bridge.clientscripts.ClientScriptResult
+import splice.core.client.AgentConversationKey
 import splice.core.parse.AnthropicParse
 import splice.core.turn.GatewayCustomCall
 import splice.core.turn.RoundHandoffs
@@ -32,8 +36,10 @@ import splice.upstream.codemode.NativeCodeModeCell
 import splice.upstream.codemode.NativeCodeModeLifecycle
 import splice.upstream.codemode.NativeCodeModeNotification
 import splice.upstream.codemode.NativeCodeModeOptions
+import splice.upstream.failure.CodeModeCapacityException
 import java.time.Clock
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 
 /** A client that lists the script tool runs GPT's scripts itself; every other client keeps the parked path. */
 class ClientScriptsTest : CodeModeBridgeTestSupport() {
@@ -334,6 +340,124 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         assertNull(client.scripts.step("0f0f0f0f-0000-0000-0000-000000000000", ClientScriptRequest()))
     }
 
+    @Test
+    fun `a script that asks for no yield time polls the engine with pauses while its call runs`() = runTest {
+        val engine = Engine(
+            CodeModeStep.Calls(listOf(call("n1", "Read"))),
+            CodeModeStep.Yielded("stable", ""),
+            CodeModeStep.Yielded("stable", ""),
+            CodeModeStep.Calls(listOf(call("n2", "Read"))),
+        )
+        val client = Client(engine)
+        val sent = client.round(exec("c1", "// @exec: {\"yield_time_ms\": 0}\nx")).sink.tools.single()
+        val id = run(sent.args.toString())
+        client.scripts.step(id, ClientScriptRequest())
+        client.scripts.step(id, ClientScriptRequest(have = listOf("n1")))
+        assertEquals(listOf(0L, 250L, 250L, 250L), engine.windows)
+    }
+
+    @Test
+    fun `an operator's interrupt ends the script the client runs, and its model reads that`() = runTest {
+        val client = Client(Engine(CodeModeStep.Calls(listOf(call("n1", "Read")))))
+        assertEquals(CodeModeInterruptOutcome.Unavailable, client.interrupt())
+        val id = run(client.round(exec("c1", "x")).sink.tools.single().args.toString())
+        client.scripts.step(id, ClientScriptRequest())
+
+        val ended = CodeModeInterruptOutcome.Interrupted(listOf(CodeModeInterruptedCell("stable", true)))
+        assertEquals(ended, client.interrupt())
+        val done = client.scripts.step(id, ClientScriptRequest(have = listOf("n1")))?.done.orEmpty()
+        assertTrue(done.startsWith("Script terminated"), done)
+        assertEquals(CodeModeInterruptOutcome.Interrupted(emptyList()), client.interrupt())
+    }
+
+    @Test
+    fun `an operator's interrupt ends a yielded script nobody reads`() = runTest {
+        val client = Client(Engine(CodeModeStep.Yielded("stable", "first")))
+        client.finish(exec("c1", "yield_control()"))
+
+        val ended = CodeModeInterruptOutcome.Interrupted(listOf(CodeModeInterruptedCell("stable", true)))
+        assertEquals(ended, client.interrupt())
+        val gone = client.finish(wait("c2", """{"cell_id":"stable"}"""))
+        assertTrue("exec cell stable not found" in gone, gone)
+    }
+
+    @Test
+    fun `an operator's interrupt that meets the script's own yield leaves nothing to wait for`() = runTest {
+        val engine = Engine()
+        engine.cutOff = CodeModeStep.Yielded("stable", "first")
+        val client = Client(engine)
+        val id = run(client.round(exec("c1", "x")).sink.tools.single().args.toString())
+        val reading = async { client.scripts.step(id, ClientScriptRequest())?.done.orEmpty() }
+        while (engine.windows.isEmpty()) yield()
+
+        client.interrupt()
+        val told = reading.await()
+        assertTrue(told.endsWith("first"), told)
+        val gone = client.finish(wait("c2", """{"cell_id":"stable"}"""))
+        assertTrue("exec cell stable not found" in gone, gone)
+    }
+
+    @Test
+    fun `a yielded script gives its slot back once its session has ended`() = runTest {
+        val clock = MutableClock(1_000)
+        val client = Client(Engine(CodeModeStep.Yielded("stable", "first")), clock)
+        client.finish(exec("c1", "yield_control()"))
+        clock.now += 20.minutes.inWholeMilliseconds
+        client.scripts.sweep()
+        assertFalse(client.engine.closed)
+
+        deadSessions += "session"
+        client.scripts.sweep()
+        assertTrue(client.engine.closed)
+    }
+
+    @Test
+    fun `a yielded script gives its slot back once its client has exited and withdrawn its registration`() = runTest {
+        exitedSessions["session"] = false
+        val clock = MutableClock(1_000)
+        val client = Client(Engine(CodeModeStep.Yielded("stable", "first")), clock)
+        client.finish(exec("c1", "yield_control()"))
+        clock.now += 20.minutes.inWholeMilliseconds
+        client.scripts.sweep()
+        assertFalse(client.engine.closed)
+
+        exitedSessions["session"] = true
+        client.scripts.sweep()
+        assertTrue(client.engine.closed)
+    }
+
+    @Test
+    fun `a client that still reads its script keeps its session, though its process looks gone`() = runTest {
+        deadSessions += "session"
+        val clock = MutableClock(1_000)
+        val engine = Engine(CodeModeStep.Calls(listOf(call("n1", "Read"))), CodeModeStep.WaitingForResults(null))
+        val client = Client(engine, clock)
+        val id = run(client.round(exec("c1", "x")).sink.tools.single().args.toString())
+        client.scripts.step(id, ClientScriptRequest())
+        clock.now += 10.minutes.inWholeMilliseconds
+        client.scripts.step(id, ClientScriptRequest(have = listOf("n1")))
+        clock.now += 10.minutes.inWholeMilliseconds
+        client.scripts.sweep()
+        assertEquals(emptyList<String>(), engine.endedSessions)
+
+        clock.now += 10.minutes.inWholeMilliseconds
+        client.scripts.sweep()
+        assertEquals(1, engine.endedSessions.size)
+    }
+
+    @Test
+    fun `a parked script takes the slot of a yielded one that a client ran itself`() = runTest {
+        val engine = Engine(CodeModeStep.Yielded("stable", "first"), CodeModeStep.Calls(listOf(call("n1", "Read"))))
+        engine.oneSlot = true
+        val client = Client(engine)
+        client.finish(exec("c1", "yield_control()"))
+
+        val parked = client.round(exec("c2", "x"), scriptTool = false)
+        assertEquals(listOf("Read"), parked.sink.tools.map { it.name })
+        assertEquals(2, engine.started)
+        assertTrue(engine.closed)
+    }
+
     private inner class Client(
         val engine: Engine,
         clock: Clock = MutableClock(1_000),
@@ -393,6 +517,10 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             checkNotNull(scripts.step(id, ClientScriptRequest())?.done)
             return sent
         }
+
+        /** What the control route asks for this conversation. */
+        suspend fun interrupt(): CodeModeInterruptOutcome =
+            bridge.interruptActiveCells("session", AgentConversationKey.of("", null))
 
         /** `splice restart`: the next daemon starts here, while this one finishes the answers it is giving. */
         fun handOver() {
@@ -459,8 +587,17 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
         private val steps = ArrayDeque(steps.toList())
         private var options = NativeCodeModeOptions()
         val given = mutableListOf<CodeModeResult>()
+        val windows = mutableListOf<Long>()
         var started = 0
         var closed = false
+
+        /** The pool holds one script: a second starts once the first is closed. */
+        var oneSlot = false
+
+        /** What an observation still open when the script is terminated ends with. */
+        var cutOff: CodeModeStep = CodeModeStep.Completed("", terminated = true)
+        private val ending = CompletableDeferred<CodeModeStep>()
+        val endedSessions = mutableListOf<String>()
         override val cellId = "stable"
 
         suspend fun notify(text: String) {
@@ -480,17 +617,29 @@ class ClientScriptsTest : CodeModeBridgeTestSupport() {
             descriptions: Map<String, String>,
             options: NativeCodeModeOptions,
         ): NativeCodeModeCell {
+            val held = started > 0 && !closed
+            if (oneSlot && held) throw CodeModeCapacityException("1 of 1 slots taken")
             this.options = options
             started++
             return this
         }
 
         override suspend fun advance(results: List<CodeModeResult>): CodeModeStep = observe(0)
-        override suspend fun observe(yieldTimeMs: Long): CodeModeStep = steps.removeFirst()
+        override suspend fun observe(yieldTimeMs: Long): CodeModeStep {
+            windows += yieldTimeMs
+            // The reader hears of a termination after the one who asked for it.
+            return steps.removeFirstOrNull() ?: ending.await().also { yield() }
+        }
         override suspend fun submitResults(results: List<CodeModeResult>) {
             given += results
         }
-        override suspend fun terminate(): CodeModeStep = CodeModeStep.Completed("", terminated = true)
+        override suspend fun terminate(): CodeModeStep {
+            ending.complete(cutOff)
+            return CodeModeStep.Completed("", terminated = true)
+        }
+        override fun closeSession(sessionKey: String) {
+            endedSessions += sessionKey
+        }
         override fun close() {
             closed = true
         }

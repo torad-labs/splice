@@ -136,11 +136,12 @@ public class RemoteLaunches(
         null
     }
 
-    /** The recipe a head here gets, pointed at [address]: the server's models, timeout and statusline, this machine's
-     *  own tree for [command], a token that opens nothing (or, on a server this laptop signed in to, the apiKeyHelper
-     *  that prints its key), and a /login that says where the logins live. A head whose
-     *  client picks its own models there leaves them to the person here too. The context window is the server's for
-     *  the model it pins, or the [window] this machine pinned in its place (F7). */
+    /** The recipe a head here gets, pointed at [address]: the server's models and timeout, this machine's own tree for
+     *  [command], a token that opens nothing (or, on a server this laptop signed in to, the apiKeyHelper that prints
+     *  its key), and a /login that says where the logins live. No status line: a team's server answers none, and this
+     *  machine's daemon knows nothing of a session it does not serve. A head whose client picks its own models there
+     *  leaves them to the person here too. The context window is the server's for the model it pins, or the [window]
+     *  this machine pinned in its place (F7). */
     private fun spec(command: String, address: RemoteAddress, shared: SharedLaunch, window: Long?): LaunchSpec {
         val signIn = LaunchSignIn(
             loginCommand = shared.signIn.command,
@@ -148,13 +149,12 @@ public class RemoteLaunches(
             signsInOn = shared.machine,
             headKey = command,
         )
-        val statusline = "${address.turns}/statusline"
         val helpers = logins?.helpers(address.server)
         val gateway = LaunchGateway(
             port = 0,
             bearer = helpers?.let { GatewayBearer.Helper(it.apiKey()) } ?: GatewayBearer.Planted(SHARE_NODE_TOKEN),
             apiTimeoutMs = shared.timeoutMs,
-            statuslineCommand = "curl -sS --connect-timeout $STATUSLINE_CONNECT_S --data-binary @- '$statusline'",
+            statuslineCommand = "",
             remote = address.turns,
             remoteClaude = shared.clientModels,
         )
@@ -191,6 +191,3 @@ public class RemoteLaunches(
 
     private fun encoded(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
 }
-
-// why: the statusline redraws often; a server that is off should cost it two seconds, not curl's default minutes.
-private const val STATUSLINE_CONNECT_S = 2

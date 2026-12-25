@@ -89,7 +89,11 @@ public class TailnetStandIns(
         val record: PeerRegistryRecord,
         val serving: Job,
         var beat: Long,
-    )
+    ) {
+        /** Whether it stands for [shown] and still answers: its accept loop runs and its anchor is alive. One whose
+         *  loop failed keeps its socket open with nobody reading it, so it is replaced, never handed out. */
+        fun answersFor(shown: String?): Boolean = label == shown && serving.isActive && anchor.isAlive
+    }
 
     /** Keeps the stand-ins in step with the directory every [STAND_IN_SYNC_MS] until the daemon's scope ends, then removes each
      *  one, so none outlives the daemon that answers for it. */
@@ -106,7 +110,8 @@ public class TailnetStandIns(
 
     /** One step: a stand-in for each live remote session a message can reach, under the name the lists show it by, and
      *  none for any other; at most [MAX_STAND_INS], the sessions a send reaches directly first. A session-only seat gets
-     *  none, since no send reaches it. A record not rewritten for [STAND_IN_BEAT_MS] is rewritten, as a helper's is. */
+     *  none, since no send reaches it. One that stopped answering is removed and made anew. A record not rewritten for
+     *  [STAND_IN_BEAT_MS] is rewritten, as a helper's is. */
     public suspend fun sync(places: StandInPlaces) {
         val wanted = rows.listed(rows.localNames(emptyList()))
             .filter { it.peer.alive && it.peer.transport != SESSION_ONLY }
@@ -118,7 +123,7 @@ public class TailnetStandIns(
             .take(MAX_STAND_INS)
             .associateBy { it.peer.key }
         lock.withLock {
-            held.keys.filter { key -> wanted[key]?.label != held[key]?.label }.forEach(::remove)
+            held.filter { (key, standIn) -> !standIn.answersFor(wanted[key]?.label) }.keys.forEach(::remove)
             wanted.values.filter { it.peer.key !in held }.forEach { listed -> open(places, listed) }
             val now = clock()
             held.values.filter { now - it.beat >= STAND_IN_BEAT_MS }.forEach { standIn ->
@@ -128,12 +133,13 @@ public class TailnetStandIns(
         }
     }
 
-    /** The socket [peer] is reached by here, its stand-in listed under [label]; made now when there is none, so a
-     *  reply to a message that just came from it goes back. Null with stand-ins off, or with no room for one more. */
+    /** The socket [peer] is reached by here, its stand-in listed under [label]; made now when there is none that still
+     *  answers, so a reply to a message that just came from it goes back. Null with stand-ins off, or with no room for
+     *  one more. */
     internal suspend fun socketOf(peer: RemotePeer, label: String): String? {
         val places = parts.services.services().standIns ?: return null
         return lock.withLock {
-            if (held[peer.key]?.label != label) remove(peer.key)
+            if (held[peer.key]?.answersFor(label) != true) remove(peer.key)
             (held[peer.key] ?: open(places, ListedPeer(peer, label)))?.socket?.toString()
         }
     }

@@ -32,7 +32,8 @@ internal class PerfEvidenceCursorScan(
         private set
 
     fun scan(index: FileChannel) {
-        val fixed = inventory.candidates(request.query.head).map { it to inventory.fingerprints.capture(it, work) }
+        val fixed = inventory.candidates(request.query.head, request.query.fromMs)
+            .map { it to inventory.fingerprints.capture(it, work) }
         for ((path, segment) in fixed) {
             segments += segment
             val issue = try {

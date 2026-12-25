@@ -48,7 +48,8 @@ public class ModRunner(
     private val scope = LifecycleScope(io)
     private val roster = ConcurrentHashMap<String, ModSupervisor>()
     private val watches = ModFolderWatches(this, installed, roster, catalog, log)
-    private val folders = watches.open(ModFolderSource(paths))
+    private val source = ModFolderSource(paths)
+    private val folders = watches.open(source)
 
     /** The trusted project folders served beside the global one; none where this runner serves no projects. */
     public val projectFolders: ModProjectFolders? = projects?.let { ModProjectFolders(paths, it, watches, log) }
@@ -189,7 +190,9 @@ public class ModRunner(
         handoverStarts: ModHandoverStarts = ModHandoverStarts(false),
     ) {
         if (run != null || stopped) return
-        run = Run(sessions, recoveredSessions, handoverStarts)
+        val active = Run(sessions, recoveredSessions, handoverStarts)
+        ModLeftCopies(source.generations, active.setup.records, log).clear(scope, recoveredSessions)
+        run = active
         installed.runtime = this
         installed.unreadable?.let { log("[mods] $it\n") }
         installed.all().filter { it.enabled }.forEach { changed(it.name) }

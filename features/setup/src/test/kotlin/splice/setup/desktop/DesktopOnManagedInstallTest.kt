@@ -15,11 +15,13 @@ import splice.client.PlatformPolicy
 import splice.core.config.UserHome
 import splice.core.terminal.TerminalOutput
 import splice.core.util.EnvReader
+import splice.daemonclient.DaemonRestart
 import splice.desktop.testing.DesktopFixtures
 import splice.lifecycle.seatd.SeatdInstaller
 import splice.lifecycle.seatd.SeatdRehearsal
 import splice.sessions.command.hook.StreamTerminal
 import splice.setup.DaemonUp
+import splice.setup.TestHost
 import splice.setup.beside.DesktopProcessStarter
 import splice.setup.beside.SideBySideDesktop
 import splice.setup.beside.SideBySideUi
@@ -47,6 +49,7 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
             else -> null
         }
     }
+    private val noRestart = DaemonRestart { error("this test restarts no daemon") }
 
     @Test
     fun `desktop on installs and merges Code-tab wrapper automatically without a separate menu`() = inHome {
@@ -95,16 +98,19 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
             )
             val cmd = DesktopCommand(
                 env = portEnv,
-                out = output,
-                err = output,
-                daemon = DaemonUp { true },
+                host = TestHost.host.copy(
+                    out = output,
+                    err = output,
+                    daemon = DaemonUp { true },
+                    restart = noRestart,
+                ),
                 stdin = StreamTerminal { true },
                 confirm = DesktopConfirm { true },
                 seatd = installedSeatd(portEnv),
                 hooks = DesktopCommandHooks(
                     recovery = recovery,
                     managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, failingInstaller),
-                    agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
+                    agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed, restart = noRestart),
                 ),
             )
             assertEquals(1, cmd.run(listOf("on", "--yes")), out.toString())
@@ -179,16 +185,19 @@ class DesktopOnManagedInstallTest(@param:TempDir private val home: Path) {
         val installer = policyInstaller(portEnv, directWritable)
         return DesktopCommand(
             env = portEnv,
-            out = output,
-            err = output,
-            daemon = DaemonUp { true },
+            host = TestHost.host.copy(
+                out = output,
+                err = output,
+                daemon = DaemonUp { true },
+                restart = noRestart,
+            ),
             stdin = StreamTerminal { isTerminal },
             confirm = DesktopConfirm { true },
             seatd = seatd,
             hooks = DesktopCommandHooks(
                 recovery = recovery,
                 managedPolicy = SetupManagedPolicy(portEnv, output, recovery, managed, installer),
-                agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed),
+                agyCheck = SetupAgyCheck(portEnv, output, recovery, managed = managed, restart = noRestart),
             ),
         )
     }

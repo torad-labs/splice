@@ -20,7 +20,6 @@ import splice.core.util.Cancellables
 import splice.core.util.JsonScalars
 import splice.core.util.JsonWire
 import splice.core.util.LogSink
-import splice.core.wire.NativeReply
 import splice.storage.io.SecureFile
 import java.nio.file.Files
 import java.nio.file.Path
@@ -35,36 +34,17 @@ public data class ProviderHold(
     val models: List<PlanLimit> = emptyList(),
     val read: Map<String, Double> = emptyMap(),
 ) {
-    public var rateLimitReply: NativeReply? = null
-        internal set
     val isEmpty: Boolean get() = providerResetAtEpochSeconds == null && plan == null && models.isEmpty()
 
     /** True once every still-active hold component of this [ProviderHold] is durably reflected in [target]. */
-    public fun isPersistedIn(
-        target: ProviderHold?,
-        expectedReply: NativeReply?,
-        nowSeconds: Long,
-    ): Boolean {
-        if (!resetPersisted(target, nowSeconds)) return false
-        if (!replyPersisted(target, expectedReply, nowSeconds)) return false
-        return planPersisted(target?.plan, nowSeconds) &&
+    public fun isPersistedIn(target: ProviderHold?, nowSeconds: Long): Boolean =
+        resetPersisted(target, nowSeconds) &&
+            planPersisted(target?.plan, nowSeconds) &&
             modelsPersisted(target?.models.orEmpty(), nowSeconds)
-    }
 
     private fun resetPersisted(target: ProviderHold?, nowSeconds: Long): Boolean {
         val wanted = providerResetAtEpochSeconds?.takeIf { it > nowSeconds } ?: return true
         return (target?.providerResetAtEpochSeconds ?: 0L) >= wanted
-    }
-
-    private fun replyPersisted(
-        target: ProviderHold?,
-        expectedReply: NativeReply?,
-        nowSeconds: Long,
-    ): Boolean {
-        if (rateLimitReply == null) return true
-        val activeReset = providerResetAtEpochSeconds?.let { it > nowSeconds } == true
-        val activePlan = plan?.let { !it.modelUnknown && it.resetEpochSeconds > nowSeconds } == true
-        return (!activeReset && !activePlan) || target?.rateLimitReply == expectedReply
     }
 
     private fun planPersisted(target: PlanLimit?, nowSeconds: Long): Boolean {
@@ -157,9 +137,7 @@ public class FileProviderHoldStore(
             val read = (root[READ] as? JsonObject).orEmpty()
                 .mapNotNull { (window, percent) -> JsonScalars.str(percent)?.toDoubleOrNull()?.let { window to it } }
                 .toMap()
-            ProviderHold(JsonScalars.long(root, RESET_AT), plan(root[PLAN] as? JsonObject), models, read).also { hold ->
-                root[REPLY]?.let { hold.rateLimitReply = Json.decodeFromJsonElement(NativeReply.serializer(), it) }
-            }
+            ProviderHold(JsonScalars.long(root, RESET_AT), plan(root[PLAN] as? JsonObject), models, read)
         }.onFailure {
             log("[provider-hold] ignoring unreadable hold (${it::class.simpleName}); the provider will say again\n")
         }.getOrNull()
@@ -185,7 +163,6 @@ public class FileProviderHoldStore(
     private fun json(hold: ProviderHold): String = JsonWire.string(
         buildJsonObject {
             hold.providerResetAtEpochSeconds?.let { put(RESET_AT, it) }
-            hold.rateLimitReply?.let { put(REPLY, Json.encodeToJsonElement(NativeReply.serializer(), it)) }
             hold.plan?.let { limit -> putJsonObject(PLAN) { planFields(this, limit) } }
             if (hold.models.isNotEmpty()) {
                 putJsonArray(MODEL_WEEKS) { hold.models.forEach { limit -> addJsonObject { planFields(this, limit) } } }
@@ -209,7 +186,6 @@ private const val PLAN = "plan"
 private const val CLAIM = "claim"
 private const val MODEL_WEEKS = "models"
 private const val WEEK_MODEL = "model"
-private const val REPLY = "rate_limit_reply"
 private const val READ = "read_percent"
 
 // why: SHA-256 has 32 digest bytes and two hexadecimal characters per byte.
@@ -228,7 +204,6 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
     private var plan: PlanLimit? = null
     private var models: List<PlanLimit> = emptyList()
     private var read: Map<String, Double> = emptyMap()
-    private var reply: NativeReply? = null
     private var generation = 0L
 
     /** Posting and acceptance share the refusal writers' monitor, never a clock comparison. */
@@ -246,26 +221,7 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
         write()
     }
 
-    var rateLimitReply: NativeReply?
-        @Synchronized
-        get() = reply
-
-        @Synchronized
-        set(value) {
-            if (value != null) generation++
-            // Equal refusals still advance evidence, but unchanged state needs no disk write.
-            // Successful turns must not rewrite a retained model week while holding this lock.
-            if (reply == value) return
-            reply = value
-            store?.save(snapshot())
-        }
-
-    private fun snapshot(): ProviderHold = ProviderHold(
-        resetAt,
-        plan,
-        models,
-        read,
-    ).also { it.rateLimitReply = rateLimitReply }
+    private fun snapshot(): ProviderHold = ProviderHold(resetAt, plan, models, read)
 
     /** What was stored, read once at construction; consumers keep only what has not passed. */
     fun stored(): ProviderHold = store?.load() ?: ProviderHold(null, null)
@@ -301,7 +257,6 @@ internal class ProviderHolds(private val store: ProviderHoldStore?) {
         plan = kept.plan
         models = kept.models
         read = kept.read
-        reply = stored.rateLimitReply.takeUnless { kept.isEmpty }
-        if (kept != stored || reply != stored.rateLimitReply) store?.save(snapshot())
+        if (kept != stored) store?.save(snapshot())
     }
 }

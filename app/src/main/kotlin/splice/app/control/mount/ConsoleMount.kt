@@ -70,8 +70,8 @@ internal class ConsoleMount(
 
     /** Nov 2026 (the Night Deck console): the pages whose content moved into another page, and where it went. An old
      *  link or bookmark lands on the same thing there, its query kept: Requests and Usage on Activity, which reads the
-     *  same session, project, account, model and win names; Models on Providers, which opens ?cmd=<command>; Compare on
-     *  Providers' Compare models. */
+     *  same session, project, account, model and win names; Models on Providers; Compare on Providers' Compare
+     *  models. */
     private val moved = mapOf(
         "requests.html" to "activity.html",
         "usage.html" to "activity.html",

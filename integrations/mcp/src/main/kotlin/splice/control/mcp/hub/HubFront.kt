@@ -21,8 +21,8 @@ internal data class HubRoute(
     val generation: String? = null,
 )
 
-/** One session the front holds: its server alias, holder socket, and launch. */
-internal data class HubBinding(val server: String, val socket: String, val launch: String)
+/** One session the front holds: its server alias, launch, and holder [socket], null while its server is stopped. */
+internal data class HubBinding(val server: String, val socket: String?, val launch: String)
 
 /** One exact holder generation held by a persisted front replacement drain. */
 internal data class HubDrainHolder(val socket: String, val generation: String)
@@ -104,7 +104,8 @@ private class HubFrontReports {
         JsonScalars.str(sessions, session)?.let { routes[it] as? JsonObject }?.let { route ->
             val server = JsonScalars.str(route, HubFields.SERVER)
             val socket = JsonScalars.str(route, HubFields.SOCKET)
-            if (server != null && socket != null) {
+            val known = socket != null || routeReads.holderless(route)
+            if (server != null && known) {
                 HubBinding(server, socket, JsonScalars.str(route, HubFields.LAUNCH).orEmpty())
             } else {
                 null

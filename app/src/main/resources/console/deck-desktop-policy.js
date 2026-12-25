@@ -1,6 +1,6 @@
 /* Settings' Claude Code Desktop Policy (window.DESKTOP_POLICY), for deck-settings.js: the Claude Code Desktop policy
    keys a person sets from splice, in the five groups the daemon gives, each saved the moment it is picked, with Reset
-   where the console holds a value of its own. Every word, value, default and group is the daemon's; the page only draws
+   where the console holds a value of its own or Desktop's configuration keeps one that is not the default. Every word, value, default and group is the daemon's; the page only draws
    them.
 
    Reads: GET /api/desktop/policy ({ groups: [{ id, title, keys: [{ key, label, description, type, options?, models?,
@@ -112,7 +112,7 @@ window.DESKTOP_POLICY = (() => {
     nm.append(Deck.lamp('next', color), ' ', title, h('small', '', sub));
     n.append(nm); return n;
   }
-  /** a row: name and its line, the state at its end (at rest: Set here, or Default), the control under it */
+  /** a row: name and its line, the state at its end (at rest: Set here, Kept in Desktop, or Default), the control under it */
   function line(id, name, sub, rest) {
     const r = h('div', 'lr'); r.dataset.item = 'dp:' + id;
     const nm = h('div', 'lr-nm', name); if (sub) nm.append(h('small', '', sub));
@@ -125,7 +125,9 @@ window.DESKTOP_POLICY = (() => {
   }
 
   function row(k, kit) {
-    const { r, sv, ctl } = line(k.key, k.label, k.description, k.overridden ? 'Set here' : 'Default');
+    // a value of its own in Desktop's configuration, which splice fills but never overrules
+    const kept = !k.overridden && JSON.stringify(k.effective ?? null) !== JSON.stringify(k.default ?? null);
+    const { r, sv, ctl } = line(k.key, k.label, k.description, k.overridden ? 'Set here' : kept ? 'Kept in Desktop' : 'Default');
     // one save at a time: every control in the glass waits for splice's answer, so a second pick never races the first
     // or saves from values the first has already changed
     const save = (changes, revert) => {
@@ -155,7 +157,7 @@ window.DESKTOP_POLICY = (() => {
       case 'import': ctl.append(...importParts(k, save)); break;
       default: ctl.append(h('span', 'faint small', 'Not editable here'));
     }
-    if (k.overridden && !(k.type === 'auto_mode_rules' && amrOpen)) {
+    if ((k.overridden || kept) && !(k.type === 'auto_mode_rules' && amrOpen)) {
       const back = h('button', 'btn quiet press', 'Reset'); back.type = 'button';
       back.title = 'Back to ' + shown(k.default);
       back.addEventListener('click', () => save({ [k.key]: null }));

@@ -16,29 +16,30 @@ import splice.http.listen.AdoptedListeners
 import splice.http.listen.Adoption
 import splice.http.listen.DescriptorAdoption
 import splice.http.listen.ExpectedEndpoint
-import kotlin.system.exitProcess
 
 internal sealed class Handoff {
-    /** Turn the checked hand-off into serving ownership, or refuse before any listener binds. */
-    fun serving(log: LogSink): AdoptedServing = when (this) {
-        Nothing -> AdoptedServing()
-        is Adopted -> {
-            log("[daemon] $summary\n")
-            AdoptedServing(listeners)
-        }
-        is Refused -> {
-            val findings = reasons.joinToString("") { reason -> "  - $reason\n" }
-            log("[daemon] socket activation refused; nothing was bound:\n$findings")
-            exitProcess(1)
+    /** A hand-off this daemon serves on. */
+    sealed class Accepted : Handoff() {
+        /** The checked hand-off as serving ownership. */
+        fun serving(log: LogSink): AdoptedServing = when (this) {
+            Nothing -> AdoptedServing()
+            is Adopted -> {
+                log("[daemon] $summary\n")
+                AdoptedServing(listeners)
+            }
         }
     }
 
     /** Nothing was handed over: every listener binds its own port, exactly as without a manager. */
-    data object Nothing : Handoff()
+    data object Nothing : Accepted()
 
-    data class Adopted(val listeners: AdoptedListeners, val summary: String) : Handoff()
+    data class Adopted(val listeners: AdoptedListeners, val summary: String) : Accepted()
 
-    data class Refused(val reasons: List<String>) : Handoff()
+    /** A hand-off no daemon can serve on: one started with it exits before anything binds. */
+    data class Refused(val reasons: List<String>) : Handoff() {
+        /** Every reason, one to a line. */
+        fun listed(): String = reasons.joinToString("\n") { reason -> "  - $reason" }
+    }
 }
 
 internal enum class SocketMode { System, Container }

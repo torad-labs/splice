@@ -196,7 +196,7 @@ ${provider("mockchat", upstream.url.origin, 4105)}`);
         await stop();
       }
       assertClosed(port);
-      assert.ok(existsSync(join(winner, "worker-artifacts")), "worker archive not pinned in selected state");
+      assert.ok(!existsSync(join(winner, "worker-artifacts")), "a worker archive was pinned in the selected state");
       assert.deepEqual(snapshot(winner), untouched, "losing profile changed");
       assert.deepEqual(seen, [], "default listener contacted");
       assert.ok(!existsSync(join(home, "keys.toml")));

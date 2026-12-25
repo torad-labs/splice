@@ -92,7 +92,7 @@ class AccountPoolTest {
 
         assertSame(primary, inFlight.account)
         assertSame(backup, next.account)
-        assertEquals("rate limit exceeds turn wait budget", next.switch?.reason)
+        assertEquals("provider rate limit reached", next.switch?.reason)
     }
 
     @Test

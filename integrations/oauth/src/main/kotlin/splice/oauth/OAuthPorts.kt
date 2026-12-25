@@ -22,7 +22,13 @@ public fun interface ExchangeForm {
 
 /** Result of translating a token-endpoint success body into a credential object to persist. */
 public sealed class AuthJsonResult {
-    public data class Credential(public val json: JsonObject) : AuthJsonResult()
+    /** [json] is what the sign-in writes. [drops] names the fields a previous sign-in derived from its own account,
+     *  which must not outlive it when this one lands on the same file (Muse's minted key and subscription facts). */
+    public data class Credential(
+        public val json: JsonObject,
+        public val drops: Set<String> = emptySet(),
+    ) : AuthJsonResult()
+
     public data class Refused(public val reason: String) : AuthJsonResult()
 }
 

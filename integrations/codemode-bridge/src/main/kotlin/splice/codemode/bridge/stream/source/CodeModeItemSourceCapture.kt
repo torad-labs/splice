@@ -47,7 +47,7 @@ internal class CodeModeItemSourceCapture(
     private var recoveredSource: CodeModeRecoveryHistory.Source? = null
     private val continuity = CodeModeSourceContinuity(wire)
     val deliveredNative get() = continuity.deliveredNative
-    private val items = CodeModeSourceItems(config)
+    private val items = CodeModeSourceItems()
     private val payloads = CodeModeSourcePayloads(registry)
 
     @Volatile var itemComplete: Boolean = false
@@ -103,13 +103,7 @@ internal class CodeModeItemSourceCapture(
         check(completedCall == null) { "exec item completed more than once" }
         items.identity(call, checkNotNull(startedCall))
         check(call.input.startsWith(source.text)) { "completed exec source changed its dispatched prefix" }
-        CodexCodeModeValidation(config).outer(call)?.let { invalid ->
-            // A source that breaks its size bounds is a client input problem: the same words append()
-            // rejects with require(); identity and protocol problems stay internal IllegalStateExceptions.
-            val oversized = call.input.length > config.bounds.maxSourceChars ||
-                !splice.upstream.codemode.CodeModeLimits.fitsText(call.input)
-            if (oversized) throw IllegalArgumentException(invalid) else error(invalid)
-        }
+        CodexCodeModeValidation(config).outer(call)?.let { invalid -> error(invalid) }
         if (!hold(snapshot?.handoffs?.nativeAfterExec)) return
         val captured = snapshot?.let { continuity.capture(it, recoveredSource) }
         val current = checkNotNull(record)
@@ -137,7 +131,6 @@ internal class CodeModeItemSourceCapture(
         recovery = null
         startedCall = call
         if (call.input.isNotEmpty()) {
-            items.source(call.input)
             source.publish(call.input)
         }
         ready.complete(admitted)
@@ -148,7 +141,6 @@ internal class CodeModeItemSourceCapture(
         check(event.callId == current.origin.outerCallId) { "streamed exec identity changed" }
         check(completedCall == null) { "exec source continued after item completion" }
         val appended = source.text + event.text
-        items.source(appended)
         if (!source.publish(appended)) {
             config.log("[code-mode] a streamed exec delta arrived after its source failed; dropped")
         }
@@ -187,7 +179,6 @@ internal class CodeModeItemSourceCapture(
         items.identity(call, started)
         completedCall?.let { items.completed(call, it) }
         check(call.input.startsWith(source.text)) { "terminal exec source changed its dispatched prefix" }
-        items.source(call.input)
         if (!itemComplete) complete(call, success)
         if (disposed || !hold(success.handoffs.nativeAfterExec)) return
         val captured = continuity.capture(success, recoveredSource)

@@ -311,15 +311,17 @@ public class ClaudeConfigMaterializer(
         val merged = buildJsonObject {
             base.forEach { (key, value) -> put(key, value) }
             helpers.writeInto(this)
-            put(
-                Keys.STATUS_LINE,
-                buildJsonObject {
-                    put("type", "command")
-                    put("command", spec.statuslineCommand)
-                    put("padding", 0)
-                    put(Keys.STATUS_LINE_REFRESH, Keys.STATUS_LINE_REFRESH_S)
-                },
-            )
+            if (spec.statuslineCommand.isNotEmpty()) {
+                put(
+                    Keys.STATUS_LINE,
+                    buildJsonObject {
+                        put("type", "command")
+                        put("command", spec.statuslineCommand)
+                        put("padding", 0)
+                        put(Keys.STATUS_LINE_REFRESH, Keys.STATUS_LINE_REFRESH_S)
+                    },
+                )
+            }
             hooks.hooks?.let { put(Keys.HOOKS, it) }
         }
         // The one atomic-write primitive (DR-11b): a LIVE Claude Code re-reads this file, and the

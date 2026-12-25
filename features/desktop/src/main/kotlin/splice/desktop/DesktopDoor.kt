@@ -29,6 +29,7 @@ import splice.desktop.catalog.DesktopLineup
 import splice.desktop.catalog.DesktopProviders
 import splice.desktop.catalog.DoorCatalog
 import splice.desktop.catalog.ModelDiscovery
+import splice.desktop.record.CONFIG_REVISION_HEADER
 import splice.desktop.seatd.SeatdAdvice
 import splice.http.CappedBodies
 import splice.http.JsonReply
@@ -70,7 +71,7 @@ public class DesktopDoor(
         val catalog = DoorCatalog(lineup, desktop)
         val default = caller.default(lineup)
         if (caller is DesktopCaller) {
-            caller.discovered(catalog.desktopRead(default))
+            caller.discovered(catalog.desktopRead(default), call.request.headers[CONFIG_REVISION_HEADER])
             JsonReply(HttpStatusCode.OK, catalog.discovery(default, ModelDiscovery.DESKTOP).toString()).send(call)
             return
         }
@@ -121,6 +122,7 @@ public class DesktopDoor(
             model,
             headers[SESSION_HEADER],
             appMode = windows.app(headers),
+            appRevision = headers[CONFIG_REVISION_HEADER],
             autoModeReview = AutoModeReviewMarker.matchesRequest(request),
         )
         caller.asked(ask)

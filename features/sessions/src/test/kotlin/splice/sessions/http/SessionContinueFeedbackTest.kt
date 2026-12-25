@@ -89,7 +89,7 @@ class SessionContinueFeedbackTest {
                     arrived += arrivedAs
                 }
 
-                override fun failed(session: String): String? = null
+                override fun failed(session: String) = Unit
 
                 override fun dropped(session: String) {
                     open.remove(session)

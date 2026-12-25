@@ -55,11 +55,9 @@ internal class ContinueLedger(
         pending.remove(session)?.let { moves.moved(arrivedAs, it) }
     }
 
-    override fun failed(session: String): String? {
+    override fun failed(session: String) {
         moving.done(session)
-        return pending.remove(session)?.also { move ->
-            move.command?.let { moves.unmoved(session, it, move.movedAt) }
-        }?.fromModel
+        pending.remove(session)?.let { move -> move.command?.let { moves.unmoved(session, it, move.movedAt) } }
     }
 
     override fun dropped(session: String) {

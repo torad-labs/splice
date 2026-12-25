@@ -213,19 +213,21 @@ public class LegacyBesideRepair(private val files: DesktopLibraryFiles = Desktop
     /** Repairs every side-by-side library in [beside] whose applied configuration uses a non-UUID id (which Claude
      *  Desktop rejects): if it pointed at [door], migrates `appliedId` to the valid UUID [SIDE_BY_SIDE_CONFIG_ID] using
      *  [helper] (or [laidHelper] when already laid) while keeping non-`splice-side-by-side` `.json` files intact;
-     *  otherwise removes unread `splice-side-by-side` debris. Fault-isolated per sibling so one unwritable profile
+     *  otherwise removes unread `splice-side-by-side` debris. What it writes is written as [revision]
+     *  (DesktopAppLibrary.publish). Fault-isolated per sibling so one unwritable profile
      *  never aborts the rest or orphans primary Desktop state. Returns true if any library changed. */
     public fun repairAll(
         beside: List<DesktopAppLibrary>,
         door: String,
         helper: DesktopPrograms,
         laidHelper: Path? = null,
+        revision: String? = null,
     ): Boolean {
         var laid = laidHelper
         var changed = false
         for (library in beside) {
             val (repaired, updatedLaid) = Cancellables.runCatchingCancellable {
-                repairOne(library, door, helper, laid)
+                repairOne(library, door, helper, laid, revision)
             }.onFailure { failure ->
                 HandledFailures.record("desktop.repair.sibling", failure)
             }.getOrDefault(false to laid)
@@ -240,6 +242,7 @@ public class LegacyBesideRepair(private val files: DesktopLibraryFiles = Desktop
         door: String,
         helper: DesktopPrograms,
         laidHelper: Path?,
+        revision: String?,
     ): Pair<Boolean, Path?> {
         val config = library.config
         val applied = files.read(config.meta)?.let(config::applied)
@@ -250,9 +253,9 @@ public class LegacyBesideRepair(private val files: DesktopLibraryFiles = Desktop
         if (!nonUuid && !portChanged) return retire(config) to laidHelper
         val program = laidHelper ?: helper.lay(door)
         if (nonUuid) {
-            library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, program, held = null)
+            library.putIn(SIDE_BY_SIDE_CONFIG_ID, door, program, held = null, revision = revision)
         } else {
-            library.rewrite(SIDE_BY_SIDE_CONFIG_ID, door, program)
+            library.rewrite(SIDE_BY_SIDE_CONFIG_ID, door, program, revision)
         }
         retire(config)
         return true to program

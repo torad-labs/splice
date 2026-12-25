@@ -89,7 +89,8 @@ public class WrappedLaunch internal constructor(public val configDir: Path) {
     }
 
     /** The `--settings` JSON a wrapped launch hands Claude Code in place of a materialized settings.json: the head's
-     *  status line, and no model list (head-catalog, Nov 19, 2026: the one list is the Splice gateway's). The client
+     *  status line, and no model list (head-catalog, Nov 19, 2026: the one list is the Splice gateway's). An empty
+     *  [statuslineCommand], a command on a team's server, leaves the person's own status line. The client
      *  merges it over the operator's own settings for this run only, so nothing is written to
      *  ~/.claude/settings.json and a plain `claude` afterwards reads the file it always read. [marked] adds
      *  splice's launch mark (LaunchMarker), which a launch on macOS carries. [helpers] are the `apiKeyHelper` of a
@@ -105,11 +106,13 @@ public class WrappedLaunch internal constructor(public val configDir: Path) {
     ): String =
         buildJsonObject {
             helpers.writeInto(this)
-            putJsonObject(Keys.STATUS_LINE) {
-                put("type", "command")
-                put("command", statuslineCommand)
-                put("padding", 0)
-                put(Keys.STATUS_LINE_REFRESH, Keys.STATUS_LINE_REFRESH_S)
+            if (statuslineCommand.isNotEmpty()) {
+                putJsonObject(Keys.STATUS_LINE) {
+                    put("type", "command")
+                    put("command", statuslineCommand)
+                    put("padding", 0)
+                    put(Keys.STATUS_LINE_REFRESH, Keys.STATUS_LINE_REFRESH_S)
+                }
             }
             if (marked) put(LaunchMarker.SPLICE_LAUNCH_KEY, true)
             if (hooks.isNotEmpty()) put(Keys.HOOKS, JsonObject(hooks.mapValues { (_, entries) -> JsonArray(entries) }))

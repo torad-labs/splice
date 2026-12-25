@@ -70,7 +70,8 @@ internal class LocalResponses(
         }
     }
 
-    /** Every recorded frame, then every one still arriving while the compaction is in flight. A
+    /** Every recorded frame, then every one still arriving while the compaction is in flight, kept alive
+     *  through its silences ([RecordingFollower]). A
      *  client that hangs up on the replay too leaves the recording in place for the next retry;
      *  a delivered replay consumes it. A recording that ends WITHOUT a clean terminal (the drive
      *  was cancelled: its own client long gone, the seal abandons and writes nothing) is ended
@@ -83,10 +84,9 @@ internal class LocalResponses(
         var whole = false
         val stream = SseResponse { out ->
             val write = LocalFrameDelivery(out, perf.observations, deps.seams.clock)
-            whole = replayed.recording.follow { frame ->
-                write(frame)
-                frames += 1
-            }
+            val follower = RecordingFollower(write, deps.seams.ticker)
+            whole = follower.follow(replayed.recording)
+            frames = follower.frames
             if (!whole) sealFollower(replayed, write)
         }
         call.respond(stream)

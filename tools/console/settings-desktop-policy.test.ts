@@ -38,12 +38,14 @@ const KEYS: Key[] = [
   { key: "keepAwakeEnabled", label: "Keep awake", description: "Keep the computer awake", type: "boolean", def: true },
 ];
 let held: Record<string, unknown> = {};
+/** the values Desktop's own configuration holds that the console never set */
+let kept: Record<string, unknown> = {};
 /** a PATCH waits for this before it is answered, while a test holds it */
 let hold: Promise<void> | null = null;
 
 const snapshot = () => ({
   groups: [{ id: "code", title: "Code & models", keys: KEYS.map(({ def, ...k }) => ({
-    ...k, default: def, effective: held[k.key] ?? def, override: held[k.key] ?? null, overridden: k.key in held,
+    ...k, default: def, effective: held[k.key] ?? kept[k.key] ?? def, override: held[k.key] ?? null, overridden: k.key in held,
   })) }],
   locked: ["inferenceProvider"], overrides_error: null, ignored: [], restart_required: false,
 });
@@ -64,7 +66,7 @@ beforeAll(async () => {
       if (typeof t === "number" && (t < 60 || t > 3600)) {
         return Response.json({ error: "mcpToolTimeoutSec: expected a whole number from 60 to 3600", keys: { mcpToolTimeoutSec: "expected a whole number from 60 to 3600" } }, { status: 400 });
       }
-      for (const [k, v] of Object.entries(b)) { if (v === null) delete held[k]; else held[k] = v; }
+      for (const [k, v] of Object.entries(b)) { if (v === null) { delete held[k]; delete kept[k]; } else held[k] = v; }
       return { ...snapshot(), published: 1 };
     },
   });
@@ -74,7 +76,7 @@ afterAll(async () => {
   await browser?.close();
   s?.stop();
 });
-beforeEach(() => { held = {}; hold = null; s.calls.length = 0; });
+beforeEach(() => { held = {}; kept = {}; hold = null; s.calls.length = 0; });
 
 async function glass(): Promise<Page> {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -94,6 +96,23 @@ test("a choice splice holds no value for says Default, never null", async () => 
   const page = await glass();
   try {
     await expect(row(page, "codeDefaultPermissionMode").locator(".pickbtn-v")).toHaveText("Default");
+  } finally {
+    await page.close();
+  }
+}, 30_000);
+
+test("a value Desktop's own configuration keeps is not called Default, and Reset puts the default back", async () => {
+  kept = { mcpToolTimeoutSec: 600 };
+  const page = await glass();
+  try {
+    const timeout = row(page, "mcpToolTimeoutSec");
+    await expect(timeout).toContainText("Kept in Desktop");
+    await expect(timeout.locator("input")).toHaveValue("600");
+    await expect(row(page, "keepAwakeEnabled").getByRole("button", { name: "Reset" })).toHaveCount(0);
+    await timeout.getByRole("button", { name: "Reset" }).click();
+    await expect(timeout.locator("input")).toHaveValue("1800");
+    await expect(timeout.getByRole("button", { name: "Reset" })).toHaveCount(0);
+    bunExpect(patches().map((c) => c.body)).toEqual([{ mcpToolTimeoutSec: null }]);
   } finally {
     await page.close();
   }

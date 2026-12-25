@@ -36,6 +36,9 @@ public class FolderModes(
     private val directory = policy.root
     private val active = mutableMapOf<Path, LoadedMod>()
     private val inspected = mutableMapOf<Path, Stamp>()
+
+    // What each archive that was well formed but clashed with another was judged against.
+    private val clashed = mutableMapOf<Path, Beside>()
     private val failures = mutableSetOf<Path>()
     private val reader = ModArtifacts(paths.stateDir)
 
@@ -67,10 +70,12 @@ public class FolderModes(
             return false
         }
         val before = catalog
+        val taken = reserved?.names().orEmpty()
         inspected.keys.retainAll(files)
+        clashed.keys.retainAll(files)
         if (active.keys.retainAll(files)) catalog = merge(active.values)
         for (path in files) {
-            Cancellables.runCatchingBestEffort { inspect(path, reserved) }.onFailure { reject(path, it) }
+            Cancellables.runCatchingBestEffort { inspect(path, taken) }.onFailure { reject(path, it) }
         }
         return before !== catalog
     }
@@ -87,7 +92,7 @@ public class FolderModes(
         }
     }
 
-    private fun inspect(path: Path, reserved: InstalledModNames?) {
+    private fun inspect(path: Path, taken: Set<String>) {
         val attrs = Files.readAttributes(path, "posix:fileKey,size,lastModifiedTime,permissions,owner", NOFOLLOW_LINKS)
         val stamp = Stamp(
             attrs["fileKey"]?.toString(),
@@ -96,7 +101,11 @@ public class FolderModes(
             attrs["permissions"].toString(),
             attrs["owner"].toString(),
         )
-        if (inspected.put(path, stamp) == stamp) return
+        // An unchanged archive is read again only when what it clashed with has changed.
+        val beside = Beside(catalog, taken)
+        val judged = clashed[path] ?: beside
+        if (inspected.put(path, stamp) == stamp && judged == beside) return
+        clashed.remove(path)
         require(policy.safe(path))
         val bytes = reader.read(path)
         val pin = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
@@ -105,13 +114,14 @@ public class FolderModes(
         val read = ModJarClassLoader(parent, bytes).catalog()
         require(read.findings.isEmpty() && read.modes.isNotEmpty())
         val candidate = LoadedMod(source, path, null, read)
+        clashed[path] = beside
         val others = active.filterKeys { it != path }
         val names = ModeClaimsAcrossJars(merge(others.values))
         require(names.add(candidate).isEmpty())
-        val taken = reserved?.names().orEmpty()
         require(read.modes.none { it.manifest.server in taken })
         val next = merge(others.values + candidate)
         require(claims.of(next, paths).isEmpty())
+        clashed.remove(path)
         active[path] = candidate
         catalog = next
     }
@@ -125,6 +135,9 @@ public class FolderModes(
         HandledFailures.record("modes.folder.read", failure)
         failures.add(path)
     }
+
+    /** The other modes and the installed names a candidate must not repeat. */
+    private data class Beside(val catalog: ModeCatalog, val taken: Set<String>)
 
     private data class Stamp(
         val key: String?,

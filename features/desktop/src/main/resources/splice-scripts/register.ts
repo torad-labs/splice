@@ -10,7 +10,8 @@ const AUTH_FILE = '@auth_file@'
 // so.
 const LARGEST_BODY = 3_500_000
 
-// A restarting Splice answers within a minute; a script that outlives it is told so instead of left hanging.
+// A restarting Splice answers within a minute; a script that waits longer is told so instead of left hanging. Only the
+// pauses between tries count, since a request for the next step may itself last minutes before it is cut off.
 const PATIENCE_MS = 60_000
 
 type Call = { id: string; name: string; input: Record<string, unknown> }
@@ -122,13 +123,14 @@ export const register: Register = on => {
     }
     // A request that never arrived is sent again: Splice takes each result once and repeats a step it has given.
     const send = async (body: string): Promise<Step | null> => {
-      const givesUp = Date.now() + PATIENCE_MS
+      let waited = 0
       for (let wait = 250; ; wait = Math.min(wait * 2, 2_000)) {
         try {
           return await post(body)
         } catch (failure) {
-          if (Date.now() > givesUp || next.signal.aborted) throw failure
+          if (waited >= PATIENCE_MS || next.signal.aborted) throw failure
           await $.clock.sleep(wait)
+          waited += wait
         }
       }
     }

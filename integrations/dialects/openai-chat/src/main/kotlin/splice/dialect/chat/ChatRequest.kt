@@ -11,6 +11,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 @Serializable
@@ -20,7 +21,7 @@ internal data class ChatRequest(
     val stream: Boolean,
     val tools: JsonArray? = null,
     /** OpenAI chat tool_choice: "auto" | "none" | "required" | {"type":"function","function":{name}}. */
-    @SerialName("tool_choice") val toolChoice: kotlinx.serialization.json.JsonElement? = null,
+    @SerialName("tool_choice") val toolChoice: JsonElement? = null,
     /** false only when the client sent disable_parallel_tool_use: true; null = omitted, the backend's default. */
     @SerialName("parallel_tool_calls") val parallelToolCalls: Boolean? = null,
     @SerialName("reasoning_effort") val reasoningEffort: String? = null,
@@ -34,6 +35,11 @@ internal data class ChatRequest(
     /** V4-165: llama-server's slot override — the conversation's own slot (see SlotAffinity). Null
      *  = omitted, which is every request of every head without slot_affinity. */
     @SerialName(ID_SLOT_FIELD) val idSlot: Int? = null,
+    /** The client's own sampling values, as it wrote them; null = omitted, the backend's default. */
+    val temperature: JsonElement? = null,
+    @SerialName("top_p") val topP: JsonElement? = null,
+    /** {"type":"json_schema","json_schema":{name,schema}} for a client that asked for one (see [ChatOutputFormat]). */
+    @SerialName("response_format") val responseFormat: JsonObject? = null,
 )
 
 /** V4-166: [ChatRequest.idSlot]'s wire name — a routing field, left out of a request's identity. */

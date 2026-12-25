@@ -21,17 +21,21 @@ import splice.core.util.JsonScalars
 import splice.core.util.MonoClock
 import splice.core.util.WallClock
 import splice.head.perf.RequestEvidenceFiles
+import splice.head.perf.RequestEvidenceFormat
 import splice.storage.io.AsyncFileIo
 import splice.storage.io.PerfWorkBudget
 import splice.usage.perf.PerfRowsSource
 import splice.usage.perf.history.PerfEvidenceQuery
 import splice.usage.perf.history.PerfObservationConsumer
+import splice.usage.perf.history.PerfPartitionedObservationConsumer
+import splice.usage.perf.history.PerfRequestPartitions
 import splice.usage.perf.query.PerfConfigComparisonScope
 import splice.usage.perf.query.PerfConfigInterval
 import splice.usage.perf.query.PerfConfigProvenance
 import splice.usage.perf.query.PerfQuery
 import splice.usage.perf.query.PerfQueryService
 import splice.usage.perf.query.PerfQuerySources
+import java.nio.file.Files
 import java.nio.file.Path
 
 class PerfEvidenceStreamingTest {
@@ -90,6 +94,26 @@ class PerfEvidenceStreamingTest {
                 assertEquals("1", JsonScalars.str(conflicts.single().jsonObject, "count"))
             } finally {
                 PerfWorkBudget.release(result)
+            }
+        }
+    }
+
+    @Test
+    fun `a partitioned read checks the retained bytes against their proof once`(@TempDir root: Path) {
+        StreamingEvidenceFixture(root).use { fixture ->
+            fixture.seed(2)
+            val source = fixture.evidence()
+            val consumer = object : PerfPartitionedObservationConsumer {
+                override fun accept(observation: PerfObservation): Boolean = true
+                override fun partitionFinished() = Unit
+            }
+            source.consume(fixture.evidenceQuery(), consumer).use { assertTrue(it.complete) }
+            val retained = Files.list(root.resolve("evidence")).use { paths ->
+                paths.filter { RequestEvidenceFormat.isSegment(it.fileName.toString()) }.mapToLong(Files::size).sum()
+            }
+            val scanned = source.costs.snapshot().bytesScanned
+            assertTrue(scanned <= retained * (PerfRequestPartitions.COUNT + 1)) {
+                "scanned=$scanned retained=$retained"
             }
         }
     }

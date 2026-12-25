@@ -22,8 +22,9 @@ internal const val JSON_SUFFIX = ".json"
 internal const val MAX_LABEL_CHARS = 48
 
 // The sign-in page signs in whichever account its browser holds, so this is what an add most often comes back as.
-private const val ALREADY_FIRST = "that account is already this command's first login, so nothing was added. " +
-    "To add another account, finish the sign-in page as that other account"
+private const val SIGN_IN_AS_ANOTHER = "To add another account, finish the sign-in page as that other account"
+private const val ALREADY_FIRST =
+    "that account is already this command's first login, so nothing was added. $SIGN_IN_AS_ANOTHER"
 
 /** One credential's non-secret durable identity. [refusal] is set only for an entry splice will not load,
  *  in words for the operator. */
@@ -42,7 +43,8 @@ public fun interface OAuthAccountLabel {
     public operator fun invoke(authJson: JsonObject?): String?
 }
 
-/** Stable provider identity used only to recognize an existing credential, never printed. */
+/** Who a credential signs in, used only to recognize a login the command already holds, never printed. It names the
+ *  person as well as any workspace they signed in to: the members of one workspace each keep their own login. */
 public fun interface OAuthAccountIdentity {
     public operator fun invoke(authJson: JsonObject): String?
 }
@@ -221,7 +223,7 @@ public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown
                 identity = identity,
             )
         }
-        return OAuthLoginAccount(kind, primary = false, label = requestedLabel)
+        return OAuthLoginAccount(kind, primary = false, label = requestedLabel, identity = identity)
     }
 
     /** The pool of [primaryFile]: `<dir>/<kind>/<primary file name>/`. Keyed by the PRIMARY FILE, not
@@ -249,21 +251,37 @@ public class OAuthAccountFiles(private val json: Json = SpliceJson.ignoreUnknown
     ): OAuthAccountWrite =
         writes.writeLabeledRenewal(kind, poolDir(kind, primaryFile), label, providerJson)
 
-    /** Post-exchange collision handling is only for labels that cannot be resolved before OAuth. A sign-in that came
-     *  back as the account the command's first login holds adds nothing. It filed a second login for that one
-     *  account: the first login's file carries no label of ours, so the pool's own match for a returning account
-     *  never saw it (seen when adding new accounts, Nov 11, 2026). */
+    /** Files a new login under a label that could not be resolved before OAuth, never over one already there. */
     public fun writeTokenDerived(
         kind: AuthKind.OAuth,
         primaryFile: Path,
         label: String,
         providerJson: JsonObject,
-        identity: OAuthAccountIdentity? = null,
-    ): OAuthAccountWrite {
-        if (writes.firstHolds(kind, primaryFile, providerJson, identity)) {
-            throw OAuthAccountRefused(ALREADY_FIRST, OAuthLoginRefusal.ALREADY_THERE)
+    ): OAuthAccountWrite = writes.writeTokenDerived(kind, poolDir(kind, primaryFile), label, providerJson)
+
+    /** The label of the added login a finished sign-in under [label] renews, or null when it files a new one. One
+     *  account gets one login: an automatic add that came back as an account the pool holds renews that login, under
+     *  the label it has, and one that would file a second login under a label the person chose, or beside the
+     *  command's first login, is refused. Signing in again to a login that is already there renews it, whichever
+     *  account it comes back as. */
+    internal fun renewedLabel(
+        account: OAuthLoginAccount,
+        primaryFile: Path,
+        label: String,
+        providerJson: JsonObject,
+    ): String? {
+        val dir = poolDir(account.kind, primaryFile)
+        val again = !account.tokenDerivedLabel &&
+            Files.isRegularFile(dir.resolve("$label$JSON_SUFFIX"), LinkOption.NOFOLLOW_LINKS)
+        if (again) return label
+        val holder = writes.holder(account.kind, primaryFile, dir, providerJson, account.identity) ?: return null
+        if (account.tokenDerivedLabel && holder != PRIMARY) return holder
+        val reason = if (holder == PRIMARY) {
+            ALREADY_FIRST
+        } else {
+            "that account is already added as '$holder', so nothing was added. $SIGN_IN_AS_ANOTHER"
         }
-        return writes.writeTokenDerived(kind, poolDir(kind, primaryFile), label, providerJson, identity)
+        throw OAuthAccountRefused(reason, OAuthLoginRefusal.ALREADY_THERE)
     }
 
     /** DELETE /api/auth/{head}/accounts/{label} (FEATURES.md §6): the credential and any retained

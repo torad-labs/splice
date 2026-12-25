@@ -47,7 +47,7 @@ describe("the launch shim", () => {
   });
 
   test("the rehearsal covers every selector and launch path", () => {
-    expect(ARM_NAMES.length).toBe(47);
+    expect(ARM_NAMES.length).toBe(48);
     expect(ARM_NAMES.filter((name) => name.startsWith("UF-03")).length).toBe(SELECTORS.length);
     expect(ARM_NAMES.filter((name) => name.startsWith("V4-218")).length).toBe(3);
     for (const marker of ["JW-01", "JW-04", "UF-01", "UF-02", "UF-04", "UF-05", "V4-258", "V4-457", "V4-218"]) {

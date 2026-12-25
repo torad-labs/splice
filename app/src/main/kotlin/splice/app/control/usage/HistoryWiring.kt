@@ -17,7 +17,7 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.put
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
-import splice.app.control.ManagedHead
+import splice.app.control.LiveBooks
 import splice.app.control.UsageMountPorts
 import splice.app.control.kept.CodeModeKept
 import splice.app.control.kept.CodeModeLiveStores
@@ -34,13 +34,13 @@ import splice.head.perf.HistoryDays
 import splice.head.perf.HistoryRoutes
 import splice.head.perf.HistoryStores
 import splice.head.perf.HistoryWindowStore
+import splice.head.perf.SessionTotals
 import splice.head.perf.TurnKeptRoutes
 import splice.head.usage.EconomicsStore
 import splice.http.JsonReply
 import splice.sessions.activity.SparedEdges
 import splice.storage.config.ConfigService
 import splice.usage.sources.EconomicsStoreSource
-import splice.usage.sources.PerfStatsSource
 
 /** Settings > Your data's history row: what is held, what a shorter window would delete, and the
  *  save that deletes exactly that. */
@@ -49,11 +49,11 @@ internal class HistoryWiring(
     private val config: ConfigService,
     private val guard: ControlGuard,
     private val fileIo: CoroutineDispatcher,
-    /** Read at every save, never captured: the stores the HEADS write, not new ones over the same
-     *  files, because the save has to trim the instances serving the console or the next read is
-     *  served the old buckets. Taken from the live map so a head that joined after this mounted is
-     *  trimmed too. */
-    private val heads: Map<String, ManagedHead>,
+    /** Read at every save, never captured: the stores the turns are WRITTEN into, a head's or a gateway
+     *  provider's, not new ones over the same files, because the save has to trim the instances serving
+     *  the console or the next read is served the old buckets. Read live so a head that joined after this
+     *  mounted is trimmed too. */
+    private val books: LiveBooks,
 ) {
     // The scan cache lives here, across calls; the routes are built per call like every other
     // console port, so a port wired after mount is still read.
@@ -71,9 +71,9 @@ internal class HistoryWiring(
         listOfNotNull(hours(momentMs), sessions(momentMs), edges(momentMs), kept()?.trimBefore(momentMs)).firstOrNull()
     }
 
-    /** Each head's session totals, read from the live map so a head that joined after mount is counted. */
-    private fun liveTotals() = heads.mapNotNull { (key, managed) ->
-        (managed.sources.perf as? PerfStatsSource)?.sessionTotals?.let { key to it }
+    /** Every live store of session totals, by the key its file is named with. */
+    private fun liveTotals(): Map<String, SessionTotals> = books.all().mapNotNull { (key, book) ->
+        book.perf?.sessionTotals?.let { key to it }
     }.toMap()
 
     private fun kept(): KeptHistoryStores? = ports.turnStatistics?.let { KeptHistoryStores(it, liveCodeMode) }
@@ -85,9 +85,9 @@ internal class HistoryWiring(
     }
 
     private fun economics(): List<EconomicsStore> =
-        heads.values.mapNotNull { (it.sources.economics as? EconomicsStoreSource)?.store }
+        books.all().values.mapNotNull { (it.sources.economics as? EconomicsStoreSource)?.store }
 
-    /** Every head's hourly spending totals trimmed, naming the first one that could not be. */
+    /** Every book's hourly spending totals trimmed, naming the first one that could not be. */
     private fun hours(momentMs: Long): String? = economics().mapNotNull { store ->
         Cancellables.runCatchingCancellable { store.trimBefore(momentMs) }.exceptionOrNull()?.let {
             "the spending totals: ${SafeFailureText.render(it)}"
@@ -98,8 +98,7 @@ internal class HistoryWiring(
      *  before the cut loses its total, and one working inside the window keeps it, because that is
      *  live work. Resumability is not the test: nearly every session is resumable while its
      *  transcript exists, so that exception would keep months of spend after "Today only". */
-    private fun sessions(momentMs: Long): String? = heads.values
-        .mapNotNull { (it.sources.perf as? PerfStatsSource)?.sessionTotals }
+    private fun sessions(momentMs: Long): String? = liveTotals().values
         .mapNotNull { store ->
             Cancellables.runCatchingCancellable { store.trimBefore(momentMs) }.exceptionOrNull()?.let {
                 "what each session cost: ${SafeFailureText.render(it)}"

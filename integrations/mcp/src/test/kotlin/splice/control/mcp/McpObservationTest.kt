@@ -26,6 +26,7 @@ import splice.core.util.WallClock
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class McpObservationTest : McpHostFixture() {
     private val events = CopyOnWriteArrayList<PerfObservation>()
@@ -84,7 +85,7 @@ class McpObservationTest : McpHostFixture() {
     }
 
     @Test
-    fun `timeout reports an unfinished child until its eventual response`(@TempDir directory: Path) = runBlocking {
+    fun `a timed-out call ends there, once, whatever its child answers later`(@TempDir directory: Path) = runBlocking {
         observe()
         boot(requestTimeout = 100.milliseconds)
         val session = init()
@@ -93,12 +94,11 @@ class McpObservationTest : McpHostFixture() {
         awaitFile(ready)
         assertTrue(waiting.await().containsKey("error"))
         assertEquals(1, events.count { it.values["tool_timeouts"] == 1.0 })
-        assertFalse(events.any { it.kind == PerfEventKind.TOOL_FINISHED })
-        assertEquals(202, host.post("fake", session, FakeMcpServer.RELEASE).status)
-        withTimeout(MCP_HOST_STREAM_WAIT_MS) {
-            while (events.none { it.kind == PerfEventKind.TOOL_FINISHED }) yield()
-        }
         assertEquals(1, events.count { it.kind == PerfEventKind.TOOL_FINISHED })
+        // The host's cancel releases the held call, so its late answer is ahead of this one's.
+        requestBudget = 20.seconds
+        assertTrue(text(call(session, 8, "echo", "next")).endsWith("echo=next"))
+        assertEquals(2, events.count { it.kind == PerfEventKind.TOOL_FINISHED })
     }
 
     private fun observe() {

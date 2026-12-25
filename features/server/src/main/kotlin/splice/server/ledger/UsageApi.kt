@@ -37,18 +37,18 @@ public class UsageApi internal constructor(
     private val json = Json { encodeDefaults = true }
 
     /** The rows of the window [asked] names, only one person's when it names `person`. */
-    public fun rows(asked: Parameters): ServerAnswer = rowsAsked(query(asked))
+    public suspend fun rows(asked: Parameters): ServerAnswer = rowsAsked(query(asked))
 
     /** The report [asked] names, in the format it names. */
-    public fun report(asked: Parameters): ServerAnswer = reportAsked(query(asked))
+    public suspend fun report(asked: Parameters): ServerAnswer = reportAsked(query(asked))
 
-    private fun rowsAsked(query: Map<String, String>): ServerAnswer = inWindow(query) { window ->
+    private suspend fun rowsAsked(query: Map<String, String>): ServerAnswer = inWindow(query) { window ->
         val asked = query[PERSON]
         val person = asked?.let(ServerOwnerIds::read)
         if (asked != null && person == null) refused(INVALID_OWNER) else rowsOf(window, person)
     }
 
-    private fun rowsOf(window: UsageWindow, person: String?): ServerAnswer {
+    private suspend fun rowsOf(window: UsageWindow, person: String?): ServerAnswer {
         val rows = ledger.between(window.from, window.to, person)
         val body = buildJsonObject {
             put("window", window.json())
@@ -57,7 +57,7 @@ public class UsageApi internal constructor(
         return ServerAnswer.Done(HttpStatusCode.OK, body)
     }
 
-    private fun reportAsked(query: Map<String, String>): ServerAnswer = inWindow(query) { window ->
+    private suspend fun reportAsked(query: Map<String, String>): ServerAnswer = inWindow(query) { window ->
         val by = ReportBy.entries.firstOrNull { it.wire == (query[BY] ?: ReportBy.PERSON.wire) }
         val format = ReportFormat.entries.firstOrNull { it.wire == (query[FORMAT] ?: ReportFormat.JSON.wire) }
         when {
@@ -67,7 +67,7 @@ public class UsageApi internal constructor(
         }
     }
 
-    private fun reportOf(window: UsageWindow, by: ReportBy, format: ReportFormat): ServerAnswer {
+    private suspend fun reportOf(window: UsageWindow, by: ReportBy, format: ReportFormat): ServerAnswer {
         val costs = fixed.of(upstreams.hourly(), window) + costMeters.costs(window)
         val body = report.of(ledger.between(window.from, window.to), window, by, costs)
         if (format == ReportFormat.JSON) return ServerAnswer.Done(HttpStatusCode.OK, body)

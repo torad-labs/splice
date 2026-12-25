@@ -1,6 +1,6 @@
 # Working on Splice
 
-Use [AGENTS.md](AGENTS.md) for gateway and wire contracts, checks and landing. Run long gates in the background, not twice before pushing. The write hooks enforce the rules and no-Python boundary; repo tooling is Bun/TypeScript.
+Use [AGENTS.md](AGENTS.md) for gateway and wire contracts, checks and landing. Run long checks in the background. The write hooks enforce the rules and no-Python boundary; repo tooling is Bun/TypeScript.
 
 ## Code
 

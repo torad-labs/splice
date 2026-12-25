@@ -36,9 +36,7 @@ class SessionWakeRepeatTest {
     /** The session's own turn ends on [outcome] now, and the provider states a reset [resetInMs] ahead. */
     private fun TestScope.ends(rig: WakeRig, outcome: OutcomeTag, resetInMs: Long) {
         val at = now()
-        val resumeAt = (at + resetInMs).takeIf { outcome == OutcomeTag.RESTARTED }
-        val recovery = SessionEndingRecovery(resumeAtMs = resumeAt)
-        rig.endings["a"] = SessionEnding(outcome.wire, "one", at + resetInMs, at, HEAD, recovery = recovery)
+        rig.endings["a"] = SessionEnding(outcome.wire, "one", at + resetInMs, at, HEAD)
         rig.conversations.ends["a"] = ConversationEnd(WakeRig.stop(at), null)
     }
 
@@ -69,13 +67,29 @@ class SessionWakeRepeatTest {
                 OutcomeTag.PLAN_LIMIT to 1,
                 OutcomeTag.ALL_ACCOUNTS_EXHAUSTED to 1,
                 OutcomeTag.RATE_LIMITED to 1,
-                OutcomeTag.RESTARTED to 1,
                 OutcomeTag.UPSTREAM_FAILED to 0,
                 OutcomeTag.TURN_CAP to 0,
             )
             val counted = expected.map { (outcome, _) -> outcome to wakes(outcome, 40_000, serves, ms = 5 * HOUR) }
             assertEquals(expected, counted, "the head serves: $serves")
         }
+    }
+
+    // A wake cannot bring this ending back: splice books it only when it stops and cuts a request that waited.
+    @Test
+    fun `a session is woken once for each restart that cut its wait, however soon the next one comes`() = runTest {
+        val rig = rig()
+        rig.listed += WakeRig.session("a")
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        repeat(3) { restarts ->
+            val at = now()
+            val hold = SessionEndingRecovery(resumeAtMs = at + 40_000)
+            rig.endings["a"] = SessionEnding(OutcomeTag.RESTARTED.wire, "one", null, at, HEAD, recovery = hold)
+            pass(HOUR / 12)
+            assertEquals(restarts + 1, rig.woken.size)
+        }
+        wake.stop()
     }
 
     @Test

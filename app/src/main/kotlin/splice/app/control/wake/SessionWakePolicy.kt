@@ -30,8 +30,9 @@ private const val NEXT_WINDOW_MS = 600_000L
 // again only to read it must not start working by itself.
 private const val TOO_OLD_MS = 86_400_000L
 
-/** The notes that say the head serves again now, whatever reset the limit named. */
-private val SERVES_AGAIN = setOf(SessionNote.NEW_LOGIN, SessionNote.FREED)
+// why: a provider a few seconds late, a clock a few seconds ahead, or a reset written without its seconds turns the
+// first request after a reset away, and the session that made it has used up its wake.
+internal const val RESET_MARGIN_MS = 60_000L
 
 /** The endings of a request row that say a plan limit ended the turn. */
 private val LIMIT_ENDINGS = setOf(OutcomeTag.PLAN_LIMIT.wire, OutcomeTag.ALL_ACCOUNTS_EXHAUSTED.wire)
@@ -72,8 +73,16 @@ internal class SessionWakePolicy(
         return waitsHere && session.ending.atMs > actedAt && session.waits && over(session, note)
     }
 
-    private fun over(session: StoppedSession, note: SessionNote): Boolean =
-        note in SERVES_AGAIN || session.until?.let { it <= clock() } == true
+    /** A new login ends the wait at once. A head that serves again may do so long before the stated reset, by another
+     *  login; everything else waits until that reset is [RESET_MARGIN_MS] old. */
+    private fun over(session: StoppedSession, note: SessionNote): Boolean {
+        val sinceReset = session.until?.let { clock() - it }
+        return when (note) {
+            SessionNote.NEW_LOGIN -> true
+            SessionNote.FREED -> sinceReset == null || sinceReset !in 0 until RESET_MARGIN_MS
+            SessionNote.RESET, SessionNote.RETRY -> sinceReset != null && sinceReset >= RESET_MARGIN_MS
+        }
+    }
 
     fun held(session: StoppedSession, note: SessionNote, head: String): String? = when {
         retryOwns(session.record, note, head) -> "its own retry"
@@ -103,7 +112,8 @@ internal class SessionWakePolicy(
         // it was not woken for that stop, so one it came to since is its first
         last.action == WakeAction.LEFT_ALONE -> session.ending.atMs > last.atMs
         ask.note == SessionNote.NEW_LOGIN -> session.ending.atMs > last.atMs
-        else -> answeredSince(session, last.atMs) || resetSince(session.ending, last.atMs)
+        // a clock set back since the stop puts the wake before the answers the session gave earlier
+        else -> answeredSince(session, maxOf(last.atMs, last.stoppedAtMs)) || resetSince(session.ending, last.atMs)
     }
 
     /** Why the stop is too old to be woken for, or null. Its limit was over at the reset it stated, or, where it stated

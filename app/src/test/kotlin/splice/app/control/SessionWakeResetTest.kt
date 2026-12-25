@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir
 import splice.app.control.wake.ConversationEnd
 import splice.app.control.wake.HEAD
 import splice.app.control.wake.LimitWords
+import splice.app.control.wake.RESET_MARGIN_MS
 import splice.app.control.wake.WakeRig
 import splice.core.perf.OutcomeTag
 import splice.sessions.http.SessionEnding
@@ -34,12 +35,12 @@ class SessionWakeResetTest {
     private fun notes(rig: WakeRig): List<String> = rig.seatd.sent.map { it.second }
 
     @Test
-    fun `a restarted held session receives one note at its recorded reset`() = runTest {
+    fun `a restarted held session receives one note a minute after its recorded reset`() = runTest {
         val rig = rig("waiting", SessionEnding(OutcomeTag.RESTARTED.wire, "one", 11_000, 1_000, HEAD))
         val wake = rig.wake(backgroundScope)
         wake.start()
         runCurrent()
-        advanceTimeBy(8_999)
+        advanceTimeBy(8_999 + RESET_MARGIN_MS)
         runCurrent()
         assertEquals(emptyList<String>(), notes(rig))
         advanceTimeBy(1)
@@ -52,13 +53,13 @@ class SessionWakeResetTest {
     }
 
     @Test
-    fun `a restarted transient hold wakes at its probe time without announcing a quota reset`() = runTest {
+    fun `a restarted transient hold wakes after its probe time without announcing a quota reset`() = runTest {
         val recovery = SessionEndingRecovery(resumeAtMs = 122_000)
         val ending = SessionEnding(OutcomeTag.RESTARTED.wire, "one", null, 1_000, HEAD, recovery = recovery)
         val rig = rig("waiting", ending)
         val wake = rig.wake(backgroundScope)
         wake.start()
-        advanceTimeBy(120_000)
+        advanceTimeBy(120_000 + RESET_MARGIN_MS)
         assertEquals(emptyList<String>(), notes(rig))
         runCurrent()
         assertEquals(listOf("[splice] test can be tried again. Continue where you left off."), notes(rig))
@@ -78,7 +79,7 @@ class SessionWakeResetTest {
         wake.acted("stopped")
         wake.start()
         runCurrent()
-        advanceTimeBy(reset - 2_000)
+        advanceTimeBy(reset - 2_000 + RESET_MARGIN_MS)
         runCurrent()
         assertEquals(listOf("untouched"), rig.woken)
         wake.stop()
@@ -96,7 +97,7 @@ class SessionWakeResetTest {
             val wake = rig.wake(backgroundScope)
             wake.start()
             runCurrent()
-            advanceTimeBy(9_000)
+            advanceTimeBy(9_000 + RESET_MARGIN_MS)
             runCurrent()
             wake.joined(HEAD)
             runCurrent()
@@ -121,7 +122,7 @@ class SessionWakeResetTest {
         requireNotNull(changed).ended(id, newer)
         requireNotNull(changed).ended(id, old)
         runCurrent()
-        advanceTimeBy(8_000)
+        advanceTimeBy(8_000 + RESET_MARGIN_MS)
         runCurrent()
         assertEquals(listOf(RESET_PASSED), notes(rig))
         wake.stop()
@@ -135,20 +136,20 @@ class SessionWakeResetTest {
         runCurrent()
         rig.endings.clear()
         rig.conversations.otherwise = null
-        advanceTimeBy(9_000)
+        advanceTimeBy(9_000 + RESET_MARGIN_MS)
         runCurrent()
         assertEquals(emptyList<String>(), notes(rig))
         wake.stop()
     }
 
     @Test
-    fun `a limit only the conversation shows wakes at the reset its text names`() = runTest {
+    fun `a limit only the conversation shows wakes a minute after the reset its text names`() = runTest {
         val rig = rig("native", null)
         val stop = WakeRig.stop().copy(words = LimitWords(62_000))
         rig.conversations.ends["native"] = ConversationEnd(stop, null)
         val wake = rig.wake(backgroundScope)
         wake.start()
-        advanceTimeBy(59_999)
+        advanceTimeBy(59_999 + RESET_MARGIN_MS)
         assertEquals(emptyList<String>(), notes(rig))
         advanceTimeBy(2)
         assertEquals(listOf("[splice] Your plan's stated reset has passed. Continue where you left off."), notes(rig))

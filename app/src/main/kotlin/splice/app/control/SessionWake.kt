@@ -6,6 +6,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import splice.app.control.mount.BoundResource
 import splice.app.control.wake.HeadStanding
+import splice.app.control.wake.RESET_MARGIN_MS
 import splice.app.control.wake.SessionResetWake
 import splice.app.control.wake.SessionWakePolicy
 import splice.app.control.wake.SessionWakeTimers
@@ -166,7 +167,13 @@ internal class SessionWake(
     private fun over(ask: WakeAsk, session: StoppedSession, standing: HeadStanding): Boolean =
         policy.ready(ask.head, session, ask.note, acted[ask.session] ?: 0L) &&
             policy.serves(ask.note, standing) &&
+            (ask.note == SessionNote.NEW_LOGIN || !justHeld(ask.session)) &&
             policy.unhandled(ask, session, out.ledger.last(ask.session))
+
+    /** Whether the plan may have begun to serve [session] less than [RESET_MARGIN_MS] ago: a pool reads its login as
+     *  free in the moment its window resets, and that can be right before the look that first sees it. */
+    private fun justHeld(session: String): Boolean =
+        heldAt[session]?.let { policy.clock() - it in 0 until LOOK_EVERY_MS + RESET_MARGIN_MS } == true
 
     private suspend fun wake(ask: WakeAsk): Boolean = guarded(ask.session) {
         val due = stillDue(ask)

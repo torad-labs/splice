@@ -135,12 +135,13 @@ internal class WakeRig(dir: Path, private val clock: WallClock) {
         conversations.ends[id] = ConversationEnd(stop(atMs, midWork), null)
     }
 
-    /** A session past splice whose conversation ends on a limit it met at [atMs]. */
+    /** A session past splice whose conversation ends on a limit it met at [atMs], again if it stood at one before. */
     fun limited(id: String, atMs: Long, resetMs: Long? = null, answeredAtMs: Long? = null) {
         live(id)
         val stop = LimitStop(atMs, LimitWords(resetMs), MODEL, midWork = true, asksPerson = false, answeredAtMs)
+        val tries = conversations.ends[id]?.refused?.tries.orEmpty().filter { it > (answeredAtMs ?: 0L) } + atMs
         conversations.ends[id] =
-            ConversationEnd(stop, answeredAtMs?.let { LastAnswer(MODEL, it) }, MetLimit(MODEL, atMs, resetMs))
+            ConversationEnd(stop, answeredAtMs?.let { LastAnswer(MODEL, it) }, MetLimit(MODEL, atMs, resetMs, tries))
     }
 
     /** A session that answered at [atMs] and stands at no limit. */

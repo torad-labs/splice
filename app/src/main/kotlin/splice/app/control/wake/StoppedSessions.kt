@@ -18,6 +18,9 @@ private const val SAME_STOP_MS = 120_000L
 // away. Only one this long after the newest refusal says that the limit is over.
 private const val PROOF_AFTER_MS = 180_000L
 
+// why: the session that was turned away may be on another login than the ones that wait, and it can stand there for days.
+private const val HELD_BY_ANOTHER_MS = 1_800_000L
+
 /** Whether the plan that stopped a session can take it up now. */
 internal enum class HeadStanding {
     SERVES,
@@ -64,7 +67,8 @@ internal class StoppedSessions(
         heads.standing(session).takeIf { it != HeadStanding.UNKNOWN }
 
     /** No head of splice's knows this plan, so the other sessions on the same route and model tell: an answer well
-     *  after the newest refusal says it serves, and a refusal after this session's own reset that it is spent again. */
+     *  after the newest refusal says it serves, and a refusal after this session's own reset that it is spent again,
+     *  for [HELD_BY_ANOTHER_MS]. */
     private fun elsewhere(session: StoppedSession, now: List<Read>): HeadStanding {
         val model = session.stop?.model ?: return HeadStanding.UNKNOWN
         val ends = now.filter { it.record.route == session.record.route }.mapNotNull { it.end }
@@ -78,8 +82,11 @@ internal class StoppedSessions(
         }
     }
 
-    private fun spentAgain(refusal: MetLimit, ending: SessionEnding): Boolean =
-        ending.resetMs?.let { refusal.atMs > it } == true && refusal.resetMs?.let { it <= clock() } != true
+    /** Counted from its first try after that reset: others may go on writing to the session that was turned away. */
+    private fun spentAgain(refusal: MetLimit, ending: SessionEnding): Boolean {
+        val first = ending.resetMs?.let { reset -> refusal.tries.firstOrNull { it > reset } } ?: return false
+        return clock() - first in 0 until HELD_BY_ANOTHER_MS && refusal.resetMs?.let { it <= clock() } != true
+    }
 
     private fun read(): List<Read> = live().map { Read(it, conversation.read(it)) }
 

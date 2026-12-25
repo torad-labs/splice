@@ -48,7 +48,13 @@ internal data class LimitStop(
 internal data class LastAnswer(val model: String?, val atMs: Long)
 
 /** A plan limit the session met, whether or not it went on since. */
-internal data class MetLimit(val model: String?, val atMs: Long, val resetMs: Long?)
+internal data class MetLimit(
+    val model: String?,
+    val atMs: Long,
+    val resetMs: Long?,
+    /** Every time it was turned away since the ordinary answer before this limit, this one last. */
+    val tries: List<Long> = listOf(atMs),
+)
 
 /** The end of one conversation: the error it stopped at, if it did, its newest ordinary answer and its newest limit. */
 internal data class ConversationEnd(val stop: LimitStop?, val answered: LastAnswer?, val refused: MetLimit? = null)
@@ -112,7 +118,9 @@ internal class LimitTail(
         val at = messages.indexOfLast { words(it) != null }
         val limit = messages.getOrNull(at)
         val atMs = limit?.ts ?: return null
-        return MetLimit(model(messages, at), atMs, words(limit)?.resetMs)
+        val answered = messages.subList(0, at).indexOfLast(::ordinary)
+        val tries = messages.subList(answered + 1, at + 1).filter { words(it) != null }.mapNotNull { it.ts }
+        return MetLimit(model(messages, at), atMs, words(limit)?.resetMs, tries)
     }
 
     private fun stop(messages: List<TranscriptMessage>): LimitStop? {

@@ -161,6 +161,31 @@ class SessionWakeOnceTest {
     }
 
     @Test
+    fun `a clock set back to before a session's last answer does not make that an answer to its wake`() = runTest {
+        var back = 0L
+        val rig = WakeRig(dir) { now() - back }
+        pass(3 * HOUR)
+        val answeredAtMs = now() - MINUTE
+        rig.limited("a", now(), answeredAtMs = answeredAtMs)
+        back = 2 * HOUR
+        // its login reads as free all along, and refuses it every time
+        rig.serving += "a"
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        var met = 0
+        repeat(4 * 60 * 6) {
+            pass(10 * SECOND)
+            if (rig.woken.size > met) {
+                met = rig.woken.size
+                pass(REFUSED_AFTER)
+                rig.limited("a", now() - back, answeredAtMs = answeredAtMs)
+            }
+        }
+        assertEquals(listOf("a"), rig.woken)
+        wake.stop()
+    }
+
+    @Test
     fun `over a day of several sessions and logins no stop is woken twice for the same reason`() = runTest {
         val rig = rig()
         val stated = Plan(5 * HOUR, shut = 3 * HOUR, statesReset = true)

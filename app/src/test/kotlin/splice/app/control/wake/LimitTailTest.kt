@@ -102,6 +102,21 @@ class LimitTailTest {
     }
 
     @Test
+    fun `the newest limit names every try since the answer before it`() {
+        val refused = end(
+            said(
+                TranscriptRole.SYSTEM to LIMIT,
+                TranscriptRole.ASSISTANT to "On it.",
+                TranscriptRole.SYSTEM to LIMIT,
+                TranscriptRole.PEER to "are you there",
+                TranscriptRole.SYSTEM to LIMIT,
+            ),
+        )?.refused
+        assertEquals(listOf(3_000L, 5_000L), refused?.tries)
+        assertEquals(5_000L, refused?.atMs)
+    }
+
+    @Test
     fun `a Gemini session begun before the update still says its limit in its model's own message`() {
         val end = end(said(TranscriptRole.TOOL to "ran the tests", TranscriptRole.ASSISTANT to QUOTA))
         val stop = requireNotNull(end?.stop)

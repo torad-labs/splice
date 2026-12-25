@@ -13,7 +13,8 @@ import org.junit.jupiter.api.io.TempDir
 import splice.sessions.registry.SessionRoute
 import java.nio.file.Path
 
-private const val MINUTE = 60_000L
+private const val SECOND = 1_000L
+private const val MINUTE = 60 * SECOND
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SessionWakeProofTest {
@@ -61,7 +62,7 @@ class SessionWakeProofTest {
         pass(5 * MINUTE)
         assertEquals(emptyList<String>(), rig.woken)
         rig.refusing.clear()
-        pass(MINUTE)
+        pass(2 * MINUTE)
         assertEquals(listOf("a"), rig.woken)
         wake.stop()
     }
@@ -165,7 +166,7 @@ class SessionWakeProofTest {
         rig.limited("b", atMs = 1_600, resetMs = 10_000)
         val wake = rig.wake(backgroundScope)
         wake.start()
-        pass(10_000)
+        pass(10_000 + RESET_MARGIN_MS)
         assertEquals(listOf("a"), rig.woken)
         val newReset = now() + 20 * MINUTE
         rig.limited("a", atMs = now(), resetMs = newReset)
@@ -175,6 +176,83 @@ class SessionWakeProofTest {
         assertEquals(setOf("a", "b"), rig.woken.drop(1).toSet())
         wake.stop()
     }
+
+    @Test
+    fun `a provider that goes on refusing for some seconds after its reset costs no session its only wake`() = runTest {
+        // the reset comes right before a look, and right after one
+        for (offset in listOf(-2 * SECOND, SECOND)) {
+            for ((pool, stated) in listOf(false to true, true to true, true to false)) {
+                val case = "$offset, its head reads its login: $pool, the reset is stated: $stated"
+                val rig = WakeRig(dir.resolve(case)) { now() }
+                val toReset = 10 * MINUTE + offset
+                listOf("a", "b").forEach { id ->
+                    rig.stopped(id, resetMs = (now() + toReset).takeIf { stated }, atMs = now())
+                    if (pool) rig.refusing += id
+                }
+                val wake = rig.wake(backgroundScope)
+                wake.start()
+                pass(toReset)
+                // the pool reads its login as free in the moment the window resets
+                rig.serving += rig.refusing
+                rig.refusing.clear()
+                pass(MINUTE - 1)
+                assertEquals(emptyList<String>(), rig.woken, case)
+                pass(2 * MINUTE)
+                assertEquals(listOf("a", "b"), rig.woken, case)
+                wake.stop()
+            }
+        }
+    }
+
+    @Test
+    fun `a splice that starts right after a reset waits as long, unless another login has room before it`() = runTest {
+        val rig = rig()
+        rig.stopped("just reset", resetMs = 1_500)
+        rig.stopped("other login", resetMs = 60 * MINUTE)
+        rig.serving += listOf("just reset", "other login")
+        val wake = rig.wake(backgroundScope)
+        wake.start()
+        pass(MINUTE - SECOND)
+        assertEquals(listOf("other login"), rig.woken)
+        pass(MINUTE)
+        assertEquals(listOf("other login", "just reset"), rig.woken)
+        wake.stop()
+    }
+
+    @Test
+    fun `a session refused on another login holds the others back for half an hour, however often it is tried`() =
+        runTest {
+            val rig = rig()
+            val wave = (1..8).map { "s$it" }
+            wave.forEachIndexed { at, id -> rig.limited(id, atMs = 1_000L + at, resetMs = 10 * MINUTE) }
+            val wake = rig.wake(backgroundScope)
+            wake.start()
+            // those woken answer once and are done, so nothing proves later that the model serves
+            var met = 0
+            fun answers() {
+                rig.woken.drop(met).forEach { rig.answered(it, now()) }
+                met = rig.woken.size
+            }
+            repeat(12 * 6) {
+                pass(10 * SECOND)
+                answers()
+            }
+            assertEquals(wave.take(3), rig.woken)
+
+            // it stands at its own login's limit, and others go on writing to it
+            repeat(29 * 6) { step ->
+                if (step % 30 == 0) rig.limited("other", now(), resetMs = 40 * 60 * MINUTE)
+                pass(10 * SECOND)
+                answers()
+            }
+            assertEquals(wave.take(3), rig.woken)
+            repeat(6 * 6) {
+                pass(10 * SECOND)
+                answers()
+            }
+            assertEquals(wave, rig.woken - "other")
+            wake.stop()
+        }
 
     @Test
     fun `an error in words splice does not know counts only where its own row says a plan limit ended the turn`() =

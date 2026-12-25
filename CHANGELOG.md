@@ -3,17 +3,19 @@
 ## Unreleased
 
 ### Added
-- **Splice wakes the sessions a plan limit stopped.** Once the limit is over, or another login can take over, each
-  stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work first, and
-  once per stop. One that meets the limit again right after its wake is woken a second time only once it has answered
-  since, another login joined, or a later reset that the provider stated has passed. A session that went on, was stopped
-  by its person or waits for its person's answer is left alone, and so is one whose limit was over more than a day ago.
-  When the limit is back before a session's turn comes, it waits for the next time. As installed, splice only writes
-  down whom it would wake, in `session-wakes.jsonl` in its state folder; pick **Wake** for **Sessions stopped by a
-  limit** under Settings → Usage alerts to send the wakes. Pick it there rather than writing `sessionWake` in
-  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so
-  `splice upgrade --rollback` would stop until you take the line out. This also works for Claude Desktop sessions,
-  which the note at a new login never reached.
+- **Splice wakes the sessions a plan limit stopped.** A minute after the limit is over, or once another login can take
+  over, each stopped session is told to continue, through its seatd seat: two a minute, those cut in the middle of work
+  first, and once per stop. The minute is for providers that go on refusing for some seconds after the reset they
+  stated. One that meets the limit again right after its wake is woken a second time only once it has answered since,
+  another login joined, or a later reset that the provider stated has passed. A session that went on, was stopped by its
+  person or waits for its person's answer is left alone, and so is one whose limit was over more than a day ago. When
+  the limit is back before a session's turn comes, it waits for the next time; where splice has no login to ask, a
+  session that was refused again holds the others on its model back for about half an hour. As installed, splice only
+  writes down whom it would wake, in `session-wakes.jsonl` in its state folder; pick **Wake** for **Sessions stopped by
+  a limit** under Settings → Usage alerts to send the wakes. Pick it there rather than writing `sessionWake` in
+  `splice.toml`: an older Splice refuses a `splice.toml` with a setting it does not know, so `splice upgrade --rollback`
+  would stop until you take the line out. This also works for Claude Desktop sessions, which the note at a new login
+  never reached.
 - **Claude Code sessions run GPT's scripts themselves, in Claude Desktop and in a terminal; `[daemon] client_scripts =
   false` turns it off.** Each script is one tool call, and its own calls run in the session beside it, so a script is no
   longer parked between requests or cut short when its session moves on. A terminal lists each script's steps and the

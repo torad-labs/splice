@@ -237,7 +237,6 @@ describe("Fresh-user E2E journeys", () => {
     const setup = await runQuiet([join(sb.box.bin, "splice"), "setup"], {
       cwd: sb.box.work,
       env: sb.env({ E2E_OR_KEY: "test-key" }),
-      timeoutMs: 45_000,
     });
     expect(setup.code, setup.text).toBe(0);
     expect(setup.text).toContain("claude-splice");
@@ -610,7 +609,6 @@ context_window = 128000
       const launched = await runQuiet([launcherExe], {
         cwd: sb.box.work,
         env: minimalEnv,
-        timeoutMs: 45_000,
       });
       expect(launched.code, launched.text).toBe(0);
       expect(existsSync(sb.desktopLaunchLog), `stub Claude.app was not launched:\n${launched.text}`).toBe(true);

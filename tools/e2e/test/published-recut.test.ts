@@ -160,7 +160,7 @@ async function recut(original: Bundle, candidate: Bundle) {
       const { bin, share, work } = sb.box;
       const env = () => sb.env({ SPLICE_CONFIG: sb.configFile, E2E_MOCK_KEY: "fixture", SPLICE_JAR: "", SPLICE_SHIM: "", GH_TOKEN: "", GITHUB_TOKEN: "",
         GH_CONFIG_DIR: join(sb.box.home, ".config/gh"), SPLICE_RELEASE_BASE_URL: versionUrl });
-      const run = (argv: string[]) => runQuiet(argv, { cwd: work, env: env(), timeoutMs: 120_000 });
+      const run = (argv: string[]) => runQuiet(argv, { cwd: work, env: env() });
       const update = () => run(["bash", "-c", 'bash -s < "$1"', "bash", join(candidate.dir, "install.sh")]);
       const running: Launched[] = [];
       const serving = (notPid?: number) => awaitServing(sb.controlPort, sb.state, notPid);
